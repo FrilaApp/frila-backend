@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.120
+  version: 0.2.121
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -116,6 +116,14 @@ info:
     | 429 | `limite_excedido` | Limite de requisições |
 
     ## Estado
+
+    **Versão 0.2.121, de 28/11/2026.** Registra a decisão do JP de 27/11: os 60 segundos
+    de cooldown de reenvio OTP são temporários. A volta a 30 segundos fica para a conclusão da
+    remessa atual de login e depende de alinhar `max_frequency` no Auth do ambiente com
+    `cooldown_reenvio_otp_segundos` no backend. Os clientes respeitam `reenviar_em_segundos`
+    efetivo devolvido pelo servidor. Esta descrição não confirma que a virada já ocorreu em
+    nenhum ambiente. Atualiza as descrições de `ConfiguracaoDoApp`, `autenticar-senha` e
+    `reenviar-dispositivo-otp`, sem mudar tipos, rotas, campos ou obrigatoriedade.
 
     **Versão 0.2.120, de 27/11/2026.** Atualiza `POST /functions/v1/reenviar-dispositivo-otp`
     (`reenviarDispositivoOtp`) para explicitar cooldown efetivo configurável no servidor (padrão 60 segundos;
@@ -7095,7 +7103,13 @@ paths:
                         type: boolean
                       reenviar_em_segundos:
                         type: integer
-                        description: Cooldown efetivo configurado no servidor (padrão 60s; 30s após alinhamento do Auth do ambiente). Campo opcional para retrocompatibilidade.
+                        description: |
+                          Cooldown efetivo devolvido pelo servidor, que os clientes devem respeitar.
+                          Os 60 segundos são temporários (decisão do JP, 27/11/2026); a volta a 30
+                          fica para a conclusão da remessa atual de login, condicionada ao alinhamento
+                          de `max_frequency` no Auth do ambiente com `cooldown_reenvio_otp_segundos`
+                          no backend. Esta descrição não confirma a virada em nenhum ambiente.
+                          Campo opcional para retrocompatibilidade.
         '401':
           $ref: '#/components/responses/NaoAutenticado'
         '422':
@@ -7198,10 +7212,12 @@ paths:
       operationId: reenviarDispositivoOtp
       summary: Reenviar código OTP de um desafio login_dispositivo ativo
       description: |
-        0.2.112 (atualizado 0.2.120). Mantém o mesmo `desafio_id`, não incrementa tentativas de
-        verificação do código, exige cooldown efetivo configurável no servidor (padrão 60 segundos;
-        objetivo de 30 segundos condicionado ao alinhamento do `max_frequency` no Auth do ambiente)
-        e teto de 3 reenvios por desafio, disparando OTP com `create_user: false` para o e-mail
+        0.2.112 (atualizado 0.2.121). Mantém o mesmo `desafio_id`, não incrementa tentativas de
+        verificação do código e exige cooldown efetivo configurável no servidor. Os 60 segundos são
+        temporários (decisão do JP, 27/11/2026); a volta a 30 fica para a conclusão da remessa atual
+        de login, condicionada ao alinhamento de `max_frequency` no Auth do ambiente com
+        `cooldown_reenvio_otp_segundos` no backend. Esta descrição não confirma a virada em nenhum
+        ambiente. Mantém teto de 3 reenvios por desafio, disparando OTP com `create_user: false` para o e-mail
         resolvido no servidor. A tentativa é reservada e contabilizada atomicamente antes do envio
         ao provedor Auth (inclusive em caso de `429` ou falha transitória, sem rollback). `429`
         ainda pode ocorrer por outros fluxos ao mesmo e-mail ou limites globais SMTP/Auth. Clientes
@@ -10242,9 +10258,13 @@ components:
         reenviar_otp_em_segundos:
           type: integer
           description: |
-            0.2.120. Cooldown efetivo de reenvio OTP configurado no servidor (30 ou 60, padrão 60).
-            Campo opcional para retrocompatibilidade; descreve a política efetiva do backend e não
-            prova sozinho `max_frequency` do Auth (virada para 30 depende de alinhamento operacional).
+            0.2.120 (descrição atualizada na 0.2.121). Cooldown efetivo de reenvio OTP configurado
+            no servidor (30 ou 60). Os 60 segundos são temporários (decisão do JP, 27/11/2026);
+            a volta a 30 fica para a conclusão da remessa atual de login, condicionada ao alinhamento
+            de `max_frequency` no Auth do ambiente com `cooldown_reenvio_otp_segundos` no backend.
+            O campo descreve a política do backend e não prova sozinho a configuração do Auth nem
+            que a virada já ocorreu. Os clientes respeitam `reenviar_em_segundos` efetivo devolvido
+            pelo servidor nas respostas de desafio e reenvio. Campo opcional para retrocompatibilidade.
 
     # ── Dispositivos e conta
 
