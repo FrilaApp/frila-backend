@@ -481,6 +481,270 @@ EOF
 }
 testar_decisor_codigo_10_pula_mutacao
 
+# 11-21. Alvo novo do PR fora do mapa de matadores (B-132)
+executar_caso_pr() {
+  local nome="$1"
+  local evento="$2"              # ex.: pull_request | push
+  local com_merge="$3"           # 1 cria merge commit (HEAD^2), 0 commit linear
+  local config_mapa="$4"         # Linha do mapa (ou vazio)
+  local suite_mata="$5"          # 1 se a suíte inteira mata o mutante, 0 sobrevive
+  local extra_flags="$6"         # ex.: "--completo" ou ""
+  local filtro_alvo="$7"         # ex.: alvo_teste
+  local linhas_psql="$8"         # linhas extras retornadas por psql
+  local setup_base="$9"          # comandos git/arquivo no commit base (em $dir)
+  local setup_pr="${10}"         # comandos git/arquivo no commit do PR (em $dir)
+  local codigo_esperado="${11}"
+  local texto_esperado="${12}"
+  local texto_esperado_2="${13:-}"
+  local texto_proibido="${14:-}"
+  local texto_proibido_2="${15:-}"
+
+  casos=$((casos + 1))
+  local dir="$TMP/caso$casos"
+  mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests" "$dir/supabase/migrations"
+  cp "$PORTAO" "$dir/scripts/mutacao.sh"
+
+  if [ -n "$config_mapa" ]; then
+    printf '%s\n' "$config_mapa" > "$dir/scripts/mutacao-matadores.tsv"
+  fi
+
+  touch "$dir/supabase/tests/cand_teste.sql"
+  printf 'MUTANTE_DERRUBADO=0\nCAND_BASELINE_OK=1\nCAND_MATA_MUTANTE=1\nSUITE_MATA_MUTANTE=%s\n' "$suite_mata" > "$dir/estado.env"
+
+  cat > "$dir/bin/psql" <<EOF
+#!/usr/bin/env bash
+args="\$*"
+if [[ "\$args" == *"contype in ('c','x')"* ]]; then
+  printf '%s\n' "$linhas_psql" | grep '^restrição|' || true
+  echo "restrição|usuario_id_perfil|alter table t drop constraint c|alter table t add constraint c check (true)"
+  echo "restrição|avaliacao_turno_id_autor_id_key|alter table t drop constraint c|alter table t add constraint c check (true)"
+  exit 0
+fi
+if [[ "\$args" == *"contype in ('u'::char)"* ]]; then
+  printf '%s\n' "$linhas_psql" | grep '^unicidade|' || true
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$dir/bin/psql"
+
+  cat > "$dir/bin/supabase" <<'EOF'
+#!/usr/bin/env bash
+set -e
+DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$DIR_ESTADO/estado.env"
+
+if [ $# -gt 2 ] && [ "$1" = "test" ] && [ "$2" = "db" ] && [ -n "${3:-}" ]; then
+  if [ "$MUTANTE_DERRUBADO" -eq 0 ]; then
+    echo "supabase/tests/cand_teste.sql .. ok"
+    exit 0
+  fi
+  echo "/app/supabase/tests/cand_teste.sql .. Dubious, test returned 3"
+  echo "Failed 1/1 subtests"
+  exit 1
+fi
+
+if [ "$MUTANTE_DERRUBADO" -eq 0 ]; then
+  echo "All tests successful."
+  exit 0
+fi
+if [ "$SUITE_MATA_MUTANTE" -eq 1 ]; then
+  echo "/app/supabase/tests/999_suite_inteira.sql .. Dubious, test returned 3"
+  echo "Failed 1/1 subtests"
+  exit 1
+fi
+echo "All tests successful."
+exit 0
+EOF
+  chmod +x "$dir/bin/supabase"
+
+  cat > "$dir/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+args="$*"
+DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "$args" == *"drop constraint"* ]]; then
+  sed -i '' 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
+  sed -i 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env"
+elif [[ "$args" == *"add constraint"* ]]; then
+  sed -i '' 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
+  sed -i 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env"
+fi
+exec psql "$@"
+EOF
+  chmod +x "$dir/bin/docker"
+
+  (
+    cd "$dir" || exit 1
+    git init --quiet -b develop
+    echo "-- init" > supabase/migrations/001_init.sql
+    eval "$setup_base"
+    git add -A
+    git -c user.name=teste -c user.email=teste@frila.test commit --quiet -m "base"
+    if [ "$com_merge" -eq 1 ]; then
+      git checkout --quiet -b pr
+      eval "$setup_pr"
+      git add -A
+      git -c user.name=teste -c user.email=teste@frila.test commit --quiet -m "pr"
+      git checkout --quiet develop
+      git -c user.name=teste -c user.email=teste@frila.test merge --quiet --no-ff pr -m "Merge pr"
+    else
+      eval "$setup_pr"
+      git add -A
+      git -c user.name=teste -c user.email=teste@frila.test commit --quiet -m "commit linear"
+    fi
+  )
+
+  local saida
+  local codigo=0
+  local -a cmd=(./scripts/mutacao.sh --forcar)
+  [ -n "$extra_flags" ] && cmd+=("$extra_flags")
+  [ -n "$filtro_alvo" ] && cmd+=("$filtro_alvo")
+  saida=$(
+    cd "$dir"
+    GITHUB_EVENT_NAME="$evento" PATH="$dir/bin:$PATH" "${cmd[@]}" 2>&1
+  ) || codigo=$?
+
+  local ok=1
+  if [ "$codigo" -ne "$codigo_esperado" ]; then
+    ok=0
+  fi
+  if [ -n "$texto_esperado" ] && ! printf '%s\n' "$saida" | grep -qF "$texto_esperado"; then
+    ok=0
+  fi
+  if [ -n "$texto_esperado_2" ] && ! printf '%s\n' "$saida" | grep -qF "$texto_esperado_2"; then
+    ok=0
+  fi
+  if [ -n "$texto_proibido" ] && printf '%s\n' "$saida" | grep -qF "$texto_proibido"; then
+    ok=0
+  fi
+  if [ -n "$texto_proibido_2" ] && printf '%s\n' "$saida" | grep -qF "$texto_proibido_2"; then
+    ok=0
+  fi
+
+  if [ "$ok" -eq 1 ]; then
+    echo "  ✓ $nome"
+  else
+    echo "  ✗ $nome — esperado exit $codigo_esperado (com '$texto_esperado' '${texto_esperado_2}', sem '$texto_proibido'), veio exit $codigo:"
+    printf '%s\n' "$saida" | sed 's/^/      /'
+    falhas=$((falhas + 1))
+  fi
+}
+
+echo
+echo "▸ Alvo novo do PR fora do mapa de matadores"
+
+# 11. Nome literal na migração: avisa com ::warning e linha exata pronta para colar
+executar_caso_pr \
+  "alvo novo com nome literal na migração -> emite ::warning e linha exata" \
+  "pull_request" 1 "" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/002_novo.sql" \
+  0 "::warning file=scripts/mutacao-matadores.tsv::" \
+  "$(printf 'restrição\talvo_teste\t999_suite_inteira')"
+
+# 12. Nome gerado pelo Postgres (tabela criada/alterada na migração): avisa com ::warning e linha exata
+executar_caso_pr \
+  "alvo novo com nome gerado e tabela criada na migração -> emite ::warning e linha exata" \
+  "pull_request" 1 "" 1 "" "tabela_nova_valor_check" \
+  "restrição|tabela_nova_valor_check|alter table tabela_nova drop constraint tabela_nova_valor_check|alter table tabela_nova add constraint tabela_nova_valor_check check (true)" \
+  ":" \
+  "printf 'create table public.tabela_nova (id int, valor int check (valor > 0));\n' > supabase/migrations/002_tabela.sql" \
+  0 "::warning file=scripts/mutacao-matadores.tsv::" \
+  "$(printf 'restrição\ttabela_nova_valor_check\t999_suite_inteira')"
+
+# 13. Nome gerado para unicidade com tabela alterada na migração: avisa com ::warning e linha exata
+executar_caso_pr \
+  "unicidade nova com nome gerado e tabela alterada na migração -> emite ::warning e linha exata" \
+  "pull_request" 1 "" 1 "" "tabela_alt_codigo_key" \
+  "unicidade|tabela_alt_codigo_key|alter table tabela_alt drop constraint tabela_alt_codigo_key|begin; alter table tabela_alt add constraint tabela_alt_codigo_key unique (codigo); commit;" \
+  ":" \
+  "printf 'alter table public.tabela_alt add column codigo text unique;\n' > supabase/migrations/002_alt.sql" \
+  0 "::warning file=scripts/mutacao-matadores.tsv::" \
+  "$(printf 'unicidade\ttabela_alt_codigo_key\t999_suite_inteira')"
+
+# 14. Migração que não toca o alvo nem a tabela (inclusive prefixo parcial alvo_teste_2)
+executar_caso_pr \
+  "migração que não toca o alvo nem a tabela -> não emite ::warning" \
+  "pull_request" 1 "" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf 'alter table public.outra_tabela add constraint alvo_teste_2 check (true);\n' > supabase/migrations/002_outro.sql" \
+  0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
+# 15. PR sem migração (toca só teste)
+executar_caso_pr \
+  "PR sem migração -> não emite ::warning" \
+  "pull_request" 1 "" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf '%s\n' '-- alvo_teste' > supabase/tests/999_suite_inteira.sql" \
+  0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
+# 16. Nome só em linha removida na migração
+executar_caso_pr \
+  "nome só em linha removida da migração -> não emite ::warning" \
+  "pull_request" 1 "" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/001_init.sql" \
+  "printf '%s\n' '-- limpeza' > supabase/migrations/001_init.sql" \
+  0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
+# 17. Nome e tabela só em comentário -- na migração
+executar_caso_pr \
+  "nome e tabela só em comentário -- da migração -> não emite ::warning" \
+  "pull_request" 1 "" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf '  -- alter table public.t add constraint alvo_teste check (true);\nselect 1; -- alvo_teste\n' > supabase/migrations/002_comentario.sql" \
+  0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
+# 18. Alvo que já está no mapa
+executar_caso_pr \
+  "alvo já presente no mapa -> não emite ::warning mesmo tocado na migração" \
+  "pull_request" 1 "$(printf 'restrição\talvo_teste\tcand_teste')" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/002_no_mapa.sql" \
+  0 "morreu ✓  (cand_teste)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
+# 19. Fora de pull_request (evento push)
+executar_caso_pr \
+  "fora de pull_request (evento push) -> não emite ::warning" \
+  "push" 1 "" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/002_push.sql" \
+  0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
+# 20. Sem commit de merge (HEAD^2 ausente)
+executar_caso_pr \
+  "sem commit de merge (HEAD^2 ausente) -> não emite ::warning" \
+  "pull_request" 0 "" 1 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/002_linear.sql" \
+  0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
+# 21. Sobrevivente novo: sai 1, sem ::warning e sem linha sugerida
+executar_caso_pr \
+  "sobrevivente novo na migração -> sai 1, sem ::warning e sem linha sugerida" \
+  "pull_request" 1 "" 0 "" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/002_vivo.sql" \
+  1 "SOBREVIVEU — nenhum teste reclamou" "" "::warning file=scripts/mutacao-matadores.tsv::" "$(printf 'restrição\talvo_teste\t')"
+
+# 22. Modo completo em pull_request: só avisa no modo rápido
+executar_caso_pr \
+  "modo completo em pull_request -> não emite ::warning" \
+  "pull_request" 1 "" 1 "--completo" "alvo_teste" \
+  "restrição|alvo_teste|alter table t drop constraint alvo_teste|alter table t add constraint alvo_teste check (true)" \
+  ":" \
+  "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/002_completo.sql" \
+  0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
+
 echo
 if [ "$falhas" -ne 0 ]; then
   echo "$falhas de $casos casos falharam."
