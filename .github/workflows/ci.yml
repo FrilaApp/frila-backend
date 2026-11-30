@@ -1,5 +1,5 @@
 name: CI
-# MEDIÇÃO DESCARTÁVEL (C0). Nunca mesclar. Ver o corpo do PR.
+# MEDIÇÃO DESCARTÁVEL (S1). Nunca mesclar. Ver o corpo do PR.
 on: pull_request
 permissions:
   contents: read
@@ -14,10 +14,10 @@ jobs:
     if: ${{ true }}
     runs-on: ubuntu-latest
     steps:
-      - run: 'sleep 0; exit 0'
+      - run: 'sleep 0; exit 1'
   funcoes:
     name: Testes das Edge Functions
     if: ${{ true }}
     runs-on: ubuntu-latest
     steps:
-      - run: 'sleep 0; exit 0'
+      - run: 'sleep 45; exit 0'
