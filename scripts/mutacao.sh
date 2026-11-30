@@ -199,6 +199,17 @@ obter_candidatos() {
   done
 }
 
+tem_no_mapa() {
+  local prefixo="$1	$2	"
+  local l
+  for l in ${mapa_linhas[@]+"${mapa_linhas[@]}"}; do
+    case "$l" in
+      "$prefixo"*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # ── Defesa 2 (candidatos): validação da linha de base individual ───────────────
 # O candidato só conta como matador se passa SOZINHO sem a mutação.
 # Testes que dependem de ordem ou de fixture anterior são descartados antes de qualquer
@@ -491,7 +502,73 @@ pulados=()
 caiu_na_suite_inteira=()
 novos_matadores=()
 mapa_desatualizado=()
+alvos_novos_fora_do_mapa=()
 mortos=0
+
+# ── Aviso de alvo novo do PR fora do mapa de matadores ─────────────────────────
+# Só atua em pull_request e no modo rápido, lendo as linhas adicionadas em
+# supabase/migrations/ do commit de merge (HEAD^1..HEAD com HEAD^2 presente).
+# Falha segura: erro do git ou ausência de merge não altera nem derruba a rodada.
+linhas_migracao_adicionadas=''
+if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ "$modo_completo" -eq 0 ]; then
+  if git rev-parse --verify --quiet HEAD^2 >/dev/null 2>&1 &&
+     git rev-parse --verify --quiet HEAD^1 >/dev/null 2>&1; then
+    diff_migracoes=''
+    if diff_migracoes=$(git -c core.quotePath=false diff -U0 --no-renames HEAD^1..HEAD -- supabase/migrations/ 2>/dev/null); then
+      linhas_migracao_adicionadas=$(
+        printf '%s\n' "$diff_migracoes" |
+          tr -d '\r' |
+          sed -n '/^+++ /d; s/^+//p' |
+          sed 's/--.*//'
+      )
+    fi
+  fi
+fi
+
+escapar_ere() {
+  printf '%s' "$1" | sed 's/[.[*^()+?$\\{|]/\\&/g'
+}
+
+alvo_novo_do_pr() {
+  local tipo="$1" nome="$2" derrubar="$3"
+  [ -z "$linhas_migracao_adicionadas" ] && return 1
+  tem_no_mapa "$tipo" "$nome" && return 1
+
+  local nome_re
+  nome_re=$(escapar_ere "$nome")
+  # Sem -q com pipefail para não disparar SIGPIPE quando o diff for grande.
+  if printf '%s\n' "$linhas_migracao_adicionadas" |
+     grep -iE "(^|[^[:alnum:]_])${nome_re}($|[^[:alnum:]_])" >/dev/null; then
+    return 0
+  fi
+
+  if [ "$tipo" = "restrição" ] || [ "$tipo" = "unicidade" ]; then
+    local tabela tabela_re schema nome_tab schema_re nome_tab_re
+    tabela=${derrubar#alter table }
+    tabela=${tabela%% drop constraint *}
+    tabela=${tabela//\"/}
+    if [[ "$tabela" == *.* ]]; then
+      schema=${tabela%%.*}
+      nome_tab=${tabela#*.}
+      nome_tab_re=$(escapar_ere "$nome_tab")
+      if [ "$schema" = "public" ]; then
+        tabela_re="(\"?public\"?\\.)?\"?${nome_tab_re}\"?"
+      else
+        schema_re=$(escapar_ere "$schema")
+        tabela_re="\"?${schema_re}\"?\\.\"?${nome_tab_re}\"?"
+      fi
+    else
+      nome_tab_re=$(escapar_ere "$tabela")
+      tabela_re="(\"?public\"?\\.)?\"?${nome_tab_re}\"?"
+    fi
+    if printf '%s\n' "$linhas_migracao_adicionadas" |
+       grep -iE "(^|[^[:alnum:]_])(create[[:space:]]+table([[:space:]]+if[[:space:]]+not[[:space:]]+exists)?|alter[[:space:]]+table([[:space:]]+if[[:space:]]+exists)?([[:space:]]+only)?)[[:space:]]+${tabela_re}($|[^[:alnum:]_])" >/dev/null; then
+      return 0
+    fi
+  fi
+
+  return 1
+}
 
 # ── Defesa 4: a janela entre derrubar e restaurar ──────────────────────────────
 #
@@ -626,6 +703,10 @@ for alvo in ${alvos_a_mutar[@]+"${alvos_a_mutar[@]}"}; do
     novos_matadores+=("$tipo"$'\t'"$nome"$'\t'"$(echo "$quem" | tr '\n' ' ' | sed 's/ $//')")
   fi
 
+  if [ -n "$quem" ] && alvo_novo_do_pr "$tipo" "$nome" "$derrubar"; then
+    alvos_novos_fora_do_mapa+=("$tipo"$'\t'"$nome"$'\t'"$(echo "$quem" | tr '\n' ' ' | sed 's/ $//')")
+  fi
+
   # ── Defesa 2: identidade do que falhou ───────────────────────────────────────
   if [ -z "$quem" ]; then
     echo "SOBREVIVEU — nenhum teste reclamou"
@@ -664,6 +745,17 @@ if [ "${#caiu_na_suite_inteira[@]}" -gt 0 ]; then
   echo "Alvos que caíram na suíte inteira (fora do mapa ou mapa desatualizado):"
   printf '  %s\n' "${caiu_na_suite_inteira[@]}"
   echo "Para atualizar o mapa: ./scripts/mutacao.sh --regravar-mapa"
+fi
+
+if [ "${#alvos_novos_fora_do_mapa[@]}" -gt 0 ]; then
+  echo
+  echo "Alvos novos do PR fora do mapa de matadores (${#alvos_novos_fora_do_mapa[@]}):"
+  for item in "${alvos_novos_fora_do_mapa[@]}"; do
+    IFS=$'\t' read -r n_tipo n_nome n_matadores <<< "$item"
+    echo "::warning file=scripts/mutacao-matadores.tsv::Alvo novo '$n_tipo $n_nome' fora do mapa de matadores (matador: $n_matadores). Adicione em scripts/mutacao-matadores.tsv."
+  done
+  echo "Linhas prontas para colar em scripts/mutacao-matadores.tsv:"
+  printf '%s\n' "${alvos_novos_fora_do_mapa[@]}"
 fi
 
 if [ "$modo_completo" -eq 1 ] && [ "${#mapa_desatualizado[@]}" -gt 0 ]; then
