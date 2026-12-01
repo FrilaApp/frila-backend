@@ -9,7 +9,7 @@
 -- dois valores (20261107300000), então o campo sai sempre preenchido.
 --
 -- Não muda a superfície: o contrato já declara `VagaResumo.origem` desde a 0.2.55 e a resposta passa a casar com ele.
--- contrato: corpo-sem-mudanca-de-superficie public.painel_estabelecimento 0.2.118
+-- contrato: corpo-sem-mudanca-de-superficie public.painel_estabelecimento 0.2.121
 
 create or replace function public.painel_estabelecimento(
   estabelecimento_id uuid,

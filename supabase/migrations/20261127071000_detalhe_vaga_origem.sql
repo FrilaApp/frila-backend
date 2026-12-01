@@ -6,7 +6,7 @@
 -- grants não mudam. `vaga_origem_id` sai nulo na vaga que não nasceu de uma direta, e o schema aceita nulo.
 --
 -- Não muda a superfície: o contrato já declara os dois campos.
--- contrato: corpo-sem-mudanca-de-superficie public.detalhe_vaga 0.2.118
+-- contrato: corpo-sem-mudanca-de-superficie public.detalhe_vaga 0.2.121
 
 create or replace function public.detalhe_vaga(vaga_id uuid)
 returns jsonb
