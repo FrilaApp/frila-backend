@@ -1903,3 +1903,57 @@ Deno.test("bB0tV5R8: a origem gravada por enviar-email é a que a sonda do banco
   assertEquals(gravada![1], lida![1]);
   assertEquals(gravada![1], "enviar_email");
 });
+
+// ── Ramos de arquivamento sem envio: pedido sem ocorrência e nada pendente ────
+
+/** O espião, mais a conta de quantas vezes o banco foi consultado por `dadosDoEmail`. */
+function espiaoContandoConsultas(pedidos: PedidoDaFila[], d: DadosDoEmail | null = dados()) {
+  const e = espiao(pedidos, d);
+  const consultas: string[] = [];
+  const original = e.sql.dadosDoEmail;
+  e.sql.dadosDoEmail = (ocorrenciaId) => {
+    consultas.push(ocorrenciaId);
+    return original(ocorrenciaId);
+  };
+  return { e, consultas };
+}
+
+Deno.test("pedido sem ocorrencia_id, ou com ocorrencia_id que não é texto, é arquivado sem consultar o banco nem enviar", async () => {
+  const mensagens: Array<Record<string, unknown>> = [
+    { tipo: "denuncia" },
+    { tipo: "denuncia", ocorrencia_id: 42 },
+    { tipo: "denuncia", ocorrencia_id: null },
+    { tipo: "denuncia", ocorrencia_id: "" },
+  ];
+  for (const mensagem of mensagens) {
+    const { e, consultas } = espiaoContandoConsultas([pedido({ msg_id: 7, mensagem })]);
+    const res = await chamar(e, sucesso);
+
+    assertEquals(res.status, 200, JSON.stringify(mensagem));
+    const corpo = await res.json();
+    assertEquals(corpo.relatorio[0].status, "arquivado", JSON.stringify(mensagem));
+    assertEquals(corpo.relatorio[0].detalhe, "pedido_sem_ocorrencia", JSON.stringify(mensagem));
+    assertEquals(e.arquivados, [7], JSON.stringify(mensagem));
+    assertEquals(consultas, [], `consultou o banco: ${JSON.stringify(mensagem)}`);
+    assertEquals(e.enviados.length, 0, JSON.stringify(mensagem));
+    assertEquals(e.falhas, [], JSON.stringify(mensagem));
+  }
+});
+
+Deno.test("só o autor pendente, mas sem e-mail do autor: nada_pendente, arquivado sem enviar", async () => {
+  const { e, consultas } = espiaoContandoConsultas(
+    [pedido({ msg_id: 9 })],
+    dados({ equipe_pendente: false, autor_pendente: true, autor_email: null }),
+  );
+  const res = await chamar(e, sucesso);
+
+  assertEquals(res.status, 200);
+  const corpo = await res.json();
+  assertEquals(corpo.relatorio[0].status, "arquivado");
+  assertEquals(corpo.relatorio[0].detalhe, "nada_pendente");
+  assertEquals(e.arquivados, [9]);
+  assertEquals(consultas, [OCORRENCIA], "aqui o banco é consultado uma vez, para saber o que está pendente");
+  assertEquals(e.enviados.length, 0);
+  assertEquals(e.registrados, []);
+  assertEquals(e.falhas, []);
+});
