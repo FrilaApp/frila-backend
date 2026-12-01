@@ -99,19 +99,21 @@ Deno.test("validarExpurgo que devolve true segue para o Storage e confirma", asy
   assertEquals(visto.removidosDaFila, [7]);
 });
 
-Deno.test("Storage 400 com corpo not_found conta como ausente e confirma", async () => {
-  const { deps, visto } = montar({
-    respostaDoStorage: () => new Response(JSON.stringify({ error: "not_found" }), { status: 400 }),
+for (const corpoDoStorage of [{ error: "not_found" }, { error: "NoSuchKey" }, { message: "Object not found" }]) {
+  Deno.test(`Storage 400 com corpo ${JSON.stringify(corpoDoStorage)} conta como ausente e confirma`, async () => {
+    const { deps, visto } = montar({
+      respostaDoStorage: () => new Response(JSON.stringify(corpoDoStorage), { status: 400 }),
+    });
+
+    const resp = await handler(pedido(), deps);
+
+    const corpo = await resp.json();
+    assertEquals(corpo.pendentes, []);
+    assertEquals(corpo.verificacoes_confirmadas, 1);
+    assertEquals(visto.confirmados, [VERIF]);
+    assertEquals(visto.removidosDaFila, [7]);
   });
-
-  const resp = await handler(pedido(), deps);
-
-  const corpo = await resp.json();
-  assertEquals(corpo.pendentes, []);
-  assertEquals(corpo.verificacoes_confirmadas, 1);
-  assertEquals(visto.confirmados, [VERIF]);
-  assertEquals(visto.removidosDaFila, [7]);
-});
+}
 
 Deno.test("Storage 400 InvalidRequest NAO comprova ausencia: fica pendente com 400 e a mensagem segue na fila", async () => {
   const { deps, visto } = montar({
