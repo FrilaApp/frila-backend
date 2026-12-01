@@ -6,7 +6,7 @@
 --
 -- Corpo de 20261109200000 com um `perform` a mais. Assinatura, grants e comentário não mudam.
 
--- contrato: corpo-sem-mudanca-de-superficie public.sair_da_equipe 0.2.118
+-- contrato: corpo-sem-mudanca-de-superficie public.sair_da_equipe 0.2.121
 create or replace function public.sair_da_equipe(
   estabelecimento_id uuid
 )
