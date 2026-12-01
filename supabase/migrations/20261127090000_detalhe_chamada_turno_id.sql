@@ -8,7 +8,7 @@
 -- recusada, expirada, cancelada, encerrada) nada muda. Assinatura, `security definer set search_path = ''`, recusas e grants não mudam.
 --
 -- Não muda a superfície: o contrato já declara o campo.
--- contrato: corpo-sem-mudanca-de-superficie public.detalhe_chamada 0.2.118
+-- contrato: corpo-sem-mudanca-de-superficie public.detalhe_chamada 0.2.121
 
 create or replace function public.detalhe_chamada(chamada_id uuid)
 returns jsonb
