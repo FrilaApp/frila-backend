@@ -42,6 +42,21 @@ const CASOS: Array<[string, string, string]> = [
     "codigo",
   ],
   [
+    "codigo com 7 dígitos",
+    JSON.stringify({ tipo: "login_dispositivo", desafio_id: DESAFIO, codigo: "1234567", plataforma: "android" }),
+    "codigo",
+  ],
+  [
+    "codigo com lixo depois dos 6 dígitos",
+    JSON.stringify({ tipo: "login_dispositivo", desafio_id: DESAFIO, codigo: "123456a", plataforma: "android" }),
+    "codigo",
+  ],
+  [
+    "codigo com lixo antes dos 6 dígitos",
+    JSON.stringify({ tipo: "login_dispositivo", desafio_id: DESAFIO, codigo: "a123456", plataforma: "android" }),
+    "codigo",
+  ],
+  [
     "plataforma inválida",
     JSON.stringify({ tipo: "login_dispositivo", desafio_id: DESAFIO, codigo: "123456", plataforma: "web2" }),
     "plataforma",
@@ -81,3 +96,25 @@ for (const [nome, corpo, campo] of CASOS) {
     assertEquals(chamadas, []);
   });
 }
+
+Deno.test("confirmar-dispositivo-otp: codigo com espaços nas pontas é aparado e passa da validação (segue para o limite por IP)", async () => {
+  const corpo = JSON.stringify({ tipo: "login_dispositivo", desafio_id: DESAFIO, codigo: " 123456 ", plataforma: "android" });
+  const req = new Request("https://local/functions/v1/confirmar-dispositivo-otp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "cf-connecting-ip": "198.51.100.1" },
+    body: corpo,
+  });
+
+  const res = await tratarConfirmarDispositivoOtp(req, {
+    fetchFn: () => Promise.reject(new Error("fetch não deveria ser chamado")),
+    supabaseUrl: "https://proj.supabase.co",
+    anonKey: "anon-teste",
+    pepper: "pepper-teste",
+    db: {
+      consumirRateLimit: () => Promise.resolve(false),
+    } as unknown as NonNullable<ConfirmarDispositivoDeps["db"]>,
+  });
+
+  assertEquals(res.status, 429);
+  assertEquals((await res.json()).code, "limite_excedido");
+});
