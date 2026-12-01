@@ -64,6 +64,47 @@ Deno.test("reenviar-dispositivo-otp: anonKey vazia responde 503 indisponivel sem
   assertEquals(chamadas, []);
 });
 
+Deno.test("reenviar-dispositivo-otp: supabaseUrl vazia responde 503 indisponivel sem chamar dependência", async () => {
+  const chamadas: string[] = [];
+  const corpo = JSON.stringify({ desafio_id: "11111111-1111-4111-8111-111111111111" });
+
+  const res = await tratarReenviarDispositivoOtp(requisicao(corpo), depsEspionadas(chamadas, { supabaseUrl: "" }));
+
+  assertEquals(res.status, 503);
+  assertEquals((await res.json()).code, "indisponivel");
+  assertEquals(chamadas, []);
+});
+
+Deno.test("reenviar-dispositivo-otp: sem db e sem dbUrl responde 503 indisponivel sem chamar dependência", async () => {
+  const chamadas: string[] = [];
+  const corpo = JSON.stringify({ desafio_id: "11111111-1111-4111-8111-111111111111" });
+
+  const res = await tratarReenviarDispositivoOtp(
+    requisicao(corpo),
+    { ...depsEspionadas(chamadas), db: undefined, dbUrl: "" },
+  );
+
+  assertEquals(res.status, 503);
+  assertEquals((await res.json()).code, "indisponivel");
+  assertEquals(chamadas, []);
+});
+
+Deno.test("reenviar-dispositivo-otp: desafio_id com espaços nas pontas é aparado e passa da validação (segue para o limite por IP)", async () => {
+  const corpo = JSON.stringify({ desafio_id: " 11111111-1111-4111-8111-111111111111 " });
+
+  const res = await tratarReenviarDispositivoOtp(requisicao(corpo), {
+    fetchFn: () => Promise.reject(new Error("fetch não deveria ser chamado")),
+    supabaseUrl: "https://proj.supabase.co",
+    anonKey: "anon-teste",
+    db: {
+      consumirRateLimit: () => Promise.resolve(false),
+    } as unknown as NonNullable<ReenviarDesafioDeps["db"]>,
+  });
+
+  assertEquals(res.status, 429);
+  assertEquals((await res.json()).code, "limite_excedido");
+});
+
 const RESERVA_COMPLETA = {
   status: "ok" as const,
   email_normalizado: "ana@frila.test",
