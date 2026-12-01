@@ -7,7 +7,7 @@
 -- Corpo de 20261117030000 com o bloco da chave movido para antes de `validar_nova_vaga`; nada mais muda. A ordem das recusas que vêm antes do corpo
 -- (401, perfil, conta suspensa, membro) é a mesma, então a chave só é consultada por quem é da casa. Sem chave (nula) nada casa e o corpo recusa como antes.
 -- Assinatura, `security definer set search_path = ''`, grants e a forma da resposta (`vaga_id`, `posicoes`) não mudam.
--- contrato: corpo-sem-mudanca-de-superficie public.publicar_vaga 0.2.118
+-- contrato: corpo-sem-mudanca-de-superficie public.publicar_vaga 0.2.121
 
 create or replace function public.publicar_vaga(
   estabelecimento_id      uuid,
