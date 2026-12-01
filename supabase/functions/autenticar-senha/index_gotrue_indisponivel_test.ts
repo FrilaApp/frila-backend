@@ -96,6 +96,17 @@ Deno.test("autenticar-senha: envio do OTP com 500 responde 503 indisponivel sem 
   assertEquals(chamadas, []);
 });
 
+for (const statusOtp of [400, 422]) {
+  Deno.test(`autenticar-senha: envio do OTP com ${statusOtp} responde 503 indisponivel sem criar desafio`, async () => {
+    const chamadas: string[] = [];
+    const res = await chamar(fetchComOtp(statusOtp), chamadas);
+
+    assertEquals(res.status, 503);
+    assertEquals((await res.json()).code, "indisponivel");
+    assertEquals(chamadas, []);
+  });
+}
+
 Deno.test("autenticar-senha: envio do OTP com 429 responde 429 limite_excedido sem criar desafio", async () => {
   const chamadas: string[] = [];
   const res = await chamar(fetchComOtp(429), chamadas);
