@@ -176,6 +176,45 @@ Deno.test("autenticar-social: precisa_definir_senha verdadeiro chega como true n
 });
 
 for (
+  const [nome, conclusao] of [
+    ["motivo desconhecido", { ok: false, motivo: "qualquer_coisa" }],
+    ["sem motivo", { ok: false }],
+  ] as const
+) {
+  Deno.test(`autenticar-social: concluirLoginSocial com ${nome} responde 401 credenciais_invalidas e revoga a sessão provisória`, async () => {
+    const visto: Visto = { concluiu: 0, tocouNoBanco: 0 };
+    const chamadasAoGoTrue: string[] = [];
+    const fetchFn: typeof fetch = (input) => {
+      const url = String(input);
+      chamadasAoGoTrue.push(url);
+      if (url.includes("grant_type=pkce")) return Promise.resolve(Response.json(sessaoFake("sess-prov")));
+      if (url.includes("/logout")) return Promise.resolve(new Response(null, { status: 204 }));
+      throw new Error(`URL inesperada: ${url}`);
+    };
+    const revogadas: Array<string | null> = [];
+    const db = dbEspiao(visto, {
+      concluirLoginSocial: () => {
+        visto.concluiu += 1;
+        return Promise.resolve(conclusao);
+      },
+      revogarSessaoPontual: (sessionId) => {
+        revogadas.push(sessionId);
+        return Promise.resolve();
+      },
+    });
+
+    const res = await tratarAutenticarSocial(await pedido("pkce"), { ...BASE, fetchFn, db });
+
+    // Só o token_ja_usado vira 409; qualquer outro motivo é 401 (não 403 nem 5xx), sem entregar sessão.
+    assertEquals(res.status, 401);
+    assertEquals((await res.json()).code, "credenciais_invalidas");
+    assertEquals(visto.concluiu, 1);
+    assertEquals(revogadas, ["sess-prov"]);
+    assertEquals(chamadasAoGoTrue.some((u) => u.includes("grant_type=refresh_token")), false);
+  });
+}
+
+for (
   const [nome, consumo] of [
     ["motivo desconhecido", { ok: false, motivo: "qualquer_coisa" }],
     ["sem motivo", { ok: false }],
