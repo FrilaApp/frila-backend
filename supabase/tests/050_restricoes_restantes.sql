@@ -17,17 +17,16 @@ $$;
 select pg_temp.conta('eeeeeeee-0000-0000-0000-000000000001', 'profissional');
 select pg_temp.conta('eeeeeeee-0000-0000-0000-000000000002', 'contratante');
 
--- ── usuario: o contato existe enquanto a conta existe ──────────────────────────
+-- ── usuario: o e-mail existe enquanto a conta existe; o telefone, não ──────────
 --
--- RN10 depende do telefone, e a entrada depende do e-mail. Os dois só podem sumir na
--- anonimização (RF25) — apagá-los numa conta ativa deixaria a contraparte de um turno
--- confirmado sem como falar com quem vai aparecer.
-select throws_ok(
+-- Até a 0.2.122 havia `telefone_ate_anonimizar`: o telefone era o contato do turno (RN10) e conta ativa não podia
+-- ficar sem ele. A decisão de 04/12/2026 (0.2.123, issue #396) tirou o telefone do cadastro, porque o Frila não
+-- troca contato entre as partes, e a restrição saiu. O caso antigo (23514) vira o oposto: conta ativa sem
+-- telefone é aceita. A entrada continua dependendo do e-mail, e esse só some na anonimização (RF25).
+select lives_ok(
   $$ update public.usuario set telefone = null
       where id = 'eeeeeeee-0000-0000-0000-000000000001' $$,
-  '23514',
-  null,
-  'telefone_ate_anonimizar: conta ativa sem telefone deixaria o turno sem contato (RN10)');
+  '0.2.123: telefone nulo é aceito em conta ativa');
 
 select throws_ok(
   $$ update public.usuario set email = null

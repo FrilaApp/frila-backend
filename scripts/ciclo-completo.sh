@@ -81,6 +81,30 @@ fi
 ok()    { printf '  ✓ %s\n' "$1"; }
 falhou(){ printf '  ✗ %s\n' "$1" >&2; exit 1; }
 
+sem_contato_vazado() { # sem_contato_vazado <onde> <corpo>
+  if printf '%s' "$2" | grep -qiE '\+55|wa\.me'; then
+    falhou "$1 vazou telefone ou link de WhatsApp: $2"
+  fi
+}
+
+abrir_sessao() { # abrir_sessao <email> → imprime access_token
+  local email="$1" mid otp tok
+  curl -s -o /dev/null -X POST "$URL/auth/v1/otp" -H "apikey: $ANON" \
+    -H 'Content-Type: application/json' -d "{\"email\":\"$email\"}"
+  mid=$(curl -s "$CAIXA/api/v1/search?query=to:$email" | python3 -c "
+import json,sys; d=json.load(sys.stdin); ms=d.get('messages') or []; print(ms[0]['ID'] if ms else '')")
+  [ -n "$mid" ] || falhou "nenhum e-mail para $email na caixa local ($CAIXA)"
+  otp=$(curl -s "$CAIXA/api/v1/message/$mid" | python3 -c "
+import json,sys; d=json.load(sys.stdin); print((d.get('Text') or '')+(d.get('HTML') or ''))" \
+    | grep -oE '\b[0-9]{6}\b' | head -1)
+  [ -n "$otp" ] || falhou "não achei código de 6 dígitos para $email"
+  tok=$(curl -s -X POST "$URL/auth/v1/verify" -H "apikey: $ANON" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$email\",\"token\":\"$otp\",\"type\":\"email\"}" \
+    | python3 -c "import json,sys; print(json.load(sys.stdin).get('access_token',''))")
+  [ -n "$tok" ] || falhou "não consegui abrir sessão para $email"
+  printf '%s' "$tok"
+}
+
 echo "▸ Versão mínima do app (sem sessão)"
 # O app chama configuracao_do_app antes de qualquer interação, sem sessão, para saber se
 # precisa bloquear o uso por defeito grave e levar à loja (RNF12, contrato 0.2.16).
@@ -171,13 +195,17 @@ codigo=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/rest/v1/rpc/minha_
 [ "$codigo" = "404" ] || falhou "minha_conta antes do cadastro devolveu $codigo, esperado 404"
 ok "minha_conta → 404 antes do cadastro"
 
-conta=$(curl -s -X POST "$URL/rest/v1/rpc/criar_conta" \
+tmp=$(mktemp)
+http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta" \
   -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"perfil":"profissional","nome":"Ciclo Completo","telefone":"+5561999990000",
+  -d '{"perfil":"profissional","nome":"Ciclo Completo",
        "nascimento":"1995-01-01","termos_versao":"2026-09-22"}')
-perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; print(json.load(sys.stdin).get('perfil',''))" 2>/dev/null || true)
-[ "$perfil" = "profissional" ] || falhou "criar_conta não devolveu a conta: $conta"
-ok "criar_conta → conta de profissional"
+conta=$(cat "$tmp"); rm -f "$tmp"
+[ "$http" = "200" ] || falhou "criar_conta de profissional devolveu $http: $conta"
+sem_contato_vazado "criar_conta (profissional)" "$conta"
+perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('perfil','') if d.get('telefone') == '' else 'TELEFONE_NAO_VAZIO')" 2>/dev/null || true)
+[ "$perfil" = "profissional" ] || falhou "criar_conta não devolveu a conta com telefone vazio: $conta"
+ok "criar_conta → conta de profissional (telefone vazio)"
 
 email_gravado=$(printf '%s' "$conta" | python3 -c "import json,sys; print(json.load(sys.stdin).get('email',''))")
 [ "$email_gravado" = "$EMAIL" ] || falhou "o e-mail gravado ($email_gravado) não é o da sessão"
@@ -192,13 +220,15 @@ echo "▸ Os erros, com status e código"
 # recusa de regra.
 recusa() {
   local desc="$1" esperado_http="$2" esperado_code="$3" corpo="$4" rota="${5:-criar_conta}"
-  local tmp http code
+  local tmp http resp_corpo code
   tmp=$(mktemp)
   http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/$rota" \
     -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -d "$corpo")
-  code=$(python3 -c "import json,sys; print(json.load(open('$tmp')).get('code',''))" 2>/dev/null || true)
+  resp_corpo=$(cat "$tmp")
+  code=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('code',''))" "$tmp" 2>/dev/null || true)
   rm -f "$tmp"
+  sem_contato_vazado "$desc" "$resp_corpo"
   [ "$http" = "$esperado_http" ] || falhou "$desc: HTTP $http, esperado $esperado_http"
   [ "$code" = "$esperado_code" ] || falhou "$desc: code '$code', esperado '$esperado_code'"
   ok "$desc → $http $code"
@@ -207,7 +237,7 @@ recusa() {
 # O 409 primeiro, enquanto $TOKEN ainda é o da sessão que **já tem** conta. Depois ele
 # passa a ser o da segunda sessão, que é de onde saem os 422.
 recusa "RN25: reenviar com outro perfil" 409 conta_existente \
-  '{"perfil":"contratante","nome":"Outro","telefone":"+5561999990000","nascimento":"1995-01-01","termos_versao":"2026-09-22"}'
+  '{"perfil":"contratante","nome":"Outro","nascimento":"1995-01-01","termos_versao":"2026-09-22"}'
 
 # O token da primeira sessão, que tem conta de profissional. A partir daqui `$TOKEN`
 # passa a ser o da segunda; as RPCs do perfil precisam da primeira de volta.
@@ -221,35 +251,25 @@ recusa "RN25: profissional cadastrando estabelecimento" 422 perfil_incompativel 
 # Uma sessão nova, ainda sem conta: é dela que saem os 422, porque a sessão anterior já
 # tem conta e cairia sempre no 409.
 EMAIL2="ciclo-b-$(date +%s)-$$-$RANDOM@frila.test"
-curl -s -o /dev/null -X POST "$URL/auth/v1/otp" -H "apikey: $ANON" \
-  -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL2\"}"
-MID2=$(curl -s "$CAIXA/api/v1/search?query=to:$EMAIL2" | python3 -c "
-import json,sys; d=json.load(sys.stdin); ms=d.get('messages') or []; print(ms[0]['ID'] if ms else '')")
-OTP2=$(curl -s "$CAIXA/api/v1/message/$MID2" | python3 -c "
-import json,sys; d=json.load(sys.stdin); print((d.get('Text') or '')+(d.get('HTML') or ''))" \
-  | grep -oE '\b[0-9]{6}\b' | head -1)
-TOKEN=$(curl -s -X POST "$URL/auth/v1/verify" -H "apikey: $ANON" -H 'Content-Type: application/json' \
-  -d "{\"email\":\"$EMAIL2\",\"token\":\"$OTP2\",\"type\":\"email\"}" \
-  | python3 -c "import json,sys; print(json.load(sys.stdin).get('access_token',''))")
-[ -n "$TOKEN" ] || falhou "não consegui abrir a segunda sessão"
+TOKEN=$(abrir_sessao "$EMAIL2")
 
-base='"perfil":"profissional","nome":"Fulano","telefone":"+5561999990000","termos_versao":"2026-09-22"'
+base='"perfil":"profissional","nome":"Fulano","termos_versao":"2026-09-22"'
 
 recusa "RN20: 17 anos" 422 menor_de_idade \
   "{$base,\"nascimento\":\"$(date -v-17y +%Y-%m-%d 2>/dev/null || date -d '-17 years' +%Y-%m-%d)\"}"
 
-recusa "telefone fora do E.164" 422 campo_obrigatorio \
-  '{"perfil":"profissional","nome":"Fulano","telefone":"61999990000","nascimento":"1990-01-01","termos_versao":"2026-09-22"}'
+recusa "sem nascimento" 422 campo_obrigatorio \
+  "{$base}"
 
 recusa "sem o aceite dos termos" 422 campo_obrigatorio \
-  '{"perfil":"profissional","nome":"Fulano","telefone":"+5561999990000","nascimento":"1990-01-01","termos_versao":"  "}'
+  '{"perfil":"profissional","nome":"Fulano","nascimento":"1990-01-01","termos_versao":"  "}'
 
 # Diretriz 1.2. Está aqui, e não só no pgTAP, porque o pgTAP vê o código e não vê o
 # status — e `campo_invalido` e `campo_obrigatorio` são o mesmo 422 com significados
 # diferentes para a tela. Se um dia a recusa do filtro sair como 500, é esta linha que
 # descobre.
 recusa "diretriz 1.2: nome com termo bloqueado" 422 campo_invalido \
-  '{"perfil":"profissional","nome":"Ana Caralho","telefone":"+5561999990000","nascimento":"1990-01-01","termos_versao":"2026-09-22"}'
+  '{"perfil":"profissional","nome":"Ana Caralho","nascimento":"1990-01-01","termos_versao":"2026-09-22"}'
 
 recusa "minha_conta sem conta criada" 404 nao_encontrado '{}' minha_conta
 
@@ -257,13 +277,61 @@ echo
 echo "▸ O estabelecimento"
 
 # A segunda sessão ainda não tem conta: vira a contratante que cadastra o bar.
-conta=$(curl -s -X POST "$URL/rest/v1/rpc/criar_conta" \
+tmp=$(mktemp)
+http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta" \
   -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"perfil":"contratante","nome":"Dona do Bar","telefone":"+5561999990000",
+  -d '{"perfil":"contratante","nome":"Dona do Bar",
        "nascimento":"1980-01-01","termos_versao":"2026-09-22"}')
-perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; print(json.load(sys.stdin).get('perfil',''))" 2>/dev/null || true)
-[ "$perfil" = "contratante" ] || falhou "criar_conta de contratante não devolveu a conta: $conta"
-ok "criar_conta → conta de contratante"
+conta=$(cat "$tmp"); rm -f "$tmp"
+[ "$http" = "200" ] || falhou "criar_conta de contratante devolveu $http: $conta"
+sem_contato_vazado "criar_conta (contratante)" "$conta"
+perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('perfil','') if d.get('telefone') == '' else 'TELEFONE_NAO_VAZIO')" 2>/dev/null || true)
+[ "$perfil" = "contratante" ] || falhou "criar_conta de contratante não devolveu a conta com telefone vazio: $conta"
+ok "criar_conta → conta de contratante (telefone vazio)"
+
+# Contas extras isoladas para provar que `telefone` (no formato antigo ou fora do E.164)
+# é aceito na entrada sem 422, ignorado no banco e ausente em criar_conta e minha_conta.
+TOKEN_ANTIGO=$(abrir_sessao "ciclo-antigo-$(date +%s)-$$-$RANDOM@frila.test")
+tmp=$(mktemp)
+http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta" \
+  -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN_ANTIGO" -H 'Content-Type: application/json' \
+  -d '{"perfil":"contratante","nome":"Conta Legado","telefone":"+5561999990000",
+       "nascimento":"1985-01-01","termos_versao":"2026-09-22"}')
+conta_antigo=$(cat "$tmp"); rm -f "$tmp"
+[ "$http" = "200" ] || falhou "criar_conta com telefone no formato antigo devolveu $http: $conta_antigo"
+sem_contato_vazado "criar_conta (telefone formato antigo)" "$conta_antigo"
+ok_antigo=$(printf '%s' "$conta_antigo" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('perfil')=='contratante' and d.get('telefone') == '' else 'nao')" 2>/dev/null || true)
+[ "$ok_antigo" = "sim" ] || falhou "criar_conta com telefone antigo não trouxe telefone vazio: $conta_antigo"
+tmp=$(mktemp)
+http=$(curl -s -o "$tmp" -w '%{http_code}' -G "$URL/rest/v1/rpc/minha_conta" \
+  -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN_ANTIGO")
+mc_antigo=$(cat "$tmp"); rm -f "$tmp"
+[ "$http" = "200" ] || falhou "GET minha_conta (telefone formato antigo) devolveu $http: $mc_antigo"
+sem_contato_vazado "minha_conta (telefone formato antigo)" "$mc_antigo"
+ok_mc_antigo=$(printf '%s' "$mc_antigo" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('telefone') == '' else 'nao')" 2>/dev/null || true)
+[ "$ok_mc_antigo" = "sim" ] || falhou "minha_conta não trouxe telefone vazio após envio legado: $mc_antigo"
+ok "criar_conta com telefone no formato antigo → 200, ignorado (criar_conta e minha_conta devolvem telefone vazio)"
+
+TOKEN_FORA=$(abrir_sessao "ciclo-fora-$(date +%s)-$$-$RANDOM@frila.test")
+tmp=$(mktemp)
+http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta" \
+  -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN_FORA" -H 'Content-Type: application/json' \
+  -d '{"perfil":"contratante","nome":"Fulano Sem Formato","telefone":"61999990000",
+       "nascimento":"1990-01-01","termos_versao":"2026-09-22"}')
+conta_fora=$(cat "$tmp"); rm -f "$tmp"
+[ "$http" = "200" ] || falhou "criar_conta com telefone fora do formato devolveu $http: $conta_fora"
+sem_contato_vazado "criar_conta (telefone fora do formato)" "$conta_fora"
+ok_fora=$(printf '%s' "$conta_fora" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('perfil')=='contratante' and d.get('telefone') == '' else 'nao')" 2>/dev/null || true)
+[ "$ok_fora" = "sim" ] || falhou "criar_conta com telefone fora do formato trouxe telefone: $conta_fora"
+tmp=$(mktemp)
+http=$(curl -s -o "$tmp" -w '%{http_code}' -G "$URL/rest/v1/rpc/minha_conta" \
+  -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN_FORA")
+mc_fora=$(cat "$tmp"); rm -f "$tmp"
+[ "$http" = "200" ] || falhou "GET minha_conta (telefone fora do formato) devolveu $http: $mc_fora"
+sem_contato_vazado "minha_conta (telefone fora do formato)" "$mc_fora"
+ok_mc_fora=$(printf '%s' "$mc_fora" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('telefone') == '' and '61999990000' not in json.dumps(d) else 'nao')" 2>/dev/null || true)
+[ "$ok_mc_fora" = "sim" ] || falhou "minha_conta devolveu telefone após envio fora do formato: $mc_fora"
+ok "telefone fora do formato E.164 é ignorado → 200 (telefone vazio)"
 
 # Um CNPJ novo por execução, com o dígito verificador calculado aqui: o documento é
 # único no banco, e repetir o da execução anterior daria 409 pelo motivo errado.
@@ -283,6 +351,7 @@ corpo_estab="{\"nome\":\"Bar do Ciclo\",\"documento\":\"$CNPJ\",\"tipo\":\"food_
 estab=$(curl -s -X POST "$URL/rest/v1/rpc/cadastrar_estabelecimento" \
   -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d "$corpo_estab")
+sem_contato_vazado "cadastrar_estabelecimento" "$estab"
 ESTAB=$(printf '%s' "$estab" | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))" 2>/dev/null || true)
 papel=$(printf '%s' "$estab" | python3 -c "import json,sys; print(json.load(sys.stdin).get('papel',''))" 2>/dev/null || true)
 [ -n "$ESTAB" ] && [ "$papel" = "administrador" ] \
@@ -317,6 +386,7 @@ painel_get() {
 resp=$(painel_get "$ESTAB")
 http=${resp%% *}; corpo=${resp#* }
 [ "$http" = "200" ] || falhou "GET painel_estabelecimento devolveu $http: $corpo"
+sem_contato_vazado "GET painel_estabelecimento" "$corpo"
 eid=$(printf '%s' "$corpo" | python3 -c "import json,sys; print(json.load(sys.stdin).get('estabelecimento_id',''))" 2>/dev/null || true)
 [ "$eid" = "$ESTAB" ] || falhou "o painel não é do estabelecimento pedido: $corpo"
 ok "GET painel_estabelecimento → 200, do estabelecimento pedido"
@@ -349,7 +419,8 @@ ok "GET meus_estabelecimentos → 200, com a casa criada e o papel de administra
 # RN10: esta tela não é a de cadastro. Telefone, e-mail, documento, endereço e coordenada
 # ficam de fora — o pgTAP já cobra isso, mas o corpo que sai pelo PostgREST é outro objeto
 # e merece a mesma pergunta.
-printf '%s' "$corpo" | grep -qiE 'telefone|email|documento|endereco|latitude|longitude|\+55' \
+sem_contato_vazado "GET meus_estabelecimentos" "$corpo"
+printf '%s' "$corpo" | grep -qiE 'telefone|email|documento|endereco|latitude|longitude|\+55|wa\.me' \
   && falhou "meus_estabelecimentos vazou dado de contato ou de cadastro: $corpo"
 ok "RN10: nenhum contato, documento ou coordenada em meus_estabelecimentos"
 
@@ -362,6 +433,7 @@ http=$(curl -s -o "$tmp" -w '%{http_code}' -G "$URL/rest/v1/rpc/meu_estabelecime
   --data-urlencode "estabelecimento_id=$ESTAB")
 corpo=$(cat "$tmp"); rm -f "$tmp"
 [ "$http" = "200" ] || falhou "GET meu_estabelecimento devolveu $http: $corpo"
+sem_contato_vazado "GET meu_estabelecimento" "$corpo"
 achou=$(printf '%s' "$corpo" | python3 -c "
 import json,sys
 d = json.load(sys.stdin)
@@ -414,6 +486,7 @@ vaga_corpo() { # vaga_corpo <chave> [<campo extra em json, sem as chaves externa
 vaga=$(curl -s -X POST "$URL/rest/v1/rpc/publicar_vaga" \
   -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d "$(vaga_corpo "$CHAVE")")
+sem_contato_vazado "publicar_vaga" "$vaga"
 VAGA=$(printf '%s' "$vaga" | python3 -c "import json,sys; print(json.load(sys.stdin).get('vaga_id',''))" 2>/dev/null || true)
 n_pos=$(printf '%s' "$vaga" | python3 -c "
 import json,sys; print(len(json.load(sys.stdin).get('posicoes') or []))" 2>/dev/null || true)
@@ -506,6 +579,7 @@ ok "catálogo de funções legível por HTTP"
 perfil=$(chamar criar_perfil_profissional "{\"funcoes\":[\"$FUNCAO\"],
   \"ponto_base\":{\"latitude\":-15.7650,\"longitude\":-47.8830},
   \"disponibilidades\":[{\"dia_semana\":5,\"hora_inicio\":\"18:00\",\"hora_fim\":\"02:00\"}]}")
+sem_contato_vazado "criar_perfil_profissional" "$perfil"
 
 janela=$(printf '%s' "$perfil" | python3 -c "
 import json,sys
@@ -555,6 +629,7 @@ get_rpc() { # get_rpc <rota> [<query>] → "<http> <corpo>"
 resp=$(get_rpc vagas_abertas)
 http=${resp%% *}; corpo=${resp#* }
 [ "$http" = "200" ] || falhou "GET vagas_abertas devolveu $http: $corpo"
+sem_contato_vazado "GET vagas_abertas" "$corpo"
 tem=$(printf '%s' "$corpo" | python3 -c "
 import json,sys
 print(sum(1 for v in json.load(sys.stdin) if v['id'] == '$VAGA'))" 2>/dev/null || true)
@@ -577,8 +652,9 @@ id=$(printf '%s' "$corpo" | python3 -c "import json,sys; print(json.load(sys.std
 [ "$id" = "$VAGA" ] || falhou "o detalhe não é da vaga pedida: $corpo"
 ok "GET detalhe_vaga → 200, da vaga pedida"
 
-# RN10: o contato sai por `contato_do_turno`, depois da confirmação. Nunca daqui.
-printf '%s' "$corpo" | grep -qE '"(documento|telefone|whatsapp)"' \
+# RN10: sem documento nem contato entre as partes no detalhe da vaga.
+sem_contato_vazado "GET detalhe_vaga" "$corpo"
+printf '%s' "$corpo" | grep -qE '"(documento|telefone|whatsapp|whatsapp_url)"' \
   && falhou "o detalhe traz documento ou contato: $corpo"
 ok "RN10: nem documento nem contato no detalhe"
 
@@ -605,25 +681,27 @@ echo "▸ A candidatura"
 cand=$(curl -s -X POST "$URL/rest/v1/rpc/candidatar" \
   -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d "{\"vaga_id\":\"$VAGA\"}")
+sem_contato_vazado "candidatar" "$cand"
 estado=$(printf '%s' "$cand" | python3 -c "import json,sys; print(json.load(sys.stdin).get('estado',''))" 2>/dev/null || true)
 TURNO=$(printf '%s' "$cand" | python3 -c "import json,sys; print(json.load(sys.stdin).get('turno_id') or '')" 2>/dev/null || true)
 [ "$estado" = "confirmada" ] && [ -n "$TURNO" ] \
   || falhou "candidatar não confirmou: $cand"
 ok "candidatar → confirmada, com turno"
 
-# RN10: o contato só existe depois da confirmação, e com prazo. É a primeira vez no
-# ciclo em que um telefone sai do servidor.
-wa=$(printf '%s' "$cand" | python3 -c "
-import json,sys; print((json.load(sys.stdin).get('contato') or {}).get('whatsapp_url',''))" 2>/dev/null || true)
-case "$wa" in
-  https://wa.me/55*) ok "RN10: o contato vem com o link do WhatsApp pronto" ;;
-  *) falhou "o contato não veio como o contrato promete: $cand" ;;
-esac
+# RN10 / Fase 2: o Frila não troca contato entre as partes. A chave 'contato' permanece
+# no contrato por compatibilidade, sempre nula.
+contato_nulo=$(printf '%s' "$cand" | python3 -c "
+import json,sys
+d = json.load(sys.stdin)
+print('sim' if 'contato' in d and d['contato'] is None else 'nao')" 2>/dev/null || true)
+[ "$contato_nulo" = "sim" ] || falhou "candidatar deveria devolver 'contato': null: $cand"
+ok "RN10: candidatar devolve 'contato': null, sem telefone nem WhatsApp"
 
-de_novo=$(curl -s -X POST "$URL/rest/v1/rpc/candidatar" \
+resp_de_novo=$(curl -s -X POST "$URL/rest/v1/rpc/candidatar" \
   -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"vaga_id\":\"$VAGA\"}" \
-  | python3 -c "import json,sys; print(json.load(sys.stdin).get('turno_id') or '')" 2>/dev/null || true)
+  -d "{\"vaga_id\":\"$VAGA\"}")
+sem_contato_vazado "candidatar (reenvio)" "$resp_de_novo"
+de_novo=$(printf '%s' "$resp_de_novo" | python3 -c "import json,sys; print(json.load(sys.stdin).get('turno_id') or '')" 2>/dev/null || true)
 [ "$de_novo" = "$TURNO" ] || falhou "reenviar a candidatura devolveu outro turno ($de_novo)"
 ok "reenviar a candidatura devolve o mesmo turno"
 
@@ -639,38 +717,45 @@ echo "▸ Os meus turnos"
 resp=$(get_rpc meus_turnos)
 http=${resp%% *}; corpo=${resp#* }
 [ "$http" = "200" ] || falhou "GET meus_turnos devolveu $http: $corpo"
+sem_contato_vazado "GET meus_turnos" "$corpo"
 achou=$(printf '%s' "$corpo" | python3 -c "
 import json,sys
 print(sum(1 for t in json.load(sys.stdin) if t['id'] == '$TURNO'))" 2>/dev/null || true)
 [ "$achou" = "1" ] || falhou "o turno confirmado não apareceu em meus_turnos: $corpo"
-ok "GET meus_turnos → 200, com o turno confirmado"
+visivel_nulo=$(printf '%s' "$corpo" | python3 -c "
+import json,sys
+t = next((x for x in json.load(sys.stdin) if x['id'] == '$TURNO'), {})
+print('sim' if 'contato_visivel_ate' in t and t['contato_visivel_ate'] is None else 'nao')" 2>/dev/null || true)
+[ "$visivel_nulo" = "sim" ] || falhou "meus_turnos deveria trazer contato_visivel_ate nulo: $corpo"
+ok "GET meus_turnos → 200, com o turno confirmado (contato_visivel_ate nulo)"
 
-# RN10: o telefone tem porta própria. Uma lista que já o trouxesse tornaria o prazo
-# de 7 dias decorativo.
+# RN10: nenhum telefone ou link de contato sai por meus_turnos.
 printf '%s' "$corpo" | grep -qE '"(telefone|whatsapp_url)"' \
   && falhou "meus_turnos traz contato, e não deveria: $corpo"
 ok "RN10: nenhum telefone sai por meus_turnos"
 
 echo
-echo "▸ O contato, com prazo"
+echo "▸ O contato descontinuado"
 #
-# RN10 é a primeira regra do ciclo que depende do relógio, e o único lugar onde um
-# telefone sai do servidor. O 403 do prazo não dá para exercitar por HTTP sem esperar
-# sete dias — ele está no pgTAP, com o relógio do produto na mão.
+# Fase 2 do contato fora do app: contato_do_turno foi descontinuada e responde sempre
+# 410 contato_descontinuado para qualquer sessão autenticada (inclusive turno inexistente),
+# sem devolver telefone.
 
 resp=$(get_rpc contato_do_turno "--data-urlencode turno_id=$TURNO")
 http=${resp%% *}; corpo=${resp#* }
-[ "$http" = "200" ] || falhou "GET contato_do_turno devolveu $http: $corpo"
-tel=$(printf '%s' "$corpo" | python3 -c "import json,sys; print(json.load(sys.stdin).get('telefone',''))" 2>/dev/null || true)
-[ -n "$tel" ] || falhou "o contato não veio: $corpo"
-ok "GET contato_do_turno → 200, com o telefone da casa"
+sem_contato_vazado "GET contato_do_turno (turno válido)" "$corpo"
+code=$(printf '%s' "$corpo" | python3 -c "import json,sys; print(json.load(sys.stdin).get('code',''))" 2>/dev/null || true)
+[ "$http" = "410" ] && [ "$code" = "contato_descontinuado" ] \
+  || falhou "GET contato_do_turno devolveu HTTP $http code '$code', esperado 410 contato_descontinuado: $corpo"
+ok "GET contato_do_turno → 410 contato_descontinuado (sem telefone)"
 
 resp=$(get_rpc contato_do_turno "--data-urlencode turno_id=00000000-0000-4000-8000-000000000000")
 http=${resp%% *}; corpo=${resp#* }
+sem_contato_vazado "GET contato_do_turno (turno inexistente)" "$corpo"
 code=$(printf '%s' "$corpo" | python3 -c "import json,sys; print(json.load(sys.stdin).get('code',''))" 2>/dev/null || true)
-[ "$http" = "404" ] && [ "$code" = "nao_encontrado" ] \
-  || falhou "contato de turno inexistente: HTTP $http code '$code', esperado 404 nao_encontrado"
-ok "GET contato_do_turno de turno que não existe → 404 nao_encontrado"
+[ "$http" = "410" ] && [ "$code" = "contato_descontinuado" ] \
+  || falhou "contato de turno inexistente: HTTP $http code '$code', esperado 410 contato_descontinuado: $corpo"
+ok "GET contato_do_turno de turno que não existe → 410 contato_descontinuado"
 
 
 echo
@@ -727,12 +812,14 @@ print(d.get('tipo'), r.get('total'), sorted(d), sorted(r))" 2>/dev/null || true)
   || falhou "perfil_publico do profissional fora do contrato: $corpo"
 ok "GET perfil_publico → 200, PerfilPublico do contrato, sem histórico com total 0"
 
-printf '%s' "$corpo" | grep -qE '"(telefone|email|nascimento|ponto_base)"|\+55' \
+sem_contato_vazado "GET perfil_publico (profissional)" "$corpo"
+printf '%s' "$corpo" | grep -qE '"(telefone|email|nascimento|ponto_base)"|\+55|wa\.me' \
   && falhou "perfil_publico traz dado de contato: $corpo"
 ok "RN10: nenhum telefone, e-mail, nascimento ou ponto base no perfil público"
 
 resp=$(get_rpc perfil_publico "--data-urlencode id=$ESTAB")
 http=${resp%% *}; corpo=${resp#* }
+sem_contato_vazado "GET perfil_publico (estabelecimento)" "$corpo"
 tipo=$(printf '%s' "$corpo" | python3 -c "import json,sys; print(json.load(sys.stdin).get('tipo',''))" 2>/dev/null || true)
 [ "$http" = "200" ] && [ "$tipo" = "estabelecimento" ] \
   || falhou "GET perfil_publico do estabelecimento: HTTP $http, $corpo"
@@ -781,8 +868,12 @@ ok "rajada de escrita → $aceitas aceitas, depois 429 limite_excedido (teto $TE
 # Leitura não conta: a mesma conta, já no teto, continua lendo. Pelo verbo do contrato,
 # GET — que o PostgREST roda em transação só de leitura. Toda leitura do contrato é GET.
 resp=$(get_rpc minha_conta)
-[ "${resp%% *}" = "200" ] || falhou "GET minha_conta com a conta no teto de escrita devolveu ${resp%% *}"
-ok "no teto de escrita, a leitura por GET segue → 200"
+http=${resp%% *}; corpo=${resp#* }
+[ "$http" = "200" ] || falhou "GET minha_conta com a conta no teto de escrita devolveu $http"
+sem_contato_vazado "GET minha_conta (teto de escrita)" "$corpo"
+tem_tel=$(printf '%s' "$corpo" | python3 -c "import json,sys; print('sim' if json.load(sys.stdin).get('telefone') != '' else 'nao')" 2>/dev/null || true)
+[ "$tem_tel" = "nao" ] || falhou "GET minha_conta não devolveu telefone vazio: $corpo"
+ok "no teto de escrita, a leitura por GET segue → 200 (telefone vazio)"
 
 echo
 echo "▸ O que ainda não existe"
