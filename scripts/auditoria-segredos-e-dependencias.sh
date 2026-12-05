@@ -702,7 +702,7 @@ def gerar_relatorio_md(caminho_relatorio: Path, achados_arquivos, arquivos_audit
     else:
         md.append(f"   - ⚠️ ALERTA: Há {actions_alertas + deno_alertas} dependências com versões flutuantes ou sem pin estrito.")
     md.append("3. **Extensão pg_net e Fila de Despacho:**")
-    md.append("   - Conforme documentado em `docs/PROPOSTA-SEGREDO-DESPACHO.md` (e comprovado pela run da CI no PR #284), segredos não devem trafegar em texto claro em `net.http_post`. A migração para tokens HMAC efêmeros recomendada na proposta elimina a persistência de credenciais na fila.")
+    md.append("   - Conforme comprovado pela run da CI no PR #284, segredos não devem trafegar em texto claro em `net.http_post`. A migração para tokens HMAC efêmeros elimina a persistência de credenciais na fila.")
     md.append("")
     md.append("---")
     md.append("")

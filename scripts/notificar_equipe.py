@@ -2,10 +2,10 @@
 """Despacho de e-mail de aviso para os sócios do Frila.
 
 Existe para que um passo de pipeline (entrega contínua, checagem diária, purga) possa
-avisar Cauê, Jotapê e Fabrício sem que ninguém decore endereço nem cole senha em
-comando. A `Edge Function enviar-email` continua sendo o caminho do e-mail de produto
-(código de entrada, denúncia, contestação); este script é a ferramenta de operação, roda
-na máquina de quem opera e nunca no runtime do app.
+avisar os quatro sócios (Cauê, Matheus, JP e Fabrício) sem que ninguém decore endereço
+nem cole senha em comando. A `Edge Function enviar-email` continua sendo o caminho do
+e-mail de produto (código de entrada, denúncia, contestação); este script é a ferramenta
+de operação, roda na máquina de quem opera e nunca no runtime do app.
 
 Contrato de saída, que o pipeline depende
 -----------------------------------------
@@ -22,6 +22,12 @@ Variáveis (lidas do ambiente, que o `notificar-equipe.sh` carrega do `.env`)
 Os nomes são os mesmos que o `.env.example` e a `enviar-email` já usam — dois nomes para
 o mesmo endereço custaria um e-mail que não sai porque a variável certa tem o nome do
 outro arquivo. `SMTP_TLS=0` existe para apontar o Mailpit local, que não fala TLS.
+
+`NOTIFICAR_EQUIPE_PARA_EXTRA` (opcional): e-mails separados por vírgula somados aos
+destinatários padrão quando `--para` não é passado (sem duplicar). Mantém endereços
+pessoais fora do repositório público; o `notificar-equipe.sh` carrega também da 1ª linha
+de `$HOME/.config/frila/notificar-equipe-extra` quando a variável não vem do ambiente
+nem do `.env`.
 """
 
 from __future__ import annotations
@@ -32,8 +38,9 @@ import smtplib
 import sys
 from email.message import EmailMessage
 
-# Os três sócios que recebem aviso de operação (Cauê, JP e Fabrício). O Matheus, quarto
-# sócio, não está na lista padrão: para ele, use --para.
+# O time são quatro sócios (Cauê, Matheus, JP e Fabrício). Estes três ficam nos
+# destinatários padrão; o e-mail do Matheus não entra no repositório público e é somado
+# por `NOTIFICAR_EQUIPE_PARA_EXTRA` (ou `$HOME/.config/frila/notificar-equipe-extra`).
 DESTINATARIOS_PADRAO = (
     "cauecarneiroc@gmail.com",
     "joaopauloalbuquerque606@gmail.com",
@@ -72,11 +79,31 @@ def validar_cabecalho(texto: str) -> bool:
     return not any(c in texto for c in "\r\n")
 
 
-def destinatarios_de(valores: list[str] | None) -> tuple[str, ...]:
-    """Aceita `--para` repetido e lista separada por vírgula, nas duas formas."""
-    if not valores:
-        return DESTINATARIOS_PADRAO
+def extras_de(valor: str | None) -> tuple[str, ...]:
+    """Extrai destinatários extra da variável de ambiente (separados por vírgula)."""
+    if not valor:
+        return ()
     saida: list[str] = []
+    vistos: set[str] = set()
+    for pedaco in valor.split(","):
+        pedaco = pedaco.strip()
+        if pedaco and pedaco.lower() not in vistos:
+            vistos.add(pedaco.lower())
+            saida.append(pedaco)
+    return tuple(saida)
+
+
+def destinatarios_de(valores: list[str] | None, extras: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """Aceita `--para` repetido e lista separada por vírgula, ou soma `extras` ao padrão."""
+    if not valores:
+        saida = list(DESTINATARIOS_PADRAO)
+        vistos = {endereco.lower() for endereco in saida}
+        for extra in extras:
+            if extra.lower() not in vistos:
+                vistos.add(extra.lower())
+                saida.append(extra)
+        return tuple(saida)
+    saida = []
     for valor in valores:
         for pedaco in valor.split(","):
             pedaco = pedaco.strip()
@@ -164,7 +191,12 @@ def main(argv: list[str] | None = None) -> int:
     if not validar_cabecalho(assunto):
         erro_de_uso("--assunto não pode conter quebra de linha")
 
-    para = destinatarios_de(argumentos.para)
+    extras = () if argumentos.para else extras_de(os.environ.get("NOTIFICAR_EQUIPE_PARA_EXTRA"))
+    invalidos_extra = [e for e in extras if not validar_endereco(e)]
+    if invalidos_extra:
+        erro_de_uso(f"destinatário inválido em NOTIFICAR_EQUIPE_PARA_EXTRA ({len(invalidos_extra)} entrada(s); o valor não é mostrado)")
+
+    para = destinatarios_de(argumentos.para, extras)
     invalidos = [e for e in para if not validar_endereco(e)]
     if invalidos:
         erro_de_uso(f"destinatário inválido: {', '.join(invalidos)}")
@@ -177,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  Remetente: {(configuracao or {}).get('remetente', REMETENTE_PADRAO)}")
         for endereco in para:
             print(f"  Destinatário: {endereco}")
+        if not argumentos.para and not extras:
+            print("  Destinatários extra: nenhum (NOTIFICAR_EQUIPE_PARA_EXTRA ausente ou vazio).")
         print(f"  Corpo: {len(corpo)} caractere(s)")
         if configuracao is None:
             print("  SMTP: sem credencial no ambiente — o envio real sairia 0 sem enviar.")
