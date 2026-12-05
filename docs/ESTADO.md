@@ -348,7 +348,7 @@ Medido no banco de desenvolvimento com a `develop` em `c25ef14` (01/11/2026). **
   equipe       equipe_de_confianca · incluir_na_equipe · remover_da_equipe
   vaga         publicar_vaga · republicar_vaga · vagas_abertas · detalhe_vaga · cancelar_vaga · republicar_posicoes_restantes
   seleção      candidatos_da_vaga · escolher_candidato · retirar_candidatura
-  turno        candidatar · minhas_candidaturas · meus_turnos · contato_do_turno · cancelar_posicao · avisar_a_caminho
+  turno        candidatar · minhas_candidaturas · meus_turnos · contato_do_turno (deprecada, responde 410) · cancelar_posicao · avisar_a_caminho
   presença     fazer_checkin · fazer_checkout · confirmar_checkin_manual
   reputação    avaliar · perfil_publico
   push/disp    registrar_dispositivo · remover_dispositivo · criterios_de_notificacao

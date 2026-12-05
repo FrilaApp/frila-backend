@@ -44,7 +44,7 @@ um turno confirmado, para que nenhuma tela apareça sem conteúdo.
 **O que já está pronto em cada conta**
 
 - Uma vaga aberta de garçom, com valor, refeição e transporte inclusos
-- Um turno já confirmado, onde o contato da contraparte está liberado
+- Um turno já confirmado, para ver a tela do turno (o Frila não troca contato entre as partes)
 - A conta de contratante pode publicar uma vaga nova a qualquer momento
 
 **Registro de presença fora do local**
@@ -73,8 +73,8 @@ enxergam vagas reais. As duas populações dividem o mesmo banco e não se cruza
 - **Não processa pagamento.** O Frila registra o valor acordado do turno; o pagamento
   acontece fora do aplicativo, direto entre as partes. Não há compra, assinatura nem
   carteira.
-- **Não tem chat.** Depois da confirmação do turno, o aplicativo libera o telefone da
-  contraparte por tempo limitado, e a conversa segue por fora.
+- **Não tem chat.** O Frila não troca contato entre as partes; o turno se coordena pelos
+  sinais do aplicativo.
 - **Não vende posição na lista.** A ordem das vagas e o envio de avisos não podem ser
   comprados.
 
@@ -115,7 +115,7 @@ appears without content.
 **What is already set up in each account**
 
 - An open waiter shift, with pay, meal and transport included
-- A shift already confirmed, where the counterpart's contact details are released
+- A shift already confirmed, to see the shift screen (Frila does not exchange contact details between the parties)
 - The business account can post a new shift at any time
 
 **Attendance check-in from outside the venue**
@@ -145,8 +145,8 @@ populations share the same database and never meet.
 - **No payment processing.** Frila records the agreed rate for a shift; payment happens
   outside the app, directly between the parties. There is no purchase, subscription or
   wallet.
-- **No chat.** Once a shift is confirmed, the app releases the counterpart's phone number
-  for a limited time, and the conversation continues outside the app.
+- **No chat.** Frila does not share contact details between parties; the shift is
+  coordinated through the app's signals.
 - **No paid placement.** Neither the ordering of shifts nor the sending of alerts can be
   purchased.
 
