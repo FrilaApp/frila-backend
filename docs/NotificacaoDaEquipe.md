@@ -4,8 +4,8 @@ Guia de uso do aviso por e-mail para os sócios: `scripts/notificar-equipe.sh` e
 em `scripts/notificar_equipe.py`.
 
 Existe para que um passo de automação (entrega contínua, checagem diária, purga,
-monitoramento) possa avisar Cauê, Jotapê e Fabrício sem que ninguém decore endereço nem
-cole senha em linha de comando.
+monitoramento) possa avisar os quatro sócios (Cauê, Matheus, JP e Fabrício) sem que
+ninguém decore endereço nem cole senha em linha de comando.
 
 > **Não confundir com o e-mail de produto.** A Edge Function `enviar-email`
 > (`supabase/functions/enviar-email/`) continua sendo o caminho do e-mail que o usuário
@@ -19,7 +19,7 @@ cole senha em linha de comando.
 ## 1. Uso
 
 ```bash
-# Aviso para os três sócios
+# Aviso para os sócios (destinatários padrão + NOTIFICAR_EQUIPE_PARA_EXTRA)
 ./scripts/notificar-equipe.sh --assunto "Entrega no frila-dev" --corpo "develop em c293dfc"
 
 # Ensaio: imprime o que faria e não envia nada
@@ -41,9 +41,14 @@ cole senha em linha de comando.
 | `--para` | não | Substitui os destinatários padrão. Aceita vírgula e repetição |
 | `--dry-run` | não | Imprime assunto, remetente, destinatários e tamanho do corpo; não envia |
 
-**Destinatários padrão:** `cauecarneiroc@gmail.com`,
-`joaopauloalbuquerque606@gmail.com`, `fbtostadev@gmail.com`. O Matheus não está na lista
-padrão; para incluir alguém fora dela, passe `--para`.
+**Destinatários padrão e extras:** o time é Cauê, Matheus, JP e Fabrício. Os
+endereços padrão no repositório são `cauecarneiroc@gmail.com`,
+`joaopauloalbuquerque606@gmail.com` e `fbtostadev@gmail.com`. Como o repositório é
+público, o e-mail do Matheus não fica no código: é somado via variável de ambiente
+`NOTIFICAR_EQUIPE_PARA_EXTRA` (e-mails separados por vírgula, sem duplicar). Se não
+houver extras, o aviso sai para os destinatários padrão como de costume e o `--dry-run`
+informa que não há destinatários extra. Quando `--para` é usado, ele substitui tudo e
+`NOTIFICAR_EQUIPE_PARA_EXTRA` não entra.
 
 ---
 
@@ -68,8 +73,10 @@ configurado", o problema é `.env`, não rede.
 ## 3. Variáveis de ambiente
 
 Lidas do ambiente. O invólucro `notificar-equipe.sh` carrega o `.env` da raiz do
-repositório (`set -a; source .env`) e o `.py` nunca abre o arquivo — o que facilita
-chamar o `.py` direto num ambiente controlado, como a suíte de testes faz.
+repositório (`set -a; source .env`) e, se `NOTIFICAR_EQUIPE_PARA_EXTRA` não vier do
+ambiente nem do `.env`, lê a 1ª linha de `$HOME/.config/frila/notificar-equipe-extra`
+quando o arquivo existir. O `.py` nunca abre arquivos — o que facilita chamar o `.py`
+direto num ambiente controlado, como a suíte de testes faz.
 
 | Variável | Padrão | Observação |
 |---|---|---|
@@ -79,9 +86,10 @@ chamar o `.py` direto num ambiente controlado, como a suíte de testes faz.
 | `SMTP_PASS` | — | Nunca aparece em log, nem em mensagem de erro |
 | `SMTP_SENDER` | `verificacao@frilabr.com` | Remetente. Endereço inválido desliga o envio |
 | `SMTP_TLS` | `1` | `0` desliga TLS e STARTTLS, para apontar o Mailpit local |
+| `NOTIFICAR_EQUIPE_PARA_EXTRA` | — | E-mails extra separados por vírgula, somados aos padrão quando `--para` não é usado |
 
 As mesmas variáveis já estão no `.env.example` da raiz, seção
-"SMTP do código de entrada". Não há variável nova para configurar.
+"SMTP do código de entrada" (inclusive `NOTIFICAR_EQUIPE_PARA_EXTRA=`, sem valor).
 
 Para ensaiar o envio de verdade sem tocar em caixa de ninguém, suba o Mailpit local e
 aponte `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_TLS=0`.
@@ -97,7 +105,7 @@ aponte `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_TLS=0`.
   `smtplib`, nunca `SMTP_PASS`.
 - **Nada de dado pessoal no corpo.** Aviso de pipeline fala de commit, branch, migração e
   número de teste. Nome, telefone, CPF ou e-mail de usuário do app não entram: o aviso vai
-  para três caixas de Gmail, que não são ambiente de dado pessoal (LGPD, coleta mínima).
+  para as caixas dos sócios, que não são ambiente de dado pessoal (LGPD, coleta mínima).
 
 ---
 
@@ -107,13 +115,16 @@ aponte `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_TLS=0`.
 ./scripts/teste-notificar-equipe.sh
 ```
 
-19 verificações, sem rede e sem credencial: todo caso força `SMTP_HOST` vazio no ambiente
-do processo filho e chama o `.py` direto, não o invólucro. Uma suíte que mandasse e-mail
-de verdade para os três sócios a cada rodada ninguém rodaria duas vezes.
+Sem rede e sem credencial: todo caso força `SMTP_HOST` vazio e `HOME` em pasta
+temporária para não tocar em SMTP nem ler arquivo real de `$HOME`. Uma suíte que mandasse
+e-mail de verdade para os sócios a cada rodada ninguém rodaria duas vezes.
 
-Cobre: `--dry-run` sai `0` e lista os três padrões; falta de `--assunto`, de `--corpo` e de
-argumento nenhum saem `1` com a linha de uso; sem SMTP o envio real sai `0` e explica;
-`--para` substitui o padrão; quebra de linha em destinatário e em assunto sai `1`.
+Cobre: `--dry-run` sem extra sai `0`, lista os padrões e diz que não há extra; falta de
+`--assunto`, de `--corpo` e de argumento nenhum saem `1` com a linha de uso; sem SMTP o
+envio real sai `0` e explica; `--para` substitui o padrão e não inclui extras; quebra de
+linha em destinatário e em assunto sai `1`; `NOTIFICAR_EQUIPE_PARA_EXTRA` somado ao
+padrão, sem duplicar repetidos, recusando valor inválido; e o invólucro `.sh` lendo
+`$HOME/.config/frila/notificar-equipe-extra` em ambiente isolado.
 
 O portão estático dos scripts é o de sempre: `./scripts/auditar-scripts-backend.sh`
 (+x, `set -u`, `/tmp` com `mktemp`, nada de segredo embutido, `rm -rf` protegido e

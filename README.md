@@ -74,7 +74,6 @@ supabase/
 └── tests/         pgTAP — um teste por CHECK e por política, com o nome da regra
 
 contrato/openapi.yaml   Espelho do contrato do Frila. Divergência quebra a CI
-.claude/agents/         Os cinco agentes do pipeline, versionados
 scripts/                ciclo-completo e demais scripts de operação
 ```
 

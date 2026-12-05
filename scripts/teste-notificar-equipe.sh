@@ -18,12 +18,29 @@ falha() { printf '  ✗ %s\n' "$1" >&2; falhas=$((falhas+1)); }
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+FAKE_HOME="$TMP/home"
+mkdir -p "$FAKE_HOME"
 
 # Chama o `.py` direto, e não o invólucro: o invólucro carrega o `.env` da máquina, e o
-# teste precisa controlar o ambiente inteiro para não tocar em SMTP nenhum.
+# teste precisa controlar o ambiente inteiro para não tocar em SMTP nenhum. Também fixa
+# `HOME` numa pasta temporária para nunca ler o arquivo real de `$HOME/.config/frila`.
 rodar() {
   local saida_arquivo="$TMP/saida"
-  env -u SMTP_USER -u SMTP_PASS -u SMTP_TLS SMTP_HOST="" SMTP_SENDER="verificacao@frilabr.com" \
+  env -u SMTP_USER -u SMTP_PASS -u SMTP_TLS -u NOTIFICAR_EQUIPE_PARA_EXTRA \
+    HOME="$FAKE_HOME" SMTP_HOST="" SMTP_SENDER="verificacao@frilabr.com" \
+    python3 "$ALVO" "$@" >"$saida_arquivo" 2>&1
+  codigo=$?
+  saida="$(cat "$saida_arquivo")"
+  return 0
+}
+
+rodar_com_extra() {
+  local extra="$1"
+  shift
+  local saida_arquivo="$TMP/saida"
+  env -u SMTP_USER -u SMTP_PASS -u SMTP_TLS \
+    HOME="$FAKE_HOME" NOTIFICAR_EQUIPE_PARA_EXTRA="$extra" \
+    SMTP_HOST="" SMTP_SENDER="verificacao@frilabr.com" \
     python3 "$ALVO" "$@" >"$saida_arquivo" 2>&1
   codigo=$?
   saida="$(cat "$saida_arquivo")"
@@ -45,6 +62,10 @@ done
 case "$saida" in
   *"nada foi enviado"*) ok "diz que nada foi enviado" ;;
   *) falha "não avisou que o ensaio não envia" ;;
+esac
+case "$saida" in
+  *"Destinatários extra: nenhum"*) ok "diz que não há destinatários extra" ;;
+  *) falha "não informou que não há destinatários extra" ;;
 esac
 
 # ── 2. Uso errado: sai 1 com a linha de uso ──────────────────────────────────
@@ -102,6 +123,109 @@ rodar --assunto "A" --corpo "B" --para "$(printf 'x@dominio.com\nsegundo')" --dr
 [ "$codigo" -eq 1 ] && ok "destinatário com \\n que tem um só @: código 1" || falha "destinatário com \\n que tem um só @: esperava 1, veio $codigo"
 rodar --assunto "$(printf 'A\nBcc: z@w.com')" --corpo "B" --dry-run
 [ "$codigo" -eq 1 ] && ok "assunto com \\n: código 1" || falha "assunto com \\n: esperava 1, veio $codigo"
+
+# ── 6. Extra somado aos destinatários padrão ─────────────────────────────────
+echo "▸ 6. NOTIFICAR_EQUIPE_PARA_EXTRA soma aos destinatários padrão"
+rodar_com_extra "matheus-teste@frila.test,extra2@frila.test" --assunto "A" --corpo "B" --dry-run
+[ "$codigo" -eq 0 ] && ok "código de saída 0" || falha "esperava 0, veio $codigo"
+for esperado in cauecarneiroc@gmail.com joaopauloalbuquerque606@gmail.com fbtostadev@gmail.com matheus-teste@frila.test extra2@frila.test; do
+  case "$saida" in
+    *"$esperado"*) ok "lista $esperado" ;;
+    *) falha "não listou $esperado" ;;
+  esac
+done
+case "$saida" in
+  *"Destinatários extra: nenhum"*) falha "disse que não há extra quando havia" ;;
+  *) ok "não afirma ausência de extra" ;;
+esac
+
+# ── 7. Repetido não duplica ──────────────────────────────────────────────────
+echo "▸ 7. destinatário repetido em NOTIFICAR_EQUIPE_PARA_EXTRA não duplica"
+rodar_com_extra "cauecarneiroc@gmail.com,matheus-teste@frila.test,matheus-teste@frila.test,MATHEUS-TESTE@frila.test" \
+  --assunto "A" --corpo "B" --dry-run
+[ "$codigo" -eq 0 ] && ok "código de saída 0" || falha "esperava 0, veio $codigo"
+qtd_caue="$(printf '%s\n' "$saida" | grep -c "Destinatário: cauecarneiroc@gmail.com" || true)"
+qtd_matheus="$(printf '%s\n' "$saida" | grep -ci "Destinatário: matheus-teste@frila.test" || true)"
+qtd_total="$(printf '%s\n' "$saida" | grep -c "^  Destinatário: " || true)"
+[ "$qtd_caue" -eq 1 ] && ok "padrão repetido aparece 1 vez" || falha "padrão repetido apareceu $qtd_caue vez(es)"
+[ "$qtd_matheus" -eq 1 ] && ok "extra repetido aparece 1 vez" || falha "extra repetido apareceu $qtd_matheus vez(es)"
+[ "$qtd_total" -eq 4 ] && ok "total de destinatários é 4" || falha "esperava 4 destinatários, veio $qtd_total"
+
+# ── 8. Extra inválido recusa ─────────────────────────────────────────────────
+echo "▸ 8. NOTIFICAR_EQUIPE_PARA_EXTRA inválido é recusado"
+rodar_com_extra "invalido-sem-arroba" --assunto "A" --corpo "B" --dry-run
+[ "$codigo" -eq 1 ] && ok "extra sem @: código 1" || falha "extra sem @: esperava 1, veio $codigo"
+case "$saida" in
+  *"destinatário inválido"*) ok "extra sem @: mensagem clara de erro" ;;
+  *) falha "extra sem @: faltou mensagem clara de erro" ;;
+esac
+case "$saida" in
+  *"uso: notificar-equipe.sh"*) ok "extra sem @: imprime o uso" ;;
+  *) falha "extra sem @: não imprimiu o uso" ;;
+esac
+rodar_com_extra "$(printf 'x@frila.test\nBcc: y@frila.test')" --assunto "A" --corpo "B" --dry-run
+[ "$codigo" -eq 1 ] && ok "extra com \\n: código 1" || falha "extra com \\n: esperava 1, veio $codigo"
+
+# ── 9. Com --para, o extra não entra ─────────────────────────────────────────
+echo "▸ 9. com --para, NOTIFICAR_EQUIPE_PARA_EXTRA não entra"
+rodar_com_extra "matheus-teste@frila.test" --assunto "A" --corpo "B" --para "alvo@frila.test" --dry-run
+[ "$codigo" -eq 0 ] && ok "código de saída 0" || falha "esperava 0, veio $codigo"
+case "$saida" in
+  *"alvo@frila.test"*) ok "lista --para informado" ;;
+  *) falha "não listou --para informado" ;;
+esac
+case "$saida" in
+  *"matheus-teste@frila.test"*|*"cauecarneiroc@gmail.com"*) falha "incluiu extra ou padrão apesar de --para" ;;
+  *) ok "não inclui extra nem padrão quando --para é usado" ;;
+esac
+
+# ── 10. Invólucro .sh lê $HOME/.config/frila/notificar-equipe-extra em HOME isolado ──
+echo "▸ 10. invólucro .sh carrega arquivo de HOME isolado e respeita precedência"
+REPO_SH="$TMP/repo_sh"
+mkdir -p "$REPO_SH/scripts" "$FAKE_HOME/.config/frila"
+cp scripts/notificar-equipe.sh scripts/notificar_equipe.py "$REPO_SH/scripts/"
+printf 'matheus-arquivo@frila.test\nsegunda-linha-ignorada@frila.test\n' > "$FAKE_HOME/.config/frila/notificar-equipe-extra"
+
+saida_arquivo="$TMP/saida_sh"
+env -u SMTP_USER -u SMTP_PASS -u SMTP_TLS -u NOTIFICAR_EQUIPE_PARA_EXTRA \
+  HOME="$FAKE_HOME" SMTP_HOST="" SMTP_SENDER="verificacao@frilabr.com" \
+  bash "$REPO_SH/scripts/notificar-equipe.sh" --assunto "A" --corpo "B" --dry-run >"$saida_arquivo" 2>&1
+codigo=$?
+saida="$(cat "$saida_arquivo")"
+[ "$codigo" -eq 0 ] && ok "invólucro com arquivo de HOME: código 0" || falha "invólucro com arquivo de HOME: esperava 0, veio $codigo"
+case "$saida" in
+  *"matheus-arquivo@frila.test"*) ok "leu 1ª linha do arquivo em HOME" ;;
+  *) falha "não leu 1ª linha do arquivo em HOME" ;;
+esac
+case "$saida" in
+  *"segunda-linha-ignorada@frila.test"*) falha "leu além da 1ª linha do arquivo" ;;
+  *) ok "ignorou 2ª linha do arquivo" ;;
+esac
+
+printf 'NOTIFICAR_EQUIPE_PARA_EXTRA=do-env@frila.test\n' > "$REPO_SH/.env"
+env -u SMTP_USER -u SMTP_PASS -u SMTP_TLS -u NOTIFICAR_EQUIPE_PARA_EXTRA \
+  HOME="$FAKE_HOME" SMTP_HOST="" SMTP_SENDER="verificacao@frilabr.com" \
+  bash "$REPO_SH/scripts/notificar-equipe.sh" --assunto "A" --corpo "B" --dry-run >"$saida_arquivo" 2>&1
+codigo=$?
+saida="$(cat "$saida_arquivo")"
+[ "$codigo" -eq 0 ] && ok "invólucro com .env: código 0" || falha "invólucro com .env: esperava 0, veio $codigo"
+case "$saida" in
+  *"do-env@frila.test"*) ok ".env tem precedência sobre arquivo em HOME" ;;
+  *) falha ".env não sobrepôs arquivo em HOME" ;;
+esac
+
+printf 'NOTIFICAR_EQUIPE_PARA_EXTRA=\n' > "$REPO_SH/.env"
+env -u SMTP_USER -u SMTP_PASS -u SMTP_TLS \
+  HOME="$FAKE_HOME" NOTIFICAR_EQUIPE_PARA_EXTRA="do-ambiente@frila.test" \
+  SMTP_HOST="" SMTP_SENDER="verificacao@frilabr.com" \
+  bash "$REPO_SH/scripts/notificar-equipe.sh" --assunto "A" --corpo "B" --dry-run >"$saida_arquivo" 2>&1
+codigo=$?
+saida="$(cat "$saida_arquivo")"
+[ "$codigo" -eq 0 ] && ok "invólucro com ambiente + .env vazio: código 0" || falha "invólucro com ambiente + .env vazio: esperava 0, veio $codigo"
+case "$saida" in
+  *"do-ambiente@frila.test"*) ok "ambiente vence .env vazio e arquivo em HOME" ;;
+  *) falha "ambiente não venceu .env vazio" ;;
+esac
 
 echo
 if [ "$falhas" -eq 0 ]; then
