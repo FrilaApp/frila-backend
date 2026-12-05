@@ -131,9 +131,13 @@ info:
       quebraria o app já instalado que ainda o manda. Ignorar, em vez de guardar, é minimização: o
       dado não tem mais finalidade (LGPD, art. 6º, III). A justificativa "porque é o contato do turno
       (RN10)" sai do texto.
-    - **Respostas:** nenhuma devolve o telefone. `Usuario.telefone`, que `criar_conta` e `minha_conta`
-      usam, **deixa de ser obrigatório** e o servidor o omite; o esquema só admite `null` se algum
-      cliente o ler, e nunca um número.
+    - **Respostas:** nenhuma devolve o telefone de ninguém. `Usuario.telefone`, que `criar_conta` e
+      `minha_conta` usam, **continua obrigatório e continua texto, mas o servidor manda sempre `""`**:
+      nunca o número, haja ou não telefone gravado. A chave fica por compatibilidade: os apps já
+      instalados leem o campo como texto obrigatório (iOS `UsuarioDTO.telefone: String`, Android
+      `UsuarioDto.telefone: String`), e sem a chave, ou com `null`, o app da loja falharia ao ler a
+      conta e o login quebraria. O campo fica `deprecated`, o esquema diz o valor (`const: ""`) e a
+      chave só sai numa versão que exija um app novo (hoje não há versão mínima).
     - **`exportar-meus-dados`:** o titular continua recebendo o telefone que tem guardado, se tiver,
       porque é dado dele (LGPD, art. 18). `MeusDados.conta` passa a usar o esquema novo
       `UsuarioExportado`, que é o `Usuario` com `telefone` opcional (formato E.164 ou `null`). Conta
@@ -141,12 +145,12 @@ info:
     - **Telefones já gravados:** ficam na base, sem aparecer a ninguém. Apagá-los é irreversível e só
       acontece depois do parecer da Bússola e do OK do Cauê.
 
-    **Compatibilidade.** Tornar o pedido opcional é compatível. Tirar o `telefone` das respostas **não é
-    compatível com todo app já instalado**: um build que o trate como obrigatório em `Usuario` pode
-    falhar ao ler a conta. É a mesma exceção da 0.2.122 (o dado deixa de existir e não se exige versão
-    mínima, decisão do Cauê de 13/11/2026), registrada também no `api/README.md`. Os três apps passam a
-    aceitar o telefone ausente ou `null` nos PRs do `frila-frontend` desta frente, que entram antes do
-    Prod. Não foi conferido se algum build instalado exige o campo.
+    **Compatibilidade.** Compatível com o app já instalado: o pedido fica mais permissivo (o campo
+    segue aceito) e, na resposta, a chave e o tipo não mudam, só o valor (sempre vazio). Por isso não
+    há exceção nova no `api/README.md`. Os apps novos, nos PRs do `frila-frontend` desta frente,
+    deixam de mandar o telefone e aceitam a chave ausente, `null` ou `""`; tirar a chave da resposta é
+    uma versão futura, que só vale com versão mínima nova do app. Não foi conferido se o app da loja
+    é exatamente o código lido na `main` do `frila-frontend`.
 
     **Fica de fora:** o esquema `Contato` continua `deprecated`, só para os clientes já gerados; o evento
     de telemetria `contato_aberto` segue no enum, sem uso; a Política de Privacidade e os Termos não
@@ -8240,7 +8244,7 @@ components:
               format: email
     Usuario:
       type: object
-      required: [id, perfil, nome, email, nascimento, estado]
+      required: [id, perfil, nome, telefone, email, nascimento, estado]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -8250,11 +8254,14 @@ components:
           type: string
         telefone:
           deprecated: true
-          type: 'null'
+          type: string
+          const: ''
           description: |
-            0.2.123. Nenhuma resposta traz o telefone: o servidor omite a chave, e este esquema só
-            admite `null` (nunca um número) para o cliente que a leia. Não é obrigatório. Quem quer o
-            telefone que tem guardado o recebe em `exportar-meus-dados` (`UsuarioExportado`).
+            0.2.123. Descontinuado: o servidor manda sempre `""`, nunca o número, haja ou não telefone
+            gravado. A chave fica obrigatória só porque os apps já instalados leem o campo como texto
+            obrigatório (iOS e Android); os apps novos a ignoram e aceitam a chave ausente, `null` ou
+            `""`. Sai numa versão futura, com versão mínima nova do app. Quem quer o telefone que tem
+            guardado o recebe em `exportar-meus-dados` (`UsuarioExportado`).
         email:
           type: string
           format: email
