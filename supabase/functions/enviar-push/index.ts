@@ -393,7 +393,7 @@ export function titulosECorposPorTipo(
       }
       return {
         title: "Seu turno começa em 3 horas",
-        body: "Seu turno começa em 3 horas. Toque para ver endereço e contato.",
+        body: "Seu turno começa em 3 horas. Toque para ver horário e local.",
       };
     }
     // Casos 13 e 16 da planilha de notificações (cartão e8XpOZJN).
