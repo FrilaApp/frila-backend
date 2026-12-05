@@ -194,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     extras = () if argumentos.para else extras_de(os.environ.get("NOTIFICAR_EQUIPE_PARA_EXTRA"))
     invalidos_extra = [e for e in extras if not validar_endereco(e)]
     if invalidos_extra:
-        erro_de_uso(f"destinatário inválido em NOTIFICAR_EQUIPE_PARA_EXTRA: {', '.join(invalidos_extra)}")
+        erro_de_uso(f"destinatário inválido em NOTIFICAR_EQUIPE_PARA_EXTRA ({len(invalidos_extra)} entrada(s); o valor não é mostrado)")
 
     para = destinatarios_de(argumentos.para, extras)
     invalidos = [e for e in para if not validar_endereco(e)]
