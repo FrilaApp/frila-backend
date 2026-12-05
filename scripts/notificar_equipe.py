@@ -32,8 +32,8 @@ import smtplib
 import sys
 from email.message import EmailMessage
 
-# Os três sócios que recebem aviso de operação. Júlia (PO) não entra por padrão: ela
-# decide produto, e aviso de pipeline não é decisão dela.
+# Os três sócios que recebem aviso de operação (Cauê, JP e Fabrício). O Matheus, quarto
+# sócio, não está na lista padrão: para ele, use --para.
 DESTINATARIOS_PADRAO = (
     "cauecarneiroc@gmail.com",
     "joaopauloalbuquerque606@gmail.com",

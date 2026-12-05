@@ -36,8 +36,8 @@ Listas do quadro:
 | Teste | `6ab2123d15358e7214aa851c` |
 | Concluído | `6ab2123d15358e7214aa851d` |
 
-Membros: `cauecarneiroc`, `joaopauloalbuquerque7`, `juliavasconcelos82`,
-`matheussilva95408964`, `fabriciotosta3`.
+Membros: `cauecarneiroc`, `joaopauloalbuquerque7`, `matheussilva95408964`,
+`fabriciotosta3`.
 
 ## O que você procura
 

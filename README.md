@@ -236,5 +236,5 @@ Um cartão do Trello por vez, do quadro ao merge.
 
 ## Time
 
-Cauê Carneiro · Fabrício Tosta · João Paulo Albuquerque · Júlia Clovandi · Matheus Silva
+Cauê Carneiro · Fabrício Tosta · João Paulo Albuquerque · Matheus Silva
 — FrilaApp (antes BlendOps).
