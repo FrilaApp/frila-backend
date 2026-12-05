@@ -1,8 +1,7 @@
 # Verificação de Identidade: tabela, HMAC e expurgo de mídia
 
 Guia operacional do que a migração `20261104110000_verificacao_identidade.sql` criou.
-Cartão `aEqry9vB` · RN14, RN13 · requisitos em
-`frila-documentacao/historico/requisitos/verificacao-progressiva-rn14.md`.
+Cartão `aEqry9vB` · RN14, RN13.
 
 > **O que existe e o que não existe.** Existem a tabela, o enum, o selo, a função de HMAC,
 > a fila e as duas funções do expurgo. **Não existem** RPC de upload, política de `INSERT`
