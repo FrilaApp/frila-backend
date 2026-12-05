@@ -6,7 +6,9 @@
 --   telefone_ate_anonimizar   sai: conta ativa pode ter telefone nulo
 --   criar_conta               o parâmetro `telefone` fica, com `default null`, e é ignorado (não confere,
 --                             não grava, não recusa): o app já instalado segue mandando os 5 campos
---   conta_em_json             a chave `telefone` some de criar_conta e minha_conta
+--   conta_em_json             `telefone` sai sempre como '' em criar_conta e minha_conta: nunca o número
+--                             gravado, nem null. A chave fica porque os apps já instalados leem o campo
+--                             como texto obrigatório (iOS e Android): sem ela, o login quebraria
 --
 -- **Nada é apagado nem alterado.** A coluna `public.usuario.telefone`, os valores já gravados e a restrição
 -- `telefone_e164` (que aprova nulo) ficam. `privado.meus_dados` não muda (o titular recebe o próprio dado) e
@@ -116,6 +118,9 @@ grant  execute on function public.criar_conta(public.perfil_conta, text, text, d
   to authenticated;
 
 -- ── conta_em_json ─────────────────────────────────────────────────────────────
+--
+-- Valor constante, que não lê a coluna: continua '' com a conta que tem número guardado e depois de uma futura
+-- anulação dos números gravados (coluna nula). A chave só sai numa versão que exija um app novo.
 
 create or replace function public.conta_em_json(u public.usuario)
 returns jsonb
@@ -127,6 +132,7 @@ as $$
     'id',            u.id,
     'perfil',        u.perfil,
     'nome',          u.nome,
+    'telefone',      '',
     'email',         u.email,
     'nascimento',    u.nascimento,
     'estado',        u.estado,
@@ -134,7 +140,10 @@ as $$
 $$;
 revoke execute on function public.conta_em_json(public.usuario) from public, anon, authenticated;
 
+comment on function public.conta_em_json(public.usuario) is
+  'A conta no formato Usuario do contrato (criar_conta e minha_conta). Desde a 0.2.123 `telefone` é sempre texto vazio, nunca o número gravado nem null: a chave fica só porque os apps já instalados a leem como texto obrigatório.';
+
 -- ── Comentário de catálogo ────────────────────────────────────────────────────
 
 comment on column public.usuario.telefone is
-  'Dado legado: o cadastro não pede nem grava telefone desde a 0.2.123. O valor de contas anteriores fica guardado, não sai em nenhuma resposta além da exportação dos próprios dados (privado.meus_dados, LGPD art. 18) e é anulado na exclusão da conta.';
+  'Dado legado: o cadastro não pede nem grava telefone desde a 0.2.123. O valor de contas anteriores fica guardado, não sai em nenhuma resposta além da exportação dos próprios dados (privado.meus_dados, LGPD art. 18) e é anulado na exclusão da conta. Em criar_conta e minha_conta a chave telefone vem sempre vazia.';
