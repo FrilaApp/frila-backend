@@ -63,7 +63,7 @@ perguntar nada**. Verificável, não intenção.
 
 | Categoria | Valores | ids |
 |---|---|---|
-| Frente | Backend `6ab2928116cf124570a2a994` · iOS `6ab2929921229aab1909487f` · Design `6ab29275e31b68c88b78a433` · Infra `6ab292a55a59ba1059f56cc6` · QA `6ab292b26f56cf60c789d9f6` · Produto `6ab2926ef79e3e78109843bb` · Pesquisa `6ab292c29c2c844cc4f63cd5` · Jurídico `6ab292d0aaf09f6c955fb6df` · Marketing `6ab292d927dffa66cdc75eac` · Academy `6ab292644b3e93231ccda40e` · Android `6ab292e13e1217e77c74ff9a` · Web `6ab292efc6cbb7b8c8feb8e7` | |
+| Frente | Backend `6ab2928116cf124570a2a994` · iOS `6ab2929921229aab1909487f` · Design `6ab29275e31b68c88b78a433` · Infra `6ab292a55a59ba1059f56cc6` · QA `6ab292b26f56cf60c789d9f6` · Produto `6ab2926ef79e3e78109843bb` · Pesquisa `6ab292c29c2c844cc4f63cd5` · Jurídico `6ab292d0aaf09f6c955fb6df` · Marketing `6ab292d927dffa66cdc75eac` · Android `6ab292e13e1217e77c74ff9a` · Web `6ab292efc6cbb7b8c8feb8e7` | |
 | Sprint | Sprint 0 `6ab2931b5605e845bf849bae` · 1 `6ab293296858a31bf0f991bb` · 2 `6ab2933ff5939ea46267d4ad` · 3 `6ab293568dbd77cb0e85f64f` | |
 | Prioridade | MUST `6ab2924bd7581dfd8cc62861` · SHOULD `6ab292ff159687dcda374024` · COULD `6ab293069c7308db7d1ccee6` | |
 | Épico | 1 Onboarding `6ab29370ae52a8fddf94502a` · 2 Publicação `6ab293c0926eb0739fe2de01` · 3 Despacho `6ab293ccee8768e8813a90ed` · 4 Candidatura `6ab293de4e270de740a26c41` · 5 Turno `6ab293e92907a5b8d4462f8d` · 6 Reputação `6ab29408cf9b839fb6ae3c15` · 7 Suporte e direitos `6ab29416f8d9bd68262c02c7` | |

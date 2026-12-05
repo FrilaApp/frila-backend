@@ -1,4 +1,4 @@
-> **Histórico: não vale como regra.** O que vale está em [`produto/AGORA.md`](https://github.com/FrilaApp/frila-documentacao/blob/main/produto/AGORA.md) do frila-documentacao.
+> **Histórico: não vale como regra.** O que vale está em [`produto/AGORA.md`](https://github.com/FrilaApp/frila-docs/blob/main/produto/AGORA.md) do frila-docs.
 
 # Proposta de Desenho: Autenticação Segura de Disparos Assíncronos via HMAC Efêmero e Segregação de Chaves
 
@@ -49,7 +49,7 @@ Em vez de enviar o segredo compartilhado estático no cabeçalho HTTP, adota-se 
 
 ## 3. Resultados Empíricos do Protótipo (Item 13)
 
-Um protótipo ponta a ponta foi executado e documentado (`NOTA-PROTOTIPO-HMAC.md`), comprovando a viabilidade técnica:
+Um protótipo ponta a ponta foi executado, comprovando a viabilidade técnica:
 
 1. **Fidelidade de Bytes Wire-to-Deno (100%):**
    - O corpo recebido no Deno via `await req.text()` coincidiu de forma 100% idêntica com o texto assinado no PostgreSQL via `convert_to(..., 'UTF8')`.

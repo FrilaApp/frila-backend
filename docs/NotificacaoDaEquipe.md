@@ -42,8 +42,8 @@ cole senha em linha de comando.
 | `--dry-run` | não | Imprime assunto, remetente, destinatários e tamanho do corpo; não envia |
 
 **Destinatários padrão:** `cauecarneiroc@gmail.com`,
-`joaopauloalbuquerque606@gmail.com`, `fbtostadev@gmail.com`. Júlia (PO) não entra por
-padrão: aviso de pipeline não é decisão de produto; quando for para ela, passe `--para`.
+`joaopauloalbuquerque606@gmail.com`, `fbtostadev@gmail.com`. O Matheus não está na lista
+padrão; para incluir alguém fora dela, passe `--para`.
 
 ---
 

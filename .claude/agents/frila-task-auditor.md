@@ -36,8 +36,8 @@ Listas do quadro:
 | Teste | `6ab2123d15358e7214aa851c` |
 | Concluído | `6ab2123d15358e7214aa851d` |
 
-Membros: `cauecarneiroc`, `joaopauloalbuquerque7`, `juliavasconcelos82`,
-`matheussilva95408964`, `fabriciotosta3`.
+Membros: `cauecarneiroc`, `joaopauloalbuquerque7`, `matheussilva95408964`,
+`fabriciotosta3`.
 
 ## O que você procura
 
@@ -55,7 +55,7 @@ Membros: `cauecarneiroc`, `joaopauloalbuquerque7`, `juliavasconcelos82`,
    cada critério, marcar com a prova e mover para Concluído. Se é de outra pessoa, não
    mova: reporte, e sugira comentar no cartão o que foi medido.
 5. **Etiqueta faltando.** Todo cartão de execução tem frente (Backend, iOS, Design,
-   Infra, QA, Produto, Pesquisa, Jurídico, Marketing, Academy), sprint (Sprint 0 a 4) e
+   Infra, QA, Produto, Pesquisa, Jurídico, Marketing), sprint (Sprint 0 a 4) e
    prioridade (MUST, SHOULD, COULD).
 6. **Mais de cinco cartões em andamento** para a mesma pessoa. É regra do quadro.
 7. **Prazo vencido** em cartão que não está em Concluído.
