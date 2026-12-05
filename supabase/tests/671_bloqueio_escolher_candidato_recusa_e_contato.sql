@@ -1,7 +1,7 @@
 -- Testes pgTAP de follow-up da auditoria de segurança (RF26, RN10, RN19, PR #184):
 -- (a) `escolher_candidato` de candidatura inexistente vs bloqueada devolvem recusa idêntica (403 sem_permissao),
 --     sem vazar a existência da candidatura ou do bloqueio mútuo.
--- (b) Fluxo legítimo sem bloqueio continua funcionando perfeitamente e devolve contato do profissional.
+-- (b) Fluxo legítimo sem bloqueio continua funcionando. Desde a 0.2.122 a confirmação não devolve contato.
 
 begin;
 select plan(9);
@@ -184,7 +184,7 @@ select is(
   '(a) sentido inverso (casa bloqueou profissional) também devolve erro estritamente idêntico'
 );
 
--- ── (b) Fluxo legítimo sem bloqueio confirma e devolve contato ────────────────
+-- ── (b) Fluxo legítimo sem bloqueio confirma, sem contato ────────────────
 create temp table escolha_legitima as
   select pg_temp.como((select contratante_id from ids),
     format($$ select public.escolher_candidato(%L) $$, (select id from cand_legitimo))) as r;
@@ -203,11 +203,11 @@ select is(
   '(b) fluxo legítimo: resposta traz o turno_id criado'
 );
 
--- 7. Resposta devolve o contato do profissional (telefone e nome - RN10)
+-- 7. A confirmação não traz contato. Antes (RN10) vinha o telefone do profissional; a 0.2.122 tirou.
 select is(
-  (select r->'contato'->>'telefone' from escolha_legitima),
-  '+5561967100004',
-  '(b) fluxo legítimo: resposta traz o telefone de contato do profissional'
+  (select r->'contato' from escolha_legitima),
+  'null'::jsonb,
+  '(b) fluxo legítimo: resposta vem com contato = null (0.2.122)'
 );
 
 -- 8. Turno no banco possui o valor acordado da vaga
@@ -218,12 +218,13 @@ select is(
   '(b) fluxo legítimo: o turno nasce com o valor acordado da vaga (RN11)'
 );
 
--- 9. O profissional confirmado obtém o contato do estabelecimento via contato_do_turno (RN10)
-select is(
-  (select (pg_temp.como((select prof_legitimo_user from ids), format(
-     $$ select public.contato_do_turno(%L) $$, (select (r->>'turno_id')::uuid from escolha_legitima)))->>'telefone')),
-  '+5561967100001',
-  '(b) fluxo legítimo: profissional confirmado obtém o contato do contratante via contato_do_turno'
+-- 9. O profissional confirmado não obtém o contato. Antes (RN10) contato_do_turno devolvia o telefone da casa.
+select throws_ok(
+  format('select pg_temp.como(%L, %L)', (select prof_legitimo_user from ids), format(
+     $$ select public.contato_do_turno(%L) $$, (select (r->>'turno_id')::uuid from escolha_legitima))),
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  '(b) fluxo legítimo: nem o profissional confirmado obtém contato, 410 contato_descontinuado'
 );
 
 select * from finish();

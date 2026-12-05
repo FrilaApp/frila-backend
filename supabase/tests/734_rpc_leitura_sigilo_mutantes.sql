@@ -10,27 +10,22 @@
 --   1. Catálogo e Privilégios:
 --      - Ambas são SECURITY DEFINER com search_path="" estrito.
 --      - EXECUTE revogado de anon e concedido a authenticated.
---   2. Sigilo Absoluto entre Concorrentes (RN10, RNF08, RF11):
---      - contato_do_turno: exclusivo entre o profissional escalado e os membros da casa.
---        Concorrentes ou terceiros recebem estritamente 404 nao_encontrado (sem vazar a existência).
+--   2. contato_do_turno desativada (0.2.122, decisão de 04/11/2026, issue #396):
+--      - Participante, membro, concorrente e terceiro recebem o mesmo 410 contato_descontinuado.
+--        Até a 0.2.121 o participante recebia o contato (RN10), os outros 404, e depois de 7 dias 403 contato_expirado.
+--        Cada caso antigo continua aqui com a expectativa nova.
 --      - candidatos_da_vaga: perfil profissional chamando recebe 422 perfil_incompativel.
---   3. Borda Temporal Estrita de 7 Dias Pós-Fim do Turno (RN10, LGPD):
---      - A fim_em + 7 dias exatos (22:00:00 > 22:00:00 é falso): contato AUTORIZADO.
---      - A fim_em + 7 dias e 1 segundo (22:00:01 > 22:00:00 é true): recusa com 403 contato_expirado.
---   4. Bloqueio Mútuo Bidirecional (RF26, RN10):
---      - contato_do_turno: bloqueio entre o profissional e o estabelecimento responde 404 para ambos.
+--   3. Bloqueio Mútuo Bidirecional (RF26, RN10):
 --      - perfil_publico: bloqueio entre quem chama e o perfil em ambos os sentidos responde 404.
 --      - perfil_publico: bloqueio entre o profissional e qualquer membro do estabelecimento responde 404.
 --      - perfil_publico: bloqueio com o estabelecimento responde 404.
---   5. Sigilo de Dados Confidenciais em Perfil Público (RN10, LGPD):
+--      - contato_do_turno: o bloqueio não muda mais a resposta (410), logo não o revela.
+--   4. Sigilo de Dados Confidenciais em Perfil Público (RN10, LGPD):
 --      - perfil_publico nunca vaza telefone, email, documento, nascimento ou ponto_base.
---   6. Estado da Posição em contato_do_turno:
---      - Apenas posições confirmadas ou cumpridas têm base contratual para contato;
---        posição cancelada responde 404 nao_encontrado.
---   7. 5 Provas Reais de Mutação Dinâmica com Restauração Canônica Formal:
---      - Mutante C1: Omissão da trava de sigilo de concorrentes em contato_do_turno.
---      - Mutante C2: Relaxamento da borda temporal de 7 para 8 dias em contato_do_turno.
---      - Mutante C3: Omissão do bloqueio mútuo em contato_do_turno.
+--   5. 5 Provas Reais de Mutação Dinâmica com Restauração Canônica Formal:
+--      - Mutante C1: o 410 trocado pela devolução do contato (a Fase 2 desfeita).
+--      - Mutante C2: a conta anonimizada deixa de cair no 401.
+--      - Mutante C3: o status/código da recusa trocado por 404.
 --      - Mutante P1: Omissão do sentido inverso de bloqueio em perfil_publico.
 --      - Mutante P2: Omissão do bloqueio de estabelecimento em perfil_publico.
 --      - Restauração canônica formal de cada função com is(pg_get_functiondef, def_orig).
@@ -261,117 +256,118 @@ insert into public.turno (id, posicao_id, valor_acordado_centavos) values
 insert into public.bloqueio (id, autor_id, bloqueado_id) values
   ('c7320000-0000-4000-8000-000000000091', 'c7320000-0000-4000-8000-000000000001', 'c7320000-0000-4000-8000-000000000013');
 
--- ── 4. Leitura Canônica e Sigilo entre Concorrentes em contato_do_turno ─────────
+-- ── 4. contato_do_turno: a mesma recusa para todos ─────────────────────────────
 
--- 4.1 Dono do bar lê contato do profissional titular Pedro
-select is(
-  (pg_temp.como('c7320000-0000-4000-8000-000000000001',
-    $$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $$))->>'nome',
-  'Pedro Garçom',
-  'dono da casa le contato do profissional titular com sucesso (nome e telefone)'
-);
-
--- 4.2 Operador membro do bar lê o mesmo contato com sucesso
-select is(
-  (pg_temp.como('c7320000-0000-4000-8000-000000000002',
-    $$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $$))->>'telefone',
-  '+5561973200011',
-  'operador membro da casa le o mesmo contato do profissional com sucesso'
-);
-
--- 4.3 Profissional titular Pedro lê contato do estabelecimento
-select is(
-  (pg_temp.como('c7320000-0000-4000-8000-000000000011',
-    $$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $$))->>'nome',
-  'Bar A Central',
-  'profissional titular le contato do estabelecimento com sucesso'
-);
-
--- 4.4 Concorrente Carlos (outro garçom) tenta ler contato do turno de Pedro
-select throws_ok(
-  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000012',
-       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
-  'PGRST',
-  pg_temp.erro('nao_encontrado'),
-  'sigilo entre concorrentes: garcom concorrente recebe 404 ao tentar ler turno alheio'
-);
-
--- 4.5 Terceiro alheio (Dono do Bar B) tenta ler contato do turno do Bar A
-select throws_ok(
-  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000003',
-       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
-  'PGRST',
-  pg_temp.erro('nao_encontrado'),
-  'sigilo societario: contratante de outro estabelecimento recebe 404'
-);
-
--- ── 5. Borda Temporal Estrita de 7 Dias Pós-Fim (RN10) ─────────────────────────
--- Fim do turno é 2026-11-20 22:00:00+00.
--- Fim + 7 dias = 2026-11-27 22:00:00+00.
-
--- 5.1 No instante exato de 7 dias pós-fim (v_agora > fim_em + 7d é falso): autorizado!
-select set_config('frila.agora', '2026-11-27 22:00:00+00', true);
-
-select is(
-  (pg_temp.como('c7320000-0000-4000-8000-000000000001',
-    $$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $$))->>'telefone',
-  '+5561973200011',
-  'RN10 borda exata: a 7 dias exatos (22:00:00 > 22:00:00 e false), contato e autorizado'
-);
-
--- 5.2 A 7 dias e 1 segundo pós-fim (v_agora > fim_em + 7d é true): 403 contato_expirado!
-select set_config('frila.agora', '2026-11-27 22:00:01+00', true);
-
+-- 4.1 Antes: o dono lia o contato do profissional titular.
 select throws_ok(
   $$ select pg_temp.como('c7320000-0000-4000-8000-000000000001',
        $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
   'PGRST',
-  pg_temp.erro('contato_expirado'),
-  'RN10 borda exata +1s: a 7 dias e 1 segundo pós-fim (> e true), recusa com 403 contato_expirado'
+  pg_temp.erro('contato_descontinuado'),
+  'dono da casa recebe 410, e não o contato do profissional'
+);
+
+-- 4.2 Antes: o operador lia o mesmo telefone.
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000002',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  'operador membro da casa recebe o mesmo 410'
+);
+
+-- 4.3 Antes: o titular lia o contato do estabelecimento.
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000011',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  'profissional titular recebe 410, e não o contato da casa'
+);
+
+-- 4.4 Antes: 404 para o concorrente.
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000012',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  'sigilo entre concorrentes: o concorrente recebe o mesmo 410'
+);
+
+-- 4.5 Antes: 404 para o alheio.
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000003',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  'sigilo societario: contratante de outro estabelecimento recebe o mesmo 410'
+);
+
+-- ── 5. O prazo de 7 dias deixou de existir ─────────────────────────────────────
+
+select set_config('frila.agora', '2026-11-27 22:00:00+00', true);
+
+-- 5.1 Antes: contato autorizado na borda.
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000001',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  'a 7 dias exatos do fim: 410'
+);
+
+select set_config('frila.agora', '2026-11-27 22:00:01+00', true);
+
+-- 5.2 Antes: 403 contato_expirado.
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000001',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  'a 7 dias e 1 segundo: 410, e não 403 contato_expirado'
 );
 
 -- Retornar relógio para dentro do prazo
 select set_config('frila.agora', '2026-11-20 20:00:00+00', true);
 
--- ── 6. Bloqueio Mútuo e Posição Não Confirmada em contato_do_turno ──────────────
+-- ── 6. Bloqueio Mútuo e Posição Cancelada em contato_do_turno ──────────────────
 
--- 6.1 Bruno tem bloqueio mútuo com Dono Bar A: Dono chamando recebe 404
+-- 6.1 Antes: 404.
 select throws_ok(
   $$ select pg_temp.como('c7320000-0000-4000-8000-000000000001',
        $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000082'::uuid) $x$) $$,
   'PGRST',
-  pg_temp.erro('nao_encontrado'),
-  'RF26 bloqueio mutuo: contratante com profissional bloqueado recebe 404'
+  pg_temp.erro('contato_descontinuado'),
+  'com bloqueio mutuo, o contratante recebe o mesmo 410'
 );
 
--- 6.2 Bruno chamando turno do Bar A recebe 404
+-- 6.2 Antes: 404.
 select throws_ok(
   $$ select pg_temp.como('c7320000-0000-4000-8000-000000000013',
        $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000082'::uuid) $x$) $$,
   'PGRST',
-  pg_temp.erro('nao_encontrado'),
-  'RF26 bloqueio mutuo: profissional bloqueado recebe 404 ao consultar turno'
+  pg_temp.erro('contato_descontinuado'),
+  'com bloqueio mutuo, o profissional recebe o mesmo 410'
 );
 
--- 6.3 Posição cancelada não concede contato (sem base contratual)
+-- 6.3 Antes: 404.
 select throws_ok(
   $$ select pg_temp.como('c7320000-0000-4000-8000-000000000001',
        $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000083'::uuid) $x$) $$,
   'PGRST',
-  pg_temp.erro('nao_encontrado'),
-  'base contratual: turno em posicao cancelada recusa contato com 404'
+  pg_temp.erro('contato_descontinuado'),
+  'turno em posicao cancelada: o mesmo 410'
 );
 
 -- ── 7. Provas de Mutação Dinâmica em contato_do_turno ──────────────────────────
 
--- Mutante C1: Omissão da trava de sigilo contra concorrentes
--- Sob o mutante, concorrente Carlos passaria a ler o contato telefônico do estabelecimento!
+-- Mutante C1: o 410 trocado pela devolução do contato. Sob o mutante, o concorrente leria o telefone do titular.
 do $$
 begin
   execute replace(
     pg_get_functiondef('public.contato_do_turno(uuid)'::regprocedure),
-    'if not v_sou_prof and not privado.eh_membro(v_estab) then',
-    'if false and not v_sou_prof and not privado.eh_membro(v_estab) then'
+    'perform public.erro(410, ''contato_descontinuado'');',
+    'return privado.contato_do_profissional(''c7320000-0000-4000-8000-000000000071'');'
   );
 end $$;
 
@@ -379,7 +375,7 @@ select is(
   (pg_temp.como('c7320000-0000-4000-8000-000000000012',
     $$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $$))->>'telefone',
   '+5561973200011',
-  'mutante C1 (sem trava concorrente): concorrente leria telefone do titular; prova discriminacao da trava'
+  'mutante C1 (devolve contato): o concorrente leria o telefone; o 410 de 4.4 mata este mutante'
 );
 
 -- Restauração dinâmica canônica C1
@@ -387,69 +383,63 @@ do $$
 begin
   execute replace(
     pg_get_functiondef('public.contato_do_turno(uuid)'::regprocedure),
-    'if false and not v_sou_prof and not privado.eh_membro(v_estab) then',
-    'if not v_sou_prof and not privado.eh_membro(v_estab) then'
+    'return privado.contato_do_profissional(''c7320000-0000-4000-8000-000000000071'');',
+    'perform public.erro(410, ''contato_descontinuado'');'
   );
 end $$;
 
--- Mutante C2: Relaxamento da borda de 7 dias para 8 dias
--- Sob o mutante, a chamada no instante 7d + 1s passaria sem 403!
+-- Mutante C2: a conta anonimizada deixa de ser recusada com 401.
 do $$
 begin
   execute replace(
     pg_get_functiondef('public.contato_do_turno(uuid)'::regprocedure),
-    '+ interval ''7 days''',
-    '+ interval ''8 days'''
+    'and u.estado <> ''anonimizada''',
+    ''
   );
 end $$;
 
-select set_config('frila.agora', '2026-11-27 22:00:01+00', true);
+update public.usuario set estado = 'anonimizada', anonimizado_em = '2026-11-20 19:00:00+00'
+ where id = 'c7320000-0000-4000-8000-000000000003';
 
-select is(
-  (pg_temp.como('c7320000-0000-4000-8000-000000000001',
-    $$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $$))->>'telefone',
-  '+5561973200011',
-  'mutante C2 (borda 8 dias): chamada a 7d 1s passaria sem 403; prova discriminacao estrita de 7 dias'
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000003',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000081'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('contato_descontinuado'),
+  'mutante C2 (sem o filtro): conta anonimizada passaria do 401; prova discriminacao da trava'
 );
 
--- Restauração dinâmica canônica C2
+update public.usuario set estado = 'ativa', anonimizado_em = null
+ where id = 'c7320000-0000-4000-8000-000000000003';
+
+-- Restauração dinâmica canônica C2: a definição original inteira.
+do $$
+begin
+  execute (select def from _def_orig_contato);
+end $$;
+
+-- Mutante C3: a recusa trocada por 404.
 do $$
 begin
   execute replace(
     pg_get_functiondef('public.contato_do_turno(uuid)'::regprocedure),
-    '+ interval ''8 days''',
-    '+ interval ''7 days'''
+    'public.erro(410, ''contato_descontinuado'')',
+    'public.erro(404, ''nao_encontrado'')'
   );
 end $$;
 
-select set_config('frila.agora', '2026-11-20 20:00:00+00', true);
-
--- Mutante C3: Omissão da verificação de bloqueio mútuo
--- Sob o mutante, Bruno bloqueado passaria a ver o contato do Bar A!
-do $$
-begin
-  execute replace(
-    pg_get_functiondef('public.contato_do_turno(uuid)'::regprocedure),
-    'if privado.bloqueado_com_estabelecimento(case when v_sou_prof then v_uid else v_dono end,',
-    'if false and privado.bloqueado_com_estabelecimento(case when v_sou_prof then v_uid else v_dono end,'
-  );
-end $$;
-
-select is(
-  (pg_temp.como('c7320000-0000-4000-8000-000000000013',
-    $$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000082'::uuid) $$))->>'telefone',
-  '+5561973200001',
-  'mutante C3 (sem bloqueio): profissional bloqueado leria contato; prova discriminacao de RF26'
+select throws_ok(
+  $$ select pg_temp.como('c7320000-0000-4000-8000-000000000013',
+       $x$ select public.contato_do_turno('c7320000-0000-4000-8000-000000000082'::uuid) $x$) $$,
+  'PGRST',
+  pg_temp.erro('nao_encontrado'),
+  'mutante C3 (404): a resposta mudaria; os casos de 410 acima matam este mutante'
 );
 
 -- Restauração dinâmica canônica C3
 do $$
 begin
-  execute replace(
-    pg_get_functiondef('public.contato_do_turno(uuid)'::regprocedure),
-    'if false and privado.bloqueado_com_estabelecimento(case when v_sou_prof then v_uid else v_dono end,',
-    'if privado.bloqueado_com_estabelecimento(case when v_sou_prof then v_uid else v_dono end,'
-  );
+  execute (select def from _def_orig_contato);
 end $$;
 
 -- Validação formal de restauração canônica de contato_do_turno
