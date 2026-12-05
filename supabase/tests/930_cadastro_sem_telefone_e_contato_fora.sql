@@ -271,8 +271,9 @@ select is(
     where n.nspname in ('public', 'privado')
       and (has_function_privilege('authenticated', p.oid, 'execute')
            or has_function_privilege('anon', p.oid, 'execute'))
-      -- Sem os comentários do corpo: `detalhe_chamada` anota "Nunca telefone" num deles.
-      and regexp_replace(p.prosrc, '--[^\n]*', '', 'g')
+      -- Sem os comentários do corpo (`detalhe_chamada` anota "Nunca telefone" num deles) e sem a única linha que
+      -- referencia o parâmetro ignorado de `criar_conta`, só para o lint. Qualquer outro uso reprova.
+      and replace(regexp_replace(p.prosrc, '--[^\n]*', '', 'g'), 'perform criar_conta.telefone;', '')
             ~* '\mtelefone\M|whatsapp|wa\.me|contato_do_(estabelecimento|profissional)'),
   '',
   'nenhuma função executável pelo cliente cita telefone, WhatsApp ou as funções de contato');
