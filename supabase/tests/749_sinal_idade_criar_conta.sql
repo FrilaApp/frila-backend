@@ -13,7 +13,7 @@
 --   8. quem lê o quê: o dono lê a própria linha, outra conta e `anon` não.
 
 begin;
-select plan(23);
+select plan(25);
 
 create function pg_temp.autenticar(conta uuid, email text) returns void
 language plpgsql as $$
@@ -92,20 +92,29 @@ select is(
 
 -- ── 2. Nada de idade volta para a tela ─────────────────────────────────────────
 --
--- Desde a 0.2.123 o `telefone` saiu da resposta: sobram sete campos (`termos_versao` veio na 0.2.90). A faixa, o método e o instante são
+-- O schema `Usuario` do contrato tem oito campos (o oitavo, `termos_versao`, veio na 0.2.90). Desde a 0.2.123 o
+-- `telefone` continua entre eles, sempre vazio. A faixa, o método e o instante são
 -- prova de conformidade, não dado do perfil: nem o dono os recebe por aqui.
 select is(
   (select count(*)::int from jsonb_object_keys((select j from r1)) k
-    where k not in ('id','perfil','nome','email','nascimento','estado','termos_versao')),
+    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao')),
   0,
-  'a resposta de criar_conta com sinal_idade traz só os sete campos, sem telefone');
+  'a resposta de criar_conta com sinal_idade traz só os oito campos do schema Usuario');
+
+select is((select j->'telefone' from r1), '""'::jsonb,
+  '0.2.123: e o telefone vem "", mesmo com o número que o app antigo mandou');
 
 select is(
   (select count(*)::int from jsonb_object_keys(
      pg_temp.como('f0000000-0000-4000-8000-0000000007a1', 'select public.minha_conta()')) k
-    where k not in ('id','perfil','nome','email','nascimento','estado','termos_versao','precisa_definir_senha')),
+    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao','precisa_definir_senha')),
   0,
   'e minha_conta também não devolve sinal_idade, idade_aferida_por nem idade_aferida_em');
+
+select is(
+  pg_temp.como('f0000000-0000-4000-8000-0000000007a1', 'select public.minha_conta()')->'telefone',
+  '""'::jsonb,
+  '0.2.123: minha_conta traz telefone = ""');
 
 -- ── 3. Retrocompatível: o app de hoje não envia o parâmetro ────────────────────
 

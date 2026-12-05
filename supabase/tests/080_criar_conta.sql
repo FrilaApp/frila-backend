@@ -6,7 +6,7 @@
 -- aplicativo sabe ler em vez de um `23514` cru.
 
 begin;
-select plan(24);
+select plan(25);
 
 -- Cada recusa é conferida nos **dois eixos**: o `sqlstate` `PGRST`, que é o que faz o
 -- PostgREST traduzir em vez de devolver 500, e a mensagem inteira do envelope, que fixa
@@ -76,8 +76,9 @@ select is(
   (select telefone from public.usuario where id = 'f0000000-0000-4000-8000-000000000001'),
   null,
   '0.2.123: o telefone mandado pelo app antigo não é gravado');
-select ok((select not (j ? 'telefone') from r),
-  '0.2.123: a resposta de criar_conta não tem a chave telefone');
+-- A chave fica, vazia: os apps instalados leem `telefone` como texto obrigatório.
+select is((select j->'telefone' from r), '""'::jsonb,
+  '0.2.123: a resposta de criar_conta traz telefone = "" (texto vazio, nunca o número nem null)');
 
 -- O e-mail vem da conta já confirmada pelo código, não da tela: é o único dado aqui que
 -- o Auth já provou pertencer a quem está chamando.
@@ -203,14 +204,20 @@ select throws_ok(
 
 -- ── O que a resposta não pode trazer ───────────────────────────────────────────
 --
--- Desde a 0.2.123 o `telefone` saiu da resposta (`termos_versao` veio na 0.2.90, `precisa_definir_senha` na 0.2.112).
+-- O schema `Usuario` do contrato tem nove campos (`termos_versao` veio na 0.2.90, `precisa_definir_senha` na 0.2.112).
+-- Desde a 0.2.123 o `telefone` continua entre eles, sempre vazio.
 -- Devolver a linha inteira vazaria o instante do aceite, a data de criação e o carimbo de anonimização para a tela.
 select is(
   (select count(*)::int from jsonb_object_keys(
      pg_temp.como('f0000000-0000-4000-8000-000000000002','select public.minha_conta()')) k
-    where k not in ('id','perfil','nome','email','nascimento','estado','termos_versao','precisa_definir_senha')),
+    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao','precisa_definir_senha')),
   0,
   'a resposta traz exatamente os campos do schema Usuario do contrato');
+
+select is(
+  pg_temp.como('f0000000-0000-4000-8000-000000000002','select public.minha_conta()')->'telefone',
+  '""'::jsonb,
+  '0.2.123: minha_conta traz telefone = ""');
 
 select * from finish();
 rollback;

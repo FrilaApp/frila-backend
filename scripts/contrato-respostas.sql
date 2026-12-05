@@ -131,7 +131,7 @@ select '00000000-0000-0000-0000-000000000000', c.id, 'authenticated','authentica
   ) as c(id, email);
 
 -- 0.2.123: a resposta colhida é a do app novo, que não manda telefone. As contas abaixo seguem com os cinco
--- argumentos do app já instalado, e o minhaConta colhido logo depois prova que a chave não volta para elas.
+-- argumentos do app já instalado. O contrato exige a chave `telefone`, sempre "" (const).
 select pg_temp.guarda('criarConta', pg_temp.como('cc000000-0000-4000-8000-000000000001',
   $$ select public.criar_conta(perfil => 'contratante', nome => 'Casa do Contrato',
                                nascimento => '1980-05-05', termos_versao => '2026-11-13') $$));
@@ -1750,6 +1750,9 @@ select pg_temp.guarda('exportarMeusDados',
 -- 0.2.123: a colhida acima é a conta sem telefone (`telefone: null` em UsuarioExportado). Esta é a conta antiga,
 -- com o número guardado antes da 0.2.123, que o titular continua recebendo: os dois ramos do esquema medidos.
 update public.usuario set telefone = '+5561944440001' where id = 'cc000000-0000-4000-8000-000000000001';
+-- E a conta com número guardado continua respondendo "" em minha_conta: o `const` do contrato reprova o número.
+select pg_temp.guarda('minhaConta', pg_temp.como('cc000000-0000-4000-8000-000000000001',
+  $$ select public.minha_conta() $$));
 
 -- Amostra também para a conta contratante (Casa), exercitando estabelecimentos vinculados
 select pg_temp.guarda('exportarMeusDados',

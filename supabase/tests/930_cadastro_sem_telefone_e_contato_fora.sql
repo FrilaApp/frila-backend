@@ -1,8 +1,9 @@
 -- Contratos 0.2.122 e 0.2.123 (issue #396): o Frila não troca contato entre as partes e não pede telefone.
 --
 -- O que este arquivo prova:
---   1. conta nova nasce sem telefone; minha_conta não tem a chave; a exportação traz `telefone: null`;
+--   1. conta nova nasce sem telefone; minha_conta traz `telefone: ""`; a exportação traz `telefone: null`;
 --   2. conta antiga mantém o telefone guardado, que sai só na exportação dos próprios dados (LGPD art. 18);
+--      criar_conta e minha_conta devolvem "", antes e depois de uma futura anulação da coluna;
 --   3. candidatar (inclusive o reenvio), escolher_candidato, meus_turnos e a exportação não levam o telefone
 --      da outra parte, mesmo quando ela tem um guardado;
 --   4. contato_do_turno responde 410 igual para turno próprio, alheio, inexistente, `turno_id` ausente e
@@ -13,7 +14,7 @@
 
 begin;
 set local frila.agendador_secret = 'segredo-de-teste';
-select plan(29);
+select plan(31);
 
 create function pg_temp.autenticar(conta uuid, email text) returns void
 language plpgsql as $$
@@ -72,9 +73,11 @@ select is(
   3,
   'conta ativa nasce sem telefone');
 
-select ok(
-  not (pg_temp.como('c9300000-0000-4000-8000-0000000000e2', 'select public.minha_conta()') ? 'telefone'),
-  'minha_conta não tem a chave telefone');
+-- A chave fica, vazia: os apps instalados leem `Usuario.telefone` como texto obrigatório (iOS e Android).
+select is(
+  pg_temp.como('c9300000-0000-4000-8000-0000000000e2', 'select public.minha_conta()')->'telefone',
+  '""'::jsonb,
+  'conta nova: minha_conta traz telefone = ""');
 
 select is(
   privado.meus_dados('c9300000-0000-4000-8000-0000000000e2')->'conta'->'telefone',
@@ -86,9 +89,10 @@ select is(
 update public.usuario set telefone = '+5561993000001' where id = 'c9300000-0000-4000-8000-0000000000d1';
 update public.usuario set telefone = '+5561993000011' where id = 'c9300000-0000-4000-8000-0000000000e1';
 
-select ok(
-  not (pg_temp.como('c9300000-0000-4000-8000-0000000000d1', 'select public.minha_conta()') ? 'telefone'),
-  'conta antiga: minha_conta também não devolve o telefone');
+select is(
+  pg_temp.como('c9300000-0000-4000-8000-0000000000d1', 'select public.minha_conta()')->'telefone',
+  '""'::jsonb,
+  'conta antiga: minha_conta devolve telefone = "", e não o número guardado');
 
 select is(
   privado.meus_dados('c9300000-0000-4000-8000-0000000000d1')->'conta'->>'telefone',
@@ -97,14 +101,27 @@ select is(
 
 select is(
   pg_temp.como('c9300000-0000-4000-8000-0000000000d1',
-    $$ select public.criar_conta('contratante','Dona Antiga','+5561993009999','1980-01-01','2026-09-22') $$) ? 'telefone',
-  false,
-  'o reenvio do cadastro pelo app antigo devolve a conta sem telefone');
+    $$ select public.criar_conta('contratante','Dona Antiga','+5561993009999','1980-01-01','2026-09-22') $$)->'telefone',
+  '""'::jsonb,
+  'o reenvio do cadastro pelo app antigo devolve telefone = ""');
 
 select is(
   (select telefone from public.usuario where id = 'c9300000-0000-4000-8000-0000000000d1'),
   '+5561993000001',
   'e não troca o telefone guardado');
+
+-- Uma futura anulação dos números gravados não muda a resposta: o valor é constante, não vem da coluna. Feita e
+-- desfeita aqui, porque os casos de baixo precisam do número guardado.
+update public.usuario set telefone = null where id = 'c9300000-0000-4000-8000-0000000000d1';
+select is(
+  pg_temp.como('c9300000-0000-4000-8000-0000000000d1', 'select public.minha_conta()')->'telefone',
+  '""'::jsonb,
+  'com a coluna anulada, minha_conta continua devolvendo "", e não null');
+select is(
+  (select telefone from public.usuario where id = 'c9300000-0000-4000-8000-0000000000d1'),
+  null,
+  'e a coluna estava mesmo nula');
+update public.usuario set telefone = '+5561993000001' where id = 'c9300000-0000-4000-8000-0000000000d1';
 
 -- ── 3. Nada da outra parte ────────────────────────────────────────────────────
 create temp table fn as select (select id from public.funcao where nome = 'garçom') as garcom;
@@ -261,8 +278,8 @@ select is(
   'nenhuma função executável pelo cliente cita telefone, WhatsApp ou as funções de contato');
 
 select ok(
-  pg_get_functiondef('public.conta_em_json(public.usuario)'::regprocedure) !~ 'telefone',
-  'conta_em_json, usada por criar_conta e minha_conta, não cita o telefone');
+  pg_get_functiondef('public.conta_em_json(public.usuario)'::regprocedure) !~ '\.telefone',
+  'conta_em_json, usada por criar_conta e minha_conta, não lê a coluna telefone');
 
 -- A restrição saiu, o formato ficou.
 select ok(
