@@ -137,7 +137,7 @@ info:
     - **`exportar-meus-dados`:** o titular continua recebendo o telefone que tem guardado, se tiver,
       porque é dado dele (LGPD, art. 18). `MeusDados.conta` passa a usar o esquema novo
       `UsuarioExportado`, que é o `Usuario` com `telefone` opcional (formato E.164 ou `null`). Conta
-      criada daqui em diante não tem telefone, e a chave vem ausente.
+      criada daqui em diante não tem telefone, e o servidor devolve `telefone: null`.
     - **Telefones já gravados:** ficam na base, sem aparecer a ninguém. Apagá-los é irreversível e só
       acontece depois do parecer da Bússola e do OK do Cauê.
 
@@ -8281,7 +8281,7 @@ components:
       description: |
         0.2.123. A conta do titular dentro de `MeusDados` (`exportar-meus-dados`). É o `Usuario` com uma
         diferença: o telefone que o titular tem guardado **volta aqui**, porque é dado dele (LGPD,
-        art. 18). Conta criada depois da 0.2.123 não tem telefone, e a chave vem ausente (ou `null`).
+        art. 18). Conta criada depois da 0.2.123 não tem telefone, e o servidor devolve `telefone: null` (o esquema tolera a chave ausente).
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -8291,7 +8291,7 @@ components:
           type: string
         telefone:
           description: |
-            O telefone guardado do titular, em E.164; ausente ou `null` quando ele não tem. É a única
+            O telefone guardado do titular, em E.164; `null` quando ele não tem (o esquema tolera a chave ausente). É a única
             resposta do contrato que ainda traz telefone.
           oneOf:
             - $ref: '#/components/schemas/Telefone'
