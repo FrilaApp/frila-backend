@@ -631,10 +631,12 @@ select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-0
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.meus_turnos(''2026-11-01 00:00:00+00''::timestamptz, ''2026-11-30 23:59:59+00''::timestamptz, ''78600000-0000-4000-8000-000000000010''::uuid)'), 'AUTORIZADO', 'meus_turnos [dono]: dono consulta turnos do seu estabelecimento');
 
 -- --- contato_do_turno ---
+-- Até a 0.2.121: participante e dono AUTORIZADO, alheio 404. Desde a 0.2.122 a operação saiu e os três papéis
+-- autenticados recebem a mesma recusa; anon continua sem EXECUTE.
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.contato_do_turno(''78600000-0000-4000-8000-000000000301''::uuid)'), '42501_SEM_EXECUTE', 'contato_do_turno [anon]: anon nao possui EXECUTE em contato_do_turno');
-select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.contato_do_turno(''78600000-0000-4000-8000-000000000301''::uuid)'), 'AUTORIZADO', 'contato_do_turno [profissional]: profissional participante acessa contato do estabelecimento');
-select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.contato_do_turno(''78600000-0000-4000-8000-000000000301''::uuid)'), '404_NAO_ENCONTRADO', 'contato_do_turno [outro contratante]: outro contratante nao participante toma 404');
-select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.contato_do_turno(''78600000-0000-4000-8000-000000000301''::uuid)'), 'AUTORIZADO', 'contato_do_turno [dono]: dono acessa contato do profissional participante');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.contato_do_turno(''78600000-0000-4000-8000-000000000301''::uuid)'), 'PGRST_OUTRO:contato_descontinuado:HTTP_410', 'contato_do_turno [profissional]: 410 contato_descontinuado desde a 0.2.122');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.contato_do_turno(''78600000-0000-4000-8000-000000000301''::uuid)'), 'PGRST_OUTRO:contato_descontinuado:HTTP_410', 'contato_do_turno [outro contratante]: 410 contato_descontinuado desde a 0.2.122');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.contato_do_turno(''78600000-0000-4000-8000-000000000301''::uuid)'), 'PGRST_OUTRO:contato_descontinuado:HTTP_410', 'contato_do_turno [dono]: 410 contato_descontinuado desde a 0.2.122');
 
 -- --- avaliar ---
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.avaliar(''78600000-0000-4000-8000-000000000301''::uuid, true)'), '42501_SEM_EXECUTE', 'avaliar [anon]: anon nao possui EXECUTE em avaliar');

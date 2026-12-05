@@ -1,8 +1,8 @@
 -- 15 recusas de maior risco vigiadas no portão do contrato (04/10/2026).
 --
 -- Cobre as 15 recusas de maior criticidade catalogadas em /private/tmp/claude-502/recusas-nao-vigiadas-04-10.md:
--- 1.  contatoDoTurno (403 sem_permissao)
--- 2.  contatoDoTurno (404 nao_encontrado)
+-- 1.  contatoDoTurno (410 contato_descontinuado, conta suspensa; era 403 até a 0.2.121)
+-- 2.  contatoDoTurno (410 contato_descontinuado, turno inexistente; era 404 até a 0.2.121)
 -- 3.  cancelarPosicao (409 posicao_nao_cancelavel)
 -- 4.  cancelarVaga (409 vaga_encerrada)
 -- 5.  excluirConta (409 administrador_unico)
@@ -149,22 +149,24 @@ select set_config('frila.agora', '2027-04-10 18:20:00+00', true);
 select pg_temp.como((select contratante_dono from ids), format(
   $$ select public.reabrir_por_atraso(%L::uuid) $$, ((select r from cand3)->>'posicao_id')::uuid));
 
--- ── 1. contatoDoTurno: 403 sem_permissao (conta suspensa) ──────────────────────
+-- ── 1. contatoDoTurno: 410 para a conta suspensa ──────────────────────────────
+-- Antes: 403 sem_permissao/conta_suspensa. Na 0.2.122 a operação saiu, e a suspensa recebe a mesma resposta.
 select throws_ok(
   pg_temp.por((select profissional_suspenso from ids), format(
     $$ select public.contato_do_turno(%L::uuid) $$, ((select r from cand1)->>'turno_id')::uuid)),
   'PGRST',
-  pg_temp.erro('sem_permissao', 'conta_suspensa'),
-  '1. contatoDoTurno: conta suspensa recebe 403 sem_permissao'
+  pg_temp.erro('contato_descontinuado'),
+  '1. contatoDoTurno: conta suspensa recebe 410 contato_descontinuado'
 );
 
--- ── 2. contatoDoTurno: 404 nao_encontrado (turno inexistente) ──────────────────
+-- ── 2. contatoDoTurno: 410 para turno inexistente ──────────────────────────────
+-- Antes: 404 nao_encontrado. A resposta agora não depende do turno, que nem é lido.
 select throws_ok(
   pg_temp.por((select profissional_1 from ids),
     $$ select public.contato_do_turno('c4850000-0000-4000-8000-000000000099'::uuid) $$),
   'PGRST',
-  pg_temp.erro('nao_encontrado'),
-  '2. contatoDoTurno: turno inexistente recebe 404 nao_encontrado'
+  pg_temp.erro('contato_descontinuado'),
+  '2. contatoDoTurno: turno inexistente recebe 410 contato_descontinuado'
 );
 
 -- ── 3. cancelarPosicao: 409 posicao_nao_cancelavel ─────────────────────────────

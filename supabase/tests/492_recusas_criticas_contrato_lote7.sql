@@ -6,7 +6,7 @@
 -- 3.  retirarCandidatura (422 campo_obrigatorio)
 -- 4.  reabrirPorAtraso (422 campo_obrigatorio)
 -- 5.  confirmarCheckinManual (422 campo_obrigatorio)
--- 6.  contatoDoTurno (422 campo_obrigatorio)
+-- 6.  contatoDoTurno (410 contato_descontinuado com turno_id nulo; era 422 até a 0.2.121)
 -- 7.  detalheVaga (422 campo_obrigatorio)
 -- 8.  candidatosDaVaga (422 campo_obrigatorio)
 -- 9.  republicarVaga (422 campo_obrigatorio)
@@ -130,13 +130,14 @@ select throws_ok(
   '5. confirmarCheckinManual com turno_id nulo recusa 422 campo_obrigatorio'
 );
 
--- 6. contatoDoTurno: 422 campo_obrigatorio (turno_id nulo)
+-- 6. contatoDoTurno: 410 mesmo sem turno_id
+-- Antes: 422 campo_obrigatorio. Desde a 0.2.122 o parâmetro é opcional e ignorado.
 select throws_ok(
   pg_temp.por((select profissional_id from ids),
     $$ select public.contato_do_turno(null) $$),
   'PGRST',
-  pg_temp.erro('campo_obrigatorio', 'turno_id'),
-  '6. contatoDoTurno com turno_id nulo recusa 422 campo_obrigatorio'
+  pg_temp.erro('contato_descontinuado'),
+  '6. contatoDoTurno com turno_id nulo recusa 410 contato_descontinuado'
 );
 
 -- 7. detalheVaga: 422 campo_obrigatorio (vaga_id nula)

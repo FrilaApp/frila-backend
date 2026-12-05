@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.116
+  version: 0.2.123
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -19,7 +19,7 @@ info:
       de leitura, e nenhuma tem política de escrita para os clientes. As duas tabelas de operação,
       `entrada_demonstracao` e `pedido_de_exclusao`, não têm política nenhuma: ninguém as lê pela API. As funções que gravam são `SECURITY DEFINER`:
       conferem por dentro quem chama, o perfil (RN25) e o papel, e só então escrevem. O que é da outra
-      parte (perfil público, contato) também sai por função, só com as colunas permitidas. As políticas
+      parte (perfil público) também sai por função, só com as colunas permitidas. As políticas
       estão na Modelagem de Banco de Dados.
     - **Três portas.** `rest/v1` (tabelas e RPC), `auth/v1` (Supabase Auth, pelo SDK) e `functions/v1`
       (Edge Functions, só onde o Postgres não basta: arquivos de exportação, exclusão de conta e os
@@ -66,7 +66,6 @@ info:
     |---|---|---|
     | 401 | `nao_autenticado`, `PGRST301` e afins | Token ausente, expirado, inválido ou de conta já encerrada/anonimizada (RF25) |
     | 403 | `sem_permissao` | Autenticado, mas sem papel para a ação (RF21); ou profissional sem turno verificado prévio na casa ao incluir na equipe (UC11). `details`: `conta_suspensa` quando a conta está suspensa e a ação exige conta ativa (RN13), ou `sem_turno_cumprido` (UC11) |
-    | 403 | `contato_expirado` | Contato pedido depois de 7 dias do fim do turno (RN10) |
     | 404 | `nao_encontrado` | O recurso não existe ou não é visível para quem pede (inclui bloqueio, RF26, e vaga ocultada pela moderação da Equipe Frila, diretriz 1.2) |
     | 409 | `posicao_ja_preenchida` | Alguém chegou antes (RN19). **Funcionamento normal no modo urgência** |
     | 409 | `vaga_encerrada` | A vaga fechou, já começou ou foi cancelada por outro autor. Reenvio pelo mesmo contratante autor do cancelamento devolve 200 (0.2.35). Posição reaberta por atraso: a partir de `fim_em - 1 h` |
@@ -92,6 +91,7 @@ info:
     | 403 | `sem_permissao` + `recurso_desligado` | O recurso está desligado no servidor (`ConfiguracaoDoApp.recursos`, 0.2.54, RN46) |
     | 403 | `sem_permissao` + `termos_pendentes` | A busca de profissionais (e o caminho da busca em `chamar_profissional`) exige os Termos 1.1 ou mais novos aceitos; o app pede o aceite em `aceitar_termos` (0.2.90) |
     | 409 | `midia_indisponivel` | `pedir_nova_analise_midia` em mídia que não está `recusada` nem `nao_publicada`; `details: estado_invalido` ou `expurgada` (0.2.54) |
+    | 410 | `contato_descontinuado` | `contato_do_turno`, desativada na 0.2.122: o Frila não troca contato entre as partes |
     | 422 | `midia_invalida` | Mídia recusada na entrada; `details`: `formato`, `tamanho`, `metadados` (tipo pelo cabeçalho ou EXIF presente), `limite_atingido` ou `tipo_indisponivel` (0.2.54) |
     | 422 | `funcao_nao_marcada` | `definir_servicos` com função que o profissional não marcou no perfil (0.2.53, RN27) |
     | 422 | `campo_invalido` | O campo veio, e o valor é recusado pela regra; `details` diz qual campo. Distinto de `campo_obrigatorio`, que é ausência — a tela destaca o mesmo campo, com texto diferente. Em `publicar_escala`, `details` é o caminho do campo (0.2.96) |
@@ -116,6 +116,156 @@ info:
     | 429 | `limite_excedido` | Limite de requisições |
 
     ## Estado
+
+    **Versão 0.2.123, de 04/12/2026.** Cadastro sem telefone (`frila-backend` #396), só no contrato.
+    Decisão do Cauê de 04/12/2026: "vamos parar de pedir o telefone no cadastro". Desde 04/11/2026 o
+    Frila não troca contato entre as partes e, desde a 0.2.122, nenhuma resposta traz o contato da
+    outra parte: o telefone deixou de ter uso no produto. **O servidor ainda não mudou:** até o PR do
+    `frila-backend` desta frente ele segue como na 0.2.122, exigindo o telefone no cadastro.
+
+    - **`criar_conta`:** o `telefone` deixa de ser obrigatório e de ser pedido. Os três apps (iOS,
+      Android e web) param de mandar o campo: ele some do corpo, nem vazio nem `null`. O contrato o
+      mantém como **opcional e `deprecated`**, e o servidor o **ignora**: não confere o formato, não o
+      guarda e não recusa a chamada. Fica no esquema porque o PostgREST responde `404` (`PGRST202`) à
+      chamada que traz um argumento que a função não conhece; o servidor que o tirasse do pedido
+      quebraria o app já instalado que ainda o manda. Ignorar, em vez de guardar, é minimização: o
+      dado não tem mais finalidade (LGPD, art. 6º, III). A justificativa "porque é o contato do turno
+      (RN10)" sai do texto.
+    - **Respostas:** nenhuma devolve o telefone de ninguém. `Usuario.telefone`, que `criar_conta` e
+      `minha_conta` usam, **continua obrigatório e continua texto, mas o servidor manda sempre `""`**:
+      nunca o número, haja ou não telefone gravado. A chave fica por compatibilidade: os apps já
+      instalados leem o campo como texto obrigatório (iOS `UsuarioDTO.telefone: String`, Android
+      `UsuarioDto.telefone: String`), e sem a chave, ou com `null`, o app da loja falharia ao ler a
+      conta e o login quebraria. O campo fica `deprecated`, o esquema diz o valor (`const: ""`) e a
+      chave só sai numa versão que exija um app novo (hoje não há versão mínima).
+    - **`exportar-meus-dados`:** o titular continua recebendo o telefone que tem guardado, se tiver,
+      porque é dado dele (LGPD, art. 18). `MeusDados.conta` passa a usar o esquema novo
+      `UsuarioExportado`, que é o `Usuario` com `telefone` opcional (formato E.164 ou `null`). Conta
+      criada daqui em diante não tem telefone, e o servidor devolve `telefone: null`.
+    - **Telefones já gravados:** ficam na base, sem aparecer a ninguém. Apagá-los é irreversível e só
+      acontece depois do parecer da Bússola e do OK do Cauê.
+
+    **Compatibilidade.** Compatível com o app já instalado: o pedido fica mais permissivo (o campo
+    segue aceito) e, na resposta, a chave e o tipo não mudam, só o valor (sempre vazio). Por isso não
+    há exceção nova no `api/README.md`. Os apps novos, nos PRs do `frila-frontend` desta frente,
+    deixam de mandar o telefone e aceitam a chave ausente, `null` ou `""`; tirar a chave da resposta é
+    uma versão futura, que só vale com versão mínima nova do app. Não foi conferido se o app da loja
+    é exatamente o código lido na `main` do `frila-frontend`.
+
+    **Fica de fora:** o esquema `Contato` continua `deprecated`, só para os clientes já gerados; o evento
+    de telemetria `contato_aberto` segue no enum, sem uso; a Política de Privacidade e os Termos não
+    mudam aqui (a Bússola propõe o texto, com o OK do Cauê).
+
+    **Versão 0.2.122, de 30/11/2026.** Fase 2 do contato fora do app (`frila-backend` #396), só no
+    contrato. Executa a decisão de produto de 04/11/2026 (Fabrício e Cauê), anunciada na 0.2.49:
+    **o Frila não troca contato entre as partes.** O servidor ainda não mudou: até a implementação da
+    Fase 2, que vem depois do `frila-backend` #690, ele segue como na 0.2.121.
+
+    - **`GET /rpc/contato_do_turno`** continua publicada e `deprecated`, e passa a recusar toda chamada
+      autenticada com **`410 contato_descontinuado`**, sem ler o turno nem a outra conta, qualquer que
+      seja o `turno_id`, que deixa de ser obrigatório. Token ausente, expirado, inválido ou de conta
+      encerrada continua `401`. Saem as respostas `200`, `403`, `404` e `422` e o código
+      `403 contato_expirado`.
+    - **`candidatar` e `escolher_candidato`:** o servidor manda `contato: null`, sempre.
+    - **`Turno.contato_visivel_ate`** (`meus_turnos` e a exportação dos próprios dados): `null`, sempre.
+    - Os três campos seguem no esquema, opcionais como desde a 0.2.49, e passam a aceitar só `null`. O
+      esquema `Contato` fica separado, para os clientes já gerados: nenhuma resposta o usa.
+    - O aviso de `confirmacao` na tabela de textos deixa de prometer o contato.
+
+    **Compatibilidade.** Desativar `contato_do_turno` muda uma operação que existe, e a regra do
+    `api/README.md` pede função nova. A exceção fica registrada aqui: a 0.2.49 já avisava que o servidor
+    deixaria de devolver o contato ou desativaria a função, com a resposta declarada em versão própria; a
+    decisão é o próprio fim do dado, e uma `contato_do_turno_v2` não teria o que devolver; e, na `main`
+    do `frila-frontend` em 30/11/2026, nenhum dos três apps chama a operação (o iOS ainda tem o método na
+    camada de dados, sem chamada). **Isso não é compatibilidade com todo app já instalado:** um build
+    anterior à Fase 1, de antes de 04/11/2026, passa a receber a recusa e, se tratar o contato ou o prazo
+    como obrigatórios, pode falhar ao ler a confirmação ou a lista de turnos (risco que o pgTAP 151 do
+    backend registra). Não foi conferido se algum build desses ainda está instalado.
+
+    **Sem versão mínima.** Em 13/11/2026 o Cauê chamou de "totalmente desnecessário" exigir a versão
+    mínima 1.1 do iOS. Em 30/11/2026 a Fase 2 foi liberada sem subir a versão mínima, com base nessa
+    decisão.
+
+    **Fica de fora:** o telefone no cadastro continua obrigatório, com decisão pendente; a justificativa
+    "porque é o contato do turno (RN10)", em `criar_conta`, perdeu o objeto e se corrige junto com essa
+    decisão. O telefone da própria conta continua em `Usuario` e na exportação dos próprios dados. O
+    evento de telemetria `contato_aberto` continua no enum, sem uso. Os Termos publicados não mudam aqui.
+
+    **Versão 0.2.121, de 28/11/2026.** Registra a decisão do JP de 27/11: os 60 segundos
+    de cooldown de reenvio OTP são temporários. A volta a 30 segundos fica para a conclusão da
+    remessa atual de login e depende de alinhar `max_frequency` no Auth do ambiente com
+    `cooldown_reenvio_otp_segundos` no backend. Os clientes respeitam `reenviar_em_segundos`
+    efetivo devolvido pelo servidor. Esta descrição não confirma que a virada já ocorreu em
+    nenhum ambiente. Atualiza as descrições de `ConfiguracaoDoApp`, `autenticar-senha` e
+    `reenviar-dispositivo-otp`, sem mudar tipos, rotas, campos ou obrigatoriedade.
+
+    **Versão 0.2.120, de 27/11/2026.** Atualiza `POST /functions/v1/reenviar-dispositivo-otp`
+    (`reenviarDispositivoOtp`) para explicitar cooldown efetivo configurável no servidor (padrão 60 segundos;
+    objetivo de 30 segundos condicionado ao alinhamento de `max_frequency` no Auth do ambiente), preservando
+    teto de 3 reenvios por desafio, reserva atômica pré-envio (contabilizada mesmo em `429` ou falha Auth,
+    sem rollback) e obrigatoriedade de os clientes respeitarem `reenviar_em_segundos` efetivo devolvido pelo
+    servidor; adiciona também o campo opcional `reenviar_em_segundos` na resposta `desafio_otp` de
+    `POST /functions/v1/autenticar-senha` e o campo opcional `reenviar_otp_em_segundos` em
+    `ConfiguracaoDoApp` (`/rpc/configuracao_do_app`). Check-in presencial (60 s) permanece inalterado.
+
+    **Versão 0.2.119, de 26/11/2026.** Operação nova, `solicitar_upload_midia_v2`: devolve o token de
+    envio da foto em campo próprio (`upload_token`) e uma `upload_url` **sem** token na query. O app
+    manda o token no cabeçalho `X-Upload-Token` do `PUT` para `enviar-midia`. Motivo (B-102, Fase 2):
+    o Supabase grava a URL inteira dos pedidos às Edge Functions nos logs da plataforma
+    (`function_edge_logs`), e com o token na query ele ia junto (CWE-532, exposição de informação em
+    log). O token é de uso único e a 0.2.110 já reduziu a validade para 15 min; a v2 tira o token do
+    log. Adição compatível, por isso sobe o patch: parâmetros de entrada e recusas iguais aos da
+    `solicitar_upload_midia`; a resposta da v2 não traz `upload_url_miniatura` (descontinuado na
+    0.2.57). **O que não muda:** `solicitar_upload_midia` (v1) continua valendo, sem aviso de
+    descontinuação, até a versão mínima do app subir; `confirmar_upload_midia` segue igual. **O que
+    fica para depois:** a migração da `solicitar_upload_midia_v2` e o cabeçalho `X-Upload-Token` em
+    `enviar-midia` (frila-backend), e a troca da chamada nos apps; enquanto o backend não entrega, a
+    operação existe só neste contrato. Os rascunhos #257 (0.2.98), #305 (0.2.108), #306 (0.2.109)
+    e #322 (0.2.114) reservaram números abaixo da 0.2.118 que já está na `main`; quem for mesclar renumera.
+
+    ---
+
+    **Versão 0.2.118, de 26/11/2026.** Registra a decisão formal da `ADR-003` (Opção A, 26/11/2026)
+    para `POST /functions/v1/autenticar-social` (`autenticarSocial`): aceito o *Automatic Identity
+    Linking* nativo do GoTrue para Apple e Google quando o e-mail verificado coincide com conta
+    existente (preservando `auth.uid`), mantendo Apple Private Relay (`*@privaterelay.appleid.com`)
+    como identidade distinta (`auth.uid` novo). Documenta também o gate server-side fail-closed
+    `LOGIN_SOCIAL_ATIVO` (default desligado, retornando `503 indisponivel` antes de GoTrue/SQL),
+    a canonicalização estrita base64url do `id_token` (`422 campo_invalido` para aliases de bits)
+    e o rate limit mobile fail-closed sem `cf-connecting-ip` (`503 indisponivel`). Nenhum campo,
+    status ou operação nova.
+
+    ---
+
+    **Versão 0.2.117, de 25/11/2026.** Fundação server-side de login social Apple e Google
+    compatível com `privado.sessoes_verificadas`, `estado_autenticacao` e enforcement de dispositivo
+    30 dias (modo sombra permanece desligado). Acrescenta a Edge Function
+    `POST /functions/v1/autenticar-social` (`autenticarSocial`) com três fluxos:
+    (a) `iniciar_pkce`, que registra transação atômica server-side em
+    `privado.transacoes_oauth_social` vinculando `(provedor, code_challenge_hash, callback_url)`
+    com TTL de 10 min e devolve `transacao_id` + `url_autorizacao`;
+    (b) `pkce`, que antes de chamar `/auth/v1/token?grant_type=pkce` consome atomicamente a
+    transação exigindo correspondência exata tanto em `privado.transacoes_oauth_social` quanto no
+    estado autoritativo do GoTrue em `auth.flow_state` (`auth_code`, `provider_type`,
+    `code_challenge`, `code_challenge_method = 's256'`) — impedindo substituição do código via
+    `/auth/v1/authorize` público mesmo em contas multivinculadas Apple+Google (sem confiar em
+    `app_metadata.provider` histórico nem em `amr`);
+    (c) `id_token`, que valida o `id_token` + `nonce` bruto contra o provedor declarado no GoTrue e,
+    somente após validação do Auth (preservando retries após 5xx/rede), consome atomicamente o hash
+    SHA-256 canônico em `privado.tokens_sociais_consumidos` (sem persistir token bruto; replay
+    retorna `409 token_ja_usado` e revoga `scope=local`). Limpeza limitada de artefatos expirados
+    (`privado.limpar_artefatos_login_social_expirados`) mantém margem de 1h pós-expiração. Em ambos
+    os fluxos de conclusão, comprova `auth.identities`, grava `privado.sessoes_verificadas`
+    (revogável online), renova o JWT via `refresh_token` para o hook emitir
+    `dispositivo_verificado = true` e devolve `Sessao`. Sessões criadas diretamente no GoTrue fora
+    desta porta não entram em `privado.sessoes_verificadas` e são bloqueadas sob enforcement. Contas
+    com identidade social ativa (`apple` ou `google`) sem `encrypted_password` não ficam presas em
+    `precisa_definir_senha = true`. **Bloqueio de política antes de Prod:** a política do projeto
+    não autoriza fusão implícita de contas por e-mail; como o GoTrue pode executar automatic
+    identity linking por e-mail verificado (retornando 200), habilitar Apple/Google em Prod exige
+    decisão formal prévia ou controle comprovado no servidor Auth.
+
+    ---
 
     **Versão 0.2.116, de 25/11/2026.** O piso de R$ 50,00 e o teto de R$ 2.000,00 da diária viram
     **só referência**, sem bloqueio (decisão dos três sócios, 25/11/2026; B-124). Qualquer `valor_centavos`
@@ -817,8 +967,9 @@ info:
       `false`. É o interruptor do servidor: no Prod, os dois nascem desligados até o jurídico e o
       ROPA liberarem. Recurso desligado: as operações dele respondem `403 sem_permissao` com
       `details: recurso_desligado`, e o app esconde a entrada.
-    - **Mídia:** `solicitar_upload_midia` (URL de envio de uso único por 15 min, bucket privado; 0.2.63, prazo 0.2.110),
-      `confirmar_upload_midia` (só enfileira a análise; nada é publicado antes da decisão),
+    - **Mídia:** `solicitar_upload_midia` (URL de envio de uso único por 15 min, bucket privado; 0.2.63, prazo 0.2.110)
+      e `solicitar_upload_midia_v2` (0.2.119: o token vai em `upload_token`, fora da URL, e o app o manda no
+      cabeçalho `X-Upload-Token`), `confirmar_upload_midia` (só enfileira a análise; nada é publicado antes da decisão),
       `remover_midia`, `minhas_midias` e `pedir_nova_analise_midia` (uma vez por foto, com modelo
       mais forte). Só `foto_perfil`; outro `tipo` é recusado com
       `422 midia_invalida` (`tipo_indisponivel`).
@@ -2064,7 +2215,7 @@ tags:
   - name: Candidatura e confirmação
     description: Candidatura sem formulário e confirmação sem duplicidade (RF08, RF09, RF10, RN19, RN24).
   - name: Turno
-    description: Contato, aviso a caminho, check-in, check-out, cancelamento e reabertura (RF11, RF12, RF13, RF14, RN10, RN22).
+    description: Aviso a caminho, check-in, check-out, cancelamento e reabertura (RF11, RF12, RF13, RF14, RN22).
   - name: Avaliação e reputação
     description: Avaliação binária e perfil público com denominador (RF15, RF16, RN07, RN08).
   - name: Painel do gestor
@@ -2293,11 +2444,11 @@ paths:
       description: |
         Cria a linha de `usuario` ligada à conta de autenticação do chamador. O e-mail vem da conta
         já confirmada pelo código. O perfil (`profissional` ou `contratante`) é gravado aqui e não
-        muda depois (RN25): para usar o outro perfil, a pessoa cria outra conta, com outro e-mail. O
-        telefone é obrigatório, porque é o contato do turno (RN10); o banco confere só o formato, sem
-        verificação por SMS, e o mesmo número pode estar em outra conta. A maioridade é verificada
-        no banco pela data de nascimento, e não por um booleano enviado pela tela (RN20). Nenhum
-        documento é pedido aqui (RN14).
+        muda depois (RN25): para usar o outro perfil, a pessoa cria outra conta, com outro e-mail. **Desde
+        a 0.2.123 o telefone não é pedido:** o Frila não troca contato entre as partes. Os apps não
+        mandam o campo; se algum app já instalado ainda o mandar, o servidor o ignora (não confere, não
+        guarda, não recusa). A maioridade é verificada no banco pela data de nascimento, e não por um
+        booleano enviado pela tela (RN20). Nenhum documento é pedido aqui (RN14).
 
         Se o app consultou a faixa etária do aparelho (Declared Age Range), envia o resultado
         em `sinal_idade`. O servidor guarda só a faixa, o método e o instante da aferição —
@@ -2321,7 +2472,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [perfil, nome, telefone, nascimento, termos_versao]
+              required: [perfil, nome, nascimento, termos_versao]
               properties:
                 perfil:
                   $ref: '#/components/schemas/PerfilConta'
@@ -2329,7 +2480,14 @@ paths:
                   type: string
                   minLength: 2
                 telefone:
-                  $ref: '#/components/schemas/Telefone'
+                  deprecated: true
+                  type: [string, 'null']
+                  description: |
+                    0.2.123. Não é mais pedido: os apps não mandam o campo, e o servidor ignora o que
+                    vier (qualquer texto, inclusive vazio ou fora do formato E.164): não confere, não
+                    guarda e não recusa a chamada. Fica no esquema só para o app já instalado que
+                    ainda o manda, porque o PostgREST responde `404` (`PGRST202`) à chamada com um
+                    argumento que a função desconhece.
                 nascimento:
                   type: string
                   format: date
@@ -2785,6 +2943,10 @@ paths:
         `estabelecimento_id` para a foto ou logo da casa, por membro da casa). Outro `tipo` é
         `422 midia_invalida` (`tipo_indisponivel`). Formato fora de JPEG é `formato`; acima de 5 MB,
         `tamanho`. Trocar a foto é enviar outra: a anterior aprovada continua até a nova ser aprovada.
+
+        **0.2.119.** O token desta `upload_url` vai na query e, por isso, aparece nos logs de requisição
+        da plataforma. A operação não muda e segue valendo, sem descontinuação, até a versão mínima do
+        app subir. O app que já trata o token fora da URL usa `solicitar_upload_midia_v2`.
       x-requisitos: [RN37, RN46]
       requestBody:
         required: true
@@ -2825,6 +2987,92 @@ paths:
                     description: 0.2.57. Descontinuado antes de ser usado; o servidor gera a miniatura. Pode vir ausente.
                     type: string
                     format: uri
+                  expira_em:
+                    $ref: '#/components/schemas/Instante'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          description: |
+            `sem_permissao` com `details: recurso_desligado` quando `foto_de_perfil` está desligado em
+            todas as plataformas (0.2.105: o servidor não recebe a plataforma; o desligado por plataforma ou
+            por versão é o app que esconde, pela `configuracao_do_app`); `conta_suspensa` quando a conta está
+            suspensa.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/solicitar_upload_midia_v2:
+    post:
+      tags: [Cadastro e perfil]
+      operationId: solicitarUploadMidiaV2
+      summary: Pedir a URL e o token para enviar uma foto, com o token fora da URL
+      description: |
+        0.2.119. Faz o mesmo que `solicitar_upload_midia` (cria a mídia em `enviando`, para o bucket
+        privado `midia-perfil`, com as mesmas regras de `tipo`, formato, tamanho, dono e permissão), mas
+        devolve o token de envio em campo próprio. Motivo: o Supabase grava a URL inteira dos pedidos às
+        Edge Functions nos logs da plataforma (`function_edge_logs`); com o token na query da
+        `upload_url` da v1, o token ia junto para o log (CWE-532). Na v2 a `upload_url` não carrega
+        token, e o log só vê o `midia_id`.
+
+        **Envio.** O app faz `PUT` na `upload_url` (Edge Function `enviar-midia`) com o JPEG no corpo,
+        `Content-Type: image/jpeg` e o cabeçalho **`X-Upload-Token: <upload_token>`**, **sem** o token da
+        sessão. O token nunca vai na URL. O resto vale como na v1: o token é opaco e de **uso único**, o
+        servidor guarda só o seu hash, 2xx quer dizer gravado, e qualquer outra resposta é falha que não
+        grava nada (token ausente, inválido, vencido ou já usado, mídia fora de `enviando`, corpo acima
+        de 5 MB ou fora de JPEG). Para tentar de novo, o app pede outra URL e outro token. Depois do 2xx,
+        `confirmar_upload_midia` segue igual.
+
+        O prazo é o da v1 (15 min desde a 0.2.110) e `expira_em` informa o instante. A resposta não
+        traz `upload_url_miniatura`: o servidor gera a miniatura (0.2.57). Nenhum código de recusa novo:
+        as recusas são as da `solicitar_upload_midia`.
+
+        **Coexistência.** `solicitar_upload_midia` (v1) continua valendo até a versão mínima do app
+        subir; o app escolhe uma das duas por pedido. O `upload_token` é um segredo: o app não o grava
+        em disco, não o registra em log nem o envia em telemetria.
+      x-requisitos: [RN37, RN46]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tipo, mime, bytes]
+              properties:
+                tipo:
+                  $ref: '#/components/schemas/TipoMidia'
+                mime:
+                  type: string
+                  example: image/jpeg
+                bytes:
+                  type: integer
+                  minimum: 1
+                estabelecimento_id:
+                  description: Para a foto ou o logo da casa. Exige ser membro do estabelecimento.
+                  $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Mídia criada, URL de envio sem token e token de envio.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [midia_id, upload_url, upload_token, expira_em]
+                properties:
+                  midia_id:
+                    $ref: '#/components/schemas/Uuid'
+                  upload_url:
+                    description: URL da Edge Function `enviar-midia`, só com `midia_id` na query e **sem token**. `PUT` com o JPEG e o cabeçalho `X-Upload-Token`, sem o token da sessão.
+                    type: string
+                    format: uri
+                  upload_token:
+                    description: Token de envio, de uso único e válido até `expira_em`. 64 caracteres hexadecimais em minúsculas. Vai no cabeçalho `X-Upload-Token` do `PUT`, nunca na URL. É segredo; não se registra em log.
+                    type: string
+                    pattern: '^[0-9a-f]{64}$'
+                    minLength: 64
+                    maxLength: 64
                   expira_em:
                     $ref: '#/components/schemas/Instante'
         '401':
@@ -4197,8 +4445,8 @@ paths:
         trabalho só por `detalhe_chamada`, sem endereço (RN28, RN36).
 
         Tudo o que o profissional vê antes de se candidatar (UC03, passo 2). Sem documento do
-        estabelecimento e sem contato de ninguém: o telefone sai por `contato_do_turno`, depois da
-        confirmação e dentro do prazo (RN10).
+        estabelecimento e sem contato de ninguém: o Frila não troca contato entre as partes, antes ou
+        depois da confirmação (0.2.122).
 
         Conta de contratante recebe `422 perfil_incompativel`. Vaga que o profissional não deveria
         alcançar — bloqueio entre as partes (RF26), conta de demonstração ou vaga ocultada pela
@@ -4313,7 +4561,7 @@ paths:
         O profissional se candidata à vaga; o servidor escolhe a posição.
 
         - **Modo urgência:** o primeiro elegível que aceita é confirmado na hora, por escrita
-          condicional no banco (RN19). A resposta já traz o turno e o contato da outra parte (RN10).
+          condicional no banco (RN19). A resposta já traz o turno; `contato` vem `null` (0.2.122).
           O profissional e cada membro do estabelecimento recebem o aviso `confirmacao` (RF10).
         - **Modo seleção:** a candidatura fica pendente até o contratante escolher, com `posicao_id`,
           `turno_id` e `contato` nulos — a posição só é decidida na escolha. Ela vale até a vaga
@@ -4366,11 +4614,7 @@ paths:
                     candidatura_id: 6f1c2a4e-2b7d-4c5e-9a1f-3d2e1c0b9a88
                     posicao_id: 0b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
                     turno_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f0b8a7c6d
-                    contato:
-                      nome: Bar do Zé
-                      telefone: '+5561999990000'
-                      whatsapp_url: https://wa.me/5561999990000
-                      visivel_ate: '2026-09-27T06:00:00Z'
+                    contato: null
                 selecao:
                   summary: Modo seleção — aguardando a escolha
                   value:
@@ -4513,7 +4757,7 @@ paths:
       summary: Escolher um candidato no modo seleção
       description: |
         Confirma o candidato numa posição aberta da vaga, com a mesma escrita condicional do modo
-        urgência (RN19). Respostas: `200` com o turno e o contato do profissional; `409
+        urgência (RN19). Respostas: `200` com o turno (`contato` vem `null`, 0.2.122); `409
         posicao_ja_preenchida` se todas as posições já foram ocupadas; `409 candidatura_indisponivel`
         se o candidato retirou ou a candidatura expirou; `422 inelegivel` com `turno_sobreposto` se ele
         foi confirmado em outro turno que se cruza com este (RN21); `422 vaga_oculta` se a vaga foi
@@ -5306,9 +5550,8 @@ paths:
         da casa — senão `403 sem_permissao`. Conta de contratante **sem** `estabelecimento_id`
         recebe lista vazia, e não erro.
 
-        Nenhum telefone sai por aqui: o contato sai por `contato_do_turno`, que confere o prazo de
-        RN10. `contato_visivel_ate` vem em cada turno para que a tela saiba se pode oferecer o botão
-        antes de tocá-lo.
+        Nenhum telefone sai por aqui nem por outra operação: o Frila não troca contato entre as partes
+        (0.2.122). `contato_visivel_ate` continua no esquema por compatibilidade e vem `null`.
 
         **O turno cancelado continua na lista** (RN12): o cancelamento não apaga o registro do que
         foi combinado. Desde a 0.2.31 ele vem com `estado: cancelada`, e é por esse campo que a tela
@@ -5356,55 +5599,48 @@ paths:
     get:
       tags: [Turno]
       operationId: contatoDoTurno
-      summary: Contato da outra parte do turno
+      summary: Desativada, recusa com 410 contato_descontinuado
       deprecated: true
       description: |
-        **Descontinuada na 0.2.49.** Decisão de produto de 04/11/2026: a troca de contatos entre
-        contratante e contratado não deve ser praticada nem explicitada no app. Isso sobrescreve a
-        US13 e a RN10 (contato liberado até 7 dias depois do turno) e deixa sem objeto o evento de
-        telemetria `contato_aberto` (abertura do WhatsApp). A RN15, de dado pessoal fora de log e de
-        push, continua valendo (correção de citação na 0.2.57). A coordenação do turno passa a ser só pelos sinais que já
-        existem: instruções de chegada, "Estou a caminho", alerta de atraso, check-in, check-out,
-        cancelamento e suporte.
+        **Descontinuada na 0.2.49 e desativada na 0.2.122.** Decisão de produto de 04/11/2026: a troca de
+        contatos entre contratante e contratado não deve ser praticada nem explicitada no app. Isso
+        sobrescreve a US13 e a RN10 (contato liberado até 7 dias depois do turno) e deixa sem objeto o
+        evento de telemetria `contato_aberto` (abertura do WhatsApp). A RN15, de dado pessoal fora de log
+        e de push, continua valendo (correção de citação na 0.2.57). A coordenação do turno passa a ser só
+        pelos sinais que já existem: instruções de chegada, "Estou a caminho", alerta de atraso,
+        check-in, check-out, cancelamento e suporte.
 
-        O app deixa de chamar esta operação. Enquanto o servidor não for alterado (Fase 2, issue
-        #396 do backend), ela segue respondendo como descrito abaixo, para os apps já publicados.
-        Quando a Fase 2 chegar, o servidor deixa de devolver o contato ou desativa a função, e o
-        comportamento exato dessa resposta será declarado numa versão própria do contrato, junto
-        com a implementação. Não gere cliente novo contra esta operação.
+        **Resposta.** Toda chamada autenticada, de conta ativa ou suspensa, recebe
+        `410 contato_descontinuado`. A operação não lê o turno nem a outra conta: a resposta é a mesma
+        para turno próprio, alheio, inexistente, `turno_id` ausente ou bloqueio entre as partes, e por
+        isso não revela se um turno existe. A verificação de conta continua rodando primeiro: token
+        ausente, expirado, inválido ou de conta encerrada ou anonimizada recebe `401` (RF25, RNF08).
 
-        Comportamento vigente até lá: só existe depois da confirmação e só até 7 dias depois do
-        fim do turno (RN10). A base legal é a execução do contrato (LGPD, art. 7º, V). Depois do
-        prazo, `403 contato_expirado`, para os dois lados; o sétimo dia conta inteiro.
-
-        Token de conta encerrada/anonimizada não lê contatos (RF25, RNF08): a verificação de conta
-        ativa roda antes de qualquer leitura e recusa com `401 nao_autenticado`.
-
-        Todo o resto é `404 nao_encontrado`: antes da confirmação, para quem não é nenhum dos dois
-        lados, e quando há bloqueio entre as partes. Um `403` confirmaria que aquele turno existe a
-        quem não deveria saber.
+        **Até o servidor mudar** (Fase 2, `frila-backend` #396), ele responde como na 0.2.121: o contato
+        depois da confirmação e até 7 dias depois do fim do turno, `403 contato_expirado` depois disso e
+        `404 nao_encontrado` no resto. Não gere cliente novo contra esta operação.
       x-requisitos: [RF11, RF25, RN10, RNF08]
       parameters:
         - name: turno_id
           in: query
-          required: true
+          required: false
+          description: Ignorado desde a 0.2.122. Continua declarado por causa dos clientes já publicados.
           schema:
             $ref: '#/components/schemas/Uuid'
       responses:
-        '200':
-          description: Contato.
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '410':
+          description: Operação desativada.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Contato'
-        '401':
-          $ref: '#/components/responses/NaoAutenticado'
-        '403':
-          $ref: '#/components/responses/SemPermissao'
-        '404':
-          $ref: '#/components/responses/NaoEncontrado'
-        '422':
-          $ref: '#/components/responses/ParametroObrigatorio'
+                $ref: '#/components/schemas/Erro'
+              example:
+                code: contato_descontinuado
+                message: contato_descontinuado
+                details: null
+                hint: null
 
   /rpc/avisar_a_caminho:
     post:
@@ -6934,6 +7170,15 @@ paths:
                         format: date-time
                       descartar_device_token:
                         type: boolean
+                      reenviar_em_segundos:
+                        type: integer
+                        description: |
+                          Cooldown efetivo devolvido pelo servidor, que os clientes devem respeitar.
+                          Os 60 segundos são temporários (decisão do JP, 27/11/2026); a volta a 30
+                          fica para a conclusão da remessa atual de login, condicionada ao alinhamento
+                          de `max_frequency` no Auth do ambiente com `cooldown_reenvio_otp_segundos`
+                          no backend. Esta descrição não confirma a virada em nenhum ambiente.
+                          Campo opcional para retrocompatibilidade.
         '401':
           $ref: '#/components/responses/NaoAutenticado'
         '422':
@@ -7036,9 +7281,16 @@ paths:
       operationId: reenviarDispositivoOtp
       summary: Reenviar código OTP de um desafio login_dispositivo ativo
       description: |
-        0.2.112. Mantém o mesmo `desafio_id`, não incrementa tentativas de verificação do código,
-        exige cooldown mínimo de 60 segundos e teto de 3 reenvios por desafio, disparando OTP com
-        `create_user: false` para o e-mail resolvido no servidor.
+        0.2.112 (atualizado 0.2.121). Mantém o mesmo `desafio_id`, não incrementa tentativas de
+        verificação do código e exige cooldown efetivo configurável no servidor. Os 60 segundos são
+        temporários (decisão do JP, 27/11/2026); a volta a 30 fica para a conclusão da remessa atual
+        de login, condicionada ao alinhamento de `max_frequency` no Auth do ambiente com
+        `cooldown_reenvio_otp_segundos` no backend. Esta descrição não confirma a virada em nenhum
+        ambiente. Mantém teto de 3 reenvios por desafio, disparando OTP com `create_user: false` para o e-mail
+        resolvido no servidor. A tentativa é reservada e contabilizada atomicamente antes do envio
+        ao provedor Auth (inclusive em caso de `429` ou falha transitória, sem rollback). `429`
+        ainda pode ocorrer por outros fluxos ao mesmo e-mail ou limites globais SMTP/Auth. Clientes
+        devem respeitar `reenviar_em_segundos` efetivo devolvido pelo servidor.
       security:
         - chaveDoProjeto: []
       x-requisitos: [RF01]
@@ -7187,6 +7439,150 @@ paths:
                     type: integer
         '401':
           $ref: '#/components/responses/NaoAutenticado'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
+
+  /autenticar-social:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Exportação e conta]
+      operationId: autenticarSocial
+      summary: Concluir login social Apple ou Google com autorização server-side da sessão
+      description: |
+        0.2.117. Conclui a autenticação social Apple ou Google no servidor com três fluxos:
+        `iniciar_pkce` (cria transação atômica server-side com TTL de 10 min), `pkce` (confere
+        tanto a transação quanto o estado autoritativo do GoTrue em `auth.flow_state` — `auth_code`,
+        `provider_type`, `code_challenge`, `code_challenge_method = 's256'` — ANTES de trocar o
+        código em `/auth/v1/token?grant_type=pkce`, fechando substituição do código via `/authorize`
+        público em contas multivinculadas Apple+Google, sem depender de `app_metadata.provider` nem
+        `amr`) ou `id_token` nativo (via `/auth/v1/token?grant_type=id_token` com `nonce` bruto e
+        consumo atômico do hash SHA-256 canônico em `privado.tokens_sociais_consumidos` somente após
+        validação do GoTrue, preservando retries após 5xx/rede e bloqueando replay com
+        `409 token_ja_usado` + revogação `scope=local`). Rate limit por IP usa B-116 fail-closed na
+        Web (`403 assinatura_ip_invalida` sem assinatura válida, `503 indisponivel` sem chaves
+        configuradas) e `cf-connecting-ip` no mobile (nunca `x-forwarded-for`).
+
+        Após a troca no GoTrue, confirma que o titular possui identidade do provedor declarado em
+        `auth.identities`, registra `session_id` em `privado.sessoes_verificadas` (sujeito a
+        revogação online imediata por `revogar-dispositivos`), renova o JWT via `refresh_token` para
+        o `custom_access_token_hook` emitir `dispositivo_verificado = true` e devolve `Sessao`
+        canônica. Contas com identidade `apple` ou `google` ativa não recebem
+        `precisa_definir_senha = true` por ausência de `encrypted_password`. Bypass direto no GoTrue
+        sem passar por esta porta não grava `sessoes_verificadas` e é bloqueado sob enforcement
+        (limite explícito: chamadas diretas ao endpoint público do GoTrue não passam pelo replay
+        store desta Edge Function, mas não obtêm sessão autorizada no produto).
+
+        Comportamento de identidade no GoTrue (ADR-003, Opção A aprovada em 26/11/2026): provedores
+        confiáveis (`apple` e `google`) com e-mail verificado vinculam automaticamente à conta
+        existente de mesmo e-mail no GoTrue (200 preservando `auth.uid`, sem exigir senha Frila nem
+        OTP 30d); Apple Private Relay gera identidade distinta (`auth.uid` novo). O código do Frila
+        não faz vinculação manual por CPF; conflitos explícitos devolvidos pelo GoTrue retornam
+        `409 conflito_identidade`. Enquanto `LOGIN_SOCIAL_ATIVO` não estiver habilitado no servidor,
+        a função falha fechado com `503 indisponivel` (`Cache-Control: no-store`) antes de GoTrue/SQL.
+      security:
+        - chaveDoProjeto: []
+      x-requisitos: [RF01]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [provedor, fluxo, plataforma, code_challenge, redirect_to]
+                  properties:
+                    provedor:
+                      type: string
+                      enum: [apple, google]
+                    fluxo:
+                      type: string
+                      const: iniciar_pkce
+                    plataforma:
+                      type: string
+                      enum: [ios, android, web]
+                    code_challenge:
+                      type: string
+                    redirect_to:
+                      type: string
+                - type: object
+                  required: [provedor, fluxo, plataforma, transacao_id, codigo, code_verifier]
+                  properties:
+                    provedor:
+                      type: string
+                      enum: [apple, google]
+                    fluxo:
+                      type: string
+                      const: pkce
+                    plataforma:
+                      type: string
+                      enum: [ios, android, web]
+                    transacao_id:
+                      $ref: '#/components/schemas/Uuid'
+                    codigo:
+                      type: string
+                    code_verifier:
+                      type: string
+                - type: object
+                  required: [provedor, fluxo, plataforma, id_token, nonce]
+                  properties:
+                    provedor:
+                      type: string
+                      enum: [apple, google]
+                    fluxo:
+                      type: string
+                      const: id_token
+                    plataforma:
+                      type: string
+                      enum: [ios, android, web]
+                    id_token:
+                      type: string
+                    nonce:
+                      type: string
+      responses:
+        '200':
+          description: Transação PKCE iniciada ou sessão social autorizada e renovada com claims server-side.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [transacao_id, url_autorizacao, expira_em]
+                    properties:
+                      transacao_id:
+                        $ref: '#/components/schemas/Uuid'
+                      url_autorizacao:
+                        type: string
+                      expira_em:
+                        type: string
+                        format: date-time
+                  - type: object
+                    required: [sessao, provedor, precisa_definir_senha]
+                    properties:
+                      sessao:
+                        $ref: '#/components/schemas/Sessao'
+                      provedor:
+                        type: string
+                        enum: [apple, google]
+                      precisa_definir_senha:
+                        type: boolean
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '410':
+          description: Transação OAuth PKCE expirada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
         '429':
           $ref: '#/components/responses/LimiteExcedido'
 
@@ -7348,7 +7744,7 @@ components:
                 hint: null
     SemPermissao:
       description: |
-        Autenticado, mas sem papel para a ação, ou prazo de acesso vencido. Conta suspensa, em
+        Autenticado, mas sem papel para a ação. Conta suspensa, em
         operação que exige conta ativa, recebe o mesmo código com `details: conta_suspensa` (RN13).
       content:
         application/json:
@@ -7359,12 +7755,6 @@ components:
               value:
                 code: sem_permissao
                 message: sem_permissao
-                details: null
-                hint: null
-            contato_expirado:
-              value:
-                code: contato_expirado
-                message: contato_expirado
                 details: null
                 hint: null
             sem_turno_cumprido:
@@ -7709,7 +8099,7 @@ components:
 
         | Tipo | Quem recebe | Título | Corpo |
         |---|---|---|---|
-        | `confirmacao` (vaga em seleção) | Profissional escolhido | Você foi escolhido | O estabelecimento escolheu você para o turno. Toque para ver os detalhes e o contato. |
+        | `confirmacao` (vaga em seleção) | Profissional escolhido | Você foi escolhido | O estabelecimento escolheu você para o turno. Toque para ver os detalhes. |
         | `candidatura_recusada` | Candidato não escolhido, quando a vaga encheu | Vaga preenchida | O estabelecimento escolheu outro profissional para esta vaga. Sua candidatura foi encerrada e você está livre para outras vagas. |
         | `selecao_encerrada` | Candidato pendente | Vaga fechada sem escolha | O prazo de escolha terminou e sua candidatura foi encerrada. Você está livre para outras vagas. |
         | `selecao_encerrada` | Membro do estabelecimento | Prazo de escolha encerrado | A vaga de {função} fechou sem todas as posições preenchidas. Toque para republicar em urgência. |
@@ -7863,7 +8253,15 @@ components:
         nome:
           type: string
         telefone:
-          $ref: '#/components/schemas/Telefone'
+          deprecated: true
+          type: string
+          const: ''
+          description: |
+            0.2.123. Descontinuado: o servidor manda sempre `""`, nunca o número, haja ou não telefone
+            gravado. A chave fica obrigatória só porque os apps já instalados leem o campo como texto
+            obrigatório (iOS e Android); os apps novos a ignoram e aceitam a chave ausente, `null` ou
+            `""`. Sai numa versão futura, com versão mínima nova do app. Quem quer o telefone que tem
+            guardado o recebe em `exportar-meus-dados` (`UsuarioExportado`).
         email:
           type: string
           format: email
@@ -7884,6 +8282,41 @@ components:
             definição obrigatória de senha antes de acessar o produto. Opcional para compatibilidade
             com versões anteriores.
           type: boolean
+    UsuarioExportado:
+      type: object
+      required: [id, perfil, nome, email, nascimento, estado]
+      description: |
+        0.2.123. A conta do titular dentro de `MeusDados` (`exportar-meus-dados`). É o `Usuario` com uma
+        diferença: o telefone que o titular tem guardado **volta aqui**, porque é dado dele (LGPD,
+        art. 18). Conta criada depois da 0.2.123 não tem telefone, e o servidor devolve `telefone: null` (o esquema tolera a chave ausente).
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        perfil:
+          $ref: '#/components/schemas/PerfilConta'
+        nome:
+          type: string
+        telefone:
+          description: |
+            O telefone guardado do titular, em E.164; `null` quando ele não tem (o esquema tolera a chave ausente). É a única
+            resposta do contrato que ainda traz telefone.
+          oneOf:
+            - $ref: '#/components/schemas/Telefone'
+            - type: 'null'
+        email:
+          type: string
+          format: email
+        nascimento:
+          type: string
+          format: date
+        estado:
+          $ref: '#/components/schemas/EstadoConta'
+        termos_versao:
+          type: string
+          description: Como em `Usuario.termos_versao`.
+        precisa_definir_senha:
+          type: boolean
+          description: Como em `Usuario.precisa_definir_senha`.
     EstadoAutenticacao:
       type: object
       required: [autenticado, dispositivo_verificado, precisa_definir_senha, tem_conta]
@@ -9198,7 +9631,10 @@ components:
     Contato:
       type: object
       required: [nome, telefone, whatsapp_url, visivel_ate]
-      description: Liberado só depois da confirmação, até 7 dias depois do fim do turno (RN10).
+      deprecated: true
+      description: |
+        Desde a 0.2.122 nenhuma resposta o preenche: o Frila não troca contato entre as partes. Fica
+        no contrato só para os clientes já gerados.
       properties:
         nome:
           type: string
@@ -9231,13 +9667,10 @@ components:
           deprecated: true
           description: |
             Descontinuado na 0.2.49 (decisão de produto de 04/11/2026: o contato não é trocado
-            pelo app). **Opcional e nulável:** o servidor atual ainda o preenche na confirmação em
-            modo urgência; o servidor que parar de entregá-lo omite o campo ou manda `null`. O
-            cliente trata ausente e nulo do mesmo jeito: não há contato a mostrar. Nulo já era o
-            valor no modo seleção, antes da escolha.
-          oneOf:
-            - $ref: '#/components/schemas/Contato'
-            - type: 'null'
+            pelo app). **Opcional; desde a 0.2.122, só `null`.** O esquema descreve o servidor da Fase
+            2; até ela ser implementada, o servidor ainda manda o objeto na confirmação em modo
+            urgência. O cliente trata ausente e nulo do mesmo jeito: não há contato a mostrar.
+          type: 'null'
     ResultadoConfirmacao:
       type: object
       required: [estado, posicao_id, turno_id]
@@ -9253,12 +9686,10 @@ components:
           deprecated: true
           description: |
             Descontinuado na 0.2.49 (decisão de produto de 04/11/2026: o contato não é trocado
-            pelo app). **Opcional e nulável:** o servidor atual ainda o preenche; o servidor que
-            parar de entregá-lo omite o campo ou manda `null`. O cliente trata ausente e nulo do
-            mesmo jeito: não há contato a mostrar.
-          oneOf:
-            - $ref: '#/components/schemas/Contato'
-            - type: 'null'
+            pelo app). **Opcional; desde a 0.2.122, só `null`.** O esquema descreve o servidor da Fase
+            2; até ela ser implementada, o servidor ainda manda o objeto. O cliente trata ausente e
+            nulo do mesmo jeito: não há contato a mostrar.
+          type: 'null'
     Candidatura:
       type: object
       required: [id, vaga, estado, criada_em]
@@ -9437,13 +9868,11 @@ components:
           deprecated: true
           description: |
             Descontinuado na 0.2.49 (decisão de produto de 04/11/2026: o contato não é trocado
-            pelo app, e o prazo de 7 dias da RN10 perde o sentido). **Opcional e nulável:** o
-            servidor atual ainda manda o fim previsto do turno mais 7 dias; o servidor que parar de
-            entregar o contato omite o campo ou manda `null`. O cliente trata ausente e nulo do
-            mesmo jeito: não há prazo a mostrar nem botão de contato a oferecer.
-          oneOf:
-            - $ref: '#/components/schemas/Instante'
-            - type: 'null'
+            pelo app, e o prazo de 7 dias da RN10 perde o sentido). **Opcional; desde a 0.2.122, só
+            `null`.** O esquema descreve o servidor da Fase 2; até ela ser implementada, o servidor
+            ainda manda o fim previsto do turno mais 7 dias. O cliente trata ausente e nulo do mesmo
+            jeito: não há prazo a mostrar nem botão de contato a oferecer.
+          type: 'null'
         confirmado_em:
           description: |
             Instante da confirmação da posição deste turno. Usado no limite superior do aviso
@@ -9928,6 +10357,16 @@ components:
             virar tela vazia.
         recursos:
           $ref: '#/components/schemas/RecursosDoApp'
+        reenviar_otp_em_segundos:
+          type: integer
+          description: |
+            0.2.120 (descrição atualizada na 0.2.121). Cooldown efetivo de reenvio OTP configurado
+            no servidor (30 ou 60). Os 60 segundos são temporários (decisão do JP, 27/11/2026);
+            a volta a 30 fica para a conclusão da remessa atual de login, condicionada ao alinhamento
+            de `max_frequency` no Auth do ambiente com `cooldown_reenvio_otp_segundos` no backend.
+            O campo descreve a política do backend e não prova sozinho a configuração do Auth nem
+            que a virada já ocorreu. Os clientes respeitam `reenviar_em_segundos` efetivo devolvido
+            pelo servidor nas respostas de desafio e reenvio. Campo opcional para retrocompatibilidade.
 
     # ── Dispositivos e conta
 
@@ -9962,7 +10401,7 @@ components:
         gerado_em:
           $ref: '#/components/schemas/Instante'
         conta:
-          $ref: '#/components/schemas/Usuario'
+          $ref: '#/components/schemas/UsuarioExportado'
         perfil_profissional:
           description: |
             0.2.58. O perfil do titular no mesmo objeto que `/rpc/meu_perfil_detalhado` devolve, para

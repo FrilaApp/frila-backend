@@ -29,7 +29,7 @@ CLOCK_FUNCS = [
     'cancelar_vaga', 'despachar_vaga', 'avaliar', 'pode_avaliar',
     'avaliacao_permitida', 'reabrir_por_atraso', 'enviar_lembretes_turno',
     'alertar_atrasos', 'alertar_vagas_vazias', 'alertar_fim_sem_checkout',
-    'vagas_abertas', 'detalhe_vaga', 'contato_do_turno', 'meus_turnos',
+    'vagas_abertas', 'detalhe_vaga', 'meus_turnos',
     'contestar_suspensao', 'pedir_revisao_despacho', r'privado\.agora\(',
     'excluir_conta', 'avisar_a_caminho', 'fechar_selecoes'
 ]

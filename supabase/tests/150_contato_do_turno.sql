@@ -1,13 +1,12 @@
--- `contato_do_turno`: o telefone, com prazo.
+-- `contato_do_turno`: desativada na 0.2.122, 410 para toda chamada autenticada.
 --
--- RN10 é uma regra de tempo, e regra de tempo só é testável com o relógio na mão. O
--- arquivo inteiro gira em torno de três instantes: antes da confirmação, dentro do
--- prazo, e um dia depois dele.
+-- Este arquivo media a RN10: o telefone saía depois da confirmação e até 7 dias depois do fim; 404 antes, para
+-- terceiros e com bloqueio; 403 contato_expirado depois do prazo. A decisão de 04/11/2026 (issue #396) acabou com a
+-- troca de contato, e a 0.2.122 desativou a operação. Os 19 casos continuam, cada um com a expectativa nova:
 --
---   antes da confirmação   404 — ainda não há contrato a executar
---   dentro do prazo        o contato dos dois lados
---   8 dias depois do fim   403 contato_expirado
---   com bloqueio           404, e não 403: o 403 confirmaria que o turno existe
+--   sem token, conta encerrada ou anonimizada   401 nao_autenticado
+--   qualquer outra chamada, ativa ou suspensa   410 contato_descontinuado, igual para turno próprio, alheio,
+--                                               inexistente e com bloqueio, sem telefone nem nome da outra parte
 --
 -- Ids próprios, começando em `ae000000`.
 
@@ -81,16 +80,37 @@ create temp table vaga as
     (select id from casa), (select garcom from fn),
     (select ini from quando), (select fim from quando)))->>'vaga_id')::uuid as id;
 
--- ── Antes da confirmação ──────────────────────────────────────────────────────
---
--- A posição existe e está aberta; o turno ainda não nasceu. Pedir o contato de um
--- turno que não existe é 404, e é assim que o app sabe que ainda não pode ligar.
+-- A resposta inteira de uma chamada (envelope + status), para provar o que ela não carrega.
+create function pg_temp.recusa(conta uuid, turno uuid) returns text
+language plpgsql as $$
+declare v_msg text; v_det text;
+begin
+  perform pg_temp.como(conta, format('select public.contato_do_turno(%L::uuid)', turno));
+  reset role;
+  return 'SEM RECUSA';
+exception when sqlstate 'PGRST' then
+  get stacked diagnostics v_det = pg_exception_detail;
+  v_msg := sqlerrm;
+  return v_msg || ' ' || v_det;
+end $$;
+
+create function pg_temp.erro(codigo text) returns text
+language sql as $$
+  select format('{"code" : "%s", "message" : "%s", "details" : null, "hint" : null}', codigo, codigo)
+$$;
+
+create function pg_temp.pedir(conta uuid, turno uuid) returns text
+language sql as $$
+  select format('select pg_temp.como(%L, %L)', conta,
+                format('select public.contato_do_turno(%L::uuid)', turno))
+$$;
+
+-- ── Turno que não existe ──────────────────────────────────────────────────────
+-- Antes: 404 nao_encontrado. Agora o turno nem é lido.
 select throws_ok(
-  $$ select pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
-       $x$ select public.contato_do_turno('00000000-0000-4000-8000-000000000000') $x$) $$,
-  'PGRST',
-  '{"code" : "nao_encontrado", "message" : "nao_encontrado", "details" : null, "hint" : null}',
-  'turno que não existe é 404 — antes da confirmação não há contato');
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000e1', '00000000-0000-4000-8000-000000000000'),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'turno que não existe recebe o mesmo 410');
 
 create temp table t as
   select (pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
@@ -99,153 +119,127 @@ create temp table t as
 -- ── Sem sessão ────────────────────────────────────────────────────────────────
 select throws_ok(
   format($$ select public.contato_do_turno(%L) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "nao_autenticado", "message" : "nao_autenticado", "details" : null, "hint" : null}',
-  'sem token não há contato');
+  'PGRST', pg_temp.erro('nao_autenticado'),
+  'sem token é 401, antes de qualquer outra coisa');
 
--- ── O profissional pede, e recebe a casa ──────────────────────────────────────
+-- ── O profissional pede: nada da casa sai ─────────────────────────────────────
+-- Antes, os cinco campos do schema Contato (nome, telefone, whatsapp_url, visivel_ate).
 create temp table c as
-  select pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
-    format($$ select public.contato_do_turno(%L) $$, (select id from t))) as j;
+  select pg_temp.recusa('ae000000-0000-4000-8000-0000000000e1', (select id from t)) as r;
 
-select is(
-  (select array_agg(k order by k) from c, jsonb_object_keys((select j from c)) k),
-  array['nome','telefone','visivel_ate','whatsapp_url'],
-  'o contato traz exatamente os campos do schema Contato');
+select throws_ok(
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000e1', (select id from t)),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'o profissional confirmado recebe 410 contato_descontinuado, e não o contato');
 
-select is((select j->>'nome' from c), 'Casa do Contato',
-  'para o profissional, o nome é o do estabelecimento');
+select ok((select r not like '%Casa do Contato%' from c),
+  'a recusa não leva o nome do estabelecimento');
 
-select is((select j->>'telefone' from c), '+5561955550001',
-  'e o telefone é o de quem publicou');
+select ok((select r not like '%+5561955550001%' and r not like '%5561955550001%' from c),
+  'nem o telefone de quem publicou');
 
-select is((select j->>'whatsapp_url' from c), 'https://wa.me/5561955550001',
-  'o link do WhatsApp sai sem o + do E.164, que o wa.me não aceita');
+select ok((select r not like '%wa.me%' from c),
+  'nem link do WhatsApp');
 
-select is(
-  (select (j->>'visivel_ate')::timestamptz from c),
-  (select fim + interval '7 days' from quando),
-  'RN10: o prazo é o fim previsto mais 7 dias');
+select ok((select r like '%"status" : 410%' or r like '%"status": 410%' from c),
+  'o status HTTP pedido ao PostgREST é 410');
 
--- ── A casa pede, e recebe a pessoa ────────────────────────────────────────────
+-- ── A casa pede: nada da pessoa sai ───────────────────────────────────────────
 create temp table cd as
-  select pg_temp.como('ae000000-0000-4000-8000-0000000000d1',
-    format($$ select public.contato_do_turno(%L) $$, (select id from t))) as j;
+  select pg_temp.recusa('ae000000-0000-4000-8000-0000000000d1', (select id from t)) as r;
 
-select is((select j->>'nome' from cd), 'Contato Um',
-  'para a casa, o nome é o da pessoa — deste lado há gente, não marca');
+select ok((select r like '%contato_descontinuado%' and r not like '%Contato Um%' from cd),
+  'a casa recebe a mesma recusa, sem o nome do profissional');
 
-select is((select j->>'telefone' from cd), '+5561955550011',
-  'e o telefone é o do profissional confirmado');
+select ok((select r not like '%5561955550011%' from cd),
+  'e sem o telefone do profissional confirmado');
 
 -- ── Quem não é de nenhum dos lados ────────────────────────────────────────────
-select throws_ok(
-  format($$ select pg_temp.como('ae000000-0000-4000-8000-0000000000e2',
-       $x$ select public.contato_do_turno(%L) $x$) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "nao_encontrado", "message" : "nao_encontrado", "details" : null, "hint" : null}',
-  'quem não é nenhum dos dois lados recebe 404, e não 403');
+-- Antes: 404. Agora a resposta é a mesma do participante, e por isso não revela se o turno existe.
+select is(
+  pg_temp.recusa('ae000000-0000-4000-8000-0000000000e2', (select id from t)),
+  (select r from c),
+  'quem não é nenhum dos dois lados recebe resposta idêntica à do participante');
 
 -- ── O bloqueio ────────────────────────────────────────────────────────────────
---
--- Feito depois da confirmação, que é o caso real: as pessoas se desentendem durante o
--- turno. O contato fecha nos dois sentidos.
+-- Antes: 404 nos dois sentidos. Agora o bloqueio não muda a resposta.
 insert into public.bloqueio (autor_id, bloqueado_id)
 values ('ae000000-0000-4000-8000-0000000000e1','ae000000-0000-4000-8000-0000000000d1');
 
-select throws_ok(
-  format($$ select pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
-       $x$ select public.contato_do_turno(%L) $x$) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "nao_encontrado", "message" : "nao_encontrado", "details" : null, "hint" : null}',
-  'RF26: com bloqueio, o contato fecha para quem bloqueou');
+select is(
+  pg_temp.recusa('ae000000-0000-4000-8000-0000000000e1', (select id from t)),
+  (select r from c),
+  'com bloqueio, quem bloqueou recebe a mesma resposta');
 
-select throws_ok(
-  format($$ select pg_temp.como('ae000000-0000-4000-8000-0000000000d1',
-       $x$ select public.contato_do_turno(%L) $x$) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "nao_encontrado", "message" : "nao_encontrado", "details" : null, "hint" : null}',
-  'e fecha também para o outro lado: o bloqueio vale nos dois sentidos');
+select is(
+  pg_temp.recusa('ae000000-0000-4000-8000-0000000000d1', (select id from t)),
+  (select r from c),
+  'e o outro lado também: a resposta não revela o bloqueio');
 
 delete from public.bloqueio
  where autor_id = 'ae000000-0000-4000-8000-0000000000e1';
 
--- ── O prazo ───────────────────────────────────────────────────────────────────
+-- ── O prazo, que deixou de existir ────────────────────────────────────────────
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
 
--- Sete dias depois do fim, no último instante: ainda vale.
+-- Antes: no último instante do sétimo dia o contato ainda saía.
 select set_config('frila.agora',
   (select (fim + interval '7 days')::text from quando), true);
 
-select is(
-  pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
-    format($$ select public.contato_do_turno(%L) $$, (select id from t)))->>'telefone',
-  '+5561955550001',
-  'RN10: no último instante do sétimo dia o contato ainda sai');
+select throws_ok(
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000e1', (select id from t)),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'no sétimo dia: 410, o contato não sai mais');
 
--- Oito dias: acabou.
+-- Antes: oito dias depois, 403 contato_expirado, para os dois lados.
 select set_config('frila.agora',
   (select (fim + interval '8 days')::text from quando), true);
 
 select throws_ok(
-  format($$ select pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
-       $x$ select public.contato_do_turno(%L) $x$) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "contato_expirado", "message" : "contato_expirado", "details" : null, "hint" : null}',
-  'RN10: oito dias depois do fim, 403 contato_expirado');
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000e1', (select id from t)),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'oito dias depois do fim: 410, e não 403 contato_expirado');
 
 select throws_ok(
-  format($$ select pg_temp.como('ae000000-0000-4000-8000-0000000000d1',
-       $x$ select public.contato_do_turno(%L) $x$) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "contato_expirado", "message" : "contato_expirado", "details" : null, "hint" : null}',
-  'e o prazo vale para os dois lados, não só para o profissional');
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000d1', (select id from t)),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'e o mesmo para a casa');
 
 select set_config('frila.agora', '', true);
 
--- Com o relógio de volta ao normal, o contato volta: a recusa era do prazo, e não um
--- efeito colateral que ficou gravado em algum lugar.
-select is(
-  pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
-    format($$ select public.contato_do_turno(%L) $$, (select id from t)))->>'telefone',
-  '+5561955550001',
-  'e nada foi gravado: com o relógio de volta, o contato volta');
+-- Antes: com o relógio de volta o contato voltava.
+select throws_ok(
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000e1', (select id from t)),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'com o relógio de volta, continua 410: não é prazo, é descontinuação');
 
 -- ── Conta anonimizada / excluída (B10, RNF08 / LGPD) ─────────────────────────
---
--- Um JWT emitido antes da exclusão não pode ler telefones (RF25). A verificação
--- de conta ativa roda antes de qualquer leitura no banco.
 update public.usuario
    set estado = 'anonimizada',
        anonimizado_em = now()
  where id = 'ae000000-0000-4000-8000-0000000000e1';
 
 select throws_ok(
-  format($$ select pg_temp.como('ae000000-0000-4000-8000-0000000000e1',
-       $x$ select public.contato_do_turno(%L) $x$) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "nao_autenticado", "message" : "nao_autenticado", "details" : null, "hint" : null}',
-  'B10: token de conta excluída/anonimizada não lê contato do turno (401 nao_autenticado)');
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000e1', (select id from t)),
+  'PGRST', pg_temp.erro('nao_autenticado'),
+  'B10: token de conta excluída/anonimizada continua 401 nao_autenticado');
 
--- A outra parte (conta ativa) continua com acesso garantido ao contato do turno
-select is(
-  pg_temp.como('ae000000-0000-4000-8000-0000000000d1',
-    format($$ select public.contato_do_turno(%L) $$, (select id from t)))->>'telefone',
-  '+5561955550011',
-  'a contraparte ativa continua conseguindo consultar o contato do turno');
+-- Antes: a contraparte ativa ainda lia o contato.
+select throws_ok(
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000d1', (select id from t)),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'a contraparte ativa recebe 410');
 
--- Conta suspensa recebe 403 sem_permissao (RF24, RN13)
+-- Antes: conta suspensa, 403 sem_permissao/conta_suspensa (RF24, RN13).
 update public.usuario
    set estado = 'suspensa'
  where id = 'ae000000-0000-4000-8000-0000000000d1';
 
 select throws_ok(
-  format($$ select pg_temp.como('ae000000-0000-4000-8000-0000000000d1',
-       $x$ select public.contato_do_turno(%L) $x$) $$, (select id from t)),
-  'PGRST',
-  '{"code" : "sem_permissao", "message" : "sem_permissao", "details" : "conta_suspensa", "hint" : null}',
-  'B10: token de conta suspensa não lê contato do turno (403 sem_permissao/conta_suspensa)');
+  pg_temp.pedir('ae000000-0000-4000-8000-0000000000d1', (select id from t)),
+  'PGRST', pg_temp.erro('contato_descontinuado'),
+  'conta suspensa recebe o mesmo 410, e não 403');
 
 select * from finish();
 rollback;
