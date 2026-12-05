@@ -63,6 +63,9 @@ begin
     perform public.erro(422, 'campo_invalido', 'nome');
   end if;
 
+  -- 0.2.123: `telefone` é aceito e ignorado (o app já instalado ainda o manda). O `perform` só o referencia, para
+  -- o lint do plpgsql não acusar parâmetro sem uso.
+  perform criar_conta.telefone;
   if criar_conta.nascimento is null then
     perform public.erro(422, 'campo_obrigatorio', 'nascimento');
   end if;

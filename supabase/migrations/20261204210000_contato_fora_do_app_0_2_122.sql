@@ -36,7 +36,9 @@ begin
     perform public.erro(401, 'nao_autenticado');
   end if;
 
-  -- Nem o turno nem a outra conta são lidos: a resposta é a mesma para qualquer `turno_id`.
+  -- Nem o turno nem a outra conta são lidos: a resposta é a mesma para qualquer `turno_id`, que é ignorado. O
+  -- `perform` só o referencia, para o lint do plpgsql não acusar parâmetro sem uso.
+  perform contato_do_turno.turno_id;
   perform public.erro(410, 'contato_descontinuado');
   return null;
 end $$;
