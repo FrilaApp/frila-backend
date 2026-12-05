@@ -122,7 +122,7 @@ fases, incluindo a prova de que **enfileirar não anula o caminho**.
 ## 6. O que falta, e em que ordem
 
 1. Parecer jurídico sobre conservar `documento_hmac` após pedido de eliminação (LGPD art. 18, VI) — **antes** de qualquer envio real.
-2. RPCs do contrato (`minha_identidade_status`, `iniciar_verificacao_identidade`, `confirmar_envio_verificacao`), que nascem no `frila-documentacao`.
+2. RPCs do contrato (`minha_identidade_status`, `iniciar_verificacao_identidade`, `confirmar_envio_verificacao`), que nascem no `frila-docs`.
 3. Política de `INSERT` no bucket por `auth.uid()`, junto com a RPC de upload.
 4. Edge Function de remoção no Storage, que fecha o ciclo do expurgo.
 5. Telas de captura e selo no iOS e Android.

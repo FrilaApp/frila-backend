@@ -218,7 +218,7 @@ Environment `frila-backup`: `BACKUP_DB_URL`, `BACKUP_PUBLIC_KEY`, `BACKUP_S3_END
 | O quê | Onde |
 |---|---|
 | Histórico formal de versões (1.0.0+) | [`CHANGELOG.md`](CHANGELOG.md) |
-| Documentos de produto, contrato da API, requisitos | [`FrilaApp/frila-documentacao`](https://github.com/FrilaApp/frila-documentacao) |
+| Documentos de produto e contrato da API | [`FrilaApp/frila-docs`](https://github.com/FrilaApp/frila-docs) |
 | App iOS | [`FrilaApp/frila-frontend`](https://github.com/FrilaApp/frila-frontend) · `iOS/` |
 
 > A ponte da Bancada (vault de registros e `bancada-sync`) foi descontinuada em 04/11/2026.
