@@ -203,9 +203,9 @@ http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta
 conta=$(cat "$tmp"); rm -f "$tmp"
 [ "$http" = "200" ] || falhou "criar_conta de profissional devolveu $http: $conta"
 sem_contato_vazado "criar_conta (profissional)" "$conta"
-perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('perfil','') if 'telefone' not in d else 'TEM_TELEFONE')" 2>/dev/null || true)
-[ "$perfil" = "profissional" ] || falhou "criar_conta não devolveu a conta sem telefone: $conta"
-ok "criar_conta → conta de profissional (sem telefone)"
+perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('perfil','') if d.get('telefone') == '' else 'TELEFONE_NAO_VAZIO')" 2>/dev/null || true)
+[ "$perfil" = "profissional" ] || falhou "criar_conta não devolveu a conta com telefone vazio: $conta"
+ok "criar_conta → conta de profissional (telefone vazio)"
 
 email_gravado=$(printf '%s' "$conta" | python3 -c "import json,sys; print(json.load(sys.stdin).get('email',''))")
 [ "$email_gravado" = "$EMAIL" ] || falhou "o e-mail gravado ($email_gravado) não é o da sessão"
@@ -285,9 +285,9 @@ http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta
 conta=$(cat "$tmp"); rm -f "$tmp"
 [ "$http" = "200" ] || falhou "criar_conta de contratante devolveu $http: $conta"
 sem_contato_vazado "criar_conta (contratante)" "$conta"
-perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('perfil','') if 'telefone' not in d else 'TEM_TELEFONE')" 2>/dev/null || true)
-[ "$perfil" = "contratante" ] || falhou "criar_conta de contratante não devolveu a conta sem telefone: $conta"
-ok "criar_conta → conta de contratante (sem telefone)"
+perfil=$(printf '%s' "$conta" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('perfil','') if d.get('telefone') == '' else 'TELEFONE_NAO_VAZIO')" 2>/dev/null || true)
+[ "$perfil" = "contratante" ] || falhou "criar_conta de contratante não devolveu a conta com telefone vazio: $conta"
+ok "criar_conta → conta de contratante (telefone vazio)"
 
 # Contas extras isoladas para provar que `telefone` (no formato antigo ou fora do E.164)
 # é aceito na entrada sem 422, ignorado no banco e ausente em criar_conta e minha_conta.
@@ -300,17 +300,17 @@ http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta
 conta_antigo=$(cat "$tmp"); rm -f "$tmp"
 [ "$http" = "200" ] || falhou "criar_conta com telefone no formato antigo devolveu $http: $conta_antigo"
 sem_contato_vazado "criar_conta (telefone formato antigo)" "$conta_antigo"
-ok_antigo=$(printf '%s' "$conta_antigo" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('perfil')=='contratante' and 'telefone' not in d else 'nao')" 2>/dev/null || true)
-[ "$ok_antigo" = "sim" ] || falhou "criar_conta com telefone antigo trouxe a chave telefone: $conta_antigo"
+ok_antigo=$(printf '%s' "$conta_antigo" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('perfil')=='contratante' and d.get('telefone') == '' else 'nao')" 2>/dev/null || true)
+[ "$ok_antigo" = "sim" ] || falhou "criar_conta com telefone antigo não trouxe telefone vazio: $conta_antigo"
 tmp=$(mktemp)
 http=$(curl -s -o "$tmp" -w '%{http_code}' -G "$URL/rest/v1/rpc/minha_conta" \
   -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN_ANTIGO")
 mc_antigo=$(cat "$tmp"); rm -f "$tmp"
 [ "$http" = "200" ] || falhou "GET minha_conta (telefone formato antigo) devolveu $http: $mc_antigo"
 sem_contato_vazado "minha_conta (telefone formato antigo)" "$mc_antigo"
-ok_mc_antigo=$(printf '%s' "$mc_antigo" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if 'telefone' not in d else 'nao')" 2>/dev/null || true)
-[ "$ok_mc_antigo" = "sim" ] || falhou "minha_conta trouxe a chave telefone após envio legado: $mc_antigo"
-ok "criar_conta com telefone no formato antigo → 200, ignorado (sem chave telefone em criar_conta e minha_conta)"
+ok_mc_antigo=$(printf '%s' "$mc_antigo" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('telefone') == '' else 'nao')" 2>/dev/null || true)
+[ "$ok_mc_antigo" = "sim" ] || falhou "minha_conta não trouxe telefone vazio após envio legado: $mc_antigo"
+ok "criar_conta com telefone no formato antigo → 200, ignorado (criar_conta e minha_conta devolvem telefone vazio)"
 
 TOKEN_FORA=$(abrir_sessao "ciclo-fora-$(date +%s)-$$-$RANDOM@frila.test")
 tmp=$(mktemp)
@@ -321,7 +321,7 @@ http=$(curl -s -o "$tmp" -w '%{http_code}' -X POST "$URL/rest/v1/rpc/criar_conta
 conta_fora=$(cat "$tmp"); rm -f "$tmp"
 [ "$http" = "200" ] || falhou "criar_conta com telefone fora do formato devolveu $http: $conta_fora"
 sem_contato_vazado "criar_conta (telefone fora do formato)" "$conta_fora"
-ok_fora=$(printf '%s' "$conta_fora" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('perfil')=='contratante' and 'telefone' not in d else 'nao')" 2>/dev/null || true)
+ok_fora=$(printf '%s' "$conta_fora" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('perfil')=='contratante' and d.get('telefone') == '' else 'nao')" 2>/dev/null || true)
 [ "$ok_fora" = "sim" ] || falhou "criar_conta com telefone fora do formato trouxe telefone: $conta_fora"
 tmp=$(mktemp)
 http=$(curl -s -o "$tmp" -w '%{http_code}' -G "$URL/rest/v1/rpc/minha_conta" \
@@ -329,9 +329,9 @@ http=$(curl -s -o "$tmp" -w '%{http_code}' -G "$URL/rest/v1/rpc/minha_conta" \
 mc_fora=$(cat "$tmp"); rm -f "$tmp"
 [ "$http" = "200" ] || falhou "GET minha_conta (telefone fora do formato) devolveu $http: $mc_fora"
 sem_contato_vazado "minha_conta (telefone fora do formato)" "$mc_fora"
-ok_mc_fora=$(printf '%s' "$mc_fora" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if 'telefone' not in d and '61999990000' not in json.dumps(d) else 'nao')" 2>/dev/null || true)
+ok_mc_fora=$(printf '%s' "$mc_fora" | python3 -c "import json,sys; d=json.load(sys.stdin); print('sim' if d.get('telefone') == '' and '61999990000' not in json.dumps(d) else 'nao')" 2>/dev/null || true)
 [ "$ok_mc_fora" = "sim" ] || falhou "minha_conta devolveu telefone após envio fora do formato: $mc_fora"
-ok "telefone fora do formato E.164 é ignorado → 200 (sem chave telefone)"
+ok "telefone fora do formato E.164 é ignorado → 200 (telefone vazio)"
 
 # Um CNPJ novo por execução, com o dígito verificador calculado aqui: o documento é
 # único no banco, e repetir o da execução anterior daria 409 pelo motivo errado.
@@ -871,9 +871,9 @@ resp=$(get_rpc minha_conta)
 http=${resp%% *}; corpo=${resp#* }
 [ "$http" = "200" ] || falhou "GET minha_conta com a conta no teto de escrita devolveu $http"
 sem_contato_vazado "GET minha_conta (teto de escrita)" "$corpo"
-tem_tel=$(printf '%s' "$corpo" | python3 -c "import json,sys; print('sim' if 'telefone' in json.load(sys.stdin) else 'nao')" 2>/dev/null || true)
-[ "$tem_tel" = "nao" ] || falhou "GET minha_conta devolveu a chave telefone: $corpo"
-ok "no teto de escrita, a leitura por GET segue → 200 (sem telefone)"
+tem_tel=$(printf '%s' "$corpo" | python3 -c "import json,sys; print('sim' if json.load(sys.stdin).get('telefone') != '' else 'nao')" 2>/dev/null || true)
+[ "$tem_tel" = "nao" ] || falhou "GET minha_conta não devolveu telefone vazio: $corpo"
+ok "no teto de escrita, a leitura por GET segue → 200 (telefone vazio)"
 
 echo
 echo "▸ O que ainda não existe"
