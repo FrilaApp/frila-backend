@@ -43,7 +43,7 @@ Campos retornados na consulta:
 - `chamada_id`: UUID da chamada direta em que a denúncia foi feita (CD-S13); nulo quando ela não veio de uma chamada. Só a referência: o recado da chamada não entra na fila (RN15).
 - `criada_em` e `prazo_limite`: data de abertura e SLA limite em dias úteis calculado por `privado.prazo_de_resposta`.
 - `prioridade_sla`: classificação visual de prazo.
-- `autor_nome`, `autor_telefone`, `autor_perfil`: dados cadastrais do autor obtidos por join interno (`usuario`).
+- `autor_nome`, `autor_perfil`: dados cadastrais do autor obtidos por join interno (`usuario`).
 - `relato`: texto livre da ocorrência (nulo para chamados de suporte, garantindo privacidade e LGPD).
 
 Filtros úteis no console:
@@ -283,7 +283,7 @@ Recebemos em [DATA DO PEDIDO] o seu pedido de [acesso / correção / exclusão /
 
 — Acesso: segue em anexo o arquivo com os dados ligados à sua conta, no mesmo formato da opção "Perfil → Exportar meus dados" do app. Ele mostra o que guardamos, para que usamos cada dado e por quanto tempo, como está na nossa Política de Privacidade (frilabr.com/privacidade).
 — Correção: corrigimos [DADO] para [VALOR NOVO]. A mudança já aparece no app.
-— Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome, e-mail e telefone foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que a lei manda guardar, como explica a seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte.
+— Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome e e-mail foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que a lei manda guardar, como explica a seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte.
 — Informação: [RESPOSTA OBJETIVA].
 
 Para proteger os seus dados, só respondemos ao e-mail cadastrado na conta. Se você não fez este pedido, responda a este e-mail.

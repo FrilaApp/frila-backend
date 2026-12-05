@@ -64,7 +64,7 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
 psql -v uid="<uuid da conta>" <<'SQL'
 begin read only;
 select u.estado, u.nome = 'Conta encerrada' as nome_trocado, u.email is null as email_apagado,
-         u.telefone is null as telefone_apagado, u.anonimizado_em,
+         u.anonimizado_em,
          exists (select 1 from auth.users a where a.id = u.id) as credencial_no_auth,
          (select e.estado from public.pedido_de_exclusao e where e.usuario_id = u.id order by e.pedido_em desc limit 1) as pedido
   from public.usuario u where u.id = :'uid'::uuid;
@@ -76,7 +76,7 @@ Esperado: `anonimizada | t | t | t | <data> | f | concluido`.
 
 ## 6. Conferir a limpeza dos 15 dias (consulta de retenção, só leitura)
 
-A exclusão apaga na hora o nome, o e-mail, o telefone e os aparelhos. O resto (nascimento, ponto base, disponibilidade, funções, regiões, serviços, fotos e outras mídias da pessoa) sai na rotina diária `retencao_e_limpeza_diaria` (pg_cron, `30 6 * * *`, UTC), quando `anonimizado_em` fica 15 dias para trás. A primeira rodada que limpa é a primeira execução do job em ou depois de `anonimizado_em + 15 dias`.
+A exclusão apaga na hora o nome, o e-mail e os aparelhos. O resto (nascimento, ponto base, disponibilidade, funções, regiões, serviços, fotos e outras mídias da pessoa) sai na rotina diária `retencao_e_limpeza_diaria` (pg_cron, `30 6 * * *`, UTC), quando `anonimizado_em` fica 15 dias para trás. A primeira rodada que limpa é a primeira execução do job em ou depois de `anonimizado_em + 15 dias`.
 
 ```bash
 psql -v uid="<uuid da conta>" <<'SQL'
