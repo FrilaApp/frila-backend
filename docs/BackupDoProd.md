@@ -537,6 +537,32 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY R2_ENDPOINT
 - Esse caminho restaura só o banco. Auth, Edge Functions, segredos, Vault e os arquivos do Storage seguem
   fora do backup (ver "Decifrar e restaurar em destino descartável").
 
+### Restaurou uma cópia anterior a 08/12/2026? Anule os telefones de novo
+
+Em 08/12/2026 o Frila apagou os telefones guardados (migração `20261208090000_anular_telefones_gravados.sql`; o
+cadastro não pede mais telefone). As cópias feitas antes da anulação ainda têm os números, inclusive as de
+08/12/2026 anteriores a ela (o backup do E3 do pacote da F-0412.E é uma delas), e saem do rodízio sozinhas
+(14 dias no armazenamento externo; 14 cópias mais novas no computador da equipe). Se alguém restaurar uma dessas
+cópias **num banco que vá servir o app** (projeto novo, volta de incidente), antes de liberar o acesso ao app,
+nesta ordem:
+
+1. Veja o topo do banco restaurado: `select max(version) from supabase_migrations.schema_migrations;`. Se for
+   **anterior a `20261204213000`**, aplique antes as migrações da F-0412, `20261204210000` e `20261204213000`.
+   Sem a segunda, a trava `telefone_ate_anonimizar` ainda existe e o passo 2 falha com 23514 em conta ativa.
+2. Reaplique a migração `20261208090000_anular_telefones_gravados.sql` **inteira**, não só o `update`: as funções
+   de demonstração antigas (`privado.renovar_dados_demonstracao` e `privado.semear_vagas_demonstracao`) gravam
+   telefone de novo, e a migração as troca pelas novas. Ela é reexecutável.
+3. Confira que não sobrou número, sem mostrar nenhum:
+
+```sql
+select count(*) from public.usuario where telefone is not null;  -- tem de dar 0
+```
+
+Num destino descartável que ninguém usa (o ensaio de restauração), não é preciso. Esta regra sai do documento
+quando a última cópia anterior à anulação sair do rodízio (Inferência: 14 dias depois do dia do backup do E3,
+que é a cópia mais nova com números; no computador da equipe, quando as 14 mais novas forem todas posteriores à
+anulação). A data certa se escreve aqui quando o E4 rodar no Prod.
+
 ### Destino descartável
 
 - Imagem `public.ecr.aws/supabase/postgres:17.6.1.075`, num contêiner do Colima com `--network none`: sem
