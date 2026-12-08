@@ -1,16 +1,19 @@
--- `contato_do_turno` na 0.2.49: deprecada no contrato, mas ainda no ar.
+-- `contato_do_turno` desativada na 0.2.122: o catálogo e a estrutura.
 --
--- Decisão de produto de 04/11/2026 (issue #396): o contato não é trocado pelo app. O
--- contrato 0.2.49 marca a operação como `deprecated` e diz que ela segue respondendo como
--- hoje enquanto houver app antigo na loja. Este arquivo trava as duas metades: a função
--- continua existindo e liberada só para `authenticated`, e o catálogo diz que está
--- deprecada. O comportamento da resposta (prazo, bloqueio, conta ativa) é de 150.
+-- Decisão de produto de 04/11/2026 (issue #396): o contato não é trocado pelo app. Na 0.2.49 a função ficou
+-- `deprecated` e seguia respondendo como antes; este arquivo travava as duas metades, com um arame de tropeço para
+-- ninguém parar de entregar o contato sem versão própria do contrato.
+--
+-- A versão própria é a 0.2.122 (30/11/2026), com a decisão do Cauê de 13/11/2026 de não exigir versão mínima. Por
+-- isso as expectativas antigas viraram as opostas, uma a uma: a função continua publicada (o app instalado ainda
+-- pode chamá-la e recebe 410), e `candidatar`, `escolher_candidato` e o turno deixam de montar contato ou prazo.
+-- O comportamento da resposta (410 e 401) é de 150.
 
 begin;
 select plan(9);
 
 select has_function('public', 'contato_do_turno', array['uuid'],
-  'contato_do_turno segue no ar para os apps já publicados');
+  'contato_do_turno segue publicada para os apps já instalados');
 
 select ok(
   has_function_privilege('authenticated', 'public.contato_do_turno(uuid)', 'execute'),
@@ -20,49 +23,44 @@ select ok(
   not has_function_privilege('anon', 'public.contato_do_turno(uuid)', 'execute'),
   'anon continua sem executar contato_do_turno');
 
+-- Antes: '^DEPRECADA na 0\.2\.49'. A 0.2.122 a desativou.
 select matches(
   obj_description('public.contato_do_turno(uuid)'::regprocedure, 'pg_proc'),
-  '^DEPRECADA na 0\.2\.49',
-  'o comentário da função abre dizendo que ela está deprecada na 0.2.49');
+  '^DESATIVADA na 0\.2\.122',
+  'o comentário da função abre dizendo que ela está desativada na 0.2.122');
 
+-- Antes: o comentário citava 403 contato_expirado, o comportamento vigente. O vigente agora é o 410.
 select matches(
   obj_description('public.contato_do_turno(uuid)'::regprocedure, 'pg_proc'),
-  'contato_expirado',
-  'o comentário mantém o comportamento vigente (403 contato_expirado)');
+  '410 contato_descontinuado',
+  'o comentário descreve o comportamento vigente (410 contato_descontinuado)');
 
--- ── O arame de tropeço da compatibilidade ─────────────────────────────────────
+-- ── A estrutura da Fase 2 ─────────────────────────────────────────────────────
 --
--- A 0.2.49 é compatível por um motivo específico: ela tornou `contato` e
--- `contato_visivel_ate` opcionais e nuláveis, mas **o servidor continua preenchendo**, e é
--- isso que mantém de pé o app que já está na loja — aquele app ainda decodifica os dois
--- como obrigatórios, e omitir ou mandar `null` hoje quebraria a tela de confirmação dele.
---
--- As quatro asserções abaixo não medem resposta (isso é de 130, 140, 480 e 671): elas
--- travam a estrutura. Quem for implementar o resto da Fase 2 vai ver este teste ficar
--- vermelho, e é de propósito: parar de entregar o contato exige, antes, uma versão própria
--- do contrato e um corte por versão mínima de app. Mudar este arquivo é a hora de
--- perguntar se o app que tolera a ausência já está publicado.
+-- Antes, estas três travavam o contrário: o servidor tinha de continuar montando contato e prazo enquanto houvesse
+-- app que os decodificasse como obrigatórios. Com a 0.2.122 a exceção de compatibilidade está registrada no
+-- contrato; o arame agora é para ninguém voltar a entregar contato.
 
-select matches(
+select doesnt_match(
   pg_get_functiondef('public.candidatar(uuid)'::regprocedure),
-  'contato_do_estabelecimento',
-  'candidatar ainda monta o contato: a 0.2.49 permitiu omitir, não mandou parar');
+  'contato_do_(estabelecimento|profissional)',
+  'candidatar não monta mais o contato');
 
-select matches(
+select doesnt_match(
   pg_get_functiondef('public.escolher_candidato(uuid)'::regprocedure),
-  'contato',
-  'escolher_candidato ainda devolve contato na confirmação');
+  'contato_do_(estabelecimento|profissional)',
+  'escolher_candidato não monta mais o contato');
 
 select matches(
   pg_get_functiondef('privado.turno_em_json(uuid,uuid)'::regprocedure),
-  'contato_visivel_ate',
-  'o turno ainda leva contato_visivel_ate: o prazo da RN10 só perde o sentido na Fase 3');
+  '''contato_visivel_ate'',\s+null,',
+  'o turno mantém a chave contato_visivel_ate, sempre null');
 
 select is(
   (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname = 'contato_do_turno'),
   1,
-  'nenhuma contato_do_turno_v2 nasceu junto: mudança incompatível vira função nova, e essa versão ainda não foi decidida');
+  'há uma contato_do_turno só: ganhar default no turno_id não criou outra assinatura, e não há _v2');
 
 select * from finish();
 rollback;

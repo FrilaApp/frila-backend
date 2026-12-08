@@ -136,8 +136,8 @@ select is((select j->0->'cancelamento' from lista), 'null'::jsonb,
 
 select is(
   (select array_agg(k order by k) from lista, jsonb_object_keys((select j->0->'vaga' from lista)) k),
-  array['fim_em','funcao','id','inicio_em','local','ponto','regiao_administrativa','valor_centavos'],
-  'e a vaga vem como VagaResumo, com a função pelo nome (0.2.47 inclui ponto)');
+  array['fim_em','funcao','id','inicio_em','local','origem','ponto','regiao_administrativa','valor_centavos'],
+  'e a vaga vem como VagaResumo, com a função pelo nome (0.2.47 inclui ponto; origem é da 0.2.55)');
 
 -- RN10: o telefone tem porta própria, e uma lista que já o trouxesse tornaria o prazo
 -- decorativo.
@@ -147,10 +147,11 @@ select is(
   0,
   'RN10: nenhum telefone sai por meus_turnos');
 
+-- Antes: o fim previsto mais 7 dias (RN10). Desde a 0.2.122 não há contato a liberar: a chave fica, com null.
 select is(
-  (select (j->0->>'contato_visivel_ate')::timestamptz from lista),
-  (select proximo_fim + interval '7 days' from quando),
-  'RN10: contato_visivel_ate é o fim previsto mais 7 dias');
+  (select j->0->'contato_visivel_ate' from lista),
+  'null'::jsonb,
+  '0.2.122: contato_visivel_ate continua na resposta e vem null');
 
 select is((select j->0->>'verificacao' from lista), 'pendente',
   'o turno recém-confirmado ainda não tem presença verificada');

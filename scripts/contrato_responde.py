@@ -58,6 +58,8 @@ FORA_DO_ALCANCE = {
     "reenviarDispositivoOtp": "Edge Function em Deno que reenvia OTP de desafio via Supabase Auth (GoTrue); cobertura em supabase/functions/reenviar-dispositivo-otp/index_test.ts",
     "definirSenha": "Edge Function em Deno que atualiza senha via Supabase Auth Admin API; cobertura em supabase/functions/definir-senha/index_test.ts",
     "revogarDispositivos": "Edge Function em Deno que revoga sessões/dispositivos via GoTrue e privado.revogar_dispositivos_usuario; cobertura em supabase/functions/revogar-dispositivos/index_test.ts",
+    # Pacote F-0412 (espelho do Prod): o contrato 0.2.123 já declara o login social (0.2.117), que não está no Prod.
+    "autenticarSocial": "Edge Function do login social Apple/Google (0.2.117), fora do Prod; entra aqui com o pacote que a publicar",
 }
 
 
@@ -84,8 +86,8 @@ VIGIADAS = {
     # O caso que motivou o cartão. Contrato 0.2.28, cartão 1aGJPQK2.
     ("perfilPublico", "404"): "nao_encontrado",
     # Os 15 pares de maior risco (privacidade, dinheiro, exclusão, bloqueio, autorização, operações)
-    ("contatoDoTurno", "403"): "sem_permissao",
-    ("contatoDoTurno", "404"): "nao_encontrado",
+    # 0.2.122: contato_do_turno só recusa (410); os pares 403, 404 e 422 saíram do contrato.
+    ("contatoDoTurno", "410"): "contato_descontinuado",
     ("cancelarPosicao", "409"): "posicao_nao_cancelavel",
     ("cancelarVaga", "409"): "vaga_encerrada",
     ("excluirConta", "409"): "administrador_unico",
@@ -191,7 +193,6 @@ VIGIADAS = {
     ("retirarCandidatura", "422"): "campo_obrigatorio",
     ("reabrirPorAtraso", "422"): "campo_obrigatorio",
     ("confirmarCheckinManual", "422"): "campo_obrigatorio",
-    ("contatoDoTurno", "422"): "campo_obrigatorio",
     ("detalheVaga", "422"): "campo_obrigatorio",
     ("candidatosDaVaga", "422"): "campo_obrigatorio",
     ("republicarVaga", "422"): "campo_obrigatorio",
@@ -453,6 +454,13 @@ ISENTAS = {
     ("definirSenha", "429"): "rate limit de definição de senha é aplicado pela Edge Function definir-senha (Deno)",
     ("revogarDispositivos", "401"): "validação de Bearer JWT e dispositivo verificado é feita pela Edge Function revogar-dispositivos (Deno)",
     ("revogarDispositivos", "429"): "rate limit de revogação de dispositivos é aplicado pela Edge Function revogar-dispositivos (Deno)",
+    # Login social Apple e Google (0.2.117): fora do pacote F-0412; no Prod não há a função.
+    ("autenticarSocial", "401"): "login social (0.2.117) fora do Prod; recusa da Edge Function autenticar-social, que a main não tem",
+    ("autenticarSocial", "403"): "login social (0.2.117) fora do Prod; recusa da Edge Function autenticar-social, que a main não tem",
+    ("autenticarSocial", "409"): "login social (0.2.117) fora do Prod; recusa da Edge Function autenticar-social, que a main não tem",
+    ("autenticarSocial", "410"): "login social (0.2.117) fora do Prod; recusa da Edge Function autenticar-social, que a main não tem",
+    ("autenticarSocial", "422"): "login social (0.2.117) fora do Prod; recusa da Edge Function autenticar-social, que a main não tem",
+    ("autenticarSocial", "429"): "login social (0.2.117) fora do Prod; recusa da Edge Function autenticar-social, que a main não tem",
 }
 
 
@@ -467,6 +475,8 @@ PENDENTES = {
     # nomes de parâmetro do contrato.
     # Escala de evento (0.2.96): o espelho 0.2.100 entra antes da RPC, que chega no PR #537. Sai daqui
     # no PR que a implementa.
+    # Upload de mídia v2 (0.2.119): fora do pacote F-0412; a main não tem a RPC. Sai daqui no pacote que a levar.
+    "solicitarUploadMidiaV2": "upload de mídia v2 (0.2.119), fora do pacote F-0412 no Prod",
 }
 
 def recusas_declaradas(doc):
