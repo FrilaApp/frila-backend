@@ -16,7 +16,9 @@
 --   2. `privado.renovar_dados_demonstracao`: o `insert` das duas contas de revisão da Apple deixa de gravar telefone
 --      (a coluna fica fora da lista). O corpo é o da definição anterior (20261108085500), só sem o telefone.
 --      `create or replace` mantém dono, ACL e comentário; o `revoke`/`grant` abaixo só repete o que já vale.
---   3. Troca o comentário da coluna.
+--   3. `privado.semear_vagas_demonstracao`: o mesmo ajuste (o `insert` da casa de demonstração sem telefone), com o
+--      corpo da definição de 20261108085500 e a ACL repetida.
+--   4. Troca o comentário da coluna.
 --
 -- Idempotente e reexecutável: rodar de novo anula o que voltou (por exemplo, depois de restaurar uma cópia anterior a
 -- 08/12/2026; veja docs/BackupDoProd.md). Não depende de nenhuma outra migração além das que já criaram
@@ -251,6 +253,192 @@ end $$;
 revoke all on function privado.renovar_dados_demonstracao(timestamptz) from public, anon, authenticated;
 grant execute on function privado.renovar_dados_demonstracao(timestamptz) to service_role;
 
--- ── 3. O comentário da coluna ────────────────────────────────────────────────
+-- ── 3. A semeadura de vagas de demonstração também não grava telefone ────────
+-- Mesmo ajuste, na outra função que cria a conta da casa de demonstração quando ela não existe. Corpo da
+-- definição de 20261108085500, só sem o telefone no `insert`.
+
+create or replace function privado.semear_vagas_demonstracao(
+  p_quantidade         int         default 5,
+  p_inicio_base        timestamptz default null,
+  p_posicoes_por_vaga  int         default 20
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_agora              timestamptz := privado.agora();
+  v_inicio             timestamptz;
+  v_contratante_uid    uuid;
+  v_estabelecimento_id uuid := 'de000000-0000-4000-8000-000000000010'::uuid;
+  v_funcao_garcom      uuid;
+  v_vaga_id            uuid;
+  v_pos_id             uuid;
+  v_vaga_inicio        timestamptz;
+  v_vaga_fim           timestamptz;
+  v_vagas_ids          uuid[] := '{}'::uuid[];
+begin
+  if p_quantidade < 1 or p_quantidade > 50 then
+    perform public.erro(422, 'campo_invalido', 'quantidade');
+  end if;
+  if p_posicoes_por_vaga < 1 or p_posicoes_por_vaga > 200 then
+    perform public.erro(422, 'campo_invalido', 'posicoes');
+  end if;
+
+  -- Início padrão no futuro: pós-06/11 (>= 2026-11-20 ou agora + 30 dias se for além)
+  v_inicio := coalesce(p_inicio_base, greatest(v_agora + interval '30 days', '2026-11-20 18:00:00+00'::timestamptz));
+
+  -- 1. Descobre usuário contratante de demonstração
+  v_contratante_uid := privado.resolver_conta_demonstracao(
+    'de000000-0000-4000-8000-000000000001'::uuid, 'revisao-contratante@frilabr.com');
+
+  -- Garante perfil contratante e membro
+  -- O telefone não é mais coletado (08/12/2026): a coluna fica fora do insert e segue nula.
+  insert into public.usuario (id, perfil, nome, email, nascimento,
+                              termos_versao, termos_aceite_em, demonstracao)
+  values (v_contratante_uid, 'contratante', 'Casa de Demonstração',
+          'revisao-contratante@frilabr.com', '1985-01-01',
+          '2026-09-22', v_agora, true)
+  on conflict (id) do update set demonstracao = true, estado = 'ativa';
+
+  insert into public.estabelecimento (id, nome, documento, tipo, endereco, regiao_administrativa, ponto)
+  values (v_estabelecimento_id, 'Bar da Revisão', '19131243000197',
+          'food_service', 'CLS 405, Asa Sul, Brasília', 'Plano Piloto',
+          'POINT(-47.8880 -15.8020)'::extensions.geography)
+  on conflict (id) do update set
+    regiao_administrativa = coalesce(excluded.regiao_administrativa, 'Plano Piloto'),
+    ponto = excluded.ponto;
+
+  insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
+  values (v_contratante_uid, v_estabelecimento_id, 'administrador')
+  on conflict (usuario_id, estabelecimento_id) do update set papel = 'administrador';
+
+  select id into v_funcao_garcom from public.funcao where nome = 'garçom';
+  if v_funcao_garcom is null then
+    select id into v_funcao_garcom from public.funcao limit 1;
+  end if;
+
+  -- 2. Cria ou atualiza as vagas de demonstração com posições
+  for i in 1..p_quantidade loop
+    -- Deterministic UUID: de000000-0000-4000-8000-000000000101, ...
+    v_vaga_id := ('de000000-0000-4000-8000-' || lpad(to_hex(256 + i), 12, '0'))::uuid;
+    v_vaga_inicio := v_inicio + ((i - 1) * interval '1 day');
+    v_vaga_fim := v_vaga_inicio + interval '6 hours';
+    v_vagas_ids := array_append(v_vagas_ids, v_vaga_id);
+
+    insert into public.vaga (
+      id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, regiao_administrativa,
+      ponto, valor_centavos, posicoes, inclui_refeicao, inclui_transporte,
+      exige_material_proprio, responsavel_local, modo, estado, chave_cliente, publicado_por
+    ) values (
+      v_vaga_id, v_estabelecimento_id, v_funcao_garcom, v_vaga_inicio, v_vaga_fim,
+      'Bar da Revisão - CLS 405', 'Plano Piloto',
+      'POINT(-47.8880 -15.8020)'::extensions.geography,
+      18000, p_posicoes_por_vaga, true, true, false,
+      'Gerente da Revisão', 'urgencia'::public.modo_preenchimento,
+      'publicada'::public.estado_vaga,
+      v_vaga_id, v_contratante_uid
+    )
+    on conflict (id) do update set
+      inicio_em      = excluded.inicio_em,
+      fim_em         = excluded.fim_em,
+      estado         = 'publicada',
+      posicoes       = excluded.posicoes,
+      modo           = 'urgencia',
+      valor_centavos = 18000,
+      publicado_por  = excluded.publicado_por;
+
+    -- Posições
+    for j in 1..p_posicoes_por_vaga loop
+      -- Deterministic UUID: de000000-0000-4000-8001-...
+      v_pos_id := ('de000000-0000-4000-8001-' || lpad(to_hex(i * 1000 + j), 12, '0'))::uuid;
+      insert into public.posicao (
+        id, vaga_id, estado, profissional_id, confirmado_em, falta, inicio_em, fim_em
+      ) values (
+        v_pos_id, v_vaga_id, 'aberta', null, null, false, v_vaga_inicio, v_vaga_fim
+      )
+      on conflict (id) do update set
+        estado          = 'aberta',
+        profissional_id = null,
+        confirmado_em   = null,
+        falta           = false,
+        inicio_em       = excluded.inicio_em,
+        fim_em          = excluded.fim_em;
+    end loop;
+
+    -- Limpa artefatos residuais e posições excedentes dessas vagas/posições
+    perform set_config('privado.retencao', 'on', true);
+    delete from public.ocorrencia
+     where posicao_id in (select id from public.posicao where vaga_id = v_vaga_id)
+        or turno_id in (select id from public.turno where posicao_id in (select id from public.posicao where vaga_id = v_vaga_id));
+    delete from public.avaliacao
+     where turno_id in (select id from public.turno where posicao_id in (select id from public.posicao where vaga_id = v_vaga_id));
+    delete from public.candidatura
+     where posicao_id in (select id from public.posicao where vaga_id = v_vaga_id);
+    delete from public.turno
+     where posicao_id in (select id from public.posicao where vaga_id = v_vaga_id);
+    delete from public.posicao
+     where vaga_id = v_vaga_id
+       and id not in (
+         select ('de000000-0000-4000-8001-' || lpad(to_hex(i * 1000 + k), 12, '0'))::uuid
+           from generate_series(1, p_posicoes_por_vaga) k
+       );
+    perform set_config('privado.retencao', 'off', true);
+  end loop;
+
+  -- Remove vagas excedentes de semeaduras anteriores se a quantidade foi reduzida
+  perform set_config('privado.retencao', 'on', true);
+  delete from public.ocorrencia
+   where posicao_id in (
+     select p.id from public.posicao p
+      where p.vaga_id in (
+        select v.id from public.vaga v
+         where v.id::text like 'de000000-0000-4000-8000-0000000001%'
+           and not (v.id = any(v_vagas_ids))
+      )
+   );
+  delete from public.candidatura
+   where posicao_id in (
+     select p.id from public.posicao p
+      where p.vaga_id in (
+        select v.id from public.vaga v
+         where v.id::text like 'de000000-0000-4000-8000-0000000001%'
+           and not (v.id = any(v_vagas_ids))
+      )
+   );
+  delete from public.turno
+   where posicao_id in (
+     select p.id from public.posicao p
+      where p.vaga_id in (
+        select v.id from public.vaga v
+         where v.id::text like 'de000000-0000-4000-8000-0000000001%'
+           and not (v.id = any(v_vagas_ids))
+      )
+   );
+  delete from public.posicao
+   where vaga_id in (
+     select v.id from public.vaga v
+      where v.id::text like 'de000000-0000-4000-8000-0000000001%'
+        and not (v.id = any(v_vagas_ids))
+   );
+  delete from public.vaga
+   where id::text like 'de000000-0000-4000-8000-0000000001%'
+     and not (id = any(v_vagas_ids));
+  perform set_config('privado.retencao', 'off', true);
+
+  return jsonb_build_object(
+    'sucesso',            true,
+    'vagas_semeadas',     p_quantidade,
+    'posicoes_por_vaga',  p_posicoes_por_vaga,
+    'inicio_base',        v_inicio,
+    'vagas_ids',          to_jsonb(v_vagas_ids)
+  );
+end $$;
+
+revoke all on function privado.semear_vagas_demonstracao(int, timestamptz, int) from public, anon, authenticated;
+grant execute on function privado.semear_vagas_demonstracao(int, timestamptz, int) to service_role;
+
+-- ── 4. O comentário da coluna ────────────────────────────────────────────────
 
 comment on column public.usuario.telefone is 'não coletado desde 08/12/2026; mantido nulo, pode voltar a ser pedido';

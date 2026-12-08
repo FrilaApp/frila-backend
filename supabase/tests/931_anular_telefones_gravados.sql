@@ -8,7 +8,9 @@
 --   3. `criar_conta` sem telefone segue ok e a conta fica com telefone nulo.
 --   4. A renovação das contas de demonstração roda, e quando ela CRIA as duas contas (o caminho do `insert`) elas
 --      nascem sem telefone e continuam entrando.
---   5. Mutante: uma função que voltasse a gravar telefone seria pega pelo mesmo cenário (o detector não é vazio).
+--   5. O mesmo vale para `privado.semear_vagas_demonstracao`, que também cria a casa de demonstração.
+--   6. Mutante, para cada uma das duas funções: uma que voltasse a gravar telefone seria pega pelo mesmo cenário
+--      (o detector não é vazio).
 --
 -- A migração é aplicada de novo aqui pelas instruções que a própria CLI guardou em
 -- `supabase_migrations.schema_migrations.statements`: o teste lê o arquivo da migração, não uma cópia dele.
@@ -17,7 +19,7 @@
 -- Ids próprios, começando em `c9310000`.
 
 begin;
-select plan(24);
+select plan(31);
 
 create function pg_temp.autenticar(conta uuid, email text) returns void
 language plpgsql as $$
@@ -72,6 +74,22 @@ begin
     raise exception 'a renovação não recriou as duas contas de demonstração';
   end if;
   return (select count(*)::int from public.usuario where demonstracao and telefone is not null);
+end $$;
+
+-- A semeadura CRIANDO a casa de demonstração: tira só a linha dela (chaves estrangeiras desligadas só aqui),
+-- semeia, e diz se a conta voltou com telefone.
+create function pg_temp.casa_recriada_pela_semeadura_com_telefone() returns int
+language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  delete from public.usuario where id = 'de000000-0000-4000-8000-000000000001';
+  set local session_replication_role = origin;
+  perform privado.semear_vagas_demonstracao(1, null, 1);
+  if not exists (select 1 from public.usuario where id = 'de000000-0000-4000-8000-000000000001') then
+    raise exception 'a semeadura não recriou a casa de demonstração';
+  end if;
+  return (select count(*)::int from public.usuario
+           where id = 'de000000-0000-4000-8000-000000000001' and telefone is not null);
 end $$;
 
 -- ── 1. Antes: uma conta nova sem telefone e telefones sintéticos guardados ────
@@ -144,6 +162,12 @@ select is(
   'postgres true {"search_path=\"\""} {postgres=X/postgres,service_role=X/postgres}',
   'renovar_dados_demonstracao: mesmo dono, security definer, search_path vazio e só service_role executa');
 
+select is(
+  (select pg_get_userbyid(p.proowner)::text || ' ' || p.prosecdef::text || ' ' || p.proconfig::text || ' ' || p.proacl::text
+     from pg_proc p where p.oid = 'privado.semear_vagas_demonstracao(integer,timestamptz,integer)'::regprocedure),
+  'postgres true {"search_path=\"\""} {postgres=X/postgres,service_role=X/postgres}',
+  'semear_vagas_demonstracao: mesmo dono, security definer, search_path vazio e só service_role executa');
+
 -- ── 4. A renovação das contas de demonstração ─────────────────────────────────
 
 select lives_ok($$ select privado.renovar_dados_demonstracao() $$, 'a renovação das contas de demonstração roda');
@@ -168,6 +192,9 @@ select is(
   pg_temp.como('de000000-0000-4000-8000-000000000001', 'select public.minha_conta()')->>'perfil',
   'contratante',
   'a casa de demonstração entra e lê a própria conta');
+
+select is(pg_temp.casa_recriada_pela_semeadura_com_telefone(), 0,
+  'a semeadura que cria a casa de demonstração a cria sem telefone');
 
 -- ── 5. Mutante: a função voltando a gravar telefone tem de ser pega ───────────
 
@@ -205,6 +232,38 @@ select is(
   (select md5(pg_get_functiondef('privado.renovar_dados_demonstracao(timestamptz)'::regprocedure))),
   (select md5_certo from antes_do_mutante),
   'a migração devolve a função certa depois do mutante');
+
+-- O mesmo, para a semeadura.
+create temp table antes_do_mutante_semear as
+select md5(pg_get_functiondef('privado.semear_vagas_demonstracao(integer,timestamptz,integer)'::regprocedure)) as md5_certo;
+
+create temp table mutante_semear as
+select replace(replace(
+         pg_get_functiondef('privado.semear_vagas_demonstracao(integer,timestamptz,integer)'::regprocedure),
+         'insert into public.usuario (id, perfil, nome, email, nascimento,',
+         'insert into public.usuario (id, perfil, nome, telefone, email, nascimento,'),
+         $$'Casa de Demonstração',
+          'revisao-contratante@frilabr.com'$$,
+         $$'Casa de Demonstração',
+          '+5500000000000', 'revisao-contratante@frilabr.com'$$) as def;
+
+select isnt(
+  (select def from mutante_semear),
+  pg_get_functiondef('privado.semear_vagas_demonstracao(integer,timestamptz,integer)'::regprocedure),
+  'o mutante da semeadura é de fato diferente da função (as trocas de texto casaram)');
+
+select lives_ok($$ do $m$ begin execute (select def from mutante_semear); end $m$ $$,
+  'a semeadura mutante (que grava telefone) é instalada');
+
+select cmp_ok(pg_temp.casa_recriada_pela_semeadura_com_telefone(), '>', 0,
+  'o cenário pega a semeadura que volta a gravar telefone');
+
+select lives_ok($$ select pg_temp.reaplicar_migracao() $$, 'a migração roda de novo sobre a semeadura mutante');
+
+select is(
+  (select md5(pg_get_functiondef('privado.semear_vagas_demonstracao(integer,timestamptz,integer)'::regprocedure))),
+  (select md5_certo from antes_do_mutante_semear),
+  'a migração devolve a semeadura certa depois do mutante');
 
 select * from finish();
 rollback;
