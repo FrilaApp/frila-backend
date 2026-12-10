@@ -66,6 +66,14 @@ validar_ambiente_dev() {
      && [ "${FRILA_DEV_PROJECT_REF}" = "${FRILA_PROD_PROJECT_REF}" ]; then
     falhou "FRILA_DEV_PROJECT_REF coincide com FRILA_PROD_PROJECT_REF; execução recusada por segurança"
   fi
+  if [ -n "${SUPABASE_PROJECT_REF:-}" ] && [ -n "${FRILA_PROD_PROJECT_REF:-}" ] \
+     && [ "${SUPABASE_PROJECT_REF}" = "${FRILA_PROD_PROJECT_REF}" ]; then
+    falhou "SUPABASE_PROJECT_REF coincide com FRILA_PROD_PROJECT_REF; execução recusada por segurança"
+  fi
+  if [ -n "${SUPABASE_PROJECT_REF:-}" ] && [ -n "${FRILA_DEV_PROJECT_REF:-}" ] \
+     && [ "${SUPABASE_PROJECT_REF}" != "${FRILA_DEV_PROJECT_REF}" ]; then
+    falhou "SUPABASE_PROJECT_REF difere de FRILA_DEV_PROJECT_REF; execução recusada por segurança"
+  fi
 }
 
 validar_email_simples() {
@@ -230,7 +238,7 @@ SQL
     email_confirmed_at = coalesce(auth.users.email_confirmed_at, v_agora),
     updated_at = v_agora;
 
-  delete from privado.entrada_demonstracao where lower(email) = lower('$email_c_sql');
+  delete from public.entrada_demonstracao where lower(email) = lower('$email_c_sql');
 SQL
 
     if [ "$ETAPA" = "sem_conta" ]; then
@@ -240,6 +248,8 @@ SQL
   delete from public.usuario where id = v_uid_c;
 SQL
     else
+      # demonstracao=false é proposital e restrito às 2 contas sintéticas de DEV para que
+      # privado.aceitou_termos não trate termos antigos como aceitos (--termos pendentes).
       cat <<SQL
   insert into public.usuario (
     id, perfil, nome, telefone, email, nascimento,
@@ -261,9 +271,13 @@ SQL
       if [ "$ETAPA" = "sem_estabelecimento" ]; then
         cat <<SQL
   delete from public.membro_estabelecimento where usuario_id = v_uid_c;
+  delete from public.profissional where usuario_id = v_uid_c;
 SQL
       elif [ "$perfil_c" = "contratante" ]; then
         cat <<SQL
+  -- Limpa perfil profissional prévio caso a conta tenha trocado de --tipo.
+  delete from public.profissional where usuario_id = v_uid_c;
+
   insert into public.estabelecimento (
     id, nome, documento, tipo, endereco, regiao_administrativa, ponto
   ) values (
@@ -278,6 +292,15 @@ SQL
   insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
   values (v_uid_c, v_est_id, 'administrador')
   on conflict (usuario_id, estabelecimento_id) do update set papel = 'administrador';
+SQL
+      else
+        cat <<SQL
+  -- Limpa vínculo de estabelecimento prévio caso a conta tenha trocado de --tipo.
+  delete from public.membro_estabelecimento where usuario_id = v_uid_c;
+
+  insert into public.profissional (usuario_id, ponto_base)
+  values (v_uid_c, 'POINT(-47.8825 -15.7940)'::extensions.geography)
+  on conflict (usuario_id) do nothing;
 SQL
       fi
     fi
@@ -306,7 +329,7 @@ SQL
     email_confirmed_at = coalesce(auth.users.email_confirmed_at, v_agora),
     updated_at = v_agora;
 
-  delete from privado.entrada_demonstracao where lower(email) = lower('$email_p_sql');
+  delete from public.entrada_demonstracao where lower(email) = lower('$email_p_sql');
 SQL
 
     if [ "$ETAPA" = "sem_conta" ]; then
@@ -316,6 +339,8 @@ SQL
   delete from public.usuario where id = v_uid_p;
 SQL
     else
+      # demonstracao=false é proposital e restrito às 2 contas sintéticas de DEV para que
+      # privado.aceitou_termos não trate termos antigos como aceitos (--termos pendentes).
       cat <<SQL
   insert into public.usuario (
     id, perfil, nome, telefone, email, nascimento,
@@ -337,9 +362,13 @@ SQL
       if [ "$ETAPA" = "sem_perfil_profissional" ]; then
         cat <<SQL
   delete from public.profissional where usuario_id = v_uid_p;
+  delete from public.membro_estabelecimento where usuario_id = v_uid_p;
 SQL
       elif [ "$perfil_p" = "profissional" ]; then
         cat <<SQL
+  -- Limpa vínculo de estabelecimento prévio caso a conta tenha trocado de --tipo.
+  delete from public.membro_estabelecimento where usuario_id = v_uid_p;
+
   insert into public.profissional (usuario_id, ponto_base)
   values (v_uid_p, 'POINT(-47.8825 -15.7940)'::extensions.geography)
   on conflict (usuario_id) do nothing;
@@ -351,6 +380,11 @@ SQL
     values (v_prof_id, v_funcao_garcom)
     on conflict do nothing;
   end if;
+SQL
+      else
+        cat <<SQL
+  -- Limpa perfil profissional prévio caso a conta tenha trocado de --tipo.
+  delete from public.profissional where usuario_id = v_uid_p;
 SQL
       fi
     fi
