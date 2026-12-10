@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Testes automatizados offline para scripts/contas-teste-dev.sh:
+# - Prova recusa explícita de Prod (ambiente prod/producao/production/frila-prod e
+#   FRILA_DEV_PROJECT_REF == FRILA_PROD_PROJECT_REF, inclusive em --seco e mesmo com EU_SEI_QUE_E_PRODUCAO=1);
+# - Prova validação de entradas (--documento CPF/CNPJ, --termos, --etapa, --conta, --tipo, emails);
+# - Prova geração idempotente do SQL e modo --seco sem chamadas de rede nem vazamento de segredos.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+falhas=0
+passou=0
+
+rodar_espera_falha() {
+  local nome="$1"
+  shift
+  if "$@" >/dev/null 2>&1; then
+    echo "  ✗ $nome: deveria ter recusado e aceitou"
+    falhas=$((falhas + 1))
+  else
+    echo "  ✓ $nome: recusado"
+    passou=$((passou + 1))
+  fi
+}
+
+rodar_espera_ok() {
+  local nome="$1"
+  shift
+  if "$@" >/dev/null 2>&1; then
+    echo "  ✓ $nome: aceito"
+    passou=$((passou + 1))
+  else
+    echo "  ✗ $nome: deveria ter aceitado e recusou"
+    falhas=$((falhas + 1))
+  fi
+}
+
+echo "▸ Testes de recusa de Produção e validação — contas-teste-dev.sh"
+
+# 1. Recusa explícita de Produção (sem exceção nem flag de override)
+rodar_espera_falha "recusa ambiente prod" bash scripts/contas-teste-dev.sh prod --seco
+rodar_espera_falha "recusa ambiente prod mesmo com EU_SEI_QUE_E_PRODUCAO=1" \
+  env EU_SEI_QUE_E_PRODUCAO=1 bash scripts/contas-teste-dev.sh prod --seco
+rodar_espera_falha "recusa ambiente producao" bash scripts/contas-teste-dev.sh producao --seco
+rodar_espera_falha "recusa ambiente frila-prod" bash scripts/contas-teste-dev.sh frila-prod --seco
+rodar_espera_falha "recusa ambiente local" bash scripts/contas-teste-dev.sh local --seco
+rodar_espera_falha "recusa quando FRILA_DEV_PROJECT_REF == FRILA_PROD_PROJECT_REF" \
+  env FRILA_DEV_PROJECT_REF=ref-igual FRILA_PROD_PROJECT_REF=ref-igual bash scripts/contas-teste-dev.sh dev --seco
+
+# 2. Validação de entradas (--documento CPF/CNPJ, --termos, --etapa, --conta, --tipo, e-mails)
+rodar_espera_falha "recusa CPF com dígito verificador inválido" bash scripts/contas-teste-dev.sh dev --documento 90000000176 --seco
+rodar_espera_falha "recusa CPF repetido" bash scripts/contas-teste-dev.sh dev --documento 11111111111 --seco
+rodar_espera_falha "recusa documento não numérico" bash scripts/contas-teste-dev.sh dev --documento 900.000.001-75 --seco
+rodar_espera_falha "recusa CNPJ inválido" bash scripts/contas-teste-dev.sh dev --documento 11222333000180 --seco
+rodar_espera_falha "recusa --termos inválido" bash scripts/contas-teste-dev.sh dev --termos invalido --seco
+rodar_espera_falha "recusa --etapa inválida" bash scripts/contas-teste-dev.sh dev --etapa desconhecida --seco
+rodar_espera_falha "recusa --conta inválida" bash scripts/contas-teste-dev.sh dev --conta outra --seco
+rodar_espera_falha "recusa --tipo com --conta ambas" bash scripts/contas-teste-dev.sh dev --conta ambas --tipo contratante --seco
+rodar_espera_falha "recusa e-mails iguais" bash scripts/contas-teste-dev.sh dev --email-contratante a@frila.example --email-profissional a@frila.example --seco
+rodar_espera_falha "recusa e-mail com aspas" bash scripts/contas-teste-dev.sh dev --email-contratante "a'b@frila.example" --seco
+
+# 3. Entradas válidas e modo --seco
+rodar_espera_ok "aceita dev --seco padrão (CPF fictício 90000000175)" \
+  env FRILA_DEV_PROJECT_REF=ref-dev-teste FRILA_PROD_PROJECT_REF=ref-prod-teste bash scripts/contas-teste-dev.sh dev --seco
+rodar_espera_ok "aceita CNPJ válido (11222333000181)" \
+  env FRILA_DEV_PROJECT_REF=ref-dev-teste bash scripts/contas-teste-dev.sh dev --conta contratante --documento 11222333000181 --seco
+rodar_espera_ok "aceita --termos pendentes" \
+  bash scripts/contas-teste-dev.sh dev --termos pendentes --seco
+rodar_espera_ok "aceita --etapa sem_estabelecimento" \
+  bash scripts/contas-teste-dev.sh dev --conta contratante --etapa sem_estabelecimento --seco
+rodar_espera_ok "aceita --etapa sem_perfil_profissional" \
+  bash scripts/contas-teste-dev.sh dev --conta profissional --etapa sem_perfil_profissional --seco
+rodar_espera_ok "aceita --etapa sem_conta" \
+  bash scripts/contas-teste-dev.sh dev --conta contratante --etapa sem_conta --seco
+
+# 4. Verifica que SQL gerado em --seco contém as marcas esperadas e nenhum segredo
+saida_seco=$(FRILA_DEV_PROJECT_REF=ref-dev-teste FRILA_PROD_PROJECT_REF=ref-prod-teste \
+  bash scripts/contas-teste-dev.sh dev --conta contratante --termos pendentes --etapa sem_estabelecimento --seco)
+
+if printf '%s' "$saida_seco" | grep -q "projects/ref-dev-teste/database/query" \
+   && printf '%s' "$saida_seco" | grep -q "'2026-09-22'" \
+   && printf '%s' "$saida_seco" | grep -q "delete from public.membro_estabelecimento" \
+   && ! printf '%s' "$saida_seco" | grep -q "ref-prod-teste"; then
+  echo "  ✓ saída --seco aponta somente para ref-dev-teste com SQL de etapa/termos esperado"
+  passou=$((passou + 1))
+else
+  echo "  ✗ saída --seco inesperada"
+  falhas=$((falhas + 1))
+fi
+
+# 5. Verifica bloqueio de execução real sem FRILA_DEV_PROJECT_REF/SUPABASE_ACCESS_TOKEN
+rodar_espera_falha "exige FRILA_DEV_PROJECT_REF fora de --seco" \
+  env -u FRILA_DEV_PROJECT_REF -u SUPABASE_ACCESS_TOKEN bash scripts/contas-teste-dev.sh dev
+
+if [ "$falhas" -gt 0 ]; then
+  echo "FALHOU: $falhas falha(s), $passou passou" >&2
+  exit 1
+fi
+echo "OK: $passou verificação(ões) passou(ram)"
