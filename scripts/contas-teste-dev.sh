@@ -93,7 +93,7 @@ validar_texto_sql_seguro() {
   python3 - "$texto" <<'PY'
 import sys
 t = sys.argv[1].strip()
-if len(t) < 2 or len(t) > 120 or any(c in t for c in ("\x00", "\n", "\r")):
+if len(t) < 2 or len(t) > 120 or "$$" in t or any(c in t for c in ("\x00", "\n", "\r")):
     sys.exit(1)
 PY
 }
@@ -164,7 +164,7 @@ validar_opcoes() {
   fi
 
   validar_documento "$DOCUMENTO" || falhou "--documento inválido: '$DOCUMENTO' (informe CPF de 11 dígitos ou CNPJ de 14 dígitos válido, apenas dígitos)"
-  validar_texto_sql_seguro "$ESTABELECIMENTO" || falhou "--estabelecimento inválido (2 a 120 caracteres)"
+  validar_texto_sql_seguro "$ESTABELECIMENTO" || falhou '--estabelecimento inválido (2 a 120 caracteres, sem o delimitador SQL $$)'
   validar_email_simples "$EMAIL_CONTRATANTE" || falhou "--email-contratante inválido: '$EMAIL_CONTRATANTE'"
   validar_email_simples "$EMAIL_PROFISSIONAL" || falhou "--email-profissional inválido: '$EMAIL_PROFISSIONAL'"
   if [ "$EMAIL_CONTRATANTE" = "$EMAIL_PROFISSIONAL" ]; then
@@ -220,6 +220,8 @@ SQL
   select id into v_existing from auth.users where lower(email) = lower('$email_c_sql') order by created_at asc limit 1;
   if v_existing is not null then v_uid_c := v_existing; end if;
 
+  -- phone_change e phone_change_token são campos internos do GoTrue.
+  -- Novos usuários os iniciam vazios, e o upsert não os altera.
   insert into auth.users (
     instance_id, id, aud, role, email, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -252,11 +254,11 @@ SQL
       # privado.aceitou_termos não trate termos antigos como aceitos (--termos pendentes).
       cat <<SQL
   insert into public.usuario (
-    id, perfil, nome, telefone, email, nascimento,
+    id, perfil, nome, email, nascimento,
     termos_versao, termos_aceite_em, demonstracao, estado
   ) values (
     v_uid_c, '$perfil_c'::public.perfil_conta, 'Contratante Teste DEV',
-    null, '$email_c_sql', '1985-01-01',
+    '$email_c_sql', '1985-01-01',
     '$termos_versao', v_agora, false, 'ativa'
   )
   on conflict (id) do update set
@@ -311,6 +313,8 @@ SQL
   select id into v_existing from auth.users where lower(email) = lower('$email_p_sql') order by created_at asc limit 1;
   if v_existing is not null then v_uid_p := v_existing; end if;
 
+  -- phone_change e phone_change_token são campos internos do GoTrue.
+  -- Novos usuários os iniciam vazios, e o upsert não os altera.
   insert into auth.users (
     instance_id, id, aud, role, email, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -343,11 +347,11 @@ SQL
       # privado.aceitou_termos não trate termos antigos como aceitos (--termos pendentes).
       cat <<SQL
   insert into public.usuario (
-    id, perfil, nome, telefone, email, nascimento,
+    id, perfil, nome, email, nascimento,
     termos_versao, termos_aceite_em, demonstracao, estado
   ) values (
     v_uid_p, '$perfil_p'::public.perfil_conta, 'Profissional Teste DEV',
-    null, '$email_p_sql', '1995-01-01',
+    '$email_p_sql', '1995-01-01',
     '$termos_versao', v_agora, false, 'ativa'
   )
   on conflict (id) do update set
@@ -390,7 +394,7 @@ SQL
     fi
   fi
 
-  printf 'end \$\$;\n'
+  printf 'end $$;\n'
 }
 
 formatar_erro_api() {

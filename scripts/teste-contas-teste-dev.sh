@@ -83,12 +83,12 @@ rodar_espera_ok "aceita --etapa sem_conta" \
 saida_seco=$(FRILA_DEV_PROJECT_REF=ref-dev-teste FRILA_PROD_PROJECT_REF=ref-prod-teste \
   bash scripts/contas-teste-dev.sh dev --conta contratante --termos pendentes --etapa sem_estabelecimento --seco)
 
-if printf '%s' "$saida_seco" | grep -q "projects/ref-dev-teste/database/query" \
-   && printf '%s' "$saida_seco" | grep -q "delete from public.entrada_demonstracao" \
-   && ! printf '%s' "$saida_seco" | grep -q "privado.entrada_demonstracao" \
-   && printf '%s' "$saida_seco" | grep -q "'2026-09-22'" \
-   && printf '%s' "$saida_seco" | grep -q "delete from public.membro_estabelecimento" \
-   && ! printf '%s' "$saida_seco" | grep -q "ref-prod-teste"; then
+if grep -Fq "projects/ref-dev-teste/database/query" <<< "$saida_seco" \
+   && grep -Fq "delete from public.entrada_demonstracao" <<< "$saida_seco" \
+   && ! grep -Fq "privado.entrada_demonstracao" <<< "$saida_seco" \
+   && grep -Fq "'2026-09-22'" <<< "$saida_seco" \
+   && grep -Fq "delete from public.membro_estabelecimento" <<< "$saida_seco" \
+   && ! grep -Fq "ref-prod-teste" <<< "$saida_seco"; then
   echo "  ✓ saída --seco aponta somente para ref-dev-teste com public.entrada_demonstracao e SQL esperado"
   passou=$((passou + 1))
 else
@@ -98,7 +98,7 @@ fi
 
 saida_troca_tipo=$(FRILA_DEV_PROJECT_REF=ref-dev-teste \
   bash scripts/contas-teste-dev.sh dev --conta contratante --tipo profissional --seco)
-if printf '%s' "$saida_troca_tipo" | grep -q "delete from public.membro_estabelecimento where usuario_id = v_uid_c;"; then
+if grep -Fq "delete from public.membro_estabelecimento where usuario_id = v_uid_c;" <<< "$saida_troca_tipo"; then
   echo "  ✓ troca de --tipo para profissional limpa vínculo de estabelecimento prévio"
   passou=$((passou + 1))
 else
@@ -106,11 +106,24 @@ else
   falhas=$((falhas + 1))
 fi
 
+# A saída das duas contas deve usar o cadastro sem telefone da 0.2.123 e do #718.
+saida_ambas=$(bash scripts/contas-teste-dev.sh dev --seco)
+verificar_sql_sem_telefone() {
+  local saida="$1"
+  [ "$(grep -Fc 'insert into public.usuario (' <<< "$saida")" -eq 2 ] \
+    && ! grep -Eiq '(^|[^[:alnum:]_])telefone([^[:alnum:]_]|$)' <<< "$saida" \
+    && grep -Fxq 'do $$' <<< "$saida" \
+    && grep -Fxq 'end $$;' <<< "$saida"
+}
+rodar_espera_ok "gera os dois INSERTs sem telefone e delimita o bloco DO" verificar_sql_sem_telefone "$saida_ambas"
+rodar_espera_falha 'recusa delimitador $$ no nome do estabelecimento' \
+  bash scripts/contas-teste-dev.sh dev --estabelecimento 'Casa $$' --seco
+
 # 5. Verifica bloqueio de execução real sem FRILA_DEV_PROJECT_REF / SUPABASE_ACCESS_TOKEN
 rodar_espera_falha "exige FRILA_DEV_PROJECT_REF fora de --seco" \
   env -u FRILA_DEV_PROJECT_REF -u SUPABASE_ACCESS_TOKEN bash scripts/contas-teste-dev.sh dev
 rodar_espera_falha "exige SUPABASE_ACCESS_TOKEN quando FRILA_DEV_PROJECT_REF está definido fora de --seco" \
-  env FRILA_DEV_PROJECT_REF=ref-dev-teste -u SUPABASE_ACCESS_TOKEN bash scripts/contas-teste-dev.sh dev
+  env -u SUPABASE_ACCESS_TOKEN FRILA_DEV_PROJECT_REF=ref-dev-teste bash scripts/contas-teste-dev.sh dev
 
 if [ "$falhas" -gt 0 ]; then
   echo "FALHOU: $falhas falha(s), $passou passou" >&2
