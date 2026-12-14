@@ -29,6 +29,7 @@
 #   --email-profissional <email>               (padrão: dev-profissional@frila.example)
 #   --seco                                     (dry-run: não chama API nem exige SUPABASE_ACCESS_TOKEN)
 #   -h, --ajuda                                (exibe esta ajuda)
+#   CONTAS_TESTE_DEV_ENV_FILE=/dev/null         (ignora o .env local)
 #
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -49,7 +50,7 @@ EMAIL_PROFISSIONAL="dev-profissional@frila.example"
 SECO=""
 
 mostrar_ajuda() {
-  sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 validar_ambiente_dev() {
@@ -80,10 +81,10 @@ validar_email_simples() {
   local email="$1"
   python3 - "$email" <<'PY'
 import re, sys
-email = sys.argv[1].strip()
+email = sys.argv[1]
 if not email or len(email) > 254 or any(c in email for c in ("'", '"', "\\", "\n", "\r", ";", " ")):
     sys.exit(1)
-if not re.match(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$", email):
+if not re.fullmatch(r"[A-Za-z0-9._%+\-]+@(?:[A-Za-z0-9-]+\.)+(?:example|invalid|test)", email, re.IGNORECASE):
     sys.exit(1)
 PY
 }
@@ -92,8 +93,8 @@ validar_texto_sql_seguro() {
   local texto="$1"
   python3 - "$texto" <<'PY'
 import sys
-t = sys.argv[1].strip()
-if len(t) < 2 or len(t) > 120 or "$$" in t or any(c in t for c in ("\x00", "\n", "\r")):
+t = sys.argv[1]
+if not 2 <= len(t.strip()) <= 120 or "$$" in t or any(c in t for c in ("\x00", "\n", "\r")):
     sys.exit(1)
 PY
 }
@@ -134,7 +135,7 @@ resolver_termos_versao() {
     *)
       if python3 - "$termo" <<'PY'
 import re, sys
-sys.exit(0 if re.match(r"^\d{4}-\d{2}-\d{2}$", sys.argv[1]) else 1)
+sys.exit(0 if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", sys.argv[1]) else 1)
 PY
       then
         printf '%s' "$termo"
@@ -165,9 +166,9 @@ validar_opcoes() {
 
   validar_documento "$DOCUMENTO" || falhou "--documento inválido: '$DOCUMENTO' (informe CPF de 11 dígitos ou CNPJ de 14 dígitos válido, apenas dígitos)"
   validar_texto_sql_seguro "$ESTABELECIMENTO" || falhou '--estabelecimento inválido (2 a 120 caracteres, sem o delimitador SQL $$)'
-  validar_email_simples "$EMAIL_CONTRATANTE" || falhou "--email-contratante inválido: '$EMAIL_CONTRATANTE'"
-  validar_email_simples "$EMAIL_PROFISSIONAL" || falhou "--email-profissional inválido: '$EMAIL_PROFISSIONAL'"
-  if [ "$EMAIL_CONTRATANTE" = "$EMAIL_PROFISSIONAL" ]; then
+  validar_email_simples "$EMAIL_CONTRATANTE" || falhou "--email-contratante exige um domínio sintético (.example, .invalid ou .test)"
+  validar_email_simples "$EMAIL_PROFISSIONAL" || falhou "--email-profissional exige um domínio sintético (.example, .invalid ou .test)"
+  if [ "$(printf %s "$EMAIL_CONTRATANTE" | tr '[:upper:]' '[:lower:]')" = "$(printf %s "$EMAIL_PROFISSIONAL" | tr '[:upper:]' '[:lower:]')" ]; then
     falhou "--email-contratante e --email-profissional devem ser distintos"
   fi
 
@@ -183,43 +184,12 @@ escapar_sql_literal() {
   printf '%s' "$1" | sed "s/'/''/g"
 }
 
-construir_sql() {
-  local termos_versao
-  termos_versao="$(resolver_termos_versao "$TERMOS")"
-  local est_sql doc_sql email_c_sql email_p_sql
-  est_sql="$(escapar_sql_literal "$ESTABELECIMENTO")"
-  doc_sql="$(escapar_sql_literal "$DOCUMENTO")"
-  email_c_sql="$(escapar_sql_literal "$EMAIL_CONTRATANTE")"
-  email_p_sql="$(escapar_sql_literal "$EMAIL_PROFISSIONAL")"
-
-  local incluir_c=false incluir_p=false
-  case "$CONTA" in
-    ambas) incluir_c=true; incluir_p=true ;;
-    contratante) incluir_c=true ;;
-    profissional) incluir_p=true ;;
-  esac
-
-  local perfil_c="${TIPO:-contratante}"
-  local perfil_p="${TIPO:-profissional}"
-
+construir_sql_conta() {
+  local uid="$1" email="$2" perfil="$3" nome="$4" nascimento="$5"
+  local termos_versao="$6" est_sql="$7" doc_sql="$8"
   cat <<SQL
-do \$\$
-declare
-  v_agora timestamptz := now();
-  v_uid_c uuid := 'de010000-0000-4000-8000-000000000001'::uuid;
-  v_uid_p uuid := 'de010000-0000-4000-8000-000000000002'::uuid;
-  v_est_id uuid := 'de010000-0000-4000-8000-000000000010'::uuid;
-  v_prof_id uuid;
-  v_funcao_garcom uuid;
-  v_existing uuid;
-begin
-SQL
-
-  if [ "$incluir_c" = true ]; then
-    cat <<SQL
-  select id into v_existing from auth.users where lower(email) = lower('$email_c_sql') order by created_at asc limit 1;
-  if v_existing is not null then v_uid_c := v_existing; end if;
-
+  select id into v_existing from auth.users where lower(email) = lower('$email') order by created_at asc limit 1;
+  v_uid := coalesce(v_existing, '$uid'::uuid);
   -- phone_change e phone_change_token são campos internos do GoTrue.
   -- Novos usuários os iniciam vazios, e o upsert não os altera.
   insert into auth.users (
@@ -230,56 +200,87 @@ SQL
     email_change_token_new, email_change_token_current,
     phone_change, phone_change_token, reauthentication_token
   ) values (
-    '00000000-0000-0000-0000-000000000000', v_uid_c, 'authenticated', 'authenticated',
-    '$email_c_sql', v_agora, '{"provider":"email","providers":["email"]}'::jsonb,
+    '00000000-0000-0000-0000-000000000000', v_uid, 'authenticated', 'authenticated',
+    '$email', v_agora, '{"provider":"email","providers":["email"]}'::jsonb,
     '{}'::jsonb, v_agora, v_agora, false, false,
     '', '', '', '', '', '', '', ''
   )
   on conflict (id) do update set
-    email = excluded.email,
     email_confirmed_at = coalesce(auth.users.email_confirmed_at, v_agora),
-    updated_at = v_agora;
+    updated_at = v_agora
+  where lower(auth.users.email) = lower(excluded.email);
+  if not found then
+    raise exception 'contas_teste_dev_id_ocupado';
+  end if;
 
-  delete from public.entrada_demonstracao where lower(email) = lower('$email_c_sql');
+  delete from public.entrada_demonstracao where lower(email) = lower('$email');
 SQL
 
-    if [ "$ETAPA" = "sem_conta" ]; then
-      cat <<SQL
-  delete from public.membro_estabelecimento where usuario_id = v_uid_c;
-  delete from public.profissional where usuario_id = v_uid_c;
-  delete from public.usuario where id = v_uid_c;
+  local remover_conta=false
+  if [ "$ETAPA" = sem_conta ]; then remover_conta=true; fi
+  cat <<SQL
+  if exists (select 1 from public.usuario where id = v_uid and ($remover_conta or perfil <> '$perfil')) then
+    -- Bloqueia referências novas enquanto verifica se a conta pode ser recriada.
+    perform 1 from public.usuario where id = v_uid for update;
+    select id into v_prof_id from public.profissional where usuario_id = v_uid for update;
+
+    -- Preserva referências existentes, inclusive as que seriam apagadas em cascata.
+    -- Somente os vínculos cadastrais e a função de teste podem ser removidos.
+    for v_fk in
+      select c.conrelid::regclass as tabela, origem.attname as coluna,
+             c.confrelid = 'public.profissional'::regclass as do_profissional
+      from pg_constraint c
+      cross join lateral unnest(c.conkey, c.confkey) as k(origem, destino)
+      join pg_attribute origem on origem.attrelid = c.conrelid and origem.attnum = k.origem
+      join pg_attribute destino on destino.attrelid = c.confrelid and destino.attnum = k.destino
+      where c.contype = 'f' and destino.attname = 'id'
+        and c.confrelid in ('public.usuario'::regclass, 'public.profissional'::regclass)
+        and c.conrelid not in ('public.membro_estabelecimento'::regclass,
+                               'public.profissional'::regclass, 'public.profissional_funcao'::regclass)
+    loop
+      execute format('select exists (select 1 from %s where %I = \$1)', v_fk.tabela, v_fk.coluna)
+        into v_tem_historico using case when v_fk.do_profissional then v_prof_id else v_uid end;
+      if v_tem_historico then
+        raise exception 'contas_teste_dev_perfil_com_historico';
+      end if;
+    end loop;
+
+    delete from public.membro_estabelecimento where usuario_id = v_uid;
+    delete from public.profissional where usuario_id = v_uid;
+    delete from public.usuario where id = v_uid;
+  end if;
 SQL
-    else
-      # demonstracao=false é proposital e restrito às 2 contas sintéticas de DEV para que
-      # privado.aceitou_termos não trate termos antigos como aceitos (--termos pendentes).
-      cat <<SQL
+  if [ "$remover_conta" = true ]; then return; fi
+
+  # Só as contas sintéticas usam demonstracao=false para permitir termos pendentes.
+  cat <<SQL
   insert into public.usuario (
     id, perfil, nome, email, nascimento,
     termos_versao, termos_aceite_em, demonstracao, estado
   ) values (
-    v_uid_c, '$perfil_c'::public.perfil_conta, 'Contratante Teste DEV',
-    '$email_c_sql', '1985-01-01',
+    v_uid, '$perfil'::public.perfil_conta, '$nome',
+    '$email', '$nascimento',
     '$termos_versao', v_agora, false, 'ativa'
   )
   on conflict (id) do update set
-    perfil = excluded.perfil,
+    nome = excluded.nome,
     email = excluded.email,
+    nascimento = excluded.nascimento,
     termos_versao = excluded.termos_versao,
     termos_aceite_em = excluded.termos_aceite_em,
     demonstracao = false,
-    estado = 'ativa';
+    estado = 'ativa',
+    anonimizado_em = null;
 SQL
 
-      if [ "$ETAPA" = "sem_estabelecimento" ]; then
-        cat <<SQL
-  delete from public.membro_estabelecimento where usuario_id = v_uid_c;
-  delete from public.profissional where usuario_id = v_uid_c;
+  if { [ "$perfil" = contratante ] && [ "$ETAPA" = sem_estabelecimento ]; } \
+    || { [ "$perfil" = profissional ] && [ "$ETAPA" = sem_perfil_profissional ]; }; then
+    cat <<'SQL'
+  delete from public.membro_estabelecimento where usuario_id = v_uid;
+  delete from public.profissional where usuario_id = v_uid;
 SQL
-      elif [ "$perfil_c" = "contratante" ]; then
-        cat <<SQL
-  -- Limpa perfil profissional prévio caso a conta tenha trocado de --tipo.
-  delete from public.profissional where usuario_id = v_uid_c;
-
+  elif [ "$perfil" = contratante ]; then
+    cat <<SQL
   insert into public.estabelecimento (
     id, nome, documento, tipo, endereco, regiao_administrativa, ponto
   ) values (
@@ -292,108 +293,55 @@ SQL
     documento = excluded.documento;
 
   insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
-  values (v_uid_c, v_est_id, 'administrador')
+  values (v_uid, v_est_id, 'administrador')
   on conflict (usuario_id, estabelecimento_id) do update set papel = 'administrador';
 SQL
-      else
-        cat <<SQL
-  -- Limpa vínculo de estabelecimento prévio caso a conta tenha trocado de --tipo.
-  delete from public.membro_estabelecimento where usuario_id = v_uid_c;
-
+  else
+    cat <<'SQL'
   insert into public.profissional (usuario_id, ponto_base)
-  values (v_uid_c, 'POINT(-47.8825 -15.7940)'::extensions.geography)
-  on conflict (usuario_id) do nothing;
-SQL
-      fi
-    fi
-  fi
-
-  if [ "$incluir_p" = true ]; then
-    cat <<SQL
-  select id into v_existing from auth.users where lower(email) = lower('$email_p_sql') order by created_at asc limit 1;
-  if v_existing is not null then v_uid_p := v_existing; end if;
-
-  -- phone_change e phone_change_token são campos internos do GoTrue.
-  -- Novos usuários os iniciam vazios, e o upsert não os altera.
-  insert into auth.users (
-    instance_id, id, aud, role, email, email_confirmed_at,
-    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
-    is_sso_user, is_anonymous,
-    confirmation_token, recovery_token, email_change,
-    email_change_token_new, email_change_token_current,
-    phone_change, phone_change_token, reauthentication_token
-  ) values (
-    '00000000-0000-0000-0000-000000000000', v_uid_p, 'authenticated', 'authenticated',
-    '$email_p_sql', v_agora, '{"provider":"email","providers":["email"]}'::jsonb,
-    '{}'::jsonb, v_agora, v_agora, false, false,
-    '', '', '', '', '', '', '', ''
-  )
-  on conflict (id) do update set
-    email = excluded.email,
-    email_confirmed_at = coalesce(auth.users.email_confirmed_at, v_agora),
-    updated_at = v_agora;
-
-  delete from public.entrada_demonstracao where lower(email) = lower('$email_p_sql');
-SQL
-
-    if [ "$ETAPA" = "sem_conta" ]; then
-      cat <<SQL
-  delete from public.membro_estabelecimento where usuario_id = v_uid_p;
-  delete from public.profissional where usuario_id = v_uid_p;
-  delete from public.usuario where id = v_uid_p;
-SQL
-    else
-      # demonstracao=false é proposital e restrito às 2 contas sintéticas de DEV para que
-      # privado.aceitou_termos não trate termos antigos como aceitos (--termos pendentes).
-      cat <<SQL
-  insert into public.usuario (
-    id, perfil, nome, email, nascimento,
-    termos_versao, termos_aceite_em, demonstracao, estado
-  ) values (
-    v_uid_p, '$perfil_p'::public.perfil_conta, 'Profissional Teste DEV',
-    '$email_p_sql', '1995-01-01',
-    '$termos_versao', v_agora, false, 'ativa'
-  )
-  on conflict (id) do update set
-    perfil = excluded.perfil,
-    email = excluded.email,
-    termos_versao = excluded.termos_versao,
-    termos_aceite_em = excluded.termos_aceite_em,
-    demonstracao = false,
-    estado = 'ativa';
-SQL
-
-      if [ "$ETAPA" = "sem_perfil_profissional" ]; then
-        cat <<SQL
-  delete from public.profissional where usuario_id = v_uid_p;
-  delete from public.membro_estabelecimento where usuario_id = v_uid_p;
-SQL
-      elif [ "$perfil_p" = "profissional" ]; then
-        cat <<SQL
-  -- Limpa vínculo de estabelecimento prévio caso a conta tenha trocado de --tipo.
-  delete from public.membro_estabelecimento where usuario_id = v_uid_p;
-
-  insert into public.profissional (usuario_id, ponto_base)
-  values (v_uid_p, 'POINT(-47.8825 -15.7940)'::extensions.geography)
+  values (v_uid, 'POINT(-47.8825 -15.7940)'::extensions.geography)
   on conflict (usuario_id) do nothing;
 
-  select id into v_prof_id from public.profissional where usuario_id = v_uid_p;
+  select id into v_prof_id from public.profissional where usuario_id = v_uid;
   select id into v_funcao_garcom from public.funcao where nome = 'garçom';
-  if v_prof_id is not null and v_funcao_garcom is not null then
-    insert into public.profissional_funcao (profissional_id, funcao_id)
-    values (v_prof_id, v_funcao_garcom)
-    on conflict do nothing;
+  if v_funcao_garcom is null then
+    raise exception 'contas_teste_dev_funcao_ausente';
   end if;
+  insert into public.profissional_funcao (profissional_id, funcao_id)
+  values (v_prof_id, v_funcao_garcom)
+  on conflict do nothing;
 SQL
-      else
-        cat <<SQL
-  -- Limpa perfil profissional prévio caso a conta tenha trocado de --tipo.
-  delete from public.profissional where usuario_id = v_uid_p;
-SQL
-      fi
-    fi
   fi
+}
 
+construir_sql() {
+  local termos_versao est_sql doc_sql
+  termos_versao="$(resolver_termos_versao "$TERMOS")"
+  est_sql="$(escapar_sql_literal "$ESTABELECIMENTO")"
+  doc_sql="$(escapar_sql_literal "$DOCUMENTO")"
+
+  cat <<'SQL'
+do $$
+declare
+  v_agora timestamptz := now();
+  v_uid uuid;
+  v_est_id uuid := 'de010000-0000-4000-8000-000000000010'::uuid;
+  v_prof_id uuid;
+  v_funcao_garcom uuid;
+  v_existing uuid;
+  v_fk record;
+  v_tem_historico boolean;
+begin
+SQL
+
+  if [ "$CONTA" != profissional ]; then
+    construir_sql_conta 'de010000-0000-4000-8000-000000000001' "$EMAIL_CONTRATANTE" \
+      "${TIPO:-contratante}" 'Contratante Teste DEV' '1985-01-01' "$termos_versao" "$est_sql" "$doc_sql"
+  fi
+  if [ "$CONTA" != contratante ]; then
+    construir_sql_conta 'de010000-0000-4000-8000-000000000002' "$EMAIL_PROFISSIONAL" \
+      "${TIPO:-profissional}" 'Profissional Teste DEV' '1995-01-01' "$termos_versao" "$est_sql" "$doc_sql"
+  fi
   printf 'end $$;\n'
 }
 
@@ -422,6 +370,7 @@ executar_query_dev() {
   fi
 
   [ -n "${FRILA_DEV_PROJECT_REF:-}" ] || falhou "falta FRILA_DEV_PROJECT_REF no ambiente/.env"
+  [ -n "${FRILA_PROD_PROJECT_REF:-}" ] || falhou "falta FRILA_PROD_PROJECT_REF no ambiente/.env"
   [ -n "${SUPABASE_ACCESS_TOKEN:-}" ] || falhou "falta SUPABASE_ACCESS_TOKEN no ambiente/.env"
 
   local payload resp status
@@ -435,14 +384,24 @@ executar_query_dev() {
   ) )
   status=$(printf '%s\n' "$resp" | tail -n1)
   if [ "$status" != "200" ] && [ "$status" != "201" ]; then
-    falhou "$(formatar_erro_api "$status")"
+    case "$resp" in
+      *contas_teste_dev_perfil_com_historico*) falhou "recriação ou remoção recusada: a conta tem histórico ou outros vínculos" ;;
+      *contas_teste_dev_id_ocupado*) falhou "o ID de teste já pertence a outra conta" ;;
+      *contas_teste_dev_funcao_ausente*) falhou "o catálogo do DEV não tem a função garçom" ;;
+      *) falhou "$(formatar_erro_api "$status")" ;;
+    esac
   fi
   ok "contas de teste DEV atualizadas no frila-dev (porta entrar-demonstracao)"
 }
 
 main() {
-  # shellcheck disable=SC1091
-  [ -f .env ] && { set -a; source .env; set +a; }
+  local arquivo_env="${CONTAS_TESTE_DEV_ENV_FILE-.env}"
+  if [ -f "$arquivo_env" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$arquivo_env"
+    set +a
+  fi
 
   if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
     AMBIENTE="$1"
@@ -450,6 +409,10 @@ main() {
   fi
 
   while [ $# -gt 0 ]; do
+    case "$1" in
+      --conta|--tipo|--documento|--estabelecimento|--termos|--etapa|--email-contratante|--email-profissional)
+        [ $# -ge 2 ] && [[ "$2" != --* && "$2" != -h ]] || falhou "falta argumento para $1" ;;
+    esac
     case "$1" in
       --conta) CONTA="${2:-}"; shift 2 ;;
       --tipo) TIPO="${2:-}"; shift 2 ;;
