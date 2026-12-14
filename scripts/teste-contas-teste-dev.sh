@@ -144,6 +144,15 @@ rodar_espera_ok "recria como profissional com função de garçom" \
 rodar_espera_ok "recria como contratante com vínculo de estabelecimento" \
   verificar_troca profissional contratante membro_estabelecimento
 
+verificar_excecao_do_aceite() {
+  local saida
+  saida=$(bash scripts/contas-teste-dev.sh dev --conta contratante --etapa sem_conta --seco) || return 1
+  grep -Fq 'c.conrelid <> all (array_remove(array[' <<< "$saida" \
+    && grep -Fq "to_regclass('privado.termos_aceite')" <<< "$saida" \
+    && grep -Fq '], null))' <<< "$saida"
+}
+rodar_espera_ok "exclui da guarda o aceite automático dos termos da conta sintética" verificar_excecao_do_aceite
+
 # A saída das duas contas deve usar o cadastro sem telefone da 0.2.123 e do #718.
 saida_ambas=$(bash scripts/contas-teste-dev.sh dev --seco)
 verificar_sql_sem_telefone() {

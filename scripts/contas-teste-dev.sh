@@ -225,7 +225,8 @@ SQL
     select id into v_prof_id from public.profissional where usuario_id = v_uid for update;
 
     -- Preserva referências existentes, inclusive as que seriam apagadas em cascata.
-    -- Somente os vínculos cadastrais e a função de teste podem ser removidos.
+    -- Permite remover apenas vínculos cadastrais, função e aceites de termos
+    -- das contas sintéticas. O gatilho registra o aceite já na criação da conta.
     for v_fk in
       select c.conrelid::regclass as tabela, origem.attname as coluna,
              c.confrelid = 'public.profissional'::regclass as do_profissional
@@ -235,8 +236,12 @@ SQL
       join pg_attribute destino on destino.attrelid = c.confrelid and destino.attnum = k.destino
       where c.contype = 'f' and destino.attname = 'id'
         and c.confrelid in ('public.usuario'::regclass, 'public.profissional'::regclass)
-        and c.conrelid not in ('public.membro_estabelecimento'::regclass,
-                               'public.profissional'::regclass, 'public.profissional_funcao'::regclass)
+        and c.conrelid <> all (array_remove(array[
+          'public.membro_estabelecimento'::regclass,
+          'public.profissional'::regclass,
+          'public.profissional_funcao'::regclass,
+          to_regclass('privado.termos_aceite')
+        ], null))
     loop
       execute format('select exists (select 1 from %s where %I = \$1)', v_fk.tabela, v_fk.coluna)
         into v_tem_historico using case when v_fk.do_profissional then v_prof_id else v_uid end;
