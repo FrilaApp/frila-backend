@@ -21,10 +21,11 @@ language plpgsql
 security definer set search_path = ''
 as $$
 declare
-  v_agora          timestamptz := privado.agora();
-  v_tem_identidade boolean;
-  v_token_gravado  text;
-  v_lock_timeout   text;
+  v_agora                timestamptz := privado.agora();
+  v_tem_identidade       boolean;
+  v_tem_outra_identidade boolean;
+  v_token_gravado        text;
+  v_lock_timeout         text;
 begin
   if p_usuario_id is null or p_session_id is null or p_provedor not in ('apple', 'google') then
     return jsonb_build_object('ok', false, 'motivo', 'parametro_invalido');
@@ -75,22 +76,31 @@ begin
       perform set_config('lock_timeout', '100ms', true);
     end if;
 
-    insert into privado.aviso_identidade_social (usuario_id, provedor, enfileirado_em)
-    select p_usuario_id, p_provedor, v_agora
-     where exists (
-       select 1 from auth.identities ai
-        where ai.user_id = p_usuario_id and ai.provider <> p_provedor
-     )
-    on conflict (usuario_id, provedor) do nothing;
+    select exists (
+      select 1 from auth.identities ai
+       where ai.user_id = p_usuario_id and ai.provider <> p_provedor
+    ) into v_tem_outra_identidade;
 
-    if found then
-      if pgmq.send('email', jsonb_build_object(
-        'tipo', 'identidade_social_vinculada',
-        'usuario_id', p_usuario_id,
-        'provedor', p_provedor
-      )) is null then
-        raise exception 'aviso_identidade_social_sem_msg_id';
+    if v_tem_outra_identidade then
+      insert into privado.aviso_identidade_social (usuario_id, provedor, enfileirado_em)
+      values (p_usuario_id, p_provedor, v_agora)
+      on conflict (usuario_id, provedor) do nothing;
+
+      if found then
+        if (select pgmq.send('email', jsonb_build_object(
+          'tipo', 'identidade_social_vinculada',
+          'usuario_id', p_usuario_id,
+          'provedor', p_provedor
+        ))) is null then
+          raise exception 'aviso_identidade_social_sem_msg_id';
+        end if;
       end if;
+    else
+      -- Primeira entrada social-only: registra a identidade como já conhecida sem enfileirar
+      -- e-mail, evitando falso positivo se outro provedor for vinculado no futuro.
+      insert into privado.aviso_identidade_social (usuario_id, provedor, enfileirado_em, enviado_em)
+      values (p_usuario_id, p_provedor, v_agora, v_agora)
+      on conflict (usuario_id, provedor) do nothing;
     end if;
 
     perform set_config('lock_timeout', v_lock_timeout, true);
@@ -115,6 +125,7 @@ as $$
    where a.usuario_id = p_usuario_id
      and a.provedor = p_provedor
      and a.enviado_em is null
+     and u.deleted_at is null
      and not exists (
        select 1 from public.usuario perfil
         where perfil.id = a.usuario_id and perfil.estado = 'anonimizada'
