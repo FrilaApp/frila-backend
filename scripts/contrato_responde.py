@@ -85,8 +85,8 @@ VIGIADAS = {
     # O caso que motivou o cartão. Contrato 0.2.28, cartão 1aGJPQK2.
     ("perfilPublico", "404"): "nao_encontrado",
     # Os 15 pares de maior risco (privacidade, dinheiro, exclusão, bloqueio, autorização, operações)
-    ("contatoDoTurno", "403"): "sem_permissao",
-    ("contatoDoTurno", "404"): "nao_encontrado",
+    # 0.2.122: contato_do_turno só recusa (410); os pares 403, 404 e 422 saíram do contrato.
+    ("contatoDoTurno", "410"): "contato_descontinuado",
     ("cancelarPosicao", "409"): "posicao_nao_cancelavel",
     ("cancelarVaga", "409"): "vaga_encerrada",
     ("excluirConta", "409"): "administrador_unico",
@@ -192,7 +192,6 @@ VIGIADAS = {
     ("retirarCandidatura", "422"): "campo_obrigatorio",
     ("reabrirPorAtraso", "422"): "campo_obrigatorio",
     ("confirmarCheckinManual", "422"): "campo_obrigatorio",
-    ("contatoDoTurno", "422"): "campo_obrigatorio",
     ("detalheVaga", "422"): "campo_obrigatorio",
     ("candidatosDaVaga", "422"): "campo_obrigatorio",
     ("republicarVaga", "422"): "campo_obrigatorio",
