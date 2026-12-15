@@ -10,7 +10,7 @@
 -- Assinatura, `security definer set search_path = ''`, grants e o resto ficam iguais.
 --
 -- Não muda a superfície: o campo `em_atraso` já é declarado no contrato; só o instante em que vira verdadeiro.
--- contrato: corpo-sem-mudanca-de-superficie public.painel_estabelecimento 0.2.121
+-- contrato: corpo-sem-mudanca-de-superficie public.painel_estabelecimento 0.2.123
 
 create or replace function public.painel_estabelecimento(
   estabelecimento_id uuid,
