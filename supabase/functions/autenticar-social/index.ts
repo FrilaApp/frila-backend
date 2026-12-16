@@ -72,6 +72,8 @@ export interface AutenticarSocialDb {
 
 export interface AutenticarSocialDeps {
   fetchFn?: typeof fetch;
+  timeoutMs?: number;
+  timeoutTotalMs?: number;
   supabaseUrl?: string;
   anonKey?: string;
   dbUrl?: string;
@@ -88,6 +90,8 @@ const REGEX_CHALLENGE_PKCE = /^[A-Za-z0-9_-]{43}$/;
 const REGEX_CODIGO_OAUTH = /^[\x21-\x7e]{4,512}$/;
 const REGEX_BASE64URL_ESTRITO = /^[A-Za-z0-9_-]+$/;
 const ATRASOS_RETRY_REFRESH_MS = [150, 300];
+export const TIMEOUT_SOCIAL_CHAMADA_MS = 2500;
+export const TIMEOUT_SOCIAL_TOTAL_MS = 6000;
 
 async function renovarSessaoComRetryTransitorio(
   supabaseUrl: string,
@@ -95,11 +99,15 @@ async function renovarSessaoComRetryTransitorio(
   refreshToken: string,
   fetchFn: typeof fetch,
   aguardarMs: (ms: number) => Promise<void>,
+  timeoutMs: number,
+  sinalTotal: AbortSignal,
 ) {
   for (let tentativa = 0; tentativa <= ATRASOS_RETRY_REFRESH_MS.length; tentativa++) {
+    if (sinalTotal.aborted) return null;
     let res: Response;
     try {
       res = await fetchFn(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        signal: AbortSignal.any([sinalTotal, AbortSignal.timeout(timeoutMs)]),
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -253,8 +261,12 @@ function ehErroConflitoIdentidade(status: number, body: Record<string, unknown> 
     msg.includes("already registered");
 }
 
+export function criarConexaoSqlSocial(dbUrl: string) {
+  return postgres(dbUrl, { max: 1, connect_timeout: 1, idle_timeout: 10, connection: { statement_timeout: 1000 } });
+}
+
 function criarDbSql(dbUrl: string): AutenticarSocialDb & { fechar(): Promise<void> } {
-  const sql = postgres(dbUrl, { max: 1, connect_timeout: 5, idle_timeout: 10 });
+  const sql = criarConexaoSqlSocial(dbUrl);
   return {
     async consumirRateLimit(chave, limite, janelaSegundos) {
       const [row] = await sql`select privado.consumir_rate_limit_auth(${chave}, ${limite}, ${janelaSegundos}) as permitido`;
@@ -302,7 +314,7 @@ function criarDbSql(dbUrl: string): AutenticarSocialDb & { fechar(): Promise<voi
       await sql`select privado.revogar_sessao_pontual(${sessionId}::uuid, ${usuarioId}::uuid)`;
     },
     async fechar() {
-      await sql.end({ timeout: 2 }).catch(() => {});
+      await sql.end({ timeout: 0.5 }).catch(() => {});
     },
   };
 }
@@ -366,6 +378,8 @@ export async function tratarAutenticarSocial(req: Request, deps: AutenticarSocia
   }
 
   const fetchFn = deps.fetchFn ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? TIMEOUT_SOCIAL_CHAMADA_MS;
+  const sinalTotal = AbortSignal.timeout(deps.timeoutTotalMs ?? TIMEOUT_SOCIAL_TOTAL_MS);
   const supabaseUrl = (deps.supabaseUrl ?? Deno.env.get("SUPABASE_URL") ?? "").replace(/\/$/, "");
   const anonKey = deps.anonKey ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   const dbUrl = deps.dbUrl ?? Deno.env.get("SUPABASE_DB_URL") ?? "";
@@ -439,6 +453,7 @@ export async function tratarAutenticarSocial(req: Request, deps: AutenticarSocia
     let resAuth: Response;
     try {
       resAuth = await fetchFn(urlToken, {
+        signal: AbortSignal.any([sinalTotal, AbortSignal.timeout(timeoutMs)]),
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -470,7 +485,7 @@ export async function tratarAutenticarSocial(req: Request, deps: AutenticarSocia
 
     const conclusao = await db.concluirLoginSocial(usuarioId, sessionId, provedor, idTokenHash);
     if (!conclusao.ok) {
-      await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchFn);
+      await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchFn, timeoutMs, sinalTotal);
       await db.revogarSessaoPontual(sessionId, usuarioId).catch(() => {});
       if (conclusao.motivo === "token_ja_usado") return recusa(409, "token_ja_usado");
       return recusa(401, "credenciais_invalidas");
@@ -488,9 +503,11 @@ export async function tratarAutenticarSocial(req: Request, deps: AutenticarSocia
       sessaoProvisoria.refresh_token,
       fetchFn,
       aguardarMs,
+      timeoutMs,
+      sinalTotal,
     );
     if (!sessaoFinal) {
-      await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchFn);
+      await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchFn, timeoutMs, sinalTotal);
       await db.revogarSessaoPontual(sessionId, usuarioId).catch(() => {});
       return recusa(503, "indisponivel");
     }
@@ -500,6 +517,10 @@ export async function tratarAutenticarSocial(req: Request, deps: AutenticarSocia
       provedor,
       precisa_definir_senha: Boolean(conclusao.precisa_definir_senha),
     });
+  } catch (erro) {
+    const codigo = (erro as { code?: string })?.code;
+    if (codigo === "57014" || codigo === "CONNECT_TIMEOUT") return recusa(503, "indisponivel");
+    throw erro;
   } finally {
     await sqlDb?.fechar();
   }
