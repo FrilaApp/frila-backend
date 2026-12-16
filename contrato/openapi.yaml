@@ -172,12 +172,15 @@ info:
       ausentes e com `422 campo_invalido` (`details: identificador`) quando `email` e `identificador`
       são enviados juntos. No fluxo por documento, o BE-2 traduz `P0002` (`pepper_ausente`) do HMAC para
       `503 indisponivel`; o login também usa esse 503 se GoTrue retornar 5xx/timeout.
-      Para autenticação por documento, os limites iniciais são 10 tentativas por `(documento_hmac,
-      ip_hash)` a cada 10 minutos e 100 tentativas globais por documento por hora; cada candidata
-      testada também consome o balde do próprio e-mail. Atingir qualquer
-      balde retorna o `429` já usado pelo endpoint, contado igualmente para documento existente e
-      inexistente; o limite global desliga apenas o login por documento. **[HIP: valores iniciais a
-      medir em frila-dev.]**
+      Para autenticação por documento, os limites iniciais são 20 tentativas por IP a cada 10 minutos,
+      compartilhadas com o login por e-mail; 10 por `(documento_hmac, ip_hash)` a cada 10 minutos;
+      10 por conta (`usuario_id`) a cada 10 minutos; e 100 tentativas globais por documento por hora.
+      A ordem é IP, documento/IP e global; bloqueios anteriores não consomem os limites posteriores.
+      O balde de conta é separado do balde de e-mail: o login por documento não consome o balde de
+      e-mail, e uma candidata sem cota é pulada sem gerar `429`, mantendo a resposta neutra `401
+      credenciais_invalidas`. Apenas os limites por IP, documento/IP e global respondem `429
+      limite_excedido`, igualmente para documento existente e inexistente. O limite global desliga
+      apenas o login por documento. **[HIP: valores iniciais a medir em frila-dev.]**
       O teto K=5 permanece **[PENDENTE DO JP]**. Em casa com seis ou mais contas candidatas pelo CNPJ
       (admin + operadores), a ordem é criação ascendente e depois id; os membros mais novos a partir
       do sexto não são testados, entram pelo e-mail e recebem a mesma resposta neutra. O custo
