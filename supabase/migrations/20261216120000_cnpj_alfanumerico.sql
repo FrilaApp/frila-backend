@@ -1,3 +1,6 @@
+-- Aguarda locks por no máximo 2s; falha sem aplicar parcialmente.
+select set_config('lock_timeout', '2s', true);
+
 -- BE-1: CNPJ alfanumérico, preservando CPF e CNPJ numéricos.
 -- Fonte oficial (exemplo 12.ABC.345/01DE-35 e valores ASCII - 48):
 -- https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf
@@ -77,7 +80,8 @@ comment on function privado.documento_valido(text) is
 -- DV é validado pela RPC; não passamos a rejeitar fixtures históricas pelo CHECK.
 alter table public.estabelecimento drop constraint estabelecimento_documento_check;
 alter table public.estabelecimento add constraint estabelecimento_documento_check
-  check (documento ~ '^([0-9]{11}|[0-9A-Z]{12}[0-9]{2})$');
+  check (documento ~ '^([0-9]{11}|[0-9A-Z]{12}[0-9]{2})$') not valid;
+alter table public.estabelecimento validate constraint estabelecimento_documento_check;
 
 -- Normalização alinhada ao contrato de login por documento (PR separado no frila-docs).
 -- contrato: corpo-sem-mudanca-de-superficie public.cadastrar_estabelecimento 0.2.123
