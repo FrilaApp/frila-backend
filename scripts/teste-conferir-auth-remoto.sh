@@ -34,6 +34,12 @@ conferir() { # conferir <descrição> <saída esperada> <frase esperada> <comand
 
 echo "▸ Teste da conferência de Auth remoto"
 
+conferir "sem argumentos exibe uso no Bash do macOS" 1 "Uso:" \
+  /bin/bash ./scripts/conferir-auth-remoto.sh
+conferir "somente --social exibe uso no Bash do macOS" 1 "Uso:" \
+  /bin/bash ./scripts/conferir-auth-remoto.sh --social
+
+
 conferir "cenário bom: configuração completa e válida passa com exit 0" \
   0 "Configuração de Auth remoto válida." \
   ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_bom.json
@@ -88,6 +94,7 @@ conferir "aponta para supabase/operacao/configurar-smtp-auth.md na falha" \
   ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_smtp_desligado.json
 
 # Somente fixtures temporárias: nenhuma consulta à Management API.
+casos=$((casos+1))
 if ! python3 - <<'PY_SOCIAL'
 import json
 import pathlib

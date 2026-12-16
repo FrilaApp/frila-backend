@@ -44,7 +44,11 @@ for argumento in "$@"; do
     ARGUMENTOS+=("$argumento")
   fi
 done
-set -- "${ARGUMENTOS[@]}"
+if [ "${#ARGUMENTOS[@]}" -gt 0 ]; then
+  set -- "${ARGUMENTOS[@]}"
+else
+  set --
+fi
 
 if [ $# -eq 0 ]; then
   echo "Uso: $0 [--social] --fixture <arquivo.json>" >&2
