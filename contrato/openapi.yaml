@@ -7308,11 +7308,19 @@ paths:
         existência ou ambiguidade. Nenhuma falha ecoa o identificador, e-mail resolvido ou documento.
         Sem `email` e sem `identificador`, responde `422 campo_obrigatorio` (`details: identificador`);
         ambos juntos respondem `422 campo_invalido` com o mesmo `details`. Se faltar o pepper HMAC no
-        fluxo por documento, responde `503 indisponivel` (falha fechada). Os limites iniciais são 10
-        tentativas por `(documento_hmac, ip_hash)` em 10 minutos, mais consumo do balde de e-mail por
-        candidata, e 100/h por documento globalmente; qualquer estouro retorna `429 limite_excedido`,
-        sem diferença entre documento existente e inexistente. O teto K=5 é provisório e **[PENDENTE DO
-        JP]**. Limites e K estão detalhados na seção Estado e no ADR-004.
+        fluxo por documento, responde `503 indisponivel` (falha fechada). Limites iniciais **[HIP:
+        medir em frila-dev]**: 20 tentativas por IP em 10 minutos, compartilhadas entre login por e-mail
+        e por documento; 10 tentativas por `(documento_hmac, ip_hash)` em 10 minutos; 10 tentativas por
+        conta (`usuario_id`) em 10 minutos no login por documento; e 100/h por documento globalmente.
+        No login por documento, a ordem é IP, `(documento_hmac, ip_hash)` e global; tentativa bloqueada
+        antes da etapa global não consome o limite global. Estourar qualquer desses três limites
+        independentes da existência responde `429 limite_excedido`, sem diferença entre documento
+        existente e inexistente. O limite por conta não gera 429: uma candidata sem cota é pulada e a
+        resposta continua `401 credenciais_invalidas`; o login por documento não consome o balde de
+        e-mail, preservando a entrada por esse caminho. O custo combinado pode chegar a 20 tentativas
+        por conta em 10 minutos somando os dois caminhos **[HIP: medir e revisar com Jurídico/Cauê, se
+        necessário]**. O teto K=5 é provisório e **[PENDENTE DO JP]**. Limites e K estão detalhados na
+        seção Estado e no ADR-004.
 
         0.2.112. Valida e-mail e senha no GoTrue (anti-enumeração: qualquer 4xx de credencial vira
         `401 credenciais_invalidas`). Na chamada Web → Edge, aceita os cabeçalhos assinados do padrão
