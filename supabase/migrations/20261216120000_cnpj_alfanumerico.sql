@@ -208,3 +208,67 @@ revoke execute on function public.cadastrar_estabelecimento(text, text, public.t
   from public, anon;
 grant  execute on function public.cadastrar_estabelecimento(text, text, public.tipo_estabelecimento, text, jsonb, text)
   to authenticated;
+
+-- Preserva a exibição pública de casas com CNPJ alfanumérico. CPF e vagas
+-- fora das condições de exibição continuam respondendo nome null.
+-- contrato: corpo-sem-mudanca-de-superficie public.vaga_publica 0.2.123
+create or replace function public.vaga_publica(vaga_id text)
+returns jsonb
+language plpgsql
+volatile
+security definer set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v    public.vaga%rowtype;
+  v_f  public.funcao%rowtype;
+  v_e  public.estabelecimento%rowtype;
+begin
+  -- Qualquer forma que o Postgres aceita como uuid vale; o resto é o 404 de vaga inexistente.
+  begin
+    v_id := vaga_publica.vaga_id::uuid;
+  exception when invalid_text_representation then
+    v_id := null;
+  end;
+  if v_id is null then
+    perform public.erro(404, 'nao_encontrado');
+  end if;
+
+  select * into v from public.vaga g where g.id = v_id;
+
+  -- Lista de permissão, e não de proibição: uma origem nova nasce fora da página pública. A conta
+  -- que publicou tem de existir e ser real (a vaga herda a marca de demonstração dela).
+  if not found
+     or v.origem <> 'publicacao'
+     or privado.vaga_oculta(v.id)
+     or not exists (select 1 from public.usuario u
+                     where u.id = v.publicado_por and not u.demonstracao) then
+    perform public.erro(404, 'nao_encontrado');
+  end if;
+
+  select * into v_f from public.funcao f where f.id = v.funcao_id;
+  select * into v_e from public.estabelecimento e where e.id = v.estabelecimento_id;
+
+  return jsonb_build_object(
+    'id',                    v.id,
+    'funcao',                privado.funcao_em_json(v_f.*),
+    -- 0.2.101: o nome só de casa com CNPJ numérico ou alfanumérico (14 caracteres) e só com a vaga aberta e ainda não começada.
+    -- Falha fechada: documento em qualquer outro formato, CPF, ou vaga fora de 'publicada' → null.
+    'estabelecimento_nome',  case when v_e.documento ~ '^[0-9A-Z]{12}[0-9]{2}$'
+                                   and v.estado = 'publicada'
+                                   and v.inicio_em > privado.agora()
+                                  then v_e.nome end,
+    'regiao_administrativa', (select r.nome from public.regiao_administrativa r
+                               where r.nome = v.regiao_administrativa and r.ativo),
+    'inicio_em',             v.inicio_em,
+    'fim_em',                v.fim_em,
+    'valor_centavos',        v.valor_centavos,
+    'publicado_em',          v.publicado_em,
+    'inclusos',              privado.inclusos_em_json(v.*),
+    'modo',                  v.modo,
+    'posicoes_abertas',      privado.posicoes_candidataveis(v.id, privado.agora()),
+    'estado',                v.estado);
+end $$;
+
+comment on function public.vaga_publica(text) is
+  'Vaga pelo link, sem login (contrato 0.2.101). Só os campos de VagaPublica: o nome do estabelecimento só de casa com CNPJ e só com a vaga aberta (senão null); sem endereço, ponto, texto livre nem dado de pessoa. Vaga direta, oculta, de conta de demonstração, id que não é uuid e vaga inexistente: o mesmo 404 nao_encontrado. Fora disso, 200 com o estado real.';
