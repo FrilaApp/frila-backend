@@ -1,5 +1,5 @@
 begin;
-select plan(35);
+select plan(39);
 
 create function pg_temp.autenticar_933(conta uuid, email text) returns void
 language plpgsql as $$
@@ -161,6 +161,24 @@ select is((privado.meus_dados('e9330000-0000-4000-8000-000000000002')->'conta'->
 select is((select count(*)::int from privado.identificador_documento
             where documento_hmac = privado.documento_hmac('12ABC34501DE35')),
           3, 'documento de conta pode coincidir com documento da casa sem conflito entre origens');
+
+-- Cada recusa abaixo é o que segura o índice mesmo contra escrita direta do service_role.
+select throws_ok(
+  $$ insert into privado.documento_reindexamento(singleton, pendente) values (false, true) $$,
+  '23514', null, 'o marcador de reindexação tem uma linha só');
+select throws_ok(
+  $$ insert into privado.identificador_documento(usuario_id, origem, perfil, documento_hmac)
+     values ('e9330000-0000-4000-8000-000000000004', 'conta', 'profissional', '\x01') $$,
+  '23514', null, 'origem conta exige máscara');
+select throws_ok(
+  $$ insert into privado.identificador_documento(usuario_id, origem, perfil, documento_hmac, documento_mascarado)
+     values ('e9330000-0000-4000-8000-000000000005', 'conta', 'profissional', '\x02', '***') $$,
+  '23505', null, 'uma conta tem um só documento pessoal, qualquer que seja o perfil');
+select throws_ok(
+  $$ insert into privado.identificador_documento(usuario_id, origem, perfil, estabelecimento_id, documento_hmac)
+     select usuario_id, origem, perfil, estabelecimento_id, documento_hmac from privado.identificador_documento
+      where usuario_id = 'e9330000-0000-4000-8000-000000000002' and origem = 'estabelecimento' $$,
+  '23505', null, 'cada membro tem uma linha por casa');
 
 -- As exclusões e alterações de vínculo mantêm o índice sincronizado.
 update public.membro_estabelecimento set usuario_id = 'e9330000-0000-4000-8000-000000000001'

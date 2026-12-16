@@ -8,7 +8,7 @@ select set_config('lock_timeout', '2s', true);
 
 create table privado.identificador_documento (
   usuario_id         uuid not null references public.usuario(id) on delete cascade,
-  origem             text not null check (origem in ('conta', 'estabelecimento')),
+  origem             text not null, -- valores restritos por identificador_documento_origem_coerente
   perfil             public.perfil_conta not null,
   estabelecimento_id uuid references public.estabelecimento(id) on delete cascade,
   documento_hmac     bytea not null,
