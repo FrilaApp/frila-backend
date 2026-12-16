@@ -1,10 +1,10 @@
 -- 881_vaga_publica_nome_da_casa.sql
 --
 -- vaga_publica mostra o nome do estabelecimento (migração 20261117090000, contrato 0.2.101):
---   só de casa com CNPJ (documento com 14 dígitos) e só com a vaga aberta (publicada e ainda não começada).
+--   só de casa com CNPJ numérico/alfanumérico (14 caracteres) e só com a vaga aberta (publicada e ainda não começada).
 --   CNPJ + aberta → o nome · CPF + aberta → null · CNPJ + cancelada → null · CNPJ + preenchida → null
---   CNPJ + publicada mas já começada → null. Documento fora de 11 ou 14 dígitos o banco já recusa
---   (estabelecimento_documento_check); a função ainda exige 14 dígitos (falha fechada).
+--   CNPJ + publicada mas já começada → null. Documento fora dos formatos canônicos o banco já recusa
+--   (estabelecimento_documento_check); a função ainda exige CNPJ canônico (falha fechada).
 -- Os mesmos valores para anon e para quem está logado. Nada de endereço, ponto ou documento no corpo.
 -- Só dados sintéticos.
 begin;

@@ -7,7 +7,7 @@ select set_config('lock_timeout', '2s', true);
 -- Não consulta existência, titularidade ou situação cadastral na Receita.
 
 -- Normalizar no limite de entrada; o validador continua exigindo forma canônica.
--- Remove somente a máscara e espaços; outros caracteres continuam inválidos.
+-- Remove somente a máscara e espaço ASCII; controles e outros caracteres continuam inválidos.
 create or replace function privado.normalizar_documento(doc text)
 returns text
 language sql
