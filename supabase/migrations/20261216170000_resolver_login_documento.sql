@@ -6,6 +6,7 @@ select set_config('lock_timeout', '2s', true);
 
 -- R2 do Prumo: serializa coletas da mesma conta na linha do usuário, para que um
 -- reenvio simultâneo do mesmo documento observe o HMAC já gravado e responda 200.
+-- contrato: corpo-sem-mudanca-de-superficie public.informar_documento 0.2.124
 create or replace function public.informar_documento(documento text)
 returns jsonb
 language plpgsql
@@ -84,8 +85,7 @@ declare
   v_documento text;
   v_hmac bytea;
   v_hmac_hex text;
-  v_ip_ok boolean;
-  v_global_ok boolean;
+  v_documento_ip_ok boolean;
   v_candidatas jsonb;
 begin
   if p_documento is null then
@@ -110,12 +110,18 @@ begin
   end;
   v_hmac_hex := encode(v_hmac, 'hex');
 
-  -- Os dois limites são consumidos em toda tentativa válida, mesmo que o primeiro
-  -- já tenha excedido. O nome da chave contém só HMAC e hash do IP, nunca documento.
-  v_ip_ok := privado.consumir_rate_limit_auth(
+  -- O bucket de documento/IP vem antes do global. Se já excedeu, não debita o
+  -- global. As chaves guardam somente HMAC/hash, nunca o documento em claro.
+  v_documento_ip_ok := privado.consumir_rate_limit_auth(
     'auth:senha:documento-ip:' || v_hmac_hex || ':' || p_ip_hash, 10, 600);
-  v_global_ok := privado.consumir_rate_limit_auth(
-    'auth:senha:documento-global:' || v_hmac_hex, 100, 3600);
+  if not v_documento_ip_ok then
+    return jsonb_build_object('status', 429, 'code', 'limite_excedido');
+  end if;
+
+  if not privado.consumir_rate_limit_auth(
+    'auth:senha:documento-global:' || v_hmac_hex, 100, 3600) then
+    return jsonb_build_object('status', 429, 'code', 'limite_excedido');
+  end if;
 
   -- Uma única consulta de resolução para documento existente, inexistente e rate limit.
   -- A união das origens deduplica a pessoa que tem documento pessoal e também o da casa.
@@ -153,15 +159,11 @@ begin
     into v_candidatas
     from ordenadas;
 
-  if not v_ip_ok or not v_global_ok then
-    return jsonb_build_object('status', 429, 'code', 'limite_excedido');
-  end if;
-
   return jsonb_build_object('status', 200, 'candidatas', v_candidatas);
 end
 $$;
 
 comment on function privado.resolver_login_por_documento(text, text) is
-  'Resolve até cinco contas por CPF/CNPJ validado e HMAC, deduplicadas por usuário e ordenadas por criação/id. Consome limites por documento/IP (10/600s) e documento global (100/3600s). Retorna e-mails somente ao service_role; nunca persiste nem ecoa o documento.';
+  'Resolve até cinco contas por CPF/CNPJ validado e HMAC, deduplicadas por usuário e ordenadas por criação/id. Depois do bucket IP compartilhado (20/600s, consumido pela Edge Function), consome limite por documento/IP (10/600s) e só então o global (100/3600s); limite anterior bloqueado não consome o global. O limite próprio por conta (10/600s) é consumido pela Edge Function após resolução. Retorna e-mails somente ao service_role; nunca persiste nem ecoa o documento.';
 revoke all on function privado.resolver_login_por_documento(text, text) from public, anon, authenticated;
 grant execute on function privado.resolver_login_por_documento(text, text) to service_role;

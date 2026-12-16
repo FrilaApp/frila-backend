@@ -61,11 +61,14 @@ export interface AutenticarSenhaDeps {
   /** Relógio monotônico e espera injetáveis para provar o piso anti-enumeração em testes. */
   agoraMonotonicaMs?: () => number;
   esperar?: (milissegundos: number) => Promise<void>;
+  criarSinalTimeout?: (milissegundos: number) => AbortSignal;
 }
 
 // [HIP] Piso inicial aproximando cinco verificações sequenciais de senha; medir p50/p95
 // com GoTrue em frila-dev (HUM-01) antes de considerar qualquer ajuste.
 export const PISO_LOGIN_DOCUMENTO_MS = 1_000;
+export const TIMEOUT_GOTRUE_CHAMADA_DOCUMENTO_MS = 2_500;
+export const ORCAMENTO_GOTRUE_DOCUMENTO_MS = 6_000;
 
 function criarDbSql(dbUrl: string): AutenticarSenhaDb & { fechar(): Promise<void> } {
   const sql = postgres(dbUrl, { max: 1, connect_timeout: 5, idle_timeout: 10 });
@@ -163,6 +166,16 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
     : null;
 
   const fetchFn = deps.fetchFn ?? fetch;
+  let inicioOrcamentoGoTrueDocumento: number | null = null;
+  const fetchGoTrueDocumento: typeof fetch = async (input, init = {}) => {
+    if (inicioOrcamentoGoTrueDocumento === null) inicioOrcamentoGoTrueDocumento = relogio();
+    const restante = ORCAMENTO_GOTRUE_DOCUMENTO_MS - (relogio() - inicioOrcamentoGoTrueDocumento);
+    if (restante <= 0) throw new DOMException("Orçamento GoTrue excedido", "TimeoutError");
+    const timeoutMs = Math.ceil(Math.min(TIMEOUT_GOTRUE_CHAMADA_DOCUMENTO_MS, restante));
+    const signal = deps.criarSinalTimeout?.(timeoutMs) ?? AbortSignal.timeout(timeoutMs);
+    return await fetchFn(input, { ...init, signal });
+  };
+  const fetchAutenticacao: typeof fetch = documentoEmEntrada ? fetchGoTrueDocumento : fetchFn;
   const supabaseUrl = (deps.supabaseUrl ?? Deno.env.get("SUPABASE_URL") ?? "").replace(/\/$/, "");
   const anonKey = deps.anonKey ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   const pepper = deps.pepper ?? Deno.env.get("DISPOSITIVO_TOKEN_PEPPER") ?? "";
@@ -191,6 +204,9 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
         return responder(recusa(503, "indisponivel"));
       }
       const ipHash = await hashSha256Hex(resultadoIp.ip);
+      const okIp = await db.consumirRateLimit(`auth:senha:ip:${ipHash}`, 20, 600);
+      if (!okIp) return responder(recusa(429, "limite_excedido"));
+
       const resolucao = await db.resolverCandidatasDocumento(documentoNormalizado!, ipHash);
       if (resolucao.status !== 200) {
         return responder(recusa(resolucao.status, resolucao.code ?? "indisponivel", resolucao.details ?? null));
@@ -205,7 +221,7 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
               supabaseUrl,
               anonKey,
               item.sessao.access_token,
-              fetchFn,
+              fetchAutenticacao,
             );
             if (!revogouHttp) await db.revogarSessaoPontual(sessionId, item.sessao.user.id);
           } catch {
@@ -218,14 +234,10 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
         for (const candidata of resolucao.candidatas ?? []) {
           const emailCandidata = normalizarEmail(candidata.email);
           if (!emailCandidata) continue;
-          const emailHash = await hashSha256Hex(emailCandidata);
-          const okEmail = await db.consumirRateLimit(`auth:senha:email:${emailHash}`, 10, 600);
-          if (!okEmail) {
-            await revogarCorrespondencias();
-            return responder(recusa(429, "limite_excedido"));
-          }
+          const okConta = await db.consumirRateLimit(`auth:senha:documento-conta:${candidata.usuario_id}`, 10, 600);
+          if (!okConta) continue;
 
-          const resAuth = await fetchFn(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
+          const resAuth = await fetchAutenticacao(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
             method: "POST",
             headers: { "Content-Type": "application/json", "apikey": anonKey },
             body: JSON.stringify({ email: emailCandidata, password: senha }),
@@ -246,8 +258,7 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
             return responder(recusa(503, "indisponivel"));
           }
           if (sessao.user.id !== candidata.usuario_id) {
-            await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessao.access_token, fetchFn);
-            await db.revogarSessaoPontual(extrairSessionIdDoJwt(sessao.access_token), sessao.user.id);
+            correspondencias.push({ sessao, email: emailCandidata });
             await revogarCorrespondencias();
             return responder(recusa(503, "indisponivel"));
           }
@@ -303,15 +314,27 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
       if (validacao.valido) {
         // Obriga refresh_token grant para que o custom_access_token_hook emita o JWT final
         // com app_metadata.dispositivo_verificado = true após o registro em sessoes_verificadas.
-        const sessaoFinal = await renovarSessaoGoTrue(
-          supabaseUrl,
-          anonKey,
-          sessaoProvisoria.refresh_token,
-          fetchFn,
-        );
+        let sessaoFinal: ReturnType<typeof validarSessaoGoTrue>;
+        try {
+          sessaoFinal = await renovarSessaoGoTrue(
+            supabaseUrl,
+            anonKey,
+            sessaoProvisoria.refresh_token,
+            fetchAutenticacao,
+          );
+        } catch {
+          const revogouHttp = await revogarSessaoLocalGoTrue(
+            supabaseUrl,
+            anonKey,
+            sessaoProvisoria.access_token,
+            fetchAutenticacao,
+          );
+          if (!revogouHttp) await db.revogarSessaoPontual(sessionId, usuarioId).catch(() => {});
+          return responder(recusa(503, "indisponivel"));
+        }
         if (!sessaoFinal) {
-          await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchFn);
-          await db.revogarSessaoPontual(sessionId, usuarioId);
+          const revogouHttp = await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchAutenticacao);
+          if (!revogouHttp) await db.revogarSessaoPontual(sessionId, usuarioId).catch(() => {});
           return responder(recusa(503, "indisponivel"));
         }
         return responder(responderJson(200, {
@@ -325,7 +348,7 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
 
     // Dispositivo ausente, novo, de outra conta, revogado ou vencido:
     // 1. Revoga SOMENTE a sessão provisória (scope=local + fallback pontual), preservando outros aparelhos.
-    const revogouHttp = await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchFn);
+    const revogouHttp = await revogarSessaoLocalGoTrue(supabaseUrl, anonKey, sessaoProvisoria.access_token, fetchAutenticacao);
     if (!revogouHttp) {
       await db.revogarSessaoPontual(sessionId, usuarioId);
     }
@@ -336,7 +359,7 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
     if (!okOtp) return responder(recusa(429, "limite_excedido"));
 
     // 3. Dispara OTP por e-mail com create_user: false.
-    const resOtp = await fetchFn(`${supabaseUrl}/auth/v1/otp`, {
+    const resOtp = await fetchAutenticacao(`${supabaseUrl}/auth/v1/otp`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -1,5 +1,5 @@
 begin;
-select plan(14);
+select plan(15);
 
 create function pg_temp.autenticar_934(conta uuid, email text) returns void
 language plpgsql as $$
@@ -114,6 +114,9 @@ select is((select bool_and((privado.resolver_login_por_documento('12ABC34501DE35
             from generate_series(1, 10)), true, 'as primeiras dez tentativas do mesmo documento/IP passam');
 select is((privado.resolver_login_por_documento('12ABC34501DE35', repeat('b', 64))->>'status'), '429',
   'a 11ª tentativa do mesmo documento/IP responde 429');
+select is((select coalesce(sum(contagem), 0)::int from privado.rate_limit_auth
+            where chave = 'auth:senha:documento-global:' || encode(privado.documento_hmac('12ABC34501DE35'), 'hex')),
+          11, 'bloqueio do balde documento/IP não consome o limite global');
 select is((privado.resolver_login_por_documento('12ABC34501DE35', repeat('c', 64))->>'status'), '200',
   'outro IP continua permitido para o mesmo documento');
 
