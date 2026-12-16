@@ -288,6 +288,7 @@ Deno.test("aviso de vinculação habilitado no GoTrue, em pt-BR e sem links ou d
   conferir(aviso.content_path === "./supabase/templates/identidade-vinculada.html", "Modelo");
   conferir(identidade.includes('lang="pt-BR"'), "Idioma");
   conferir(identidade.includes("novo método de entrada") && identidade.includes("app Frila"), "Orientação");
-  conferir(identidade.includes("troque sua senha") && identidade.includes("revogue os dispositivos"), "Proteção da conta");
+  conferir(identidade.includes("se a sua conta tiver senha, troque-a") && identidade.includes("revogue os dispositivos") &&
+    identidade.includes("suporte@frilabr.com"), "Proteção da conta");
   conferir(!/\b(?:href|src|action)\s*=|<(?:a|button|form|img)[\s>]|https?:\/\/|www\.|ConfirmationURL|{{/i.test(identidade), "Sem links, recursos ou interpolação");
 });

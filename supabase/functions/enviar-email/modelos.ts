@@ -281,6 +281,6 @@ export function avisoIdentidadeSocial(provedor: ProvedorSocial) {
   return {
     assunto: "Novo método de entrada vinculado à sua conta Frila",
     texto: `A entrada com ${nome} foi vinculada à sua conta no Frila.\n\n` +
-      "Se você não reconhece essa mudança, abra o app Frila, troque sua senha e revogue os dispositivos que não reconhece.",
+      "Se você não reconhece essa mudança, abra o app Frila, revogue os dispositivos que não reconhece e, se a sua conta tiver senha, troque-a. Fale também com suporte@frilabr.com.",
   };
 }
