@@ -3,7 +3,7 @@
 -- Exemplo oficial de DV: 12.ABC.345/01DE-35. Demais entradas são sintéticas
 -- ou regressões da suíte 778; não representam consulta cadastral.
 begin;
-select plan(90);
+select plan(91);
 
 select is(privado.normalizar_documento(null), null::text, 'normalização: 1');
 
@@ -278,6 +278,26 @@ select throws_ok($$ update public.estabelecimento set documento = '5299A224725'
 select throws_ok($$ update public.estabelecimento set documento = '12.ABC.345/01DE-35'
   where id = (select (j->>'id')::uuid from casa_alfa) $$,
   '23514', null, 'CHECK direto recusa pontuação');
+
+-- Prova exaustiva dos controles ASCII representáveis em text (1..31 e DEL).
+-- Além do envelope, verifica o status entregue pelo banco ao PostgREST.
+create function pg_temp.recusa_controle(doc text) returns boolean
+language plpgsql as $$
+declare mensagem text; detalhe text;
+begin
+  perform pg_temp.como('e0000000-0000-4000-8000-0000000000a2', format(
+    'select public.cadastrar_estabelecimento(%L, %L, %L, %L, %L::jsonb)',
+    'Casa Sintética', doc, 'outro', 'Endereço sintético',
+    '{"latitude":-15.78,"longitude":-47.88}'));
+  return false;
+exception when sqlstate 'PGRST' then
+  get stacked diagnostics mensagem = message_text, detalhe = pg_exception_detail;
+  return (detalhe::jsonb->>'status') = '422'
+     and (mensagem::jsonb->>'details') = 'documento';
+end $$;
+select ok((select bool_and(pg_temp.recusa_controle('12ABC34501DE35' || chr(c)))
+             from (select generate_series(1, 31) as c union all select 127) controles),
+          'RPC recusa todos os controles ASCII representáveis com 422 documento');
 
 select * from finish();
 rollback;
