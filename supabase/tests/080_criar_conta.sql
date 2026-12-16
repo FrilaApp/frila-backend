@@ -210,7 +210,7 @@ select throws_ok(
 select is(
   (select count(*)::int from jsonb_object_keys(
      pg_temp.como('f0000000-0000-4000-8000-000000000002','select public.minha_conta()')) k
-    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao','precisa_definir_senha')),
+    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao','precisa_definir_senha','falta_documento','documento_mascarado')),
   0,
   'a resposta traz exatamente os campos do schema Usuario do contrato');
 

@@ -127,7 +127,10 @@ select '00000000-0000-0000-0000-000000000000', c.id, 'authenticated','authentica
     ('cc000000-0000-4000-8000-000000000002'::uuid,'contrato-prof@t.test'),
     ('cc000000-0000-4000-8000-000000000003'::uuid,'contrato-prof2@t.test'),
     ('cc000000-0000-4000-8000-000000000004'::uuid,'contrato-suspenso@t.test'),
-    ('cc000000-0000-4000-8000-000000000005'::uuid,'contrato-prof3@t.test')
+    ('cc000000-0000-4000-8000-000000000005'::uuid,'contrato-prof3@t.test'),
+    ('cc000000-0000-4000-8000-000000000007'::uuid,'contrato-sem-conta@t.test'),
+    ('cc000000-0000-4000-8000-000000000008'::uuid,'contrato-operador@t.test'),
+    ('cc000000-0000-4000-8000-000000000009'::uuid,'contrato-doc-duplicado@t.test')
   ) as c(id, email);
 
 -- 0.2.123: a resposta colhida é a do app novo, que não manda telefone. As contas abaixo seguem com os cinco
@@ -143,6 +146,20 @@ select pg_temp.como('cc000000-0000-4000-8000-000000000004',
   $$ select public.criar_conta('profissional','Pê Suspenso','+5561944440004','1993-05-05','2026-09-22') $$);
 select pg_temp.como('cc000000-0000-4000-8000-000000000005',
   $$ select public.criar_conta('profissional','Pê Três','+5561944440005','1992-05-05','2026-09-22') $$);
+
+-- BE-2: nenhum documento enviado pode ser persistido sem o pepper do Vault.
+select pg_temp.guarda('promete:criarConta:503', pg_temp.observado('cc000000-0000-4000-8000-000000000007',
+  $$ select public.criar_conta('profissional','Conta sem pepper',null,'1990-01-01','2026-11-16',null,'52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:401', pg_temp.observado(null,
+  $$ select public.informar_documento('52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:404', pg_temp.observado('cc000000-0000-4000-8000-000000000007',
+  $$ select public.informar_documento('52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:503', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:422', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('12ABC34501DE25') $$));
+select pg_temp.guarda('promete:informarDocumento:422', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento(null) $$));
 
 select pg_temp.guarda('minhaConta', pg_temp.como('cc000000-0000-4000-8000-000000000002',
   $$ select public.minha_conta() $$));
@@ -188,6 +205,24 @@ create temp table casa as
     $$ select public.cadastrar_estabelecimento('Casa do Contrato','29979036000140','food_service',
          'CLN 108','{"latitude":-15.7905,"longitude":-47.8855}') $$)) as r;
 select pg_temp.guarda('cadastrarEstabelecimento', (select r from casa));
+
+select pg_temp.como('cc000000-0000-4000-8000-000000000008',
+  $$ select public.criar_conta('contratante','Pê Operador',null,'1990-05-05','2026-11-16') $$);
+insert into public.membro_estabelecimento(usuario_id, estabelecimento_id, papel)
+values ('cc000000-0000-4000-8000-000000000008', (select casa.r->>'id' from casa)::uuid, 'operador');
+select pg_temp.guarda('promete:informarDocumento:422', pg_temp.observado('cc000000-0000-4000-8000-000000000008',
+  $$ select public.informar_documento('52998224725') $$));
+
+-- Secret sintético apenas dentro desta transação descartável: exercita respostas e duplicidade sem segredo real.
+select vault.create_secret('pepper-sintetico-contrato-respostas', 'documento_pepper');
+select pg_temp.guarda('informarDocumento', pg_temp.como('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('529.982.247-25') $$));
+select pg_temp.guarda('promete:informarDocumento:409', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('111.444.777-35') $$));
+select pg_temp.guarda('promete:informarDocumento:409', pg_temp.observado('cc000000-0000-4000-8000-000000000003',
+  $$ select public.informar_documento('529.982.247-25') $$));
+select pg_temp.guarda('promete:criarConta:409', pg_temp.observado('cc000000-0000-4000-8000-000000000009',
+  $$ select public.criar_conta('profissional','Documento duplicado',null,'1990-01-01','2026-11-16',null,'52998224725') $$));
 
 select pg_temp.guarda('meusEstabelecimentos', pg_temp.como('cc000000-0000-4000-8000-000000000001',
   $$ select public.meus_estabelecimentos() $$));
@@ -578,6 +613,8 @@ select privado.suspender(
   'Suspensão para validação contratual',
   'cc000000-0000-4000-8000-000000000001'::uuid
 );
+select pg_temp.guarda('promete:informarDocumento:403', pg_temp.observado('cc000000-0000-4000-8000-000000000004',
+  $$ select public.informar_documento('52998224725') $$));
 
 select pg_temp.guarda('contestarSuspensao', pg_temp.como('cc000000-0000-4000-8000-000000000004',
   $$ select public.contestar_suspensao('Apresento relato detalhado com mais de dez caracteres para contestar a suspensao.') $$));

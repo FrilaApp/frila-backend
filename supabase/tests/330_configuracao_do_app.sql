@@ -89,7 +89,8 @@ select is(
     'reenviar_otp_em_segundos', 60,
     'recursos',           jsonb_build_object('foto_de_perfil', false, 'chamada_direta', false, 'perfil_rico', false,
                                              'checkin_por_codigo', false,
-                                             'busca_profissionais', false)),
+                                             'busca_profissionais', false,
+                                             'documento_profissional_obrigatorio', false)),
   'anon lê a configuração do iOS: a mínima inicial é a versão do build de hoje, e não bloqueia ninguém');
 
 select is(
@@ -125,7 +126,8 @@ select is(
     'reenviar_otp_em_segundos', 60,
     'recursos',           jsonb_build_object('foto_de_perfil', false, 'chamada_direta', false, 'perfil_rico', false,
                                              'checkin_por_codigo', false,
-                                             'busca_profissionais', false)),
+                                             'busca_profissionais', false,
+                                             'documento_profissional_obrigatorio', false)),
   'subir a versão mínima na tabela muda a resposta na hora, sem deploy de app');
 
 select is(

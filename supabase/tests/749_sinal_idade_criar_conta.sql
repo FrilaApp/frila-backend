@@ -97,9 +97,9 @@ select is(
 -- prova de conformidade, não dado do perfil: nem o dono os recebe por aqui.
 select is(
   (select count(*)::int from jsonb_object_keys((select j from r1)) k
-    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao')),
+    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao','falta_documento','documento_mascarado')),
   0,
-  'a resposta de criar_conta com sinal_idade traz só os oito campos do schema Usuario');
+  'a resposta de criar_conta com sinal_idade traz apenas campos declarados em Usuario');
 
 select is((select j->'telefone' from r1), '""'::jsonb,
   '0.2.123: e o telefone vem "", mesmo com o número que o app antigo mandou');
@@ -107,7 +107,7 @@ select is((select j->'telefone' from r1), '""'::jsonb,
 select is(
   (select count(*)::int from jsonb_object_keys(
      pg_temp.como('f0000000-0000-4000-8000-0000000007a1', 'select public.minha_conta()')) k
-    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao','precisa_definir_senha')),
+    where k not in ('id','perfil','nome','telefone','email','nascimento','estado','termos_versao','precisa_definir_senha','falta_documento','documento_mascarado')),
   0,
   'e minha_conta também não devolve sinal_idade, idade_aferida_por nem idade_aferida_em');
 
