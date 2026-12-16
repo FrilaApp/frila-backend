@@ -12,11 +12,11 @@ immutable
 strict
 set search_path = ''
 as $$
-  select upper(regexp_replace(doc, '[./[:space:]-]', '', 'g'));
+  select upper(translate(doc, '.-/ ', ''));
 $$;
 
 comment on function privado.normalizar_documento(text) is
-  'Remove pontos, hífens, barras e espaços e converte para caixa alta. Não remove outros caracteres nem valida DV.';
+  'Remove pontos, hífens, barras e espaço ASCII e converte para caixa alta; preserva controles para recusa. Não remove outros caracteres nem valida DV.';
 revoke execute on function privado.normalizar_documento(text) from public, anon, authenticated;
 grant execute on function privado.normalizar_documento(text) to service_role;
 

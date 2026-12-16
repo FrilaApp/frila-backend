@@ -3,7 +3,7 @@
 -- Exemplo oficial de DV: 12.ABC.345/01DE-35. Demais entradas são sintéticas
 -- ou regressões da suíte 778; não representam consulta cadastral.
 begin;
-select plan(57);
+select plan(90);
 
 select is(privado.normalizar_documento(null), null::text, 'normalização: 1');
 
@@ -11,7 +11,7 @@ select is(privado.normalizar_documento(''), ''::text, 'normalização: 2');
 
 select is(privado.normalizar_documento(' 12.abc.345/01de-35 '), '12ABC34501DE35'::text, 'normalização: 3');
 
-select is(privado.normalizar_documento(E'12.abc.345/01de-35\t\n'), '12ABC34501DE35'::text, 'normalização: 4');
+select is(privado.normalizar_documento(E'12.abc.345/01de-35\t\n'), E'12ABC34501DE35\t\n'::text, 'normalização: 4');
 
 select is(privado.normalizar_documento('529.982.247-25'), '52998224725'::text, 'normalização: 5');
 
@@ -59,7 +59,7 @@ select is(privado.documento_valido('11222333000182'), false, 'validação 112223
 
 select is(privado.documento_valido(''), false, 'validação vazio');
 
-select is(privado.documento_valido('AAAAAAAAAAAAAA'), false, 'validação AAAAAAAAAAAAAA');
+select is(privado.documento_valido('AAAAAAAAAAAAAA'), false, 'letras nos DVs: regex recusa antes da regra de todos iguais');
 
 select is(privado.documento_valido('00000000000'), false, 'validação 00000000000');
 
@@ -81,7 +81,7 @@ select is(privado.documento_valido('88888888888'), false, 'validação 888888888
 
 select is(privado.documento_valido('99999999999'), false, 'validação 99999999999');
 
-select is(privado.documento_valido('00000000000000'), false, 'validação 00000000000000');
+select is(privado.documento_valido('00000000000000'), false, 'zeros passam no regex numérico e são recusados pela regra de todos iguais');
 
 select is(privado.documento_valido('11111111111111'), false, 'validação 11111111111111');
 
@@ -135,11 +135,11 @@ select pg_temp.autenticar('e0000000-0000-4000-8000-0000000000a2','outro@t.test')
 select pg_temp.autenticar('e0000000-0000-4000-8000-0000000000b1','garcom@t.test');
 
 select pg_temp.como('e0000000-0000-4000-8000-0000000000a1',
-  $$ select public.criar_conta('contratante','Dona do Bar','+5561999990101','1980-01-01','2026-09-22') $$);
+  $$ select public.criar_conta('contratante','Dona do Bar',null,'1980-01-01','2026-09-22') $$);
 select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
-  $$ select public.criar_conta('contratante','Outro Dono','+5561999990102','1981-01-01','2026-09-22') $$);
+  $$ select public.criar_conta('contratante','Outro Dono',null,'1981-01-01','2026-09-22') $$);
 select pg_temp.como('e0000000-0000-4000-8000-0000000000b1',
-  $$ select public.criar_conta('profissional','Garçom','+5561999990103','1995-01-01','2026-09-22') $$);
+  $$ select public.criar_conta('profissional','Garçom',null,'1995-01-01','2026-09-22') $$);
 
 
 create temp table casa_alfa as select pg_temp.como('e0000000-0000-4000-8000-0000000000a1',
@@ -170,6 +170,114 @@ select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
 select ok(not has_function_privilege('anon', 'privado.normalizar_documento(text)', 'execute'), 'normalizador não concede execução anônima');
 
 select ok(not has_function_privilege('authenticated', 'privado.normalizar_documento(text)', 'execute'), 'normalizador é auxiliar privado da RPC');
+
+-- Casos adicionais DOC-01..08. Os DVs sintéticos foram calculados fora do banco
+-- com ASCII - 48 e os pesos do manual; valores literais evitam oráculo circular.
+select ok(privado.documento_valido('ZABCDEFGHIJK26'), 'sintético calculado pelo manual: ZABCDEFGHIJK26');
+
+select ok(privado.documento_valido('ZABCDEF0000408'), 'sintético calculado pelo manual: ZABCDEF0000408');
+
+select ok(privado.documento_valido('ZABCDEF0000670'), 'sintético calculado pelo manual: ZABCDEF0000670');
+
+select ok(privado.documento_valido('ZABCDEF0004900'), 'sintético calculado pelo manual: ZABCDEF0004900');
+
+select ok(privado.documento_valido('Z2345678000124'), 'sintético Z na posição 1: Z2345678000124');
+
+select ok(privado.documento_valido('1Z345678000134'), 'sintético Z na posição 2: 1Z345678000134');
+
+select ok(privado.documento_valido('12Z45678000126'), 'sintético Z na posição 3: 12Z45678000126');
+
+select ok(privado.documento_valido('123Z5678000108'), 'sintético Z na posição 4: 123Z5678000108');
+
+select ok(privado.documento_valido('1234Z678000163'), 'sintético Z na posição 5: 1234Z678000163');
+
+select ok(privado.documento_valido('12345Z78000174'), 'sintético Z na posição 6: 12345Z78000174');
+
+select ok(privado.documento_valido('123456Z8000166'), 'sintético Z na posição 7: 123456Z8000166');
+
+select ok(privado.documento_valido('1234567Z000130'), 'sintético Z na posição 8: 1234567Z000130');
+
+select ok(privado.documento_valido('12345678Z00188'), 'sintético Z na posição 9: 12345678Z00188');
+
+select ok(privado.documento_valido('123456780Z0160'), 'sintético Z na posição 10: 123456780Z0160');
+
+select ok(privado.documento_valido('1234567800Z141'), 'sintético Z na posição 11: 1234567800Z141');
+
+select ok(privado.documento_valido('12345678000Z42'), 'sintético Z na posição 12: 12345678000Z42');
+
+select is(privado.documento_valido('1234567890'), false, 'regex recusa tamanho/letra no CPF: 1234567890');
+
+select is(privado.documento_valido('123456789012'), false, 'regex recusa tamanho/letra no CPF: 123456789012');
+
+select is(privado.documento_valido('5299A224725'), false, 'regex recusa tamanho/letra no CPF: 5299A224725');
+
+select ok(has_function_privilege('service_role', 'privado.normalizar_documento(text)', 'execute'), 'service_role pode normalizar documento');
+
+select throws_ok($$ select convert_from(decode('00', 'hex'), 'UTF8') $$, '22021', null, 'LIMITE: NUL é rejeitado pelo tipo text antes da RPC');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', E'12ABC34501DE35\n',
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa LF com 422 documento');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', E'12ABC34501DE35\r',
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa CR com 422 documento');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', E'12ABC34501DE35\t',
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa TAB com 422 documento');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', '12ABC34501DE35' || chr(1),
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa SOH com 422 documento');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', '12ABC34501DE35' || chr(127),
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa DEL com 422 documento');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', '12ABC34501DE35' || chr(160),
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa espaço não ASCII com 422 documento');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', '12@abc.345/01de-35',
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa arroba com 422 documento');
+
+select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
+  $x$ select public.cadastrar_estabelecimento('Casa Sintética', ' .-/ ',
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
+  'PGRST', '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
+  'RPC recusa só máscara com 422 documento');
+
+select throws_ok($$ update public.estabelecimento set documento = '12abc34501de35'
+  where id = (select (j->>'id')::uuid from casa_alfa) $$,
+  '23514', null, 'CHECK direto recusa minúsculas');
+
+select throws_ok($$ update public.estabelecimento set documento = '12ABC34501DE3A'
+  where id = (select (j->>'id')::uuid from casa_alfa) $$,
+  '23514', null, 'CHECK direto recusa letra nos DVs');
+
+select throws_ok($$ update public.estabelecimento set documento = '5299A224725'
+  where id = (select (j->>'id')::uuid from casa_alfa) $$,
+  '23514', null, 'CHECK direto recusa letra no CPF');
+
+select throws_ok($$ update public.estabelecimento set documento = '12.ABC.345/01DE-35'
+  where id = (select (j->>'id')::uuid from casa_alfa) $$,
+  '23514', null, 'CHECK direto recusa pontuação');
 
 select * from finish();
 rollback;
