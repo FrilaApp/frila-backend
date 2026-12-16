@@ -31,6 +31,8 @@ import {
 } from "./provedor.ts";
 import {
   alertaParaEquipe,
+  avisoIdentidadeSocial,
+  ProvedorSocial,
   rotuloDoAmbiente,
   DadosDaOcorrencia,
   Destino,
@@ -58,6 +60,8 @@ export interface DadosDoEmail extends DadosDaOcorrencia {
 
 export interface SqlClient {
   lerFilaEmail: (qtd: number, vt: number) => Promise<PedidoDaFila[]>;
+  emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
+  registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
   dadosDoEmail: (ocorrenciaId: string) => Promise<DadosDoEmail | null>;
   registrarEnviado: (
     ocorrenciaId: string,
@@ -179,6 +183,21 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         }));
       }),
 
+    emailDoAvisoSocial: (usuarioId, provedor) =>
+      com(async (sql) => {
+        const r = await sql`
+          select privado.dados_do_aviso_identidade_social(${usuarioId}::uuid, ${provedor}::text) as email
+        `;
+        return r[0]?.email ?? null;
+      }),
+
+    registrarAvisoSocialEnviado: (usuarioId, provedor) =>
+      com(async (sql) => {
+        await sql`
+          select privado.registrar_aviso_identidade_social_enviado(${usuarioId}::uuid, ${provedor}::text)
+        `;
+      }),
+
     dadosDoEmail: (ocorrenciaId) =>
       com(async (sql) => {
         const r = await sql`
@@ -284,6 +303,67 @@ async function processarAlerta(
   await registrarRastroDaFalha(sql, r.codigo ?? "erro_nao_classificado");
   await sql.concluir(pedido.msg_id);
   return { msg_id: pedido.msg_id, status: "arquivado", detalhe: r.codigo };
+}
+
+// Endereço simples de uma única caixa, sem nome de exibição ou sintaxe de lista SMTP.
+const CAIXA_DO_TITULAR =
+  /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+async function processarAvisoSocial(
+  pedido: PedidoDaFila,
+  enviar: Enviar,
+  sql: SqlClient,
+): Promise<LinhaDoRelatorio> {
+  const { msg_id, read_ct, mensagem } = pedido;
+  const { usuario_id, provedor } = mensagem;
+  const arquivar = async (detalhe?: string): Promise<LinhaDoRelatorio> => {
+    await sql.concluir(msg_id);
+    return { msg_id, status: detalhe ? "arquivado" : "enviado", detalhe };
+  };
+
+  try {
+    if (
+      typeof usuario_id !== "string" ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(usuario_id) ||
+      (provedor !== "apple" && provedor !== "google")
+    ) return await arquivar("pedido_invalido");
+
+    const para = await sql.emailDoAvisoSocial(usuario_id, provedor);
+    if (!para) return await arquivar("nada_pendente");
+    if (!validarDestinatario(para) || !CAIXA_DO_TITULAR.test(para)) {
+      return await arquivar("destinatario_invalido");
+    }
+
+    const resultado = await enviar({ para, ...avisoIdentidadeSocial(provedor) });
+    if (resultado.ok) {
+      await sql.registrarAvisoSocialEnviado(usuario_id, provedor);
+      return await arquivar();
+    }
+
+    // Expor somente códigos produzidos pelo classificador, nunca dados do SMTP.
+    const codigo = resultado.codigo ?? "";
+    const infraestrutura = CODIGOS_DE_INFRAESTRUTURA.has(codigo);
+    const detalhe = infraestrutura || /^smtp_[245][0-9]{2}$/.test(codigo)
+      ? codigo
+      : "erro_nao_classificado";
+    if (resultado.transitorio && read_ct < TETO_DE_LEITURAS) {
+      return { msg_id, status: "pendente", detalhe };
+    }
+    if (infraestrutura) await registrarRastroDaFalha(sql, detalhe);
+    return await arquivar(resultado.transitorio ? "teto_de_leituras_excedido" : detalhe);
+  } catch {
+    // Erros do driver ou do transporte podem carregar o endereço ou credenciais.
+    const detalhe = "falha_processar_aviso_social";
+    if (read_ct >= TETO_DE_LEITURAS) {
+      await registrarRastroDaFalha(sql, detalhe);
+      try {
+        return await arquivar(detalhe);
+      } catch {
+        // Quando o arquivamento falha, a mensagem segue disponível após o VT.
+      }
+    }
+    return { msg_id, status: "pendente", detalhe };
+  }
 }
 
 async function processarOcorrencia(
@@ -455,6 +535,8 @@ export async function processarEnvioEmail(
     const tipo = typeof pedido.mensagem.tipo === "string" ? pedido.mensagem.tipo : "";
     if (tipo === "alerta") {
       relatorio.push(await processarAlerta(pedido, enviar, equipe, sql));
+    } else if (tipo === "identidade_social_vinculada") {
+      relatorio.push(await processarAvisoSocial(pedido, enviar, sql));
     } else {
       relatorio.push(
         await processarOcorrencia(pedido, tipo, enviar, casos, responderParaAutor, sql),
