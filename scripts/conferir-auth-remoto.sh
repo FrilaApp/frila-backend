@@ -2,6 +2,7 @@
 # Confere a configuração remota de Auth do Supabase (site_url, OTP length, SMTP e templates).
 #
 # Aceita:
+#   --social                   diagnóstico informativo de login social (sem mudar o portão)
 #   --fixture <arquivo.json>   para validação local/offline
 #   <project_ref>              para consulta via Management API usando $SUPABASE_ACCESS_TOKEN
 #
@@ -34,9 +35,20 @@ if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ] && [ -f .env ]; then
   set +a
 fi
 
+SOCIAL=0
+ARGUMENTOS=()
+for argumento in "$@"; do
+  if [ "$argumento" = "--social" ]; then
+    SOCIAL=1
+  else
+    ARGUMENTOS+=("$argumento")
+  fi
+done
+set -- "${ARGUMENTOS[@]}"
+
 if [ $# -eq 0 ]; then
-  echo "Uso: $0 --fixture <arquivo.json>" >&2
-  echo "     $0 <project_ref>" >&2
+  echo "Uso: $0 [--social] --fixture <arquivo.json>" >&2
+  echo "     $0 [--social] <project_ref>" >&2
   exit 1
 fi
 
@@ -78,7 +90,7 @@ fi
 
 # Validação do JSON com Python3
 AUTH_LIMITE_EMAILS_HORA="${AUTH_LIMITE_EMAILS_HORA:-30}" AUTH_CAPTCHA_ESPERADO="${AUTH_CAPTCHA_ESPERADO:-desligado}" \
-  python3 - "$ARQUIVO_JSON" <<'PY'
+  AUTH_DIAGNOSTICO_SOCIAL="$SOCIAL" python3 - "$ARQUIVO_JSON" <<'PY'
 import json
 import os
 import sys
@@ -183,6 +195,31 @@ remetente = data.get("smtp_admin_email")
 dominio = remetente.split("@", 1)[1] if isinstance(remetente, str) and "@" in remetente else None
 vereditos.append(f"  · smtp_port: {data.get('smtp_port')!r}; domínio do remetente: {dominio!r}")
 vereditos.append(f"  · limites por IP: rate_limit_otp = {data.get('rate_limit_otp')!r}, rate_limit_verify = {data.get('rate_limit_verify')!r}")
+
+# Diagnóstico aditivo: estado ausente é distinto de desligado. Não altera erros/exit.
+if os.environ.get("AUTH_DIAGNOSTICO_SOCIAL") == "1":
+    vereditos.append("  · Login social: diagnóstico informativo; não confirma ativação nem segredos")
+    for chave in ("hook_custom_access_token_enabled", "mailer_notifications_identity_linked_enabled",
+                  "external_apple_enabled", "external_google_enabled"):
+        valor = data.get(chave)
+        estado = "ligado" if valor is True else "desligado" if valor is False else "ausente ou inválido"
+        vereditos.append(f"  · {chave}: {estado}")
+    urls = data.get("uri_allow_list")
+    if isinstance(urls, str):
+        urls = [u.strip() for u in urls.split(",")]
+    if not isinstance(urls, list) or not all(isinstance(u, str) for u in urls):
+        vereditos.append("  · uri_allow_list: ausente ou inválida")
+        urls = []
+    # Somente presença exata das entradas conhecidas; nunca imprimir URLs retornadas.
+    for nome, url in (
+        ("Web DEV Google", "https://frila-web-dev.frilabr.workers.dev/app/entrar/google/retorno"),
+        ("Web DEV Apple", "https://frila-web-dev.frilabr.workers.dev/app/entrar/apple/retorno"),
+        ("iOS", "frila-auth://auth/callback"),
+        ("Android Release", "https://frilabr.com/app/auth/callback"),
+    ):
+        presente = url in urls
+        transacao = f"{url}?tx=*" in urls
+        vereditos.append(f"  · callback {nome}: base={'presente' if presente else 'ausente'}; tx={'presente' if transacao else 'ausente'}")
 
 # Imprime vereditos por campo (NUNCA tokens, senhas ou corpo completo)
 print("Conferência de Auth remoto:")
