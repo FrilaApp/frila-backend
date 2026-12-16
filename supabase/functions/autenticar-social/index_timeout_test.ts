@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
 import { revogarSessaoLocalGoTrue, TIMEOUT_AUTH_MS } from "../_compartilhado/dispositivo_auth.ts";
-import { type AutenticarSocialDb, TIMEOUT_SOCIAL_CHAMADA_MS, TIMEOUT_SOCIAL_TOTAL_MS, tratarAutenticarSocial } from "./index.ts";
+import { aguardarRetrySocial, type AutenticarSocialDb, TIMEOUT_SOCIAL_CHAMADA_MS, TIMEOUT_SOCIAL_TOTAL_MS, tratarAutenticarSocial } from "./index.ts";
 
 const USUARIO = "11111111-1111-4111-8111-111111111111";
 const SESSAO = "22222222-2222-4222-8222-222222222222";
@@ -83,7 +83,7 @@ Deno.test("revogação local: prazo padrão de 10 s e timeout retorna false", as
   assertEquals(await revogarSessaoLocalGoTrue("https://proj.test", "anon", "token", (_url, init) => esperarAborto(init), 20), false);
 });
 
-Deno.test("autenticar-social: orçamento HTTP é compartilhado entre troca, retries e logout", async () => {
+Deno.test("autenticar-social: orçamento HTTP limita retries e cleanup recebe prazo independente", async () => {
   let revogou = 0;
   let refreshes = 0;
   let logoutAbortado = false;
@@ -106,7 +106,7 @@ Deno.test("autenticar-social: orçamento HTTP é compartilhado entre troca, retr
   });
   assertEquals(res.status, 503);
   assertEquals(refreshes, 2); // 30ms + saldo de 15ms, sem terceira tentativa com prazo novo
-  assertEquals(logoutAbortado, true);
+  assertEquals(logoutAbortado, false);
   assertEquals(revogou, 1); // cleanup SQL continua, mesmo com orçamento HTTP esgotado
 });
 
@@ -129,3 +129,49 @@ for (const code of ["57014", "CONNECT_TIMEOUT"]) {
     assertEquals(chamouHttp, false);
   });
 }
+
+
+for (const code of ["57014", "CONNECT_TIMEOUT", "ERRO_INESPERADO"]) {
+  Deno.test(`autenticar-social: falha na conclusão ${code} limpa sessão mesmo após orçamento expirar`, async () => {
+    const chamadas: string[] = [];
+    let revogou = 0;
+    const db: AutenticarSocialDb = {
+      consumirRateLimit: () => Promise.resolve(true),
+      criarTransacaoOauth: () => Promise.resolve({ ok: true }),
+      consumirTransacaoOauth: () => Promise.resolve({ ok: true }),
+      concluirLoginSocial: async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        throw Object.assign(new Error("falha sintética"), { code });
+      },
+      revogarSessaoPontual: (sid, uid) => {
+        assertEquals(sid, SESSAO); assertEquals(uid, USUARIO); revogou++;
+        return Promise.reject(new Error("cleanup SQL também falhou"));
+      },
+    };
+    const res = await tratarAutenticarSocial(pedido(), {
+      supabaseUrl: "https://proj.test", anonKey: "anon", loginSocialAtivo: true, db,
+      timeoutMs: 30, timeoutTotalMs: 10,
+      fetchFn: (url, init) => {
+        chamadas.push(String(url));
+        if (String(url).includes("logout")) {
+          assertEquals(init?.signal?.aborted, false);
+          return esperarAborto(init); // SQL precisa ocorrer mesmo se logout expirar
+        }
+        return Promise.resolve(Response.json(sessao));
+      },
+    });
+    assertEquals(res.status, 503);
+    assertEquals((await res.json()).code, "indisponivel");
+    assertEquals(chamadas.length, 2);
+    assert(chamadas[1].endsWith("/logout?scope=local"));
+    assertEquals(revogou, 1);
+  });
+}
+
+Deno.test("backoff real termina no abort e limpa timer/listener", async () => {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 5);
+  await aguardarRetrySocial(1000, controller.signal);
+  assert(controller.signal.aborted); // sem aborto, esperaria 1000ms; sanitizer detecta timer pendente
+  await aguardarRetrySocial(1000, controller.signal); // sinal já abortado não inicia timer
+});
