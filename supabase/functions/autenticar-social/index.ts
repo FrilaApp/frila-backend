@@ -437,6 +437,8 @@ export async function tratarAutenticarSocial(req: Request, deps: AutenticarSocia
       urlAuth.searchParams.set("redirect_to", redirectTo);
       urlAuth.searchParams.set("code_challenge", codeChallenge);
       urlAuth.searchParams.set("code_challenge_method", "s256");
+      // O GoTrue repassa `prompt` ao Google; sem ele o navegador reentra na última conta sem perguntar.
+      if (provedor === "google") urlAuth.searchParams.set("prompt", "select_account");
       return responderJson(200, {
         transacao_id: criada.transacao_id,
         url_autorizacao: urlAuth.toString(),
