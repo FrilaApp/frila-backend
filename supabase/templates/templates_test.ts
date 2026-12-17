@@ -281,7 +281,7 @@ Deno.test("falha das duas formas de cópia orienta seleção manual sem falso su
   conferir(tela.removido(), "Campo temporário removido mesmo na falha");
 });
 
-Deno.test("aviso de vinculação habilitado no GoTrue, em pt-BR e sem links ou dados interpolados", () => {
+Deno.test("aviso de vinculação habilitado no GoTrue, em pt-BR, sem links e só com provedor e e-mail", () => {
   const aviso = secao("auth.email.notification.identity_linked");
   conferir(aviso.enabled === "true", "Aviso habilitado");
   conferir(aviso.subject === "Novo método de entrada vinculado à sua conta Frila", "Assunto");
@@ -290,5 +290,7 @@ Deno.test("aviso de vinculação habilitado no GoTrue, em pt-BR e sem links ou d
   conferir(identidade.includes("novo método de entrada") && identidade.includes("app Frila"), "Orientação");
   conferir(identidade.includes("se a sua conta tiver senha, troque-a") && identidade.includes("revogue os dispositivos") &&
     identidade.includes("suporte@frilabr.com"), "Proteção da conta");
-  conferir(!/\b(?:href|src|action)\s*=|<(?:a|button|form|img)[\s>]|https?:\/\/|www\.|ConfirmationURL|{{/i.test(identidade), "Sem links, recursos ou interpolação");
+  const variaveis = identidade.match(/{{[^}]*}}/g) ?? [];
+  conferir(variaveis.join() === "{{ .Provider }},{{ .Email }}", "Só provedor e e-mail da conta");
+  conferir(!/\b(?:href|src|action)\s*=|<(?:a|button|form|img)[\s>]|https?:\/\/|www\.|ConfirmationURL/i.test(identidade), "Sem links ou recursos");
 });

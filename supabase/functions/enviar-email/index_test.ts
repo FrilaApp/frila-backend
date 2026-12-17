@@ -2070,7 +2070,8 @@ Deno.test("aviso social usa só o endereço consultado e grava envio antes de ar
       e.enviados.map(({ para, responderPara }) => ({ para, responderPara })),
       [{ para: "titular@frila.test", responderPara: undefined }],
     );
-    assert(e.enviados[0].texto.includes(nome));
+    assert(e.enviados[0].texto.includes(`Provedor: ${nome}\nE-mail da conta: titular@frila.test`));
+    assert(!e.enviados[0].texto.includes("terceiro@frila.test"));
     assertEquals(e.ordem, ["marcar_enviado", "concluir:1"]);
     assertEquals(resposta.relatorio, [{ msg_id: 1, status: "enviado" }]);
     assertEquals((await (await chamar(e, sucesso)).json()).relatorio[0].status, "arquivado");
