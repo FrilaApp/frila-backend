@@ -334,7 +334,7 @@ async function processarAvisoSocial(
       return await arquivar("destinatario_invalido");
     }
 
-    const resultado = await enviar({ para, ...avisoIdentidadeSocial(provedor) });
+    const resultado = await enviar({ para, ...avisoIdentidadeSocial(provedor, para) });
     if (resultado.ok) {
       await sql.registrarAvisoSocialEnviado(usuario_id, provedor);
       return await arquivar();

@@ -2,6 +2,10 @@
   <p style="font-size: 15px; line-height: 1.5; margin: 0 0 16px;">
     Um novo método de entrada foi vinculado à sua conta no Frila.
   </p>
+  <p style="font-size: 15px; line-height: 1.5; margin: 0 0 16px;">
+    Provedor: {{ if eq .Provider "apple" }}Apple{{ else if eq .Provider "google" }}Google{{ else }}{{ .Provider }}{{ end }}<br>
+    E-mail da conta: {{ .Email }}
+  </p>
   <p style="font-size: 15px; line-height: 1.5; margin: 0;">
     Se você não reconhece essa mudança, abra o app Frila, revogue os dispositivos que não reconhece e, se a sua conta tiver senha, troque-a. Fale também com suporte@frilabr.com.
   </p>
