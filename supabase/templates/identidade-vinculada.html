@@ -3,7 +3,7 @@
     Um novo método de entrada foi vinculado à sua conta no Frila.
   </p>
   <p style="font-size: 15px; line-height: 1.5; margin: 0 0 16px;">
-    Provedor: {{ .Provider }}<br>
+    Provedor: {{ if eq .Provider "apple" }}Apple{{ else if eq .Provider "google" }}Google{{ else }}{{ .Provider }}{{ end }}<br>
     E-mail da conta: {{ .Email }}
   </p>
   <p style="font-size: 15px; line-height: 1.5; margin: 0;">

@@ -291,6 +291,22 @@ Deno.test("aviso de vinculação habilitado no GoTrue, em pt-BR, sem links e só
   conferir(identidade.includes("se a sua conta tiver senha, troque-a") && identidade.includes("revogue os dispositivos") &&
     identidade.includes("suporte@frilabr.com"), "Proteção da conta");
   const variaveis = identidade.match(/{{[^}]*}}/g) ?? [];
-  conferir(variaveis.join() === "{{ .Provider }},{{ .Email }}", "Só provedor e e-mail da conta");
+  conferir(
+    identidade.includes(
+      'Provedor: {{ if eq .Provider "apple" }}Apple{{ else if eq .Provider "google" }}Google{{ else }}{{ .Provider }}{{ end }}<br>',
+    ),
+    "Nome do provedor, com o valor cru para os demais",
+  );
+  conferir(
+    variaveis.join() === [
+      '{{ if eq .Provider "apple" }}',
+      '{{ else if eq .Provider "google" }}',
+      "{{ else }}",
+      "{{ .Provider }}",
+      "{{ end }}",
+      "{{ .Email }}",
+    ].join(),
+    "Só provedor e e-mail da conta",
+  );
   conferir(!/\b(?:href|src|action)\s*=|<(?:a|button|form|img)[\s>]|https?:\/\/|www\.|ConfirmationURL/i.test(identidade), "Sem links ou recursos");
 });
