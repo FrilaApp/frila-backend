@@ -29,8 +29,10 @@ const CASOS: Array<[string, string, string, string]> = [
   ["corpo JSON array", "[]", "campo_invalido", "corpo"],
   ["corpo JSON string", '"x"', "campo_invalido", "corpo"],
   ["corpo que não é JSON", "{nao-json", "campo_invalido", "corpo"],
-  ["email ausente", JSON.stringify({ senha: "x", plataforma: "android" }), "campo_invalido", "email"],
+  ["identificador ausente", JSON.stringify({ senha: "x", plataforma: "android" }), "campo_obrigatorio", "identificador"],
+  ["ambos email e identificador", JSON.stringify({ email: "ana@frila.test", identificador: "52998224725", senha: "x", plataforma: "android" }), "campo_invalido", "identificador"],
   ["email sem arroba", JSON.stringify({ email: "ana", senha: "x", plataforma: "android" }), "campo_invalido", "email"],
+  ["documento inválido", JSON.stringify({ identificador: "52998224724", senha: "x", plataforma: "android" }), "documento_invalido", "identificador"],
   [
     "senha vazia",
     JSON.stringify({ email: "ana@frila.test", senha: "", plataforma: "android" }),
