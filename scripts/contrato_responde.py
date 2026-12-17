@@ -152,7 +152,15 @@ VIGIADAS = {
     ("minhaConta", "404"): "nao_encontrado",
     ("meuPerfilProfissional", "404"): "nao_encontrado",
     ("atualizarPerfilProfissional", "404"): "nao_encontrado",
-    ("criarConta", "409"): "conta_existente",
+    ("criarConta", "409"): ("conta_existente", "documento_ja_em_uso"),
+    ("criarConta", "422"): ("campo_obrigatorio", "documento_invalido"),
+    ("criarConta", "503"): "indisponivel",
+    ("informarDocumento", "401"): "nao_autenticado",
+    ("informarDocumento", "403"): "sem_permissao",
+    ("informarDocumento", "404"): "nao_encontrado",
+    ("informarDocumento", "409"): ("documento_ja_informado", "documento_ja_em_uso"),
+    ("informarDocumento", "422"): ("campo_obrigatorio", "documento_invalido", "perfil_incompativel"),
+    ("informarDocumento", "503"): "indisponivel",
     ("criarPerfilProfissional", "409"): "perfil_ja_existe",
     # Lote 5: mais 15 pares críticos por risco (despacho, suspensão, catálogo e validações de campos)
     ("pedirRevisaoDespacho", "409"): "contestacao_ja_aberta",
@@ -202,7 +210,6 @@ VIGIADAS = {
     ("minhasCandidaturas", "422"): "perfil_incompativel",
     ("meusEstabelecimentos", "422"): "perfil_incompativel",
     # Lote 8: mais 15 pares críticos por risco (422 de negócio, 403 e perímetro 401)
-    ("criarConta", "422"): "campo_obrigatorio",
     ("registrarEvento", "422"): "campo_obrigatorio",
     ("escolherCandidato", "401"): "nao_autenticado",
     ("minhasCandidaturas", "401"): "nao_autenticado",
@@ -439,6 +446,7 @@ ISENTAS = {
     ("autenticarSenha", "401"): "credenciais inválidas ou senha não definida são tratadas pela Edge Function autenticar-senha (Deno)",
     ("autenticarSenha", "422"): "validação de e-mail, senha e cabeçalhos é feita pela Edge Function autenticar-senha (Deno)",
     ("autenticarSenha", "429"): "rate limit por e-mail/IP é aplicado pela Edge Function autenticar-senha (Deno + pgTAP 901)",
+    ("autenticarSenha", "503"): "login por documento e sua falha fechada por pepper ausente ficam para BE-3; autenticar-senha é Edge Function Deno, fora da colheita SQL",
     ("confirmarDispositivoOtp", "401"): "código OTP inválido ou sessão inválida são tratados pela Edge Function confirmar-dispositivo-otp (Deno)",
     ("confirmarDispositivoOtp", "409"): "desafio já consumido ou estado inválido é tratado pela Edge Function confirmar-dispositivo-otp (Deno + pgTAP 901)",
     ("confirmarDispositivoOtp", "410"): "desafio expirado ou limite de tentativas esgotado é tratado pela Edge Function confirmar-dispositivo-otp (Deno + pgTAP 901)",
@@ -592,6 +600,15 @@ def resolve(schema, doc):
     return schema if isinstance(schema, dict) else {}
 
 
+def codigos(valor):
+    """Normaliza um code ou uma lista de codes aceitos pelo mesmo par de status."""
+    if valor is None:
+        return set()
+    if isinstance(valor, (tuple, list, set)):
+        return set(valor)
+    return {valor}
+
+
 def main():
     doc = carrega_contrato()
     por_op = schemas_por_operacao(doc)
@@ -692,7 +709,8 @@ def main():
                 f"{', '.join(str(v) for v in status_vistos)}"
             )
         elif codigo_esperado is not None and not any(
-            str(st) == esperado and cd == codigo_esperado for st, cd in vistos
+            str(st) == esperado and bool(codigos(codigo_esperado) & codigos(cd))
+            for st, cd in vistos
         ):
             codigos_vistos = [cd for st, cd in vistos if str(st) == esperado]
             promessas_quebradas.append(
@@ -732,7 +750,11 @@ def main():
         and any(str(st) == par[1] for st, _ in observados[par])
         and (
             VIGIADAS[par] is None
-            or any(str(st) == par[1] and cd == VIGIADAS[par] for st, cd in observados[par])
+            or any(
+                str(st) == par[1]
+                and bool(codigos(VIGIADAS[par]) & codigos(cd))
+                for st, cd in observados[par]
+            )
         )
     )
 

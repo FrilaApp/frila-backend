@@ -39,7 +39,8 @@ select is(
       'chamada_direta', false,
       'perfil_rico', false,
       'checkin_por_codigo', false,
-      'busca_profissionais', false)),
+      'busca_profissionais', false,
+      'documento_profissional_obrigatorio', false)),
   '200: anon recebe a configuração inicial da web, com todas as chaves desligadas');
 
 delete from privado.configuracao_app where plataforma = 'web';

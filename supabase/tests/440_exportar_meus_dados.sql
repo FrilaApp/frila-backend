@@ -116,8 +116,8 @@ select is(
 
 select is(
   (select string_agg(k, ',' order by k) from jsonb_object_keys((select j->'conta' from d)) k),
-  'email,estado,id,nascimento,nome,perfil,telefone',
-  'conta traz exatamente os sete campos de Usuario — sem termos_aceite, sem criado_em');
+  'email,estado,falta_documento,id,nascimento,nome,perfil,telefone',
+  'conta traz UsuarioExportado com falta_documento opcional — sem termos_aceite, sem criado_em');
 
 select is(
   (select j->'conta'->>'id' from d),

@@ -36,8 +36,8 @@ select is(
    where p.pronamespace = 'public'::regnamespace
      and p.prosecdef = true
      and p.proname not in ('rls_auto_enable')),
-  80::bigint,
-  'censo de RPCs: schema public contem exatamente 80 RPCs expostas (com buscar_profissionais, 0.2.88, aceitar_termos, 0.2.90, publicar_escala, 0.2.96, vaga_publica, 0.2.100, membros_do_estabelecimento, 0.2.103, e estado_autenticacao, 0.2.112)'
+  81::bigint,
+  'censo de RPCs: schema public contem exatamente 81 RPCs expostas (inclui informar_documento, 0.2.124)'
 );
 
 -- 3. Fixtures e contas representativas da matriz
