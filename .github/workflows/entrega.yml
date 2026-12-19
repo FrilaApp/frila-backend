@@ -31,7 +31,7 @@ on:
       - '.github/workflows/entrega.yml'
   # Todo dia às 8h de São Paulo: pega a mudança de painel feita entre um merge e outro.
   schedule:
-    - cron: '0 11 * * *'
+    - cron: '21 11 * * *'
   workflow_dispatch:
 
 permissions:

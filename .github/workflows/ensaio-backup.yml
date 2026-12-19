@@ -13,8 +13,8 @@ name: Ensaio de restauração
 # diárias" do cartão conta a partir desse dia.
 on:
   schedule:
-    # 04:00 BRT = 07:00 UTC
-    - cron: '0 7 * * *'
+    # 04:23 BRT = 07:23 UTC
+    - cron: '23 7 * * *'
   workflow_dispatch:
 
 permissions:

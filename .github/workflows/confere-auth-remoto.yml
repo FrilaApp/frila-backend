@@ -15,8 +15,8 @@ name: Conferência de Auth remoto
 # Segredos: SUPABASE_ACCESS_TOKEN em cada Environment (frila-dev e frila-prod).
 on:
   schedule:
-    # 08:17 BRT = 11:17 UTC (executa apenas frila-dev automaticamente)
-    - cron: '17 11 * * *'
+    # 08:43 BRT = 11:43 UTC (executa apenas frila-dev automaticamente)
+    - cron: '43 11 * * *'
   workflow_dispatch:
 
 permissions:
