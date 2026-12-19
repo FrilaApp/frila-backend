@@ -4,11 +4,13 @@
 // 1. Valida a confirmação explícita no corpo ({ confirmar: true }).
 // 2. Valida o token JWT em auth/v1/user.
 // 3. Executa a anonimização e cancelamento de turnos no Postgres via privado.excluir_conta(uuid).
-// 4. Apaga a credencial em auth.users via Admin API com service_role.
+// 4. Se veio o código do "Entrar com a Apple", revoga os tokens (ver apple.ts).
+// 5. Apaga a credencial em auth.users via Admin API com service_role.
 
 import postgres from "npm:postgres@3.4.4";
 import { validarFormatoBearer } from "../_compartilhado/auth.ts";
 import { comCors } from "../_compartilhado/cors.ts";
+import { ConfigApple, identidadesApple, PRAZO_APPLE_MS, revogarApple } from "./apple.ts";
 
 export interface Erro {
   code: string;
@@ -27,6 +29,10 @@ export interface SqlClient {
 
 export const TIMEOUT_PADRAO_MS = 10_000;
 
+// Orçamento da função, com folga para a rede: Android e web desistem da chamada em 15 s (o iPhone,
+// em 60 s). A exclusão vem primeiro: dele sai a reserva da Admin API, e a Apple só usa a sobra.
+export const ORCAMENTO_MS = 12_000;
+
 export interface HandlerDeps {
   // Lista de origens aceitas pelo CORS; ausente, vale CORS_ORIGENS_PERMITIDAS do ambiente.
   origensCors?: string;
@@ -37,6 +43,9 @@ export interface HandlerDeps {
   serviceRoleKey?: string;
   dbUrl?: string;
   timeoutMs?: number;
+  apple?: ConfigApple;
+  prazoAppleMs?: number;
+  orcamentoMs?: number;
 }
 
 function resposta(status: number, corpo: unknown): Response {
@@ -119,6 +128,7 @@ export function handler(req: Request, deps?: HandlerDeps): Promise<Response> {
 }
 
 async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
+  const inicio = performance.now();
   if (req.method !== "POST") {
     return resposta(405, { code: "metodo_nao_permitido", message: "metodo_nao_permitido", details: null });
   }
@@ -128,7 +138,7 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return resposta(401, { code: "nao_autenticado", message: "nao_autenticado", details: null });
   }
 
-  let corpo: { confirmar?: unknown };
+  let corpo: { confirmar?: unknown; apple_authorization_code?: unknown; apple_origem?: unknown };
   try {
     corpo = await req.json();
   } catch {
@@ -164,9 +174,10 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return resposta(401, { code: "nao_autenticado", message: "nao_autenticado", details: null });
   }
 
-  let usuario: { id?: unknown };
+  // As identidades são lidas aqui, antes de a conta ser anonimizada ou apagada.
+  let usuario: { id?: unknown; identities?: unknown };
   try {
-    usuario = (await usuarioRes.json()) as { id?: unknown };
+    usuario = (await usuarioRes.json()) as { id?: unknown; identities?: unknown };
   } catch {
     return resposta(502, { code: "erro_interno", message: "erro_interno", details: null });
   }
@@ -197,7 +208,22 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return tratarErroBanco(err);
   }
 
-  // 4. Remove credencial do auth.users via Admin API usando service_role
+  // 4. Desfaz a ligação com a Apple. Vem depois da anonimização, que é o ponto sem volta: exclusão
+  // recusada (409) não gasta o código nem revoga. Vem antes da Admin API para que uma falha nela não
+  // deixe a autorização de pé. Nunca lança e tem prazo curto (ver apple.ts).
+  //
+  // O prazo da Apple é o que sobra do orçamento depois do que já passou e da reserva da Admin API.
+  const sobraMs = (deps?.orcamentoMs ?? ORCAMENTO_MS) - (performance.now() - inicio) - timeoutMs;
+  await revogarApple(
+    {
+      codigo: corpo.apple_authorization_code,
+      origem: corpo.apple_origem,
+      identidades: identidadesApple(usuario.identities),
+    },
+    { fetchFn, config: deps?.apple, prazoMs: Math.floor(Math.min(deps?.prazoAppleMs ?? PRAZO_APPLE_MS, sobraMs)) },
+  );
+
+  // 5. Remove credencial do auth.users via Admin API usando service_role
   let deleteRes: Response;
   try {
     deleteRes = await fetchFn(`${origem}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {

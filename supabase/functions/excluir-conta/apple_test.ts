@@ -1,0 +1,510 @@
+// Revogação do "Entrar com a Apple" na exclusão de conta (App Review 5.1.1(v)).
+//
+// A regra que todos os casos abaixo repetem: aconteça o que acontecer com a Apple, a conta é
+// excluída. Nada aqui fala com a Apple de verdade; a chave ES256 é gerada na hora.
+
+import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
+import { handler, HandlerDeps, ORCAMENTO_MS } from "./index.ts";
+
+const USER_ID = "a1111111-1111-4000-8000-000000000001";
+const CODIGO = "codigo-sintetico-da-apple";
+const REFRESH = "refresh-token-sintetico";
+const BUNDLE = "br.exemplo.app";
+const SERVICES = "br.exemplo.web";
+const REDIRECT = "https://web.exemplo.test/conta/apple-exclusao";
+const RESUMO = { perfil_removido_em: "2026-12-19T12:00:00Z", dados_apagados_ate: "2027-01-03", turnos_cancelados: 1 };
+
+const par = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", par.privateKey));
+const PEM = [
+  "-----BEGIN PRIVATE KEY-----",
+  ...btoa(String.fromCharCode(...pkcs8)).match(/.{1,64}/g)!,
+  "-----END PRIVATE KEY-----",
+].join("\n");
+
+const SUB = "000111.sub-sintetico.a";
+const SUB_DE_OUTRA = "000222.sub-sintetico.b";
+const IDENTIDADE_APPLE = { provider: "apple", id: SUB, identity_data: { sub: SUB } };
+
+const CONFIG = {
+  teamId: "TIME123456",
+  keyId: "CHAVE12345",
+  chavePrivada: PEM,
+  bundleId: BUNDLE,
+  servicesId: SERVICES,
+  redirectUriWeb: REDIRECT,
+};
+
+type Rota = (init: RequestInit) => Promise<Response>;
+
+const json = (status: number, corpo: unknown): Rota => () =>
+  Promise.resolve(new Response(JSON.stringify(corpo), { status }));
+const b64url = (dados: unknown) =>
+  btoa(JSON.stringify(dados)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+// Como a Apple: `aud` é o `client_id` que pediu a troca. `claims` sobrescreve o que o caso quiser estragar.
+function idToken(init: RequestInit, claims: Record<string, unknown> = {}): string {
+  const aud = new URLSearchParams(String(init.body)).get("client_id");
+  const carga = { iss: "https://appleid.apple.com", aud, sub: SUB, exp: Math.floor(Date.now() / 1000) + 600, ...claims };
+  return `${b64url({ alg: "RS256" })}.${b64url(carga)}.assinatura-sintetica`;
+}
+const tokenDe = (
+  claims: Record<string, unknown> = {},
+  tokens: Record<string, unknown> = { access_token: "acesso-sintetico", refresh_token: REFRESH },
+): Rota =>
+(init) => json(200, { token_type: "Bearer", id_token: idToken(init, claims), ...tokens })(init);
+const tokenOk = tokenDe();
+const revogacaoOk: Rota = () => Promise.resolve(new Response(null, { status: 200 }));
+const semRede: Rota = () => Promise.reject(new TypeError("fetch failed"));
+// Só termina pelo sinal de abortar. Sem sinal responde 200, para o teste falhar em vez de travar.
+const pendurada: Rota = (init) =>
+  new Promise((resolve, reject) => {
+    if (!init.signal) return resolve(new Response("{}", { status: 200 }));
+    if (init.signal.aborted) return reject(init.signal.reason);
+    init.signal.addEventListener("abort", () => reject(init.signal!.reason));
+  });
+
+const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+interface Cenario {
+  corpo?: Record<string, unknown>;
+  token?: Rota;
+  revogacao?: Rota;
+  config?: HandlerDeps["apple"];
+  prazoAppleMs?: number;
+  auth?: number;
+  erroNoBanco?: unknown;
+  adminStatus?: number;
+  identidades?: unknown;
+  orcamentoMs?: number;
+  timeoutMs?: number;
+  demoraNoBancoMs?: number;
+  demoraNaAdminMs?: number;
+  /** Como o pedido chega à função; sem isto, é chamada direta, sem rede. */
+  entregar?: (req: Request, deps: HandlerDeps) => Promise<Response>;
+}
+
+async function excluir(cenario: Cenario = {}) {
+  const passos: string[] = [];
+  const logs: string[] = [];
+  const formularios: Record<string, URLSearchParams> = {};
+  const redirecionamentos: (string | undefined)[] = [];
+
+  const fetchFn = ((input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input);
+    if (url.endsWith("/auth/v1/user")) {
+      passos.push("ler_sessao");
+      const identities = "identidades" in cenario ? cenario.identidades : [IDENTIDADE_APPLE];
+      return json(cenario.auth ?? 200, { id: USER_ID, identities })(init);
+    }
+    if (url.startsWith("https://appleid.apple.com/")) redirecionamentos.push(init.redirect);
+    if (url.includes("/auth/v1/admin/users/")) {
+      passos.push("apagar_credencial");
+      const resposta = () => json(cenario.adminStatus ?? 200, {})(init);
+      return cenario.demoraNaAdminMs ? esperar(cenario.demoraNaAdminMs).then(resposta) : resposta();
+    }
+    if (url === "https://appleid.apple.com/auth/token") {
+      passos.push("apple_token");
+      assertEquals((init.headers as Record<string, string>)["Content-Type"], "application/x-www-form-urlencoded");
+      formularios.token = new URLSearchParams(String(init.body));
+      return (cenario.token ?? tokenOk)(init);
+    }
+    if (url === "https://appleid.apple.com/auth/revoke") {
+      passos.push("apple_revoke");
+      formularios.revoke = new URLSearchParams(String(init.body));
+      return (cenario.revogacao ?? revogacaoOk)(init);
+    }
+    throw new Error(`URL inesperada: ${url}`);
+  }) as typeof fetch;
+
+  const deps: HandlerDeps = {
+    fetchFn,
+    supabaseUrl: "http://127.0.0.1:54321",
+    anonKey: "anon-mock",
+    serviceRoleKey: "service-mock",
+    apple: cenario.config ?? CONFIG,
+    prazoAppleMs: cenario.prazoAppleMs,
+    orcamentoMs: cenario.orcamentoMs,
+    timeoutMs: cenario.timeoutMs,
+    sqlClient: {
+      registrarPedido: () => {
+        passos.push("registrar");
+        return Promise.resolve();
+      },
+      query: async () => {
+        passos.push("anonimizar");
+        if (cenario.demoraNoBancoMs) await esperar(cenario.demoraNoBancoMs);
+        return cenario.erroNoBanco ? Promise.reject(cenario.erroNoBanco) : Promise.resolve({ dados: RESUMO });
+      },
+    },
+  };
+
+  const originais = { warn: console.warn, info: console.info, error: console.error, log: console.log };
+  const captura = (...args: unknown[]) => void logs.push(args.map(String).join(" "));
+  Object.assign(console, { warn: captura, info: captura, error: captura, log: captura });
+  try {
+    const res = await (cenario.entregar ?? handler)(
+      new Request("http://localhost", {
+        method: "POST",
+        headers: { Authorization: "Bearer token-valido", "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmar: true, ...(cenario.corpo ?? { apple_authorization_code: CODIGO }) }),
+      }),
+      deps,
+    );
+    return { status: res.status, corpo: await res.json(), passos, logs, formularios, redirecionamentos };
+  } finally {
+    Object.assign(console, originais);
+  }
+}
+
+const EXCLUSAO = ["ler_sessao", "registrar", "anonimizar", "apagar_credencial"];
+const COM_REVOGACAO = ["ler_sessao", "registrar", "anonimizar", "apple_token", "apple_revoke", "apagar_credencial"];
+
+/** A conta saiu inteira: 202 com o mesmo resumo, dados anonimizados e credencial apagada. */
+function assertExcluida(r: Awaited<ReturnType<typeof excluir>>) {
+  assertEquals(r.status, 202);
+  assertEquals(r.corpo, RESUMO);
+  for (const passo of EXCLUSAO) assert(r.passos.includes(passo), `faltou o passo ${passo}`);
+}
+
+function assertRegistro(logs: string[], esperado: string) {
+  assertEquals(logs, [`excluir-conta: ${esperado}`]);
+}
+
+async function lerJwt(jwt: string) {
+  const [cabecalho, carga, assinatura] = jwt.split(".");
+  const bytes = (s: string) => Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+  const assinaturaConfere = await crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" },
+    par.publicKey,
+    bytes(assinatura),
+    new TextEncoder().encode(`${cabecalho}.${carga}`),
+  );
+  const ler = (s: string) => JSON.parse(new TextDecoder().decode(bytes(s)));
+  return { cabecalho: ler(cabecalho), carga: ler(carga), assinaturaConfere };
+}
+
+Deno.test("apple: código do iPhone é trocado e o refresh token revogado, depois da anonimização", async () => {
+  const r = await excluir();
+
+  assertExcluida(r);
+  assertEquals(r.passos, COM_REVOGACAO);
+  const { token, revoke } = r.formularios;
+  assertEquals(token.get("grant_type"), "authorization_code");
+  assertEquals(token.get("code"), CODIGO);
+  assertEquals(token.get("client_id"), BUNDLE);
+  assertEquals(token.has("redirect_uri"), false, "o app nativo não manda redirect_uri na autorização");
+  assertEquals(revoke.get("client_id"), BUNDLE);
+  assertEquals(revoke.get("token"), REFRESH);
+  assertEquals(revoke.get("token_type_hint"), "refresh_token");
+  assertRegistro(r.logs, "apple_revogada");
+
+  const segredo = await lerJwt(token.get("client_secret")!);
+  assertEquals(revoke.get("client_secret"), token.get("client_secret"));
+  assertEquals(segredo.assinaturaConfere, true);
+  assertEquals(segredo.cabecalho, { alg: "ES256", kid: "CHAVE12345" });
+  assertEquals(segredo.carga.iss, "TIME123456");
+  assertEquals(segredo.carga.sub, BUNDLE);
+  assertEquals(segredo.carga.aud, "https://appleid.apple.com");
+  assertEquals(segredo.carga.exp - segredo.carga.iat, 300);
+});
+
+Deno.test("apple: código da web usa o Services ID e o redirect_uri configurado", async () => {
+  const r = await excluir({ corpo: { apple_authorization_code: CODIGO, apple_origem: "web" } });
+
+  assertExcluida(r);
+  assertEquals(r.formularios.token.get("client_id"), SERVICES);
+  assertEquals(r.formularios.token.get("redirect_uri"), REDIRECT);
+  assertEquals(r.formularios.revoke.get("client_id"), SERVICES);
+  assertEquals((await lerJwt(r.formularios.token.get("client_secret")!)).carga.sub, SERVICES);
+});
+
+Deno.test("apple: chave em uma linha com \\n literal também assina", async () => {
+  const r = await excluir({ config: { ...CONFIG, chavePrivada: PEM.replaceAll("\n", "\\n") } });
+
+  assertExcluida(r);
+  assertEquals((await lerJwt(r.formularios.token.get("client_secret")!)).assinaturaConfere, true);
+});
+
+Deno.test("apple: sem código (conta sem Apple e apps antigos) nada muda", async () => {
+  for (const corpo of [{}, { apple_authorization_code: null }, { apple_origem: "web" }]) {
+    const r = await excluir({ corpo });
+
+    assertExcluida(r);
+    assertEquals(r.passos, EXCLUSAO);
+    assertEquals(r.logs, []);
+  }
+});
+
+Deno.test("apple: código ou origem malformados não recusam o pedido nem chamam a Apple", async () => {
+  for (
+    const corpo of [
+      { apple_authorization_code: 123 },
+      { apple_authorization_code: "" },
+      { apple_authorization_code: { codigo: CODIGO } },
+      { apple_authorization_code: CODIGO, apple_origem: "android" },
+    ]
+  ) {
+    const r = await excluir({ corpo });
+
+    assertExcluida(r);
+    assertEquals(r.passos, EXCLUSAO);
+    assertRegistro(r.logs, "apple_nao_revogada motivo=pedido_invalido");
+  }
+});
+
+Deno.test("apple: fora do ar (rede e 5xx), a conta é excluída", async () => {
+  const casos: [Cenario, string][] = [
+    [{ token: semRede }, "motivo=apple_fora_do_ar"],
+    [{ token: json(503, "indisponível") }, "motivo=token_recusado status=503"],
+    [{ revogacao: semRede }, "motivo=apple_fora_do_ar"],
+    [{ revogacao: json(500, {}) }, "motivo=revogacao_recusada status=500"],
+  ];
+  for (const [cenario, registro] of casos) {
+    const r = await excluir(cenario);
+
+    assertExcluida(r);
+    assertRegistro(r.logs, `apple_nao_revogada ${registro}`);
+  }
+});
+
+Deno.test("apple: recusando o código ou a revogação, a conta é excluída", async () => {
+  const semToken = await excluir({ token: json(400, { error: "invalid_grant" }) });
+  assertExcluida(semToken);
+  assertEquals(semToken.passos.includes("apple_revoke"), false);
+  assertRegistro(semToken.logs, "apple_nao_revogada motivo=token_recusado status=400 erro=invalid_grant");
+
+  const semRevogar = await excluir({ revogacao: json(400, { error: "invalid_client" }) });
+  assertExcluida(semRevogar);
+  assertRegistro(semRevogar.logs, "apple_nao_revogada motivo=revogacao_recusada status=400 erro=invalid_client");
+
+  // Só código de erro conhecido entra no log: o corpo da Apple não é ecoado.
+  const estranho = await excluir({ token: json(400, { error: "pessoa@exemplo.test" }) });
+  assertExcluida(estranho);
+  assertRegistro(estranho.logs, "apple_nao_revogada motivo=token_recusado status=400");
+});
+
+Deno.test("apple: resposta 200 sem token ou ilegível não tenta revogar", async () => {
+  for (const token of [json(200, {}), () => Promise.resolve(new Response("<html>", { status: 200 }))]) {
+    const r = await excluir({ token });
+
+    assertExcluida(r);
+    assertEquals(r.passos.includes("apple_revoke"), false);
+    assertRegistro(r.logs, "apple_nao_revogada motivo=resposta_invalida");
+  }
+});
+
+Deno.test("apple: sem refresh token, revoga o access token", async () => {
+  const r = await excluir({ token: tokenDe({}, { access_token: "acesso-sintetico" }) });
+
+  assertExcluida(r);
+  assertEquals(r.formularios.revoke.get("token"), "acesso-sintetico");
+  assertEquals(r.formularios.revoke.get("token_type_hint"), "access_token");
+});
+
+Deno.test("apple: prazo estourado na troca ou na revogação não segura a exclusão", async () => {
+  for (const cenario of [{ token: pendurada }, { revogacao: pendurada }]) {
+    const inicio = performance.now();
+    const r = await excluir({ ...cenario, prazoAppleMs: 30 });
+
+    assertExcluida(r);
+    assert(performance.now() - inicio < 2_000, "o prazo não foi aplicado");
+    assertRegistro(r.logs, "apple_nao_revogada motivo=prazo_estourado");
+  }
+});
+
+Deno.test("apple: servidor sem a configuração (ou com ela pela metade) exclui sem chamar a Apple", async () => {
+  const vazia = { teamId: "", keyId: "", chavePrivada: "", bundleId: "", servicesId: "", redirectUriWeb: "" };
+  const web = { apple_authorization_code: CODIGO, apple_origem: "web" };
+  for (
+    const cenario of [
+      { config: vazia },
+      { config: { ...CONFIG, chavePrivada: "" } },
+      { config: { ...CONFIG, bundleId: "" } },
+      { config: { ...CONFIG, redirectUriWeb: "" }, corpo: web },
+      { config: { ...CONFIG, servicesId: "" }, corpo: web },
+    ]
+  ) {
+    const r = await excluir(cenario);
+
+    assertExcluida(r);
+    assertEquals(r.passos, EXCLUSAO);
+    assertRegistro(r.logs, "apple_nao_revogada motivo=nao_configurada");
+  }
+});
+
+Deno.test("apple: chave privada ilegível não impede a exclusão", async () => {
+  const r = await excluir({ config: { ...CONFIG, chavePrivada: "isto não é uma chave" } });
+
+  assertExcluida(r);
+  assertEquals(r.passos, EXCLUSAO);
+  assertRegistro(r.logs, "apple_nao_revogada motivo=chave_invalida");
+});
+
+Deno.test("apple: exclusão recusada (401, 409) não gasta o código nem revoga", async () => {
+  const semSessao = await excluir({ auth: 401 });
+  assertEquals(semSessao.status, 401);
+  assertEquals(semSessao.passos, ["ler_sessao"]);
+
+  const unico = await excluir({
+    erroNoBanco: {
+      code: "PGRST",
+      message: JSON.stringify({ code: "administrador_unico", message: "administrador_unico", details: null }),
+      detail: JSON.stringify({ status: 409 }),
+    },
+  });
+  assertEquals(unico.status, 409);
+  assertEquals(unico.passos, ["ler_sessao", "registrar", "anonimizar"]);
+});
+
+Deno.test("apple: falha ao apagar a credencial mantém o 502, e a revogação já foi feita", async () => {
+  const r = await excluir({ adminStatus: 500 });
+
+  assertEquals(r.status, 502);
+  assertEquals(r.passos, COM_REVOGACAO);
+});
+
+Deno.test("apple: o log não leva código, token, segredo nem id da conta", async () => {
+  for (const cenario of [{}, { token: semRede }, { revogacao: json(400, { error: "invalid_request" }) }]) {
+    const r = await excluir(cenario);
+    const tudo = r.logs.join("\n");
+
+    for (const proibido of [CODIGO, REFRESH, USER_ID, SUB, r.formularios.token.get("client_secret")!]) {
+      assertEquals(tudo.includes(proibido), false);
+    }
+  }
+});
+
+// ── O código tem de ser da mesma pessoa que está excluindo ────────────────────
+
+Deno.test("apple: código de outra pessoa não revoga nada, e a conta da sessão é excluída", async () => {
+  for (
+    const cenario of [
+      { token: tokenDe({ sub: SUB_DE_OUTRA }) },
+      // Quem vale é o `id` da identidade (o provider_id), não o que estiver em identity_data.
+      { identidades: [{ provider: "apple", id: SUB_DE_OUTRA, identity_data: { sub: SUB } }] },
+    ]
+  ) {
+    const r = await excluir(cenario);
+
+    assertExcluida(r);
+    assertEquals(r.passos.includes("apple_revoke"), false);
+    assertRegistro(r.logs, "apple_nao_revogada motivo=outra_conta_apple");
+    assertEquals(r.logs.join().includes(SUB_DE_OUTRA), false);
+  }
+});
+
+Deno.test("apple: conta sem identidade apple não gasta o código nem chama a Apple", async () => {
+  for (
+    const identidades of [
+      undefined,
+      [],
+      [{ provider: "google", id: SUB }],
+      [{ provider: "apple", identity_data: { sub: SUB } }],
+    ]
+  ) {
+    const r = await excluir({ identidades });
+
+    assertExcluida(r);
+    assertEquals(r.passos, EXCLUSAO);
+    assertRegistro(r.logs, "apple_nao_revogada motivo=sem_identidade_apple");
+  }
+});
+
+Deno.test("apple: entre várias identidades, a apple que bate é revogada", async () => {
+  const r = await excluir({
+    identidades: [{ provider: "google", id: "g" }, { provider: "apple", id: SUB_DE_OUTRA }, IDENTIDADE_APPLE],
+  });
+
+  assertExcluida(r);
+  assertEquals(r.passos, COM_REVOGACAO);
+});
+
+Deno.test("apple: id_token com emissor, público, validade ou formato errado não revoga", async () => {
+  const semIdToken = json(200, { refresh_token: REFRESH });
+  const ilegivel = json(200, { refresh_token: REFRESH, id_token: "nao-e-um-jwt" });
+  for (
+    const token of [
+      tokenDe({ iss: "https://impostor.exemplo.test" }),
+      tokenDe({ aud: SERVICES }), // o código é do iPhone: o público tem de ser o bundle id
+      tokenDe({ exp: Math.floor(Date.now() / 1000) - 1 }),
+      tokenDe({ exp: undefined }),
+      tokenDe({ sub: undefined }),
+      semIdToken,
+      ilegivel,
+    ]
+  ) {
+    const r = await excluir({ token });
+
+    assertExcluida(r);
+    assertEquals(r.passos.includes("apple_revoke"), false);
+    assertRegistro(r.logs, "apple_nao_revogada motivo=id_token_invalido");
+  }
+});
+
+Deno.test("apple: as chamadas à Apple não seguem redirecionamento", async () => {
+  const r = await excluir();
+
+  assertEquals(r.redirecionamentos, ["error", "error"]);
+});
+
+// ── Orçamento único: a exclusão vem primeiro, a Apple fica com a sobra ─────────
+
+Deno.test("apple: sem sobra depois da reserva da Admin API, a Apple é pulada", async () => {
+  const r = await excluir({ orcamentoMs: 1_000, timeoutMs: 1_000 });
+
+  assertExcluida(r);
+  assertEquals(r.passos, EXCLUSAO);
+  assertRegistro(r.logs, "apple_nao_revogada motivo=sem_tempo");
+});
+
+Deno.test("apple: o que a exclusão já gastou sai da sobra da Apple", async () => {
+  const r = await excluir({ orcamentoMs: 1_050, timeoutMs: 1_000, demoraNoBancoMs: 80 });
+
+  assertExcluida(r);
+  assertEquals(r.passos, EXCLUSAO);
+  assertRegistro(r.logs, "apple_nao_revogada motivo=sem_tempo");
+});
+
+Deno.test("apple: com sobra curta, o prazo da Apple é a sobra e não os 3 s", async () => {
+  const inicio = performance.now();
+  const r = await excluir({ orcamentoMs: 1_080, timeoutMs: 1_000, token: pendurada });
+
+  assertExcluida(r);
+  assert(performance.now() - inicio < 1_000, "a Apple usou mais do que a sobra");
+  assertRegistro(r.logs, "apple_nao_revogada motivo=prazo_estourado");
+});
+
+// Ponta a ponta: HTTP de verdade, com os prazos de produção e sem nada injetado neles.
+Deno.test("apple: com a Apple pendurada, a Admin API lenta e a rede, a resposta chega antes de o app desistir", async () => {
+  const PRAZO_DO_APP_MS = 15_000; // Android (`TIMEOUT_REQUISICAO_MS`) e web (`conta/dados.ts`)
+  const IDA_MS = 150; // e o mesmo na volta: 300 ms de ida e volta
+  let noServidorMs = 0;
+
+  const entregar = async (pedido: Request, deps: HandlerDeps) => {
+    const servidor = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (req) => {
+      await esperar(IDA_MS);
+      const inicio = performance.now();
+      const res = await handler(req, deps);
+      noServidorMs = performance.now() - inicio;
+      await esperar(IDA_MS);
+      return res;
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${servidor.addr.port}`, {
+        method: pedido.method,
+        headers: pedido.headers,
+        body: await pedido.text(),
+        signal: AbortSignal.timeout(PRAZO_DO_APP_MS),
+      });
+      return new Response(await res.text(), res);
+    } finally {
+      await servidor.shutdown();
+    }
+  };
+
+  const r = await excluir({ token: pendurada, demoraNaAdminMs: 9_800, entregar });
+
+  assertExcluida(r);
+  assertRegistro(r.logs, "apple_nao_revogada motivo=prazo_estourado");
+  assert(noServidorMs <= ORCAMENTO_MS, `o servidor levou ${Math.round(noServidorMs)} ms`);
+});
