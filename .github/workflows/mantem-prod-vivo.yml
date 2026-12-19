@@ -17,8 +17,8 @@ name: Mantém o Prod vivo
 # dizer que o Prod não respondeu 200: abra o projeto no painel antes de supor pausa.
 on:
   schedule:
-    # 09:11 BRT = 12:11 UTC
-    - cron: '11 12 * * *'
+    # 09:00 BRT = 12:00 UTC
+    - cron: '0 12 * * *'
   workflow_dispatch:
 
 permissions:

@@ -28,7 +28,7 @@ on:
       - completed
   schedule:
     # A cada hora para monitorar a janela de 30h de backup ausente
-    - cron: '19 * * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
     inputs:
       acao:
