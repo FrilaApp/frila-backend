@@ -4,11 +4,13 @@
 // 1. Valida a confirmação explícita no corpo ({ confirmar: true }).
 // 2. Valida o token JWT em auth/v1/user.
 // 3. Executa a anonimização e cancelamento de turnos no Postgres via privado.excluir_conta(uuid).
-// 4. Apaga a credencial em auth.users via Admin API com service_role.
+// 4. Se veio o código do "Entrar com a Apple", revoga os tokens (ver apple.ts).
+// 5. Apaga a credencial em auth.users via Admin API com service_role.
 
 import postgres from "npm:postgres@3.4.4";
 import { validarFormatoBearer } from "../_compartilhado/auth.ts";
 import { comCors } from "../_compartilhado/cors.ts";
+import { ConfigApple, revogarApple } from "./apple.ts";
 
 export interface Erro {
   code: string;
@@ -37,6 +39,8 @@ export interface HandlerDeps {
   serviceRoleKey?: string;
   dbUrl?: string;
   timeoutMs?: number;
+  apple?: ConfigApple;
+  prazoAppleMs?: number;
 }
 
 function resposta(status: number, corpo: unknown): Response {
@@ -128,7 +132,7 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return resposta(401, { code: "nao_autenticado", message: "nao_autenticado", details: null });
   }
 
-  let corpo: { confirmar?: unknown };
+  let corpo: { confirmar?: unknown; apple_authorization_code?: unknown; apple_origem?: unknown };
   try {
     corpo = await req.json();
   } catch {
@@ -197,7 +201,15 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return tratarErroBanco(err);
   }
 
-  // 4. Remove credencial do auth.users via Admin API usando service_role
+  // 4. Desfaz a ligação com a Apple. Vem depois da anonimização, que é o ponto sem volta: exclusão
+  // recusada (409) não gasta o código nem revoga. Vem antes da Admin API para que uma falha nela não
+  // deixe a autorização de pé. Nunca lança e tem prazo curto (ver apple.ts).
+  await revogarApple(
+    { codigo: corpo.apple_authorization_code, origem: corpo.apple_origem },
+    { fetchFn, config: deps?.apple, prazoMs: deps?.prazoAppleMs },
+  );
+
+  // 5. Remove credencial do auth.users via Admin API usando service_role
   let deleteRes: Response;
   try {
     deleteRes = await fetchFn(`${origem}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
