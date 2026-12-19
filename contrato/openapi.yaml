@@ -7921,8 +7921,8 @@ paths:
         do `id_token` que a Apple devolve na troca do código tem de ser o dessa identidade. Código de
         outro Apple ID não revoga nada.
 
-        A revogação **nunca impede a exclusão**. Ela roda depois de os dados serem anonimizados e usa o
-        tempo que sobrar da chamada, até 5 s: os apps desistem em 15 s. Código ausente, recusado,
+        A revogação **nunca impede a exclusão**. Ela roda depois de os dados serem anonimizados e usa só
+        a sobra do orçamento de 12 s do servidor, reservada antes a exclusão, até 3 s. Código ausente, recusado,
         vencido, malformado ou de outro Apple ID, conta sem identidade `apple`, falta de tempo, Apple
         fora do ar ou servidor sem a configuração da Apple: a resposta é a mesma do pedido sem os campos,
         e o cliente não recebe indicação de que a revogação não aconteceu. Se a pessoa cancelar a tela da

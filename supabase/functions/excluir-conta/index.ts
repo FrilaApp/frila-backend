@@ -29,9 +29,9 @@ export interface SqlClient {
 
 export const TIMEOUT_PADRAO_MS = 10_000;
 
-// Orçamento da função inteira. iPhone, Android e web desistem da chamada em 15 s, bem antes dos
-// 150 s da plataforma. A exclusão vem primeiro; a Apple só usa o que sobrar.
-export const ORCAMENTO_MS = 15_000;
+// Orçamento da função, com folga para a rede: Android e web desistem da chamada em 15 s (o iPhone,
+// em 60 s). A exclusão vem primeiro: dele sai a reserva da Admin API, e a Apple só usa a sobra.
+export const ORCAMENTO_MS = 12_000;
 
 export interface HandlerDeps {
   // Lista de origens aceitas pelo CORS; ausente, vale CORS_ORIGENS_PERMITIDAS do ambiente.

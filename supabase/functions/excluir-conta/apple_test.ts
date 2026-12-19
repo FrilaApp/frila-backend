@@ -4,7 +4,7 @@
 // excluída. Nada aqui fala com a Apple de verdade; a chave ES256 é gerada na hora.
 
 import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
-import { handler, HandlerDeps } from "./index.ts";
+import { handler, HandlerDeps, ORCAMENTO_MS } from "./index.ts";
 
 const USER_ID = "a1111111-1111-4000-8000-000000000001";
 const CODIGO = "codigo-sintetico-da-apple";
@@ -63,6 +63,8 @@ const pendurada: Rota = (init) =>
     init.signal.addEventListener("abort", () => reject(init.signal!.reason));
   });
 
+const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 interface Cenario {
   corpo?: Record<string, unknown>;
   token?: Rota;
@@ -76,6 +78,9 @@ interface Cenario {
   orcamentoMs?: number;
   timeoutMs?: number;
   demoraNoBancoMs?: number;
+  demoraNaAdminMs?: number;
+  /** Como o pedido chega à função; sem isto, é chamada direta, sem rede. */
+  entregar?: (req: Request, deps: HandlerDeps) => Promise<Response>;
 }
 
 async function excluir(cenario: Cenario = {}) {
@@ -94,7 +99,8 @@ async function excluir(cenario: Cenario = {}) {
     if (url.startsWith("https://appleid.apple.com/")) redirecionamentos.push(init.redirect);
     if (url.includes("/auth/v1/admin/users/")) {
       passos.push("apagar_credencial");
-      return json(cenario.adminStatus ?? 200, {})(init);
+      const resposta = () => json(cenario.adminStatus ?? 200, {})(init);
+      return cenario.demoraNaAdminMs ? esperar(cenario.demoraNaAdminMs).then(resposta) : resposta();
     }
     if (url === "https://appleid.apple.com/auth/token") {
       passos.push("apple_token");
@@ -126,7 +132,7 @@ async function excluir(cenario: Cenario = {}) {
       },
       query: async () => {
         passos.push("anonimizar");
-        if (cenario.demoraNoBancoMs) await new Promise((r) => setTimeout(r, cenario.demoraNoBancoMs));
+        if (cenario.demoraNoBancoMs) await esperar(cenario.demoraNoBancoMs);
         return cenario.erroNoBanco ? Promise.reject(cenario.erroNoBanco) : Promise.resolve({ dados: RESUMO });
       },
     },
@@ -136,7 +142,7 @@ async function excluir(cenario: Cenario = {}) {
   const captura = (...args: unknown[]) => void logs.push(args.map(String).join(" "));
   Object.assign(console, { warn: captura, info: captura, error: captura, log: captura });
   try {
-    const res = await handler(
+    const res = await (cenario.entregar ?? handler)(
       new Request("http://localhost", {
         method: "POST",
         headers: { Authorization: "Bearer token-valido", "Content-Type": "application/json" },
@@ -459,11 +465,46 @@ Deno.test("apple: o que a exclusão já gastou sai da sobra da Apple", async () 
   assertRegistro(r.logs, "apple_nao_revogada motivo=sem_tempo");
 });
 
-Deno.test("apple: com sobra curta, o prazo da Apple é a sobra e não os 5 s", async () => {
+Deno.test("apple: com sobra curta, o prazo da Apple é a sobra e não os 3 s", async () => {
   const inicio = performance.now();
   const r = await excluir({ orcamentoMs: 1_080, timeoutMs: 1_000, token: pendurada });
 
   assertExcluida(r);
   assert(performance.now() - inicio < 1_000, "a Apple usou mais do que a sobra");
   assertRegistro(r.logs, "apple_nao_revogada motivo=prazo_estourado");
+});
+
+// Ponta a ponta: HTTP de verdade, com os prazos de produção e sem nada injetado neles.
+Deno.test("apple: com a Apple pendurada, a Admin API lenta e a rede, a resposta chega antes de o app desistir", async () => {
+  const PRAZO_DO_APP_MS = 15_000; // Android (`TIMEOUT_REQUISICAO_MS`) e web (`conta/dados.ts`)
+  const IDA_MS = 150; // e o mesmo na volta: 300 ms de ida e volta
+  let noServidorMs = 0;
+
+  const entregar = async (pedido: Request, deps: HandlerDeps) => {
+    const servidor = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (req) => {
+      await esperar(IDA_MS);
+      const inicio = performance.now();
+      const res = await handler(req, deps);
+      noServidorMs = performance.now() - inicio;
+      await esperar(IDA_MS);
+      return res;
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${servidor.addr.port}`, {
+        method: pedido.method,
+        headers: pedido.headers,
+        body: await pedido.text(),
+        signal: AbortSignal.timeout(PRAZO_DO_APP_MS),
+      });
+      return new Response(await res.text(), res);
+    } finally {
+      await servidor.shutdown();
+    }
+  };
+
+  const r = await excluir({ token: pendurada, demoraNaAdminMs: 9_800, entregar });
+
+  assertExcluida(r);
+  assertRegistro(r.logs, "apple_nao_revogada motivo=prazo_estourado");
+  assert(noServidorMs <= ORCAMENTO_MS, `o servidor levou ${Math.round(noServidorMs)} ms`);
 });

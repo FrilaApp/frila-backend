@@ -15,7 +15,7 @@
 const APPLE = "https://appleid.apple.com";
 
 /** Prazo único para as duas chamadas juntas: é o máximo que a exclusão espera pela Apple. */
-export const PRAZO_APPLE_MS = 5_000;
+export const PRAZO_APPLE_MS = 3_000;
 
 // Códigos de erro do OAuth 2.0 que a Apple devolve. Só eles vão para o log: o resto do corpo não.
 const ERROS_CONHECIDOS = [
