@@ -251,3 +251,15 @@ export function modeloDe(
   }
   return null;
 }
+
+export type ProvedorSocial = "apple" | "google";
+
+export function avisoIdentidadeSocial(provedor: ProvedorSocial, emailDaConta: string) {
+  const nome = provedor === "apple" ? "Apple" : "Google";
+  return {
+    assunto: "Novo método de entrada vinculado à sua conta Frila",
+    texto: `A entrada com ${nome} foi vinculada à sua conta no Frila.\n\n` +
+      `Provedor: ${nome}\nE-mail da conta: ${emailDaConta}\n\n` +
+      "Se você não reconhece essa mudança, abra o app Frila, revogue os dispositivos que não reconhece e, se a sua conta tiver senha, troque-a. Fale também com suporte@frilabr.com.",
+  };
+}

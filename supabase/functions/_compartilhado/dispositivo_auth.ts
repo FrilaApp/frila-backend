@@ -25,6 +25,9 @@ export interface SessaoGoTrue {
   };
 }
 
+// Prazo por chamada ao GoTrue: 10 s, como excluir-conta e o PR #696.
+export const TIMEOUT_AUTH_MS = 10_000;
+
 export const PLATAFORMAS_VALIDAS = new Set<PlataformaAuth>(["ios", "android", "web"]);
 
 export function ehPlataformaValida(valor: unknown): valor is PlataformaAuth {
@@ -272,9 +275,14 @@ export async function revogarSessaoLocalGoTrue(
   anonKey: string,
   accessToken: string,
   fetchFn: typeof fetch = fetch,
+  timeoutMs: number = TIMEOUT_AUTH_MS,
+  sinalTotal?: AbortSignal,
 ): Promise<boolean> {
   try {
     const res = await fetchFn(`${supabaseUrl}/auth/v1/logout?scope=local`, {
+      signal: sinalTotal
+        ? AbortSignal.any([sinalTotal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs),
       method: "POST",
       headers: {
         "Authorization": `Bearer ${accessToken}`,
