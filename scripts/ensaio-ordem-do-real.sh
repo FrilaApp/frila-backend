@@ -52,10 +52,12 @@ for arq in supabase/migrations/*.sql; do
 done
 echo "▸ $(printf '%s\n' "$no_real" | wc -l | tr -d ' ') migrações no real ($REAL), $(echo "$pendentes" | wc -w | tr -d ' ') pendentes"
 
-psql_local() { docker exec -i -e PGPASSWORD=postgres "$DB" psql -U postgres -d postgres -At -v ON_ERROR_STOP=1 "$@"; }
+psql_local() {  # roda o SQL do arquivo dado
+  docker exec -i -e PGPASSWORD=postgres "$DB" psql -U postgres -d postgres -At -v ON_ERROR_STOP=1 < "$1"
+}
 
 retrato() {
-  { psql_local < "$RAIZ/scripts/desvio.sql" && psql_local < "$RAIZ/scripts/ensaio-ordem-do-real.sql"; } > "$1.tmp" \
+  { psql_local "$RAIZ/scripts/desvio.sql" && psql_local "$RAIZ/scripts/ensaio-ordem-do-real.sql"; } > "$1.tmp" \
     || nao_medi "a consulta de comparação falhou"
   [ -s "$1.tmp" ] || nao_medi "o retrato veio vazio"
   LC_ALL=C sort "$1.tmp" > "$1" && rm "$1.tmp"
@@ -77,11 +79,11 @@ retrato "$SAIDA/real-hoje.txt"
 
 echo "▸ 2. Pendentes por cima, na ordem do nome"
 aplicar_pendentes pendentes.log
-rodar "$SAIDA/semente.log" psql_local -f - < supabase/seed.sql
+rodar "$SAIDA/semente.log" psql_local supabase/seed.sql
 retrato "$SAIDA/real-depois.txt"
 
 echo "▸ 3. pgTAP no banco que o real vai ter"
-rodar "$SAIDA/cenarios.log" psql_local -f - < supabase/cenarios.sql
+rodar "$SAIDA/cenarios.log" psql_local supabase/cenarios.sql
 pgtap=0
 supabase test db > "$SAIDA/pgtap-ordem-do-real.log" 2>&1 || pgtap=1
 grep -E '^(Files=|Result:)' "$SAIDA/pgtap-ordem-do-real.log"
