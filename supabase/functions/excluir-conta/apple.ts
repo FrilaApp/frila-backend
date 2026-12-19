@@ -3,6 +3,9 @@
 // O Frila não guarda token da Apple. Quem exclui a conta autoriza de novo no aparelho, o
 // cliente manda o `authorization_code`, e aqui ele é trocado em /auth/token e o token que
 // volta é revogado em /auth/revoke.
+//
+// O código vem do cliente, então pode ser de outra pessoa. Só revoga se o `sub` do `id_token`
+// que a Apple devolve for o da identidade `apple` da conta da sessão.
 //   https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens
 //   https://developer.apple.com/documentation/signinwithapplerestapi/revoke-tokens
 //
@@ -38,12 +41,14 @@ export interface ConfigApple {
 export interface PedidoApple {
   codigo: unknown;
   origem: unknown;
+  /** Os `provider_id` das identidades `apple` da conta da sessão (ver `identidadesApple`). */
+  identidades: string[];
 }
 
 export interface OpcoesApple {
   fetchFn: typeof fetch;
   config?: ConfigApple;
-  prazoMs?: number;
+  prazoMs: number;
 }
 
 interface ClienteApple {
@@ -56,6 +61,15 @@ interface ClienteApple {
 }
 
 class Falha extends Error {}
+
+/**
+ * Os `provider_id` das identidades `apple` em `identities` de GET /auth/v1/user. Nessa resposta o
+ * GoTrue chama o `provider_id` de `id`; `identity_id` é a chave da linha.
+ */
+export function identidadesApple(identities: unknown): string[] {
+  if (!Array.isArray(identities)) return [];
+  return identities.flatMap((i) => i?.provider === "apple" && typeof i.id === "string" && i.id ? [i.id] : []);
+}
 
 /** `null` se o servidor não tem tudo o que a origem precisa. */
 function clienteDaOrigem(origem: "ios" | "web", config: ConfigApple = {}): ClienteApple | null {
@@ -119,6 +133,8 @@ async function chamarApple(
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(campos).toString(),
+    // O corpo leva o `client_secret`: não segue para outro endereço.
+    redirect: "error",
     signal: sinal,
   });
   if (res.ok) return res;
@@ -128,9 +144,24 @@ async function chamarApple(
   throw new Falha(`${motivo} status=${res.status}${ERROS_CONHECIDOS.includes(erro) ? ` erro=${erro}` : ""}`);
 }
 
+// Devolve o `sub` de um `id_token` emitido pela Apple, para este cliente e dentro da validade.
+// Sem conferir a assinatura: o token acabou de chegar direto da Apple, por TLS e sem
+// redirecionamento (OpenID Connect Core, 3.1.3.7, item 6).
+function subDoIdToken(idToken: unknown, clientId: string): string {
+  try {
+    const carga = (idToken as string).split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
+    const { iss, aud, exp, sub } = JSON.parse(atob(carga));
+    if (iss === APPLE && aud === clientId && exp > Date.now() / 1000 && typeof sub === "string" && sub) return sub;
+  } catch {
+    // Ilegível é tão inválido quanto errado.
+  }
+  throw new Falha("id_token_invalido");
+}
+
 async function trocarERevogar(
   cliente: ClienteApple,
   codigo: string,
+  identidades: string[],
   fetchFn: typeof fetch,
   sinal: AbortSignal,
 ): Promise<void> {
@@ -153,12 +184,16 @@ async function trocarERevogar(
   const tipo = tokens?.refresh_token ? "refresh_token" : "access_token";
   const token = tokens?.[tipo];
   if (typeof token !== "string" || !token) throw new Falha("resposta_invalida");
+  if (!identidades.includes(subDoIdToken(tokens.id_token, cliente.clientId))) throw new Falha("outra_conta_apple");
 
   const resRevogacao = await chamarApple(fetchFn, "revoke", { ...credencial, token, token_type_hint: tipo }, sinal);
   await resRevogacao.body?.cancel();
 }
 
-/** Sem código, não faz nada. Com código, tenta revogar dentro do prazo e registra o resultado. */
+/**
+ * Sem código, não faz nada. Com código, tenta revogar dentro do prazo e registra o resultado.
+ * `prazoMs` zero ou negativo quer dizer que não sobrou tempo: a Apple é pulada.
+ */
 export async function revogarApple(pedido: PedidoApple, opcoes: OpcoesApple): Promise<void> {
   if (pedido.codigo === undefined || pedido.codigo === null) return;
 
@@ -167,12 +202,14 @@ export async function revogarApple(pedido: PedidoApple, opcoes: OpcoesApple): Pr
   if (typeof pedido.codigo !== "string" || !pedido.codigo || (origem !== "ios" && origem !== "web")) {
     return registrarFalha("pedido_invalido");
   }
+  if (pedido.identidades.length === 0) return registrarFalha("sem_identidade_apple");
   const cliente = clienteDaOrigem(origem, opcoes.config);
   if (!cliente) return registrarFalha("nao_configurada");
+  if (opcoes.prazoMs <= 0) return registrarFalha("sem_tempo");
 
-  const sinal = AbortSignal.timeout(opcoes.prazoMs ?? PRAZO_APPLE_MS);
+  const sinal = AbortSignal.timeout(opcoes.prazoMs);
   try {
-    await trocarERevogar(cliente, pedido.codigo, opcoes.fetchFn, sinal);
+    await trocarERevogar(cliente, pedido.codigo, pedido.identidades, opcoes.fetchFn, sinal);
     console.info("excluir-conta: apple_revogada");
   } catch (err) {
     if (sinal.aborted) return registrarFalha("prazo_estourado");

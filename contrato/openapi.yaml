@@ -7917,11 +7917,16 @@ paths:
         ([Generate and validate tokens](https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens)),
         por isso é pedido logo antes desta chamada.
 
-        A revogação **nunca impede a exclusão**. Ela roda depois de os dados serem anonimizados, com
-        prazo curto. Código ausente, recusado, vencido ou malformado, Apple fora do ar ou servidor sem
-        a configuração da Apple: a resposta é a mesma do pedido sem os campos, e o cliente não recebe
-        indicação de que a revogação falhou. Se a pessoa cancelar a tela da Apple, o cliente segue com a
-        exclusão sem o código.
+        O servidor **só revoga a Apple da própria conta**: ela tem de ter a identidade `apple`, e o `sub`
+        do `id_token` que a Apple devolve na troca do código tem de ser o dessa identidade. Código de
+        outro Apple ID não revoga nada.
+
+        A revogação **nunca impede a exclusão**. Ela roda depois de os dados serem anonimizados e usa o
+        tempo que sobrar da chamada, até 5 s: os apps desistem em 15 s. Código ausente, recusado,
+        vencido, malformado ou de outro Apple ID, conta sem identidade `apple`, falta de tempo, Apple
+        fora do ar ou servidor sem a configuração da Apple: a resposta é a mesma do pedido sem os campos,
+        e o cliente não recebe indicação de que a revogação não aconteceu. Se a pessoa cancelar a tela da
+        Apple, o cliente segue com a exclusão sem o código.
       x-requisitos: [RF25, RNF08, UC16]
       requestBody:
         required: true
