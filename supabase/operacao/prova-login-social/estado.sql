@@ -24,7 +24,8 @@ select 'contas' as o_que, count(*) as total,
          'website','picture','avatar_url','avatar','photo','photo_url']) as com_nome_ou_foto
   from auth.users;
 
-select 'auditoria' as o_que, count(*) as total, count(*) filter (where payload::jsonb ? 'actor_name') as com_nome
+-- Pelo texto, não por jsonb: um json que o jsonb recusa derrubaria a conferência.
+select 'auditoria' as o_que, count(*) as total, count(*) filter (where payload::text like '%"actor_name"%') as com_nome
   from auth.audit_log_entries;
 
 -- Uma linha por ligação social usada nas últimas 24 h (as entradas de prova). `entrou_de_novo`: a 2ª entrada chegou.
