@@ -142,9 +142,11 @@ select set_eq(
     -- Apaga o contador de buscas de profissionais com mais de um dia, uma vez por dia (CD-B09, 20261116210000).
     'limpar_contador_busca',
     -- Limpeza limitada de transações PKCE e hashes de id_token expirados há mais de 1h, uma vez por hora (20261125213000).
-    'limpar_artefatos_login_social_expirados'
+    'limpar_artefatos_login_social_expirados',
+    -- Apaga o aparelho confiável e o pedido de confirmação 30 dias depois de vencidos, uma vez por dia (20261219234000).
+    'apagar_registros_de_aparelho_vencidos'
   ],
-  'Os jobs agendados são exatamente os vinte e sete conhecidos: job novo entra aqui junto com a migração');
+  'Os jobs agendados são exatamente os vinte e oito conhecidos: job novo entra aqui junto com a migração');
 
 select * from finish();
 rollback;
