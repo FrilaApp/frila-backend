@@ -47,10 +47,17 @@ segredo continuam salvos no painel; confirme antes).
 
 ## Antes de começar
 
-1. Texto do Jurídico (Política e Termos) aprovado e publicado. A entrada social não vai a usuário real antes dele.
+1. Política 1.8 e Termos 1.2.3 aprovados pelo Jurídico. Vão ao ar no mesmo dia dos botões, antes do passo 5, com o texto exato.
 2. Teste do Cauê no ambiente de teste, web e iPhone, **incluindo excluir a conta** e ver `apple_revogada` no log.
 3. `frila-frontend` com o #1462 (iPhone) e o #1463 (web), que mandam o código da Apple na exclusão.
 4. Cópia de segurança do real feita e verde no dia.
+5. O `pacote-20261220` (nome e foto fora do banco, limpeza das entradas não terminadas) aplicado no real, com o ok do Cauê.
+6. **O nome no registro do serviço de contas (condição 1 do Jurídico).** No dia de ligar: "Write audit logs to the database"
+   desligada em Authentication, e `auth.audit_log_entries` sem linha com `actor_name`. Ligada, o nome ficaria no banco por
+   meses e a Política ficaria falsa.
+
+**Volta ao Jurídico antes de mudar de plano.** A Política diz que o nome fica no registro por no máximo 7 dias. Vale no
+plano grátis e no Pro. Antes de ir ao Team ou acima, ou se o Supabase mudar a tabela de prazos, o texto volta a ele.
 
 ## Passo 0: painéis (ninguém vê)
 
