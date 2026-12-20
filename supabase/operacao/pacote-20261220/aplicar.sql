@@ -313,9 +313,11 @@ declare
   v_teto_janela           interval;
   v_coleta                privado.registro_acesso_coleta%rowtype;
   v_atraso_mb             numeric;
-  v_gatilhos_ausentes     int;
-  v_com_nome_ou_foto      int;
-  v_entradas_antigas      int;
+  v_gatilhos_ausentes     int := 0;
+  v_com_nome_ou_foto      int := 0;
+  v_entradas_antigas      int := 0;
+  v_conferiu_nome_e_foto  boolean := true;
+  v_lock_timeout          text;
 begin
   -- 0. Autoproteção do slot do registro de acessos (20261108110000). Vem antes de qualquer alerta, porque recriar
   --    o slot exige uma transação sem escrita. Se falhar aqui, o item 11 ainda alerta pelo atraso.
@@ -558,55 +560,71 @@ begin
   end;
 
   -- 12. Nome e foto do login social (Política 1.8, 20/12/2026; migrações 20261220110000 e 20261220110500). Só
-  --     contagens. Falha na própria conferência (o Auth mudou uma tabela, a função sumiu) também avisa e não derruba
-  --     o resto.
+  --     contagens. Falha na própria conferência (o Auth mudou uma tabela, a função sumiu, a tabela está travada) também
+  --     avisa e não derruba o resto.
+  --
+  --     A rodada é uma transação só: esperar por uma tabela do Auth travada (um `alter table` de atualização) seguraria
+  --     os alertas dos itens acima. Por isso a leitura espera trava por no máximo 2 s, só aqui; o valor de quem chamou
+  --     volta no fim (na falha, o próprio rollback do bloco o devolve). Limite deste cuidado: o `statement_timeout` do
+  --     comando inteiro, se estourar, ainda derruba a rodada toda, porque o `when others` não pega o cancelamento.
+  --     Os avisos saem fora do bloco, para uma falha na leitura não desfazer o que já foi medido.
+  v_lock_timeout := current_setting('lock_timeout');
   begin
+    perform set_config('lock_timeout', '2s', true);
+
     -- a) gatilho ausente ou desligado, em qualquer das três tabelas do Auth.
     select count(*) into v_gatilhos_ausentes
       from (values ('auth.users'), ('auth.identities'), ('auth.audit_log_entries')) t(tabela)
      where not exists (select 1 from pg_catalog.pg_trigger g
                         where g.tgrelid = to_regclass(t.tabela) and g.tgname = 'frila_sem_nome_nem_foto'
                           and g.tgenabled in ('O', 'A'));
-    if v_gatilhos_ausentes > 0 then
-      if privado.emitir_alerta('nome_foto_gatilho_ausente', v_gatilhos_ausentes) then
-        v_alertas := v_alertas + 1;
-      end if;
-    end if;
 
-    -- b) ligação social ou conta que guarda o que os gatilhos teriam tirado.
+    -- b) a rotina diária deixou entrada não terminada com mais de 2 dias. Entre o agendamento e a primeira rodada as
+    --    antigas ainda estão lá: enquanto o job está ativo e nunca rodou, não é falha. O histórico do pg_cron é
+    --    guardado por 7 dias, então um job diário que já rodou sempre tem registro.
+    select count(*) into v_entradas_antigas
+      from auth.flow_state f
+     where f.created_at < v_agora - interval '2 days'
+       and not exists (
+         select 1 from cron.job j
+          where j.jobname = 'apagar_entradas_nao_terminadas' and j.active
+            and not exists (select 1 from cron.job_run_details d where d.jobid = j.jobid));
+
+    -- c) ligação social ou conta que guarda o que os gatilhos teriam tirado. Por último: são as tabelas mais usadas,
+    --    e o que foi medido acima sai mesmo se esta leitura falhar.
     select (select count(*) from auth.identities i
              where i.provider not in ('email', 'phone')
                and i.identity_data is distinct from privado.ligacao_sem_nome_nem_foto(i.identity_data))
          + (select count(*) from auth.users u
              where u.raw_user_meta_data is distinct from privado.metadados_sem_nome_nem_foto(u.raw_user_meta_data))
       into v_com_nome_ou_foto;
-    if v_com_nome_ou_foto > 0 then
-      if privado.emitir_alerta('nome_foto_guardado', v_com_nome_ou_foto) then
-        v_alertas := v_alertas + 1;
-      end if;
-    end if;
 
-    -- c) a rotina diária deixou entrada não terminada com mais de 2 dias. Entre o agendamento e a primeira rodada as
-    --    antigas ainda estão lá: enquanto o job está ativo e nunca rodou, não é falha. O histórico do pg_cron é
-    --    guardado por 7 dias, então um job diário que já rodou sempre tem registro.
-    select count(*) into v_entradas_antigas
-      from auth.flow_state f
-     where f.created_at < v_agora - interval '2 days';
-    if v_entradas_antigas > 0 and not exists (
-      select 1 from cron.job j
-       where j.jobname = 'apagar_entradas_nao_terminadas' and j.active
-         and not exists (select 1 from cron.job_run_details d where d.jobid = j.jobid)
-    ) then
-      if privado.emitir_alerta('entrada_nao_terminada_antiga', v_entradas_antigas) then
-        v_alertas := v_alertas + 1;
-      end if;
-    end if;
+    perform set_config('lock_timeout', v_lock_timeout, true);
   exception
     when others then
-      if privado.emitir_alerta('nome_foto_monitor_indisponivel', 1) then
-        v_alertas := v_alertas + 1;
-      end if;
+      v_conferiu_nome_e_foto := false;
   end;
+
+  if v_gatilhos_ausentes > 0 then
+    if privado.emitir_alerta('nome_foto_gatilho_ausente', v_gatilhos_ausentes) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+  if v_com_nome_ou_foto > 0 then
+    if privado.emitir_alerta('nome_foto_guardado', v_com_nome_ou_foto) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+  if v_entradas_antigas > 0 then
+    if privado.emitir_alerta('entrada_nao_terminada_antiga', v_entradas_antigas) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+  if not v_conferiu_nome_e_foto then
+    if privado.emitir_alerta('nome_foto_monitor_indisponivel', 1) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
 
   return v_alertas;
 end $$;
@@ -654,7 +672,7 @@ do $confere$ begin
   if (select count(*) from cron.job where jobname = 'apagar_entradas_nao_terminadas' and active) <> 1 then
     raise exception 'recusado: o job da limpeza não está agendado';
   end if;
-  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('privado.verificar_saude()')) is distinct from '0a49869dc58be113743d8633423d04e7' then
+  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('privado.verificar_saude()')) is distinct from '6b0eb4598bd09374f21f976025de12f8' then
     raise exception 'recusado: o corpo de privado.verificar_saude() não é o esperado';
   end if;
   if exists (select 1 from auth.identities where provider not in ('email', 'phone')

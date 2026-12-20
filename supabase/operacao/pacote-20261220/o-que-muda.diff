@@ -45,7 +45,7 @@
 > funcao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) retorna=jsonb md5=7d2e9bb66e57a820f010f775b624ecb9 definer=f volatil=i config=search_path=""
 > funcao privado.metadados_sem_nome_nem_foto(p_dados jsonb) retorna=jsonb md5=78a74fae4fddb32d5a80dc9811ab9b1d definer=f volatil=i config=search_path=""
 < funcao privado.verificar_saude() retorna=integer md5=18d8080a64255fc84616ae9a18a487a4 definer=t volatil=v config=search_path=""
-> funcao privado.verificar_saude() retorna=integer md5=0a49869dc58be113743d8633423d04e7 definer=t volatil=v config=search_path=""
+> funcao privado.verificar_saude() retorna=integer md5=6b0eb4598bd09374f21f976025de12f8 definer=t volatil=v config=search_path=""
 > gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.audit_log_entries FOR EACH ROW EXECUTE FUNCTION privado.gatilho_auditoria_sem_nome()
 > gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.identities FOR EACH ROW EXECUTE FUNCTION privado.gatilho_ligacao_sem_nome_nem_foto()
 > gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION privado.gatilho_conta_sem_nome_nem_foto()

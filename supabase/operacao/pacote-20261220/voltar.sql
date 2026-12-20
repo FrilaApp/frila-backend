@@ -52,7 +52,7 @@ do $guarda$ begin
   if (select count(*) from cron.job where jobname = 'apagar_entradas_nao_terminadas' and active) <> 1 then
     raise exception 'recusado: o job da limpeza não está agendado';
   end if;
-  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('privado.verificar_saude()')) is distinct from '0a49869dc58be113743d8633423d04e7' then
+  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('privado.verificar_saude()')) is distinct from '6b0eb4598bd09374f21f976025de12f8' then
     raise exception 'recusado: o corpo de privado.verificar_saude() não é o esperado';
   end if;
 end $guarda$;

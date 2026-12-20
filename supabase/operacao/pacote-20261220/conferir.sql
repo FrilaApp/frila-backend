@@ -15,7 +15,7 @@ select 'funcao' as o_que, f.nome,
   ) f(nome, depois)
   left join pg_proc p on p.oid = to_regprocedure(f.nome)
  order by f.nome;
-select 'saude' as o_que, case md5(prosrc) when '18d8080a64255fc84616ae9a18a487a4' then 'antes' when '0a49869dc58be113743d8633423d04e7' then 'depois' else 'DIFERENTE' end as estado
+select 'saude' as o_que, case md5(prosrc) when '18d8080a64255fc84616ae9a18a487a4' then 'antes' when '6b0eb4598bd09374f21f976025de12f8' then 'depois' else 'DIFERENTE' end as estado
   from pg_proc where oid = to_regprocedure('privado.verificar_saude()');
 -- Para escolher a hora: quantas sessões foram criadas ou renovadas nos últimos 15 minutos.
 select 'movimento_15min' as o_que, count(*) from auth.sessions where coalesce(updated_at, created_at) > now() - interval '15 minutes';
