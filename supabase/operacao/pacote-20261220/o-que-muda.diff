@@ -1,0 +1,50 @@
+> acl funcao privado.apagar_entradas_nao_terminadas(p_limite integer) postgres EXECUTE repassa=f concedente=postgres
+> acl funcao privado.apagar_entradas_nao_terminadas(p_limite integer) service_role EXECUTE repassa=f concedente=postgres
+> acl funcao privado.gatilho_auditoria_sem_nome() postgres EXECUTE repassa=f concedente=postgres
+> acl funcao privado.gatilho_conta_sem_nome_nem_foto() postgres EXECUTE repassa=f concedente=postgres
+> acl funcao privado.gatilho_ligacao_sem_nome_nem_foto() postgres EXECUTE repassa=f concedente=postgres
+> acl funcao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) postgres EXECUTE repassa=f concedente=postgres
+> acl funcao privado.metadados_sem_nome_nem_foto(p_dados jsonb) postgres EXECUTE repassa=f concedente=postgres
+> comentario funcao privado.apagar_entradas_nao_terminadas(p_limite integer) md5=7118c108c9259b2eaee254eabdc57e07
+> comentario funcao privado.gatilho_auditoria_sem_nome() md5=90d1a7d9f06c639721fee311b0e0903f
+> comentario funcao privado.gatilho_conta_sem_nome_nem_foto() md5=3b8287ba74d05c9d4011bc61ff6ede16
+> comentario funcao privado.gatilho_ligacao_sem_nome_nem_foto() md5=b49e233efcaf5bc0717de6dd00ad32e7
+> comentario funcao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) md5=fe23f3bcc6bbc272c0aed7a30efb1e3f
+> comentario funcao privado.metadados_sem_nome_nem_foto(p_dados jsonb) md5=f78b2f8fde4722aa2aa1bee10cfbf470
+> cron apagar_entradas_nao_terminadas agenda=38 5 * * * ativo=t comando=select privado.apagar_entradas_nao_terminadas()
+> dono funcao privado.apagar_entradas_nao_terminadas(p_limite integer) postgres
+> dono funcao privado.gatilho_auditoria_sem_nome() postgres
+> dono funcao privado.gatilho_conta_sem_nome_nem_foto() postgres
+> dono funcao privado.gatilho_ligacao_sem_nome_nem_foto() postgres
+> dono funcao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) postgres
+> dono funcao privado.metadados_sem_nome_nem_foto(p_dados jsonb) postgres
+> execucao privado.apagar_entradas_nao_terminadas(p_limite integer) anon=f
+> execucao privado.apagar_entradas_nao_terminadas(p_limite integer) authenticated=f
+> execucao privado.apagar_entradas_nao_terminadas(p_limite integer) service_role=t
+> execucao privado.gatilho_auditoria_sem_nome() anon=f
+> execucao privado.gatilho_auditoria_sem_nome() authenticated=f
+> execucao privado.gatilho_auditoria_sem_nome() service_role=f
+> execucao privado.gatilho_conta_sem_nome_nem_foto() anon=f
+> execucao privado.gatilho_conta_sem_nome_nem_foto() authenticated=f
+> execucao privado.gatilho_conta_sem_nome_nem_foto() service_role=f
+> execucao privado.gatilho_ligacao_sem_nome_nem_foto() anon=f
+> execucao privado.gatilho_ligacao_sem_nome_nem_foto() authenticated=f
+> execucao privado.gatilho_ligacao_sem_nome_nem_foto() service_role=f
+> execucao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) anon=f
+> execucao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) authenticated=f
+> execucao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) service_role=f
+> execucao privado.metadados_sem_nome_nem_foto(p_dados jsonb) anon=f
+> execucao privado.metadados_sem_nome_nem_foto(p_dados jsonb) authenticated=f
+> execucao privado.metadados_sem_nome_nem_foto(p_dados jsonb) service_role=f
+> funcao privado.apagar_entradas_nao_terminadas(p_limite integer) retorna=jsonb md5=53535527ed67b0df7ef3027cfbdd1edd definer=t volatil=v config=search_path=""
+> funcao privado.gatilho_auditoria_sem_nome() retorna=trigger md5=696ca5ef76157095131185839838b7a7 definer=t volatil=v config=search_path=""
+> funcao privado.gatilho_conta_sem_nome_nem_foto() retorna=trigger md5=4ab62354600c52d38266f65687e0a0c7 definer=t volatil=v config=search_path=""
+> funcao privado.gatilho_ligacao_sem_nome_nem_foto() retorna=trigger md5=a86d24cf27f3cb27f6a510e106355e4a definer=t volatil=v config=search_path=""
+> funcao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) retorna=jsonb md5=7d2e9bb66e57a820f010f775b624ecb9 definer=f volatil=i config=search_path=""
+> funcao privado.metadados_sem_nome_nem_foto(p_dados jsonb) retorna=jsonb md5=78a74fae4fddb32d5a80dc9811ab9b1d definer=f volatil=i config=search_path=""
+> gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.audit_log_entries FOR EACH ROW EXECUTE FUNCTION privado.gatilho_auditoria_sem_nome()
+> gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.identities FOR EACH ROW EXECUTE FUNCTION privado.gatilho_ligacao_sem_nome_nem_foto()
+> gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION privado.gatilho_conta_sem_nome_nem_foto()
+> gatilho em auth: CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.audit_log_entries FOR EACH ROW EXECUTE FUNCTION privado.gatilho_auditoria_sem_nome()
+> gatilho em auth: CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.identities FOR EACH ROW EXECUTE FUNCTION privado.gatilho_ligacao_sem_nome_nem_foto()
+> gatilho em auth: CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION privado.gatilho_conta_sem_nome_nem_foto()
