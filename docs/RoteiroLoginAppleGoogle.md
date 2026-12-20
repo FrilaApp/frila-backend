@@ -213,8 +213,10 @@ teste usa o `frilabr.com` e os endereços de volta de verdade, e o público segu
 
 Ninguém publica a web enquanto durar o teste. Quem souber o id B também vê os botões: não o divulgue.
 Este caminho vem da documentação da Cloudflare e **não foi testado**. Se não funcionar, **não há hoje outro jeito
-seguro de testar a web no real sem botão público**: pare, feche (4d) e monte um Worker de homologação protegido, com
-endereço próprio cadastrado na Apple, no Auth e em `APPLE_WEB_REDIRECT_URI`.
+seguro de testar a web no real sem botão público**: pare, feche (4d) e peça um plano novo.
+**Não troque `APPLE_WEB_REDIRECT_URI` por outro endereço.** A `excluir-conta` aceita um endereço só: trocá-lo faz a web
+pública deixar de revogar na Apple, e já pode existir conta criada direto no Auth. Um Worker de homologação só serve
+depois de a função aceitar mais de um endereço.
 
 ### 4c. iPhone: compilação instalada por cabo
 
@@ -242,7 +244,8 @@ Para cada par (web e iPhone; Apple e Google):
 
 E uma vez com "Ocultar meu e-mail" na Apple: o código e os e-mails chegam.
 
-**Qualquer falha fecha tudo:** desligar os provedores (seção "Desligar"), `supabase secrets unset LOGIN_SOCIAL_ATIVO`,
+**Qualquer falha fecha tudo:** desligar os provedores (seção "Desligar"),
+`supabase secrets unset LOGIN_SOCIAL_ATIVO --project-ref hbjkkcenbudiezmamiak`,
 `wrangler versions deploy <A>@100%`. Função, segredos e `APPLE_SERVICES_ID` ficam.
 
 ## Passo 5: botões da web
@@ -277,7 +280,7 @@ printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
   https://api.supabase.com/v1/projects/hbjkkcenbudiezmamiak/config/auth
 ```
 
-Sem `set -x`. **Em seguida, `supabase secrets unset LOGIN_SOCIAL_ATIVO`**, para a pessoa ver uma mensagem em vez de uma
+Sem `set -x`. **Em seguida, `supabase secrets unset LOGIN_SOCIAL_ATIVO --project-ref hbjkkcenbudiezmamiak`**, para a pessoa ver uma mensagem em vez de uma
 página de erro. Depois, a web volta às chaves desligadas (passo 5, "Voltar").
 
 O que a pessoa vê com o botão ainda na tela (lido no código, não testado):
