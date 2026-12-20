@@ -196,7 +196,7 @@ A Política 1.8 promete que nome e foto da Apple e do Google não ficam guardado
 | `nome_foto_gatilho_ausente` | falta (ou está desligado) um dos 3 gatilhos `frila_sem_nome_nem_foto` em `auth.users`, `auth.identities` ou `auth.audit_log_entries` | ver quem mudou o esquema `auth` (atualização do Supabase, volta); recriar por migração nova |
 | `nome_foto_guardado` | há ligação social ou conta com nome, foto ou campo fora da lista | rodar o `estado.sql`; ver `nome_e_foto_nao_removidos` no log do Postgres; corrigir e limpar por migração nova. É o esperado depois do `voltar-sem-drop.sql` |
 | `entrada_nao_terminada_antiga` | há linha em `auth.flow_state` com mais de 2 dias | ver o job `apagar_entradas_nao_terminadas` (ativo? falhou?) |
-| `nome_foto_monitor_indisponivel` | a própria conferência falhou (o Auth mudou uma tabela, ou uma função sumiu) | rodar o `estado.sql`; até corrigir, ninguém está vigiando essa proteção |
+| `nome_foto_monitor_indisponivel` | a própria conferência falhou (o Auth mudou uma tabela, uma função sumiu, ou uma tabela do Auth ficou travada por mais de 2 s) | se veio uma vez só, foi trava passageira; se repetir, rodar o `estado.sql`: até corrigir, ninguém está vigiando essa proteção |
 
 ### Diagnóstico (Somente Leitura)
 1. **Identificar jobs desativados no catálogo do cron:**

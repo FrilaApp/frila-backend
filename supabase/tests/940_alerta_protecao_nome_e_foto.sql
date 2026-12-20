@@ -6,7 +6,7 @@
 
 begin;
 insert into privado.ambiente (eh_teste) values (true) on conflict do nothing;
-select plan(21);
+select plan(25);
 
 delete from auth.flow_state;
 delete from cron.job_run_details where jobid in
@@ -54,6 +54,9 @@ select pg_temp.ligacao(1, 'google', '{"sub":"g","email":"nome940-1@test.invalid"
 select is(pg_temp.aviso('nome_foto_gatilho_ausente'), null, '1.1 com os três gatilhos não avisa');
 select is(pg_temp.aviso('nome_foto_guardado'), null, '1.2 com os gatilhos, o nome não fica e não há aviso');
 select is(pg_temp.aviso('entrada_nao_terminada_antiga'), null, '1.3 sem entrada antiga não avisa');
+set local lock_timeout = '7s';
+select privado.verificar_saude() is not null as rodou \gset
+select is(current_setting('lock_timeout'), '7s', '1.4 o limite de trava do item 12 não sobra para quem chamou');
 
 -- ── 2. Gatilho ausente, um de cada vez ───────────────────────────────────────
 savepoint s;
@@ -123,6 +126,13 @@ drop function privado.metadados_sem_nome_nem_foto(jsonb);
 select cron.unschedule('reprocessar_despacho');
 select is(pg_temp.aviso('nome_foto_monitor_indisponivel'), 1::numeric, '5.1 avisa que não conseguiu conferir');
 select is(pg_temp.aviso('job_despacho_parado'), 1::numeric, '5.2 e os outros itens seguem avisando');
+select is(current_setting('lock_timeout'), '7s', '5.3 na falha o limite de quem chamou também volta');
+drop trigger frila_sem_nome_nem_foto on auth.users;
+select pg_temp.entrada(10, interval '3 days');
+select cron.unschedule('apagar_entradas_nao_terminadas');
+select is(pg_temp.aviso('nome_foto_gatilho_ausente'), 1::numeric,
+          '5.4 o que foi medido antes da falha sai: gatilho ausente');
+select is(pg_temp.aviso('entrada_nao_terminada_antiga'), 1::numeric, '5.5 e a entrada antiga');
 rollback to s;
 
 select ok(not has_function_privilege('anon', 'privado.verificar_saude()', 'execute')

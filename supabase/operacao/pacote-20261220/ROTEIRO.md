@@ -19,8 +19,9 @@ estiver pendente) fica de fora.
   "e-mail oculto" (idioma e domínio da conta Google, por exemplo). Nenhuma conta, ligação ou sessão é apagada, e a
   senha não muda.
 - **Linha de auditoria com texto que o `jsonb` não aceita** (`\u0000`, meio par de surrogate, número fora de escala):
-  é reescrita antes da limpeza, porque derrubaria o pacote inteiro. O caractere inválido vira `�`; se nem assim
-  converter, o payload vira `{"frila_ilegivel": true}`. O `aplicar.sql` diz quantas foram
+  é reescrita antes da limpeza, porque derrubaria o pacote inteiro. O caractere inválido vira `�`. Na linha reescrita,
+  **um emoji válido que esteja escrito como par de escapes (`\ud83d\ude00`) também vira `�`**; o escrito direto, em
+  UTF-8, fica, e as outras linhas não são tocadas. Se nem assim converter, o payload vira `{"frila_ilegivel": true}`. O `aplicar.sql` diz quantas foram
   (`auditoria ilegível: …`). Não sei se existe alguma no real.
 - **Na primeira rodada da rotina, às 05:38 UTC seguintes:** as linhas de `auth.flow_state` com mais de 1 dia. A equipe
   informa 137 no real, a mais velha de 29/10/2026, nenhuma com chave. Não medi: o passo 2 mostra o número de hoje.
