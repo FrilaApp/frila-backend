@@ -16,7 +16,8 @@ Projeto do real: `hbjkkcenbudiezmamiak` (abaixo, `REF`). CPF e CNPJ ficam fora: 
 > **A entrada pelo Google vai mudar para o caminho direto** (sem o endereço do Supabase na tela). Na web ele já existe
 > no teste (frila-frontend #1464, variável `GOOGLE_DIRETO_CLIENT_ID`); para o real falta outro PR, com o `client_id` do
 > cliente de Prod em `env.producao.vars` e o endereço `https://frilabr.com/app/entrar/google/retorno` no cliente do
-> Google Cloud. O #1464 não mexe no iPhone.
+> Google Cloud. Esse `client_id` precisa estar entre os aceitos (*Client IDs*) pelo provedor Google do Auth do real. O
+> #1464 não mexe no iPhone.
 > **O passo do Google depende dele:** teste e botão do Google só depois de ele estar no real. Na web as chaves são
 > separadas (`APPLE_ENTRAR` e `GOOGLE_ENTRAR`): a Apple pode seguir sem o Google. No iPhone a chave é uma só
 > (`FRILA_LOGIN_SOCIAL_RELEASE`) e abre os dois botões, então o passo 6 espera por ele.
@@ -63,20 +64,34 @@ Google pode nascer por ela antes da hora. A da Apple só abre no passo 4.
 
 ## Em cada terminal novo
 
-O token e a conexão valem só para a sessão em que foram carregados. Terminal novo, carregue de novo.
+O token e a conexão valem só para a sessão em que foram carregados. Terminal novo, carregue de novo. **Cole um bloco por
+vez:** onde há `read`, `bash` ou `psql`, o que vier colado junto é engolido por eles.
+
+O token: cole quando o cursor parar e dê Enter. Ele não aparece nem vai ao histórico.
 
 ```bash
-read -rs SUPABASE_ACCESS_TOKEN; export SUPABASE_ACCESS_TOKEN   # cole e dê Enter: não aparece nem vai ao histórico
+read -rs SUPABASE_ACCESS_TOKEN; export SUPABASE_ACCESS_TOKEN
 ```
 
-Para os blocos SQL deste roteiro, sem a senha do banco na linha de comando nem no histórico (na raiz do repositório, **uma
-linha por vez**):
+Para os blocos SQL deste roteiro, sem a senha do banco na linha de comando nem no histórico, na raiz do repositório. O
+ajudante de conexão é de bash, então primeiro, sozinho:
 
 ```bash
-bash                                              # sozinho: o ajudante é de bash
+bash
+```
+
+Depois, já no bash. No Mac do Cauê a conexão vem do arquivo; noutro lugar, troque a primeira atribuição por
+`read -rs FRILA_DB_URL`, colada sozinha.
+
+```bash
 source scripts/pg-sem-senha.sh
-FRILA_DB_URL=$(cat ~/.config/frila/prod-db-url)   # no Mac do Cauê; noutro lugar: read -rs FRILA_DB_URL
-psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1    # cole o SQL; \q para sair
+FRILA_DB_URL=$(cat ~/.config/frila/prod-db-url)
+psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1
+```
+
+No `psql`, cole o SQL e saia com `\q`. Por último:
+
+```bash
 unset FRILA_DB_URL; exit
 ```
 
@@ -232,8 +247,15 @@ correção.
   grava **só a primeira linha e responde que deu certo** (medido em 20/12 com chave falsa). A função lê as duas formas.
 - O arquivo com os seis é temporário e o bloco o apaga, mesmo se falhar. **Nunca apague o `.p8`.**
 
+Primeiro os dois ids. Cole só esta linha e digite o Team ID e o Key ID, separados por espaço:
+
 ```bash
-read -r APPLE_TEAM_ID APPLE_KEY_ID; export APPLE_TEAM_ID APPLE_KEY_ID   # os dois ids, separados por espaço
+read -r APPLE_TEAM_ID APPLE_KEY_ID; export APPLE_TEAM_ID APPLE_KEY_ID
+```
+
+Depois:
+
+```bash
 bash <<'FIM'
 set -euo pipefail
 umask 077
@@ -348,9 +370,16 @@ são os mesmos nas duas versões, e tanto faz qual os entrega; só muda a págin
 
    ```bash
    wrangler versions deploy <A>@100% <B>@0% --name frila-web --dry-run
-   wrangler versions deploy <A>@100% <B>@0% --name frila-web
-   wrangler deployments status --name frila-web        # conferir: A em 100%, B em 0%
    ```
+
+   Só depois de ler o que ele mostrou:
+
+   ```bash
+   wrangler versions deploy <A>@100% <B>@0% --name frila-web
+   wrangler deployments status --name frila-web
+   ```
+
+   O último tem que mostrar A em 100% e B em 0%.
 
 4. No Chrome do computador, uma extensão que acrescente, só para `frilabr.com` e em todo tipo de pedido, o cabeçalho
    `Cloudflare-Workers-Version-Overrides: frila-web="<B>"`. Nas ferramentas do desenvolvedor, abertas durante o teste:
@@ -376,12 +405,13 @@ são os mesmos nas duas versões, e tanto faz qual os entrega; só muda a págin
 e refaça a compilação.
 
 **Outro caminho, se a extensão não bastar** (também não testado): na zona `frilabr.com`, uma *Request Header Transform
-Rule* que põe o mesmo cabeçalho em todo pedido de `/app` vindo do IP de quem testa:
-`(http.host eq "frilabr.com" and starts_with(http.request.uri.path, "/app") and ip.src eq <IP>)`, com o IP da linha `ip=`
-de `https://frilabr.com/cdn-cgi/trace`. A Cloudflare aplica a regra antes de escolher a versão, então vale para página,
-arquivos, service worker e qualquer navegador. É mudança na zona do real: pede ok do Cauê, e a regra sai no fim do
-teste. Quem sair pela mesma internet vê o botão. **Sem um dos dois caminhos conferido, pare**, feche (4d) e peça um
-plano novo.
+Rule* que põe o mesmo cabeçalho nos pedidos vindos do IP de quem testa, só nas rotas do Worker (`/app`, `/app/*` e
+`/app.data`, e não em tudo que começa com `/app`):
+`(http.host eq "frilabr.com" and (http.request.uri.path in {"/app" "/app.data"} or starts_with(http.request.uri.path, "/app/")) and ip.src eq <IP>)`.
+O IP é o da linha `ip=` de `https://frilabr.com/cdn-cgi/trace`. A Cloudflare aplica a regra antes de escolher a versão,
+então vale para página, arquivos, service worker e qualquer navegador. É mudança na zona do real: pede ok do Cauê, e a
+regra sai no fim do teste. Quem sair pela mesma internet vê o botão. **Sem um dos dois caminhos conferido, pare**, feche
+(4d) e peça um plano novo.
 
 Ninguém publica a web enquanto durar o teste. Quem souber o id B também vê o botão: não o divulgue.
 **Não troque `APPLE_WEB_REDIRECT_URI` por outro endereço.** A `excluir-conta` aceita um endereço só: trocá-lo faz a web
@@ -416,6 +446,8 @@ Na web e no iPhone:
    abaixo), e o Frila some de "Iniciar sessão com a Apple".
 
 E uma vez com "Ocultar meu e-mail": o código e os e-mails chegam.
+
+`chave_invalida` no log deste teste é o primeiro sinal de `.p8` gravado errado: refaça o 1b.
 
 **No Safari do Mac, a janela da Apple pode falhar com um 503 do servidor dela e não voltar ao site.** Espere e tente de
 novo. **Nunca use "Excluir mesmo assim" na prova:** apaga a conta sem revogar. Se a janela fechar sozinha, a página diz
@@ -566,7 +598,12 @@ São **dois** segredos, da mesma chave `.p8`:
   ```bash
   D=$(mktemp -d)
   python3 -I ~/.config/frila/bin/apple-client-secret.py ~/.config/frila/apple-sign-in-AuthKey.p8 <TEAM_ID> <KEY_ID> com.frila.org.app.web "$D/apple.jwt" 180
-  pbcopy < "$D/apple.jwt"   # colar no provedor Apple, sem abrir o arquivo
+  pbcopy < "$D/apple.jwt"
+  ```
+
+  O segredo está na área de transferência: cole no provedor Apple, sem abrir o arquivo. Só depois apague os dois:
+
+  ```bash
   rm -rf "$D"; printf '' | pbcopy
   ```
 
