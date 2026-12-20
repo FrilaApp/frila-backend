@@ -13,11 +13,13 @@ Projeto do real: `hbjkkcenbudiezmamiak` (abaixo, `REF`). CPF e CNPJ ficam fora: 
 - **A proteção de nome e foto e a limpeza das entradas não terminadas vão antes**, pelo `pacote-20261220`. Já estão
   autorizadas para 21/12, se a prova da madrugada passar (a rodada das 02:38 no ambiente de teste).
 
-> **A entrada pelo Google vai mudar para o caminho direto** (sem o endereço do Supabase na tela), em outro PR.
-> **O passo do Google depende dele:** teste e botão do Google só depois de ele estar publicado. Na web as chaves são
+> **A entrada pelo Google vai mudar para o caminho direto** (sem o endereço do Supabase na tela). Na web ele já existe
+> no teste (frila-frontend #1464, variável `GOOGLE_DIRETO_CLIENT_ID`); para o real falta outro PR, com o `client_id` do
+> cliente de Prod em `env.producao.vars` e o endereço `https://frilabr.com/app/entrar/google/retorno` no cliente do
+> Google Cloud. O #1464 não mexe no iPhone.
+> **O passo do Google depende dele:** teste e botão do Google só depois de ele estar no real. Na web as chaves são
 > separadas (`APPLE_ENTRAR` e `GOOGLE_ENTRAR`): a Apple pode seguir sem o Google. No iPhone a chave é uma só
-> (`FRILA_LOGIN_SOCIAL_RELEASE`) e abre os dois botões, então o passo 6 espera por ele. Quando o PR existir, reveja
-> aqui o que é do Google (passos 0, 4, 5 e 6 e "Desligar").
+> (`FRILA_LOGIN_SOCIAL_RELEASE`) e abre os dois botões, então o passo 6 espera por ele.
 
 ## A regra da ordem
 
@@ -29,8 +31,8 @@ Primeiro o que **cancela** o acesso, depois quem o usa, e só então o que **abr
 | 1. Cancelamento: função, segredos e, na web, só `APPLE_SERVICES_ID` | servidor e web | não | igual a hoje para quem não tem Apple |
 | 2. iPhone com o #1462, sem botões | loja | não | iPhone atualizado passa a revogar |
 | 3. **Parada:** decisão do Cauê sobre quem ficou na 1.2.1 ou 1.3.0 | nada | não | idem |
-| 4. Abrir o provedor Apple e `LOGIN_SOCIAL_ATIVO`, teste completo com cliente restrito | entrada | não | **a entrada direta fica aberta a qualquer um** |
-| 5. Botões da web | web | **sim, na web** | web com botões; iPhone sem |
+| 4. Política 1.8 no ar; abrir o provedor Apple e `LOGIN_SOCIAL_ATIVO`; teste com a Apple | entrada | não | **a entrada direta fica aberta a qualquer um** |
+| 5. Botão da Apple na web, **no mesmo dia do passo 4** | web | **sim, na web** | web com botões; iPhone sem |
 | 6. Botões do iPhone | loja | **sim, no iPhone** | tudo ligado |
 
 **Passar do passo 3 ao 4 não tem volta completa:** depois que existir uma conta criada ou ligada com a Apple, a
@@ -59,9 +61,31 @@ da web **não** fecham essa porta, e a entrada direta não dispara o aviso de v�
 provedor. **Como o Google fica ligado, essa porta já está aberta para o Google:** nada muda nos passos, mas uma conta
 Google pode nascer por ela antes da hora. A da Apple só abre no passo 4.
 
+## Em cada terminal novo
+
+O token e a conexão valem só para a sessão em que foram carregados. Terminal novo, carregue de novo.
+
+```bash
+read -rs SUPABASE_ACCESS_TOKEN; export SUPABASE_ACCESS_TOKEN   # cole e dê Enter: não aparece nem vai ao histórico
+```
+
+Para os blocos SQL deste roteiro, sem a senha do banco na linha de comando nem no histórico (na raiz do repositório, **uma
+linha por vez**):
+
+```bash
+bash                                              # sozinho: o ajudante é de bash
+source scripts/pg-sem-senha.sh
+FRILA_DB_URL=$(cat ~/.config/frila/prod-db-url)   # no Mac do Cauê; noutro lugar: read -rs FRILA_DB_URL
+psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1    # cole o SQL; \q para sair
+unset FRILA_DB_URL; exit
+```
+
 ## Antes de começar
 
-1. Política 1.8 e Termos 1.2.3 aprovados pelo Jurídico. Vão ao ar no mesmo dia dos botões, antes do passo 5, com o texto exato.
+1. Política 1.8 e Termos 1.2.3 aprovados pelo Jurídico, com as condições dela provadas (cabeçalho do arquivo do
+   Jurídico). **Vão ao ar, com o texto exato, no dia do passo 4 e antes de ele abrir a Apple**, e o passo 5 é no mesmo
+   dia (condição 7: o texto vai ao ar no dia em que os botões ligarem). Se nesse dia o botão não ligar, a Política volta
+   à 1.7.7 e o Jurídico é avisado.
 2. Teste do Cauê no ambiente de teste, web e iPhone, **incluindo excluir a conta** e ver `apple_revogada` no log.
    A função do #741 está no `frila-dev` desde 20/12 (versão 87).
 3. `frila-frontend` com o #1462 (iPhone) e o #1463 (web), que mandam o código da Apple na exclusão.
@@ -70,9 +94,26 @@ Google pode nascer por ela antes da hora. A da Apple só abre no passo 4.
    proteção falhar. Segue o roteiro dele, na `develop` (`supabase/operacao/pacote-20261220/ROTEIRO.md`). Autorizado para
    21/12 se a prova da madrugada passar. **Conferir depois das 05:38 UTC (02:38 de Brasília) seguintes:** uma rodada
    `succeeded` da limpeza.
-6. **O nome no registro do serviço de contas (condição 1 do Jurídico).** No dia de ligar: "Write audit logs to the database"
-   desligada em Authentication, e `auth.audit_log_entries` sem linha com `actor_name`. Ligada, o nome ficaria no banco por
-   meses e a Política ficaria falsa.
+6. **O nome no registro do serviço de contas (condição 1 do Jurídico).** No painel do real, Authentication, Audit Logs, a
+   chave **"Write audit logs to the database" fica DESLIGADA** (o Auth não grava a trilha no banco). Até 27/10/2025 ela
+   se chamava "Disable writing auth audit logs to project database" e, com aquele nome, o estado certo era ligada: a
+   busca da documentação ainda devolve o nome antigo. Vale o texto do painel
+   ([código dele](https://github.com/supabase/supabase/blob/master/apps/studio/components/interfaces/Auth/AuditLogsForm.tsx)).
+   Ligada a gravação, o nome ficaria no banco por meses e a Política ficaria falsa.
+
+   Prova: a tela do painel e esta consulta, no dia, antes e depois do teste do passo 4:
+
+   ```sql
+   begin read only;
+   select count(*) as total,
+          count(*) filter (where payload::text like '%"actor_name"%') as com_nome,
+          max(created_at) at time zone 'America/Sao_Paulo' as ultima_gravada
+     from auth.audit_log_entries;
+   rollback;
+   ```
+
+   Esperado: `com_nome` 0, e `total` e `ultima_gravada` iguais antes e depois das entradas de prova. Em 20/12 às 16:02 o
+   real tinha `total` 0.
 
 **Volta ao Jurídico antes de mudar de plano.** A Política diz que o Frila só consulta esse registro por no máximo 7 dias, o
 que vale no plano grátis e no Pro. Antes de ir ao Team ou acima, ou se a Supabase mudar a tabela de prazos ou o contrato de
@@ -93,7 +134,7 @@ dados (os 365 dias), o texto volta a ele. Publique sempre o arquivo mais novo qu
 **Google Cloud (`frila-prod`), cliente "Frila Supabase PROD (web)":** endereço de volta
 `https://hbjkkcenbudiezmamiak.supabase.co/auth/v1/callback` e tela de consentimento publicada. **Não conferidos.**
 
-O caminho direto do Google (nota no começo) pode mudar este item: reveja quando o PR dele existir.
+O caminho direto do Google (nota no começo) acrescenta um endereço de volta a este cliente quando for para o real.
 
 **Supabase do real, Authentication:**
 
@@ -108,16 +149,20 @@ O caminho direto do Google (nota no começo) pode mudar este item: reveja quando
 ### 1a. Publicar `excluir-conta`
 
 Guarde antes a versão no ar. O bloco para no primeiro erro, usa uma pasta nova a cada vez e só lê o real. Rode na raiz
-de uma cópia limpa do ramo `prod/pacote-apple-google`, com `SUPABASE_ACCESS_TOKEN` já no ambiente
-(`read -rs SUPABASE_ACCESS_TOKEN; export SUPABASE_ACCESS_TOKEN`, sem escrever o valor no comando):
+de uma cópia limpa e completa (sem `--depth`) do ramo `prod/pacote-apple-google`, com o token carregado nesta sessão
+("Em cada terminal novo"). O bloco busca `main` e `develop` e para se algum dos três commits faltar:
 
 ```bash
 bash <<'FIM'
 set -euo pipefail
 REF=hbjkkcenbudiezmamiak
-REVISADO=c92b65ea   # commit deste ramo que traz a excluir-conta do #741
+REVISADO=d20c641d   # commit deste ramo em que o código passou na revisão independente
 DEVELOP=fb2a487a    # a mesma função na develop, como passou na revisão do #741
+ANTES=f18c7238      # a main de antes deste pacote: é o que deve estar no ar
 REPO=$(git rev-parse --show-toplevel)
+: "${SUPABASE_ACCESS_TOKEN:?carregue o token nesta sessão}"
+git -C "$REPO" fetch --quiet origin main develop
+for c in "$REVISADO" "$DEVELOP" "$ANTES"; do git -C "$REPO" cat-file -e "$c^{commit}"; done
 
 # O que vai ser publicado é o que foi revisado
 git -C "$REPO" diff --exit-code "$REVISADO" -- supabase/functions supabase/config.toml
@@ -135,18 +180,18 @@ python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1])); print("versão n
 # Código no ar, os três fontes
 supabase functions download excluir-conta --project-ref "$REF" --workdir "$VOLTA" --use-api
 for f in excluir-conta/index.ts _compartilhado/auth.ts _compartilhado/cors.ts; do
-  git -C "$REPO" show "f18c7238:supabase/functions/$f" | diff - "$VOLTA/supabase/functions/$f"
+  git -C "$REPO" show "$ANTES:supabase/functions/$f" | diff - "$VOLTA/supabase/functions/$f"
 done
 test ! -e "$VOLTA/supabase/functions/excluir-conta/apple.ts"
-git -C "$REPO" show f18c7238:supabase/config.toml > "$VOLTA/supabase/config.toml"
+git -C "$REPO" show "$ANTES:supabase/config.toml" > "$VOLTA/supabase/config.toml"
 echo "CONFERE. Pasta de volta: $VOLTA"
 FIM
 ```
 
-`f18c7238` é a `main` de antes deste pacote. **Sem a linha `CONFERE`, pare:** o real não é o que o repositório diz, ou
+**Sem a linha `CONFERE`, pare:** o real não é o que o repositório diz, ou
 o download falhou. Anote a pasta, a versão e o `sha`.
 
-Confira no banco o que a função nova usa. Só leitura, com `psql` e a conexão do real:
+Confira no banco o que a função nova usa. Só leitura ("Em cada terminal novo"):
 
 ```sql
 begin read only;
@@ -181,10 +226,35 @@ correção.
 
 `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_BUNDLE_ID`, `APPLE_SERVICES_ID`, `APPLE_WEB_REDIRECT_URI`.
 
-Ponha os seis num arquivo fora do repositório (`umask 077`), rode
-`supabase secrets set --env-file <arquivo> --project-ref hbjkkcenbudiezmamiak` e apague o arquivo.
-`APPLE_WEB_REDIRECT_URI` é idêntico ao endereço de volta da exclusão do passo 0. Gravar segredo cria versão nova de
-todas as funções, com o mesmo código.
+- **A chave `.p8`** é a de "Sign in with Apple", baixada da Apple Developer quando foi criada. Fica só no Mac do Cauê,
+  em `~/.config/frila/apple-sign-in-AuthKey.p8`, fora do repositório. O Key ID dela e o Team ID estão na Apple Developer.
+- **Ela vai em uma linha só, entre aspas, com `\n` no lugar das quebras.** Em várias linhas sem aspas, a CLI (2.121.0)
+  grava **só a primeira linha e responde que deu certo** (medido em 20/12 com chave falsa). A função lê as duas formas.
+- O arquivo com os seis é temporário e o bloco o apaga, mesmo se falhar. **Nunca apague o `.p8`.**
+
+```bash
+read -r APPLE_TEAM_ID APPLE_KEY_ID; export APPLE_TEAM_ID APPLE_KEY_ID   # os dois ids, separados por espaço
+bash <<'FIM'
+set -euo pipefail
+umask 077
+P8="$HOME/.config/frila/apple-sign-in-AuthKey.p8"
+: "${APPLE_TEAM_ID:?}" "${APPLE_KEY_ID:?}" "${SUPABASE_ACCESS_TOKEN:?carregue o token nesta sessão}"
+openssl pkey -in "$P8" -noout        # para se o arquivo não for uma chave
+D=$(mktemp -d)
+trap 'rm -rf "$D"' EXIT
+{
+  printf "APPLE_PRIVATE_KEY='"; awk 'NF{printf "%s\\n", $0}' "$P8"; printf "'\n"
+  printf 'APPLE_TEAM_ID=%s\nAPPLE_KEY_ID=%s\n' "$APPLE_TEAM_ID" "$APPLE_KEY_ID"
+  printf 'APPLE_BUNDLE_ID=com.frila.org.app\nAPPLE_SERVICES_ID=com.frila.org.app.web\n'
+  printf 'APPLE_WEB_REDIRECT_URI=https://frilabr.com/app/conta/apple-exclusao\n'
+} > "$D/apple.env"
+supabase secrets set --env-file "$D/apple.env" --project-ref hbjkkcenbudiezmamiak
+echo "GRAVADO."
+FIM
+```
+
+`APPLE_WEB_REDIRECT_URI` é idêntico ao endereço de volta da exclusão do passo 0. Gravar segredo cria versão nova de todas
+as funções, com o mesmo código.
 
 **Conferir:** `supabase secrets list` mostra os seis nomes. Confira também `IP_VISITANTE_HMAC_CHAVES`, sem o qual a
 `autenticar-social` recusa a web.
@@ -201,8 +271,10 @@ O efeito para todos, mesmo sem conta Apple: antes de excluir, a web passa a perg
 Se o Auth não responder, a exclusão mostra "indisponível" e a pessoa tenta de novo.
 
 O Worker é compilado inteiro da cópia de trabalho. Antes de publicar, fixe o commit e leia tudo que entra:
-`git log --oneline 7f44f6234..<commit> -- Web` (em 20/12, só o #1463). Publicar por `Web/docs/publicacao.md`.
-**Anote o id desta versão (A):** é para ela que a web volta.
+`git log --oneline 7f44f6234..<commit> -- Web` (em 20/12: #1463, #1464 e #1465). O commit precisa ter o #1465, que não
+deixa a página presa quando a janela da Apple fecha. Publicar por `Web/docs/publicacao.md`, sem `GOOGLE_DIRETO_CLIENT_ID`.
+**Anote o id desta versão (A) e o commit**, e guarde uma cópia de `Web/build/client` fora do repositório: o passo 4b
+compara com ela. É para A que a web volta.
 
 **Conferir:** excluir na web uma conta de prova sem Apple funciona.
 **Voltar (só antes do passo 4):** versão anterior do Worker.
@@ -228,7 +300,7 @@ revogada e **não** sai linha de log. Antes de abrir os provedores, escolher:
 Na mesma decisão, o que se aceita se for preciso desligar depois do passo 6: os botões do iPhone ficam na tela, com erro,
 até uma versão nova passar pela revisão (ver "Desligar").
 
-Também antes do passo 4: a pendência de `auth.flow_state`, no fim.
+Também antes do passo 4: o `pacote-20261220` aplicado ("Antes de começar", item 5).
 
 ## Passo 4: abrir e testar, sem botão para o público
 
@@ -236,37 +308,82 @@ Também antes do passo 4: a pendência de `auth.flow_state`, no fim.
 `autenticar-social` direto: não há hoje como limitar a entrada a contas de prova (precisaria de um gancho
 `before-user-created` no Auth, que não existe). Faça a janela curta e avise antes.
 
-**Contas de prova:** um Apple ID e uma conta Google cujos e-mails **não tenham conta no Frila real**. Com o mesmo
-e-mail, o Auth liga sozinho na conta que já existe, e o teste de excluir apaga a conta de verdade.
+**Contas de prova:** um Apple ID (e, quando o Google entrar, uma conta Google) cujo e-mail **não tenha conta no Frila
+real**. Com o mesmo e-mail, o Auth liga sozinho na conta que já existe, e o teste de excluir apaga a conta de verdade.
 
 ### 4a. Abrir
 
-1. **Apple:** ligar, com *Client IDs* `com.frila.org.app.web,com.frila.org.app` (o primeiro é o da web; o segundo, o do
-   iPhone) e o *Secret Key* da seção "Segredo da Apple". **Google:** já está ligado; não mexer. O teste e o botão do
-   Google esperam o caminho direto (nota no começo): até lá, não se faz a parte do Google nos passos 4 a 6.
-2. `supabase secrets set LOGIN_SOCIAL_ATIVO=true --project-ref hbjkkcenbudiezmamiak` (só o texto `true`).
-3. No lembrete de vencimento, acrescentar o item `PROD`.
+1. **Política 1.8 e Termos 1.2.3 no ar**, com o texto exato e a data do dia (condições provadas). Só depois o resto.
+2. **Apple:** ligar, com *Client IDs* `com.frila.org.app.web,com.frila.org.app` (o primeiro é o da web; o segundo, o do
+   iPhone) e o *Secret Key* da seção "Segredo da Apple". **Google:** já está ligado; não mexer.
+3. `supabase secrets set LOGIN_SOCIAL_ATIVO=true --project-ref hbjkkcenbudiezmamiak` (só o texto `true`).
+4. No lembrete de vencimento, acrescentar o item `PROD`.
 
-### 4b. Web: versão com botões em 0% do tráfego
+### 4b. Web: versão com o botão em 0% do tráfego
 
 A Cloudflare deixa publicar uma versão com **0%** do tráfego e chamá-la por um cabeçalho
 ([Version overrides](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/)). Assim o
 teste usa o `frilabr.com` e os endereços de volta de verdade, e o público segue na versão A.
 
-1. PR no `frila-frontend` com `APPLE_ENTRAR` = `ligado` em produção e, **só se o caminho direto do Google já estiver
-   publicado**, `GOOGLE_ENTRAR` também. Muda mais um teste por chave: `Web/testes/entrar-apple.test.ts`
-   ("liga APPLE_ENTRAR apenas no DEV…") e `entrar-google.test.ts` ("…mantém ausentes em producao").
-2. Do commit revisado desse PR: `CLOUDFLARE_ENV=producao npm run build`, depois `wrangler versions upload` (pelo script
-   do time). Anote o id (B). **Não use `wrangler deploy`**, que põe 100%.
-3. `wrangler versions deploy <A>@100% <B>@0%`.
-4. No navegador do computador, uma extensão que acrescente, só para `frilabr.com`, o cabeçalho
-   `Cloudflare-Workers-Version-Overrides: frila-web="<B>"`.
-5. **Conferir antes de testar:** com o cabeçalho, `/app/entrar` mostra os botões ligados em B; sem ele (janela sem a
-   extensão), nenhum.
+**A limitação:** o cabeçalho só vale no pedido que o leva. A página de B não faz o navegador pedir os arquivos de B: um
+pedido de `/app/assets/…` sem o cabeçalho vai para A, e o arquivo que só existir em B falha
+([Version skew](https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/)). Se o local que
+atende ainda não tiver B, ou o cabeçalho estiver escrito errado, a Cloudflare o ignora **sem erro** e responde com A.
+O Prod tem `preview_urls` `false`: não há endereço próprio da versão.
 
-Ninguém publica a web enquanto durar o teste. Quem souber o id B também vê os botões: não o divulgue.
-Este caminho vem da documentação da Cloudflare e **não foi testado**. Se não funcionar, **não há hoje outro jeito
-seguro de testar a web no real sem botão público**: pare, feche (4d) e peça um plano novo.
+**O que torna o teste confiável:** B é o commit de A **mais só as variáveis** (e os testes). Aí os arquivos do navegador
+são os mesmos nas duas versões, e tanto faz qual os entrega; só muda a página montada no Worker. Medido em 20/12 no
+`74a65f529`, com duas compilações: A com `APPLE_SERVICES_ID` e B com `APPLE_ENTRAR` e `GOOGLE_ENTRAR` deram
+`build/client` idêntico (93 arquivos). O teste na Cloudflare **não foi feito**.
+
+1. PR no `frila-frontend`, sobre o commit de A, com `APPLE_ENTRAR` = `ligado` em `env.producao.vars`. `GOOGLE_ENTRAR` só
+   junto de `GOOGLE_DIRETO_CLIENT_ID` e com o caminho direto pronto para o real. Muda mais um teste por chave:
+   `Web/testes/entrar-apple.test.ts` ("liga APPLE_ENTRAR apenas no DEV…") e, para o Google, `entrar-google.test.ts`
+   ("…mantém ausentes em producao"). `git diff <commit de A> -- Web` mostra só `wrangler.jsonc` e testes.
+2. Do commit revisado: `CLOUDFLARE_ENV=producao npm run build`, depois `diff -r <cópia de A>/client build/client`, que
+   **tem de sair vazio**. Só então `wrangler versions upload` (pelo script do time). Anote o id (B).
+   **Não use `wrangler deploy`**, que põe 100%.
+3. **O wrangler não pede confirmação** quando o comando já traz os ids e as porcentagens: publica na hora (lido no
+   código da 4.163.0). Um `<B>@100%` trocado vai para todo mundo. Rode primeiro com `--dry-run`, leia, e depois sem ele:
+
+   ```bash
+   wrangler versions deploy <A>@100% <B>@0% --name frila-web --dry-run
+   wrangler versions deploy <A>@100% <B>@0% --name frila-web
+   wrangler deployments status --name frila-web        # conferir: A em 100%, B em 0%
+   ```
+
+4. No Chrome do computador, uma extensão que acrescente, só para `frilabr.com` e em todo tipo de pedido, o cabeçalho
+   `Cloudflare-Workers-Version-Overrides: frila-web="<B>"`. Nas ferramentas do desenvolvedor, abertas durante o teste:
+   *Network*, "Disable cache"; *Application*, *Service workers*, "Bypass for network" (senão o service worker da web
+   faz a navegação por conta própria).
+5. **Conferir antes de testar:**
+   - com o cabeçalho, `/app/entrar` mostra o botão da Apple; numa janela sem a extensão, não mostra;
+   - em *Network*, filtro `/app/assets/`: nenhum pedido com erro;
+   - os arquivos carregados são os de B. No *Console*:
+
+     ```js
+     copy(performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/app/assets/')).map(n => n.split('/').pop()).join('\n'))
+     ```
+
+     e, na pasta `Web` do commit de B (nada pode aparecer):
+
+     ```bash
+     pbpaste | while read -r f || [ -n "$f" ]; do test -f "build/client/app/assets/$f" || echo "NÃO é de B: $f"; done
+     ```
+
+**Se não for B:** sem o botão, o cabeçalho não foi aplicado: espere um minuto e confira o id, as aspas e o
+`deployments status`. Arquivo com erro ou que não é de B: pare, `wrangler versions deploy <A>@100% --name frila-web`,
+e refaça a compilação.
+
+**Outro caminho, se a extensão não bastar** (também não testado): na zona `frilabr.com`, uma *Request Header Transform
+Rule* que põe o mesmo cabeçalho em todo pedido de `/app` vindo do IP de quem testa:
+`(http.host eq "frilabr.com" and starts_with(http.request.uri.path, "/app") and ip.src eq <IP>)`, com o IP da linha `ip=`
+de `https://frilabr.com/cdn-cgi/trace`. A Cloudflare aplica a regra antes de escolher a versão, então vale para página,
+arquivos, service worker e qualquer navegador. É mudança na zona do real: pede ok do Cauê, e a regra sai no fim do
+teste. Quem sair pela mesma internet vê o botão. **Sem um dos dois caminhos conferido, pare**, feche (4d) e peça um
+plano novo.
+
+Ninguém publica a web enquanto durar o teste. Quem souber o id B também vê o botão: não o divulgue.
 **Não troque `APPLE_WEB_REDIRECT_URI` por outro endereço.** A `excluir-conta` aceita um endereço só: trocá-lo faz a web
 pública deixar de revogar na Apple, e já pode existir conta criada direto no Auth. Um Worker de homologação só serve
 depois de a função aceitar mais de um endereço.
@@ -284,28 +401,46 @@ xcrun devicectl device install app --device <UDID> <pasta temporária>/Build/Pro
 ```
 
 Ela substitui o Frila da loja naquele aparelho; no fim, reinstale o da loja. **Não testado:** se a assinatura de
-desenvolvimento aceita a configuração `Release-Prod`.
+desenvolvimento aceita a configuração `Release-Prod`. O botão do Google também aparece nela: não entra no teste.
 
-### 4d. O teste, nos dois clientes e nos dois provedores
+### 4d. O teste, com a Apple, na web e no iPhone
 
-Para cada par (web e iPhone; Apple e Google):
+**O Google não entra aqui:** ele espera o caminho direto no real (nota no começo). Quando vier, repete-se o teste com
+ele, sem revogação nem linha de log.
 
-1. Entrar e criar a conta de prova.
+Na web e no iPhone:
+
+1. Entrar com a Apple e criar a conta de prova.
 2. Sair e entrar de novo: cai na **mesma** conta, sem cadastro.
-3. Excluir. Com a Apple, o log da `excluir-conta` tem que dizer `apple_revogada` (até uns 40 s depois da resposta;
-   ver a seção abaixo), e o Frila some de "Iniciar sessão com a Apple". Com o Google não há revogação nem linha de log.
+3. Excluir. O log da `excluir-conta` tem que dizer `apple_revogada` (até uns 40 s depois da resposta; ver a seção
+   abaixo), e o Frila some de "Iniciar sessão com a Apple".
 
-E uma vez com "Ocultar meu e-mail" na Apple: o código e os e-mails chegam.
+E uma vez com "Ocultar meu e-mail": o código e os e-mails chegam.
+
+**No Safari do Mac, a janela da Apple pode falhar com um 503 do servidor dela e não voltar ao site.** Espere e tente de
+novo. **Nunca use "Excluir mesmo assim" na prova:** apaga a conta sem revogar. Se a janela fechar sozinha, a página diz
+que a conta não foi excluída.
+
+**O passo 4 passa, só com a Apple, quando tudo isto valer:**
+
+- web e iPhone fizeram os três itens, com `apple_revogada` e o Frila fora da lista da Apple;
+- com o e-mail oculto, o código e os e-mails chegaram;
+- nenhuma linha nova `apple_nao_revogada` em `privado.falha_execucao` desde o começo do teste (ver "Como ler");
+- a trilha do Auth no banco igual à de antes ("Antes de começar", item 6).
+
+Passou: passo 5 **no mesmo dia**. O passo 6 continua esperando o Google.
 
 **Qualquer falha fecha:** desligar o provedor **Apple** (seção "Desligar"),
 `supabase secrets unset LOGIN_SOCIAL_ATIVO --project-ref hbjkkcenbudiezmamiak`,
-`wrangler versions deploy <A>@100%`. O Google continua ligado. Função, segredos e `APPLE_SERVICES_ID` ficam.
+`wrangler versions deploy <A>@100% --name frila-web`. O Google continua ligado. Função, segredos e `APPLE_SERVICES_ID`
+ficam. Se o botão não for ligar nesse dia, a Política volta à 1.7.7 e o Jurídico é avisado.
 
 ## Passo 5: botões da web
 
-`wrangler versions deploy <B>@100%`: publica exatamente a versão testada. Junte o PR do 4b.
-**Conferir:** `frilabr.com/app/entrar`, sem extensão, mostra os botões testados; entrar com cada um.
-**Voltar:** `wrangler versions deploy <A>@100%`. Saem só as chaves de entrada; a exclusão continua revogando.
+No mesmo dia do passo 4, com a Política 1.8 no ar. `wrangler versions deploy <B>@100% --name frila-web` (publica na
+hora, sem perguntar: `--dry-run` antes, `deployments status` depois) leva exatamente a versão testada. Junte o PR do 4b.
+**Conferir:** `frilabr.com/app/entrar`, sem extensão (e sem a regra da zona), mostra o botão testado; entrar com ele.
+**Voltar:** `wrangler versions deploy <A>@100% --name frila-web`. Saem só as chaves de entrada; a exclusão continua revogando.
 Se a web tiver sido publicada outra vez depois de A, não volte versão: publique de novo **sem** `APPLE_ENTRAR` e
 `GOOGLE_ENTRAR`, mantendo `APPLE_SERVICES_ID`. **Nunca** volte para uma versão anterior a A: ela exclui sem mandar o
 código à Apple.
@@ -388,6 +523,7 @@ Corrija a causa e teste de novo com uma conta de prova.
 na linha do comando:
 
 ```bash
+: "${SUPABASE_ACCESS_TOKEN:?carregue o token nesta sessão}"
 printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
   curl -sS --fail -o /dev/null -w '%{http_code}\n' -X PATCH -H @- -H 'Content-Type: application/json' \
   -d '{"external_apple_enabled": false}' \
@@ -429,12 +565,13 @@ São **dois** segredos, da mesma chave `.p8`:
 
   ```bash
   D=$(mktemp -d)
-  python3 -I ~/.config/frila/bin/apple-client-secret.py <chave.p8> <TEAM_ID> <KEY_ID> com.frila.org.app.web "$D/apple.jwt" 180
+  python3 -I ~/.config/frila/bin/apple-client-secret.py ~/.config/frila/apple-sign-in-AuthKey.p8 <TEAM_ID> <KEY_ID> com.frila.org.app.web "$D/apple.jwt" 180
   pbcopy < "$D/apple.jwt"   # colar no provedor Apple, sem abrir o arquivo
   rm -rf "$D"; printf '' | pbcopy
   ```
 
-  O script não imprime a chave nem o token, e mostra a data de vencimento.
+  O script não imprime a chave nem o token, e mostra a data de vencimento. **Ele não está no repositório:** o script e o
+  `.p8` ficam no Mac do Cauê, e quem gera o segredo é ele. Noutra máquina, peça a ele.
 - **Renovar:** o mesmo, antes de vencer. Não há renovação automática.
 - **Quem avisa:** o Worker `frila-lembrete-segredos` (`lembrete-segredos-cloudflare/`, na `develop`) roda todo dia às
   9h de Brasília e posta em `#alertas-prod` a partir de 14 dias antes. **Hoje ele só tem a data do ambiente de teste.**
@@ -443,6 +580,6 @@ São **dois** segredos, da mesma chave `.p8`:
 
 ## Pendências
 
-- **O caminho direto do Google:** em outro PR; o passo do Google espera por ele.
+- **O caminho direto do Google no real:** em outro PR; o passo do Google espera por ele, e o passo 6 também.
 - **`auth.flow_state` no real:** a limpeza entra com o `pacote-20261220` ("Antes de começar", item 5). Depois da
   primeira rodada, conferir que ela deu `succeeded`; o roteiro do pacote diz como.
