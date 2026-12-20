@@ -11,6 +11,8 @@
 > comentario funcao privado.gatilho_ligacao_sem_nome_nem_foto() md5=b49e233efcaf5bc0717de6dd00ad32e7
 > comentario funcao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) md5=fe23f3bcc6bbc272c0aed7a30efb1e3f
 > comentario funcao privado.metadados_sem_nome_nem_foto(p_dados jsonb) md5=f78b2f8fde4722aa2aa1bee10cfbf470
+< comentario funcao privado.verificar_saude() md5=0b1c9080e00982a847d82eff68698b2e
+> comentario funcao privado.verificar_saude() md5=4a09d8a9d71825ea4cbdf326c409efd7
 > cron apagar_entradas_nao_terminadas agenda=38 5 * * * ativo=t comando=select privado.apagar_entradas_nao_terminadas()
 > dono funcao privado.apagar_entradas_nao_terminadas(p_limite integer) postgres
 > dono funcao privado.gatilho_auditoria_sem_nome() postgres
@@ -42,6 +44,8 @@
 > funcao privado.gatilho_ligacao_sem_nome_nem_foto() retorna=trigger md5=a86d24cf27f3cb27f6a510e106355e4a definer=t volatil=v config=search_path=""
 > funcao privado.ligacao_sem_nome_nem_foto(p_dados jsonb) retorna=jsonb md5=7d2e9bb66e57a820f010f775b624ecb9 definer=f volatil=i config=search_path=""
 > funcao privado.metadados_sem_nome_nem_foto(p_dados jsonb) retorna=jsonb md5=78a74fae4fddb32d5a80dc9811ab9b1d definer=f volatil=i config=search_path=""
+< funcao privado.verificar_saude() retorna=integer md5=18d8080a64255fc84616ae9a18a487a4 definer=t volatil=v config=search_path=""
+> funcao privado.verificar_saude() retorna=integer md5=0a49869dc58be113743d8633423d04e7 definer=t volatil=v config=search_path=""
 > gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.audit_log_entries FOR EACH ROW EXECUTE FUNCTION privado.gatilho_auditoria_sem_nome()
 > gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.identities FOR EACH ROW EXECUTE FUNCTION privado.gatilho_ligacao_sem_nome_nem_foto()
 > gatilho CREATE TRIGGER frila_sem_nome_nem_foto BEFORE INSERT OR UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION privado.gatilho_conta_sem_nome_nem_foto()

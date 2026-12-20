@@ -1,7 +1,7 @@
 -- CONFERIR antes e depois do pacote de 20/12/2026. Só leitura; contagens, nomes de chave e hashes: nenhum dado de pessoa.
 -- Gerado por scripts/ensaio-pacote-20261220.sh --gerar; não edite à mão.
 \set ON_ERROR_STOP on
-select 'historico' as o_que, max(version), count(*), count(*) filter (where version in ('20261220110000','20261220110500')) as do_pacote
+select 'historico' as o_que, max(version), count(*), count(*) filter (where version in ('20261220110000','20261220110500','20261220120000')) as do_pacote
   from supabase_migrations.schema_migrations;
 select 'funcao' as o_que, f.nome,
        case when p.oid is null then 'ausente' when md5(p.prosrc) = f.depois then 'depois' else 'DIFERENTE' end as estado
@@ -15,6 +15,10 @@ select 'funcao' as o_que, f.nome,
   ) f(nome, depois)
   left join pg_proc p on p.oid = to_regprocedure(f.nome)
  order by f.nome;
+select 'saude' as o_que, case md5(prosrc) when '18d8080a64255fc84616ae9a18a487a4' then 'antes' when '0a49869dc58be113743d8633423d04e7' then 'depois' else 'DIFERENTE' end as estado
+  from pg_proc where oid = to_regprocedure('privado.verificar_saude()');
+-- Para escolher a hora: quantas sessões foram criadas ou renovadas nos últimos 15 minutos.
+select 'movimento_15min' as o_que, count(*) from auth.sessions where coalesce(updated_at, created_at) > now() - interval '15 minutes';
 select 'intocados' as o_que, (select count(*) from auth.users) as contas, (select count(*) from auth.identities) as ligacoes,
        (select count(*) from auth.sessions) as sessoes;
 
@@ -44,7 +48,8 @@ select 'contas' as o_que, count(*) as total,
          'website','picture','avatar_url','avatar','photo','photo_url']) as com_nome_ou_foto
   from auth.users;
 
-select 'auditoria' as o_que, count(*) as total, count(*) filter (where payload::jsonb ? 'actor_name') as com_nome
+-- Pelo texto, não por jsonb: um json que o jsonb recusa derrubaria a conferência.
+select 'auditoria' as o_que, count(*) as total, count(*) filter (where payload::text like '%"actor_name"%') as com_nome
   from auth.audit_log_entries;
 
 -- Uma linha por ligação social usada nas últimas 24 h (as entradas de prova). `entrou_de_novo`: a 2ª entrada chegou.

@@ -177,7 +177,7 @@ Medido em `frila-dev` em 26/11/2026 (migração mais nova aplicada: `20261125160
 - **Erro fora dos passos:** a execução do job fica `failed` em `cron.job_run_details` e o item 3 emite `job_cron_falhou` (lido no código, sem teste próprio para a retenção).
 - **Visto em `frila-dev`:** o canal do alerta existe e já disparou (`privado.alerta_emitido`: `falha_execucao_edge_function`, último em 24/11/2026 às 18:45 UTC; as linhas de `privado.falha_execucao` de lá são de `enviar_email` e `saude`). **Nenhuma falha da retenção chegou a acontecer em `frila-dev`** (`privado.falha_execucao` não tem linha de origem `executar_retencao_diaria`), então o alerta da retenção em si não foi visto disparar lá, só provado no pgTAP.
 - **Não há alerta, e a sonda `saude` também não olha:** o job `retencao_e_limpeza_diaria` desativado, apagado ou que deixou de rodar. `job_despacho_parado` e a sonda `privado.consultar_saude_cron` vigiam só `reprocessar_despacho` e `verificar_saude`. Nenhum alerta mede também "linha vencida que a limpeza não apagou". Sem OK do Cauê para uma migração, isso fica na checagem diária (`docs/ChecagemDiariaProd.md`) e nas consultas abaixo.
-- **"Sinal 13":** não existe com esse nome neste repositório. `verificar_saude()` tem os itens 0 a 11; no guarda-chuva `746`, o 13º bloco é `demonstracao_sob_ataque`.
+- **"Sinal 13":** não existe com esse nome neste repositório. `verificar_saude()` tem os itens 0 a 12; no guarda-chuva `746`, o 13º bloco é `demonstracao_sob_ataque`.
 
 Conferência de leitura (humano, `begin read only`):
 ```sql
@@ -187,6 +187,16 @@ select r.status, r.start_time from cron.job_run_details r join cron.job j using 
 select origem, codigo, count(*), max(criada_em) from privado.falha_execucao
  where origem = 'executar_retencao_diaria' group by 1, 2;
 ```
+
+### Nome e foto do login social (LGPD): os avisos do item 12
+A Política 1.8 promete que nome e foto da Apple e do Google não ficam guardados e que a entrada não terminada sai. Os avisos levam só contagem. Contagens do banco, sem dado de pessoa: `supabase/operacao/prova-login-social/estado.sql`.
+
+| Aviso | O que quer dizer | O que fazer |
+|---|---|---|
+| `nome_foto_gatilho_ausente` | falta (ou está desligado) um dos 3 gatilhos `frila_sem_nome_nem_foto` em `auth.users`, `auth.identities` ou `auth.audit_log_entries` | ver quem mudou o esquema `auth` (atualização do Supabase, volta); recriar por migração nova |
+| `nome_foto_guardado` | há ligação social ou conta com nome, foto ou campo fora da lista | rodar o `estado.sql`; ver `nome_e_foto_nao_removidos` no log do Postgres; corrigir e limpar por migração nova. É o esperado depois do `voltar-sem-drop.sql` |
+| `entrada_nao_terminada_antiga` | há linha em `auth.flow_state` com mais de 2 dias | ver o job `apagar_entradas_nao_terminadas` (ativo? falhou?) |
+| `nome_foto_monitor_indisponivel` | a própria conferência falhou (o Auth mudou uma tabela, ou uma função sumiu) | rodar o `estado.sql`; até corrigir, ninguém está vigiando essa proteção |
 
 ### Diagnóstico (Somente Leitura)
 1. **Identificar jobs desativados no catálogo do cron:**
