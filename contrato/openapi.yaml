@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.125
+  version: 0.2.126
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,9 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.126, de 20/12/2026.** Só a descrição de `excluirConta`: a revogação da Apple passa a terminar em
+    segundo plano, com prazo próprio. Pedido e resposta não mudam.
 
     **Versão 0.2.125, de 19/12/2026.** `POST /functions/v1/excluir-conta` ganha dois campos opcionais,
     `apple_authorization_code` e `apple_origem`, para o servidor revogar os tokens do "Entrar com a
@@ -7921,12 +7924,12 @@ paths:
         do `id_token` que a Apple devolve na troca do código tem de ser o dessa identidade. Código de
         outro Apple ID não revoga nada.
 
-        A revogação **nunca impede a exclusão**. Ela roda depois de os dados serem anonimizados e usa só
-        a sobra do orçamento de 12 s do servidor, reservada antes a exclusão, até 3 s. Código ausente, recusado,
-        vencido, malformado ou de outro Apple ID, conta sem identidade `apple`, falta de tempo, Apple
-        fora do ar ou servidor sem a configuração da Apple: a resposta é a mesma do pedido sem os campos,
-        e o cliente não recebe indicação de que a revogação não aconteceu. Se a pessoa cancelar a tela da
-        Apple, o cliente segue com a exclusão sem o código.
+        A revogação **nunca impede a exclusão**. Ela começa depois de os dados serem anonimizados e termina em
+        segundo plano, com prazo de 20 s para a troca do código e 20 s para a revogação: a resposta não espera a
+        Apple. Código ausente, recusado, vencido, malformado ou de outro Apple ID, conta sem identidade `apple`,
+        prazo estourado, Apple fora do ar ou servidor sem a configuração da Apple: a resposta é a mesma do pedido
+        sem os campos, e o cliente não recebe indicação de que a revogação não aconteceu. Se a pessoa cancelar a
+        tela da Apple, o cliente segue com a exclusão sem o código.
       x-requisitos: [RF25, RNF08, UC16]
       requestBody:
         required: true
