@@ -1,0 +1,21 @@
+> acl funcao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) postgres EXECUTE repassa=f concedente=postgres
+> acl funcao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) service_role EXECUTE repassa=f concedente=postgres
+> comentario funcao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) md5=5ff95f3ce9b4bd4d092d93a0e1ab05bf
+< comentario funcao public.detalhe_chamada(chamada_id uuid) md5=69a711c383619a2b2f71d2f8f919bf82
+> comentario funcao public.detalhe_chamada(chamada_id uuid) md5=ae27c92cabc7ce46bf9536ac1a27652f
+> comentario relacao privado.desafios_dispositivo md5=72234aff54c2182364c883ac7046894a
+> comentario relacao privado.dispositivos_confiaveis md5=a9e4091d3b7b0f823acf0300c2f209e1
+> cron apagar_registros_de_aparelho_vencidos agenda=53 5 * * * ativo=t comando=select privado.apagar_registros_de_aparelho_vencidos()
+> dono funcao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) postgres
+> execucao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) anon=f
+> execucao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) authenticated=f
+> execucao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) service_role=t
+> funcao privado.apagar_registros_de_aparelho_vencidos(p_limite integer) retorna=jsonb md5=83bf519452bb17cbb11f3ab1048f2b4d definer=t volatil=v config=search_path=""
+< funcao privado.perfil_com_servicos(prof profissional) retorna=jsonb md5=010630e7cd5f17f4e65e2a58e0a24b21 definer=f volatil=s config=search_path=""
+> funcao privado.perfil_com_servicos(prof profissional) retorna=jsonb md5=e81b0d95af76416f555477879b27f94e definer=f volatil=s config=search_path=""
+< funcao public.detalhe_chamada(chamada_id uuid) retorna=jsonb md5=87182fc3e11588c8a09d7e18854076ed definer=t volatil=v config=search_path=""
+> funcao public.detalhe_chamada(chamada_id uuid) retorna=jsonb md5=45087275d75aa7d8d11bcd8867af4c06 definer=t volatil=v config=search_path=""
+< funcao public.minhas_chamadas(estado text, cursor text, limite integer) retorna=jsonb md5=efa5a78ae498632d0095df10a8b3e009 definer=t volatil=v config=search_path=""
+> funcao public.minhas_chamadas(estado text, cursor text, limite integer) retorna=jsonb md5=a2207bed97e0fd599c2a013d5d3bf6aa definer=t volatil=v config=search_path=""
+< funcao public.sair_da_equipe(estabelecimento_id uuid) retorna=jsonb md5=62e24e7458eaf7ae32ec686f13b3d763 definer=t volatil=v config=search_path=""
+> funcao public.sair_da_equipe(estabelecimento_id uuid) retorna=jsonb md5=442c42846555f8340ba5b2cb9de5dd89 definer=t volatil=v config=search_path=""
