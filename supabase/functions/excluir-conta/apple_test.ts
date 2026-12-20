@@ -294,7 +294,7 @@ Deno.test("apple: código ou origem malformados não recusam o pedido nem chamam
     assertExcluida(r);
     assertEquals(r.passos, EXCLUSAO);
     assertRegistro(r.logs, "apple_nao_revogada motivo=pedido_invalido");
-    assertEquals(r.gravadas, [{ motivo: "pedido_invalido" }]);
+    assertEquals(r.gravadas, []);
   }
 });
 
@@ -354,11 +354,11 @@ Deno.test("apple: sem refresh token, revoga o access token", async () => {
 Deno.test("apple: prazo estourado na troca ou na revogação não segura a exclusão", async () => {
   const casos: [Cenario, string][] = [
     [{ token: pendurada }, "motivo=prazo_estourado passo=troca"],
-    [{ revogacao: pendurada }, "motivo=revogacao_sem_resposta passo=revogacao"],
+    [{ revogacao: pendurada }, "motivo=prazo_estourado_sem_resposta passo=revogacao"],
   ];
   for (const [cenario, registro] of casos) {
     const inicio = performance.now();
-    const r = await excluir({ ...cenario, prazoAppleMs: 300 });
+    const r = await excluir({ ...cenario, prazoAppleMs: 600 });
 
     assertExcluida(r);
     assert(performance.now() - inicio < 2_000, "o prazo não foi aplicado");
@@ -600,4 +600,115 @@ Deno.test("apple: muda até o prazo, a resposta chega antes de o app desistir, e
   const { troca_ms, ...resto } = r.gravadas[0];
   assertEquals(resto, { motivo: "prazo_estourado", passo: "troca" });
   assert((troca_ms as number) >= 19_000 && (troca_ms as number) < 22_000, `prazo aplicado: ${troca_ms} ms`);
+});
+
+// ── Cada passo com o seu prazo ────────────────────────────────────────────────
+
+Deno.test("apple: troca que quase esgota o prazo dela não encurta o da revogação", async () => {
+  // Juntas passam de 1,2 s; cada uma cabe no seu passo.
+  const r = await excluir({ token: lenta(1_000, tokenOk), revogacao: lenta(300, revogacaoOk), prazoAppleMs: 1_200 });
+
+  assertExcluida(r);
+  assertEquals(vezes(r.passos, "apple_revoke"), 1);
+  assertRegistro(r.logs, "apple_revogada");
+});
+
+Deno.test("apple: o rótulo diz quando o prazo do passo cortou uma tentativa no meio", async () => {
+  // Três tentativas de um terço cada, mais as pausas: a terceira é cortada pelo prazo do passo.
+  const r = await excluir({ revogacao: pendurada, prazoAppleMs: 600 });
+
+  assertExcluida(r);
+  assertEquals(r.gravadas.length, 1);
+  assertEquals(r.gravadas[0].motivo, "prazo_estourado_sem_resposta");
+  assertEquals(r.gravadas[0].revogacao, [
+    "revogacao_sem_resposta",
+    "revogacao_sem_resposta",
+    "prazo_estourado_sem_resposta",
+  ]);
+});
+
+// ── Alerta só para o que é do nosso lado ou da Apple ──────────────────────────
+
+Deno.test("apple: falha do servidor, da rede ou da Apple vai para o alerta", async () => {
+  const casos: [string, Cenario][] = [
+    ["nao_configurada", { config: { ...CONFIG, bundleId: "" } }],
+    ["chave_invalida", { config: { ...CONFIG, chavePrivada: "isto não é uma chave" } }],
+    ["token_recusado", { token: json(400, { error: "invalid_client" }) }],
+    ["token_recusado", { token: json(400, { error: "unauthorized_client" }) }],
+    ["token_recusado", { token: json(400, {}) }],
+    ["token_recusado", { token: json(503, {}) }],
+    ["apple_fora_do_ar", { token: semRede }],
+    ["prazo_estourado", { token: pendurada }],
+    ["resposta_invalida", { token: json(200, {}) }],
+    ["id_token_invalido", { token: tokenDe({ iss: "https://impostor.exemplo.test" }) }],
+    ["revogacao_recusada", { revogacao: json(400, { error: "invalid_grant" }) }],
+    ["prazo_estourado_sem_resposta", { revogacao: pendurada }],
+  ];
+  for (const [motivo, cenario] of casos) {
+    const r = await excluir({ ...cenario, prazoAppleMs: 300 });
+
+    assertExcluida(r);
+    assertEquals(r.gravadas.map((g) => g.motivo), [motivo]);
+  }
+});
+
+Deno.test("apple: o que depende só do que o app ou a pessoa mandou fica no log, sem alerta", async () => {
+  const casos: [string, Cenario][] = [
+    ["pedido_invalido", { corpo: { apple_authorization_code: 123 } }],
+    ["sem_identidade_apple", { identidades: [] }],
+    ["outra_conta_apple", { token: tokenDe({ sub: SUB_DE_OUTRA }) }],
+    ["token_recusado status=400 erro=invalid_grant", { token: json(400, { error: "invalid_grant" }) }],
+  ];
+  for (const [registro, cenario] of casos) {
+    const r = await excluir(cenario);
+
+    assertExcluida(r);
+    assertRegistro(r.logs, `apple_nao_revogada motivo=${registro}`);
+    assertEquals(r.gravadas, []);
+  }
+});
+
+Deno.test("apple: repetir depois de um 502, com o mesmo código já gasto, não alerta", async () => {
+  // A Apple aceita o código uma vez só.
+  const token = emSequencia(tokenOk, json(400, { error: "invalid_grant" }));
+
+  const primeira = await excluir({ token, adminStatus: 500 });
+  const segunda = await excluir({ token });
+
+  assertEquals(primeira.status, 502);
+  assertRegistro(primeira.logs, "apple_revogada");
+  assertExcluida(segunda);
+  assertEquals([...primeira.gravadas, ...segunda.gravadas], []);
+});
+
+// ── Nada daqui lança ──────────────────────────────────────────────────────────
+
+Deno.test("apple: erro ao montar o sinal da tentativa vira falha registrada, não exceção", async () => {
+  const original = AbortSignal.any;
+  AbortSignal.any = () => {
+    throw new TypeError("sinal indisponível");
+  };
+  try {
+    const r = await excluir({ prazoAppleMs: 300 });
+
+    assertExcluida(r);
+    assertRegistro(r.logs, "apple_nao_revogada motivo=apple_fora_do_ar passo=revogacao");
+    assertEquals(r.gravadas.length, 1);
+  } finally {
+    AbortSignal.any = original;
+  }
+});
+
+Deno.test("apple: erro inesperado na revogação não muda a resposta, com ou sem segundo plano", async () => {
+  const config = Object.defineProperty({ ...CONFIG }, "teamId", {
+    get(): string {
+      throw new Error("inesperado");
+    },
+  });
+  for (const segundoPlano of [true, false]) {
+    const r = await excluir({ config, segundoPlano });
+
+    assertExcluida(r);
+    assertEquals(r.logs, ["excluir-conta: a revogação da Apple parou num erro inesperado"]);
+  }
 });

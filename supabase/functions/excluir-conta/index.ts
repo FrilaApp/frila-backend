@@ -25,8 +25,8 @@ export interface SqlClient {
   // nenhum (cartão SHUDSozj, RF25).
   registrarPedido: (userId: string) => Promise<void>;
   query: (userId: string) => Promise<{ dados: Record<string, unknown> }>;
-  // Revogação que não aconteceu vai para `privado.falha_execucao`, que o `verificar_saude` transforma
-  // em alerta à equipe. O registro não leva conta nem credencial.
+  // Revogação que falhou por culpa nossa ou da Apple (ver `pedeAlerta`) vai para `privado.falha_execucao`,
+  // que o `verificar_saude` transforma em alerta à equipe. O registro não leva conta nem credencial.
   registrarFalhaDaApple: (detalhes: RegistroApple) => Promise<void>;
 }
 
@@ -49,6 +49,14 @@ export interface HandlerDeps {
 // Existe no runtime das Edge Functions; no Deno de teste, não.
 //   https://supabase.com/docs/guides/functions/background-tasks
 type ComEdgeRuntime = { EdgeRuntime?: { waitUntil(tarefa: Promise<unknown>): void } };
+
+// Vira alerta o que é do nosso lado ou da Apple; o que depende só do que o app ou a pessoa mandou fica
+// no log. `invalid_grant` na troca é o caso de quem repete o pedido, com o código já gasto, depois de um
+// 502 da Admin API. Atenção: a Apple responde o mesmo para código vencido já na primeira chamada, e esse
+// caso também fica sem alerta.
+const SO_NO_LOG = ["pedido_invalido", "sem_identidade_apple", "outra_conta_apple"];
+const pedeAlerta = (falha: RegistroApple) =>
+  !SO_NO_LOG.includes(falha.motivo ?? "") && !(falha.passo === "troca" && falha.erro === "invalid_grant");
 
 function resposta(status: number, corpo: unknown): Response {
   return new Response(JSON.stringify(corpo), {
@@ -233,13 +241,16 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     },
     { fetchFn, config: deps?.apple, prazoMs: deps?.prazoAppleMs ?? PRAZO_APPLE_MS },
   ).then(async (falha) => {
-    if (!falha) return;
+    if (!falha || !pedeAlerta(falha)) return;
     try {
       await sqlClient.registrarFalhaDaApple(falha);
     } catch {
       // Sem detalhe: a mensagem do driver pode trazer a URL do banco.
       console.error("excluir-conta: não gravei o rastro da falha da Apple");
     }
+  }).catch(() => {
+    // Rede de segurança: a promessa em segundo plano não pode rejeitar.
+    console.error("excluir-conta: a revogação da Apple parou num erro inesperado");
   });
   const runtime = (globalThis as ComEdgeRuntime).EdgeRuntime;
   runtime?.waitUntil(revogacao);

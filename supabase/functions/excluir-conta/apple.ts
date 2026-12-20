@@ -16,15 +16,16 @@
 const APPLE = "https://appleid.apple.com";
 
 /**
- * Prazo único para as duas chamadas juntas, com as repetições. Não é tempo da exclusão: a função
- * responde sem esperar a Apple e isto corre em segundo plano (ver index.ts), dentro do limite de
+ * Prazo de cada passo: um para a troca e outro, inteiro, para a revogação com as repetições, para uma
+ * troca lenta não tirar tempo de revogar. Não é tempo da exclusão: a função responde sem esperar a
+ * Apple e os dois correm em segundo plano (ver index.ts), 40 s no pior caso, dentro do limite de
  * duração do worker (150 s no plano Free, 400 s nos pagos).
  *   https://supabase.com/docs/guides/functions/limits
  */
 export const PRAZO_APPLE_MS = 20_000;
 
 // Só a revogação se repete: o token já está na mão. O código é de uso único, e /auth/token vai uma vez.
-// Cada tentativa leva no máximo um terço do prazo, para uma sem resposta deixar tempo à próxima.
+// Cada tentativa leva no máximo um terço do prazo do passo, para uma sem resposta deixar tempo à próxima.
 const TENTATIVAS_REVOGACAO = 3;
 
 // Códigos de erro do OAuth 2.0 que a Apple devolve. Só eles vão para o log: o resto do corpo não.
@@ -224,24 +225,26 @@ async function revogar(
   campos: Record<string, string>,
   fetchFn: typeof fetch,
   prazoMs: number,
-  sinal: AbortSignal,
   registro: RegistroApple,
 ): Promise<Pick<RegistroApple, "motivo" | "status" | "erro"> | null> {
+  const sinal = AbortSignal.timeout(prazoMs);
   const tempos: number[] = [];
   const desfechos: string[] = [];
   let falha: Pick<RegistroApple, "motivo" | "status" | "erro"> = { motivo: "prazo_estourado" };
 
   // Com o prazo já vencido, nada é enviado: o motivo não pode dizer que ficou sem resposta.
   while (!sinal.aborted && tempos.length < TENTATIVAS_REVOGACAO) {
-    const tentativa = AbortSignal.any([sinal, AbortSignal.timeout(Math.ceil(prazoMs / TENTATIVAS_REVOGACAO))]);
     const inicio = performance.now();
+    let tentativa: AbortSignal | undefined;
     let resposta: Response | undefined;
     try {
+      tentativa = AbortSignal.any([sinal, AbortSignal.timeout(Math.ceil(prazoMs / TENTATIVAS_REVOGACAO))]);
       resposta = await chamarApple(fetchFn, "revoke", campos, tentativa);
     } catch (err) {
+      const semResposta = sinal.aborted ? "prazo_estourado_sem_resposta" : "revogacao_sem_resposta";
       falha = err instanceof Falha
         ? { motivo: err.message, status: err.status, erro: err.erro }
-        : { motivo: tentativa.aborted ? "revogacao_sem_resposta" : "apple_fora_do_ar" };
+        : { motivo: tentativa?.aborted ? semResposta : "apple_fora_do_ar" };
     }
     tempos.push(desde(inicio));
     desfechos.push(resposta ? "ok" : falha.motivo!);
@@ -303,7 +306,7 @@ export async function revogarApple(pedido: PedidoApple, opcoes: OpcoesApple): Pr
   }
 
   const registro: RegistroApple = { passo: "revogacao", troca_ms: desde(inicio) };
-  const falha = await revogar({ ...credencial, ...token }, opcoes.fetchFn, opcoes.prazoMs, sinal, registro);
+  const falha = await revogar({ ...credencial, ...token }, opcoes.fetchFn, opcoes.prazoMs, registro);
   if (falha) return falhar({ ...falha, ...registro });
 
   console.info(`excluir-conta: apple_revogada${linha({ ...registro, passo: undefined })}`);
