@@ -21,32 +21,30 @@ colunas as (
     from relacoes r join pg_attribute a on a.attrelid = r.oid
    where r.relkind <> 'S' and a.attnum > 0 and not a.attisdropped
 ),
+permissoes(alvo, acl) as (
+  select format('funcao %s', f.assinatura), coalesce(f.proacl, acldefault('f', f.proowner)) from funcoes f
+  union all
+  select format('relacao %s', r.nome), r.relacl from relacoes r
+  union all
+  select format('coluna %s.%s', c.relacao, c.attname), c.attacl from colunas c
+  union all
+  select format('schema %s', n.nspname), n.nspacl
+    from pg_namespace n where n.nspname in (select nome from esquemas)
+  union all
+  select format('padrao dono=%s schema=%s tipo=%s', pg_get_userbyid(d.defaclrole),
+                d.defaclnamespace::regnamespace, d.defaclobjtype), d.defaclacl
+    from pg_default_acl d
+),
 linhas(linha) as (
   select format('dono funcao %s %s', f.assinatura, pg_get_userbyid(f.proowner)) from funcoes f
   union all
   select format('dono relacao %s %s', r.nome, pg_get_userbyid(r.relowner)) from relacoes r
   union all
-  select format('acl funcao %s %s %s', f.assinatura,
-                coalesce(nullif(pg_get_userbyid(a.grantee), 'unknown (OID=0)'), 'PUBLIC'), a.privilege_type)
-    from funcoes f, lateral aclexplode(coalesce(f.proacl, acldefault('f', f.proowner))) a
-  union all
-  select format('acl relacao %s %s %s', r.nome,
-                coalesce(nullif(pg_get_userbyid(a.grantee), 'unknown (OID=0)'), 'PUBLIC'), a.privilege_type)
-    from relacoes r, lateral aclexplode(r.relacl) a
-  union all
-  select format('acl coluna %s.%s %s %s', c.relacao, c.attname,
-                coalesce(nullif(pg_get_userbyid(a.grantee), 'unknown (OID=0)'), 'PUBLIC'), a.privilege_type)
-    from colunas c, lateral aclexplode(c.attacl) a
-  union all
-  select format('acl schema %s %s %s', n.nspname,
-                coalesce(nullif(pg_get_userbyid(a.grantee), 'unknown (OID=0)'), 'PUBLIC'), a.privilege_type)
-    from pg_namespace n, lateral aclexplode(n.nspacl) a
-   where n.nspname in (select nome from esquemas)
-  union all
-  select format('acl padrao dono=%s schema=%s tipo=%s %s %s', pg_get_userbyid(d.defaclrole),
-                d.defaclnamespace::regnamespace, d.defaclobjtype,
-                coalesce(nullif(pg_get_userbyid(a.grantee), 'unknown (OID=0)'), 'PUBLIC'), a.privilege_type)
-    from pg_default_acl d, lateral aclexplode(d.defaclacl) a
+  -- A permissão inteira: quem recebe, o quê, se pode repassar (WITH GRANT OPTION) e quem concedeu.
+  select format('acl %s %s %s repassa=%s concedente=%s', p.alvo,
+                coalesce(nullif(pg_get_userbyid(a.grantee), 'unknown (OID=0)'), 'PUBLIC'),
+                a.privilege_type, a.is_grantable, pg_get_userbyid(a.grantor))
+    from permissoes p, lateral aclexplode(p.acl) a
   union all
   select format('posicao %s.%s %s', c.relacao, c.attname, c.posicao) from colunas c
   union all
