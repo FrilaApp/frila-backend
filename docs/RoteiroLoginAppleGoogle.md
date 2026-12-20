@@ -56,8 +56,9 @@ segredo continuam salvos no painel; confirme antes).
    desligada em Authentication, e `auth.audit_log_entries` sem linha com `actor_name`. Ligada, o nome ficaria no banco por
    meses e a Política ficaria falsa.
 
-**Volta ao Jurídico antes de mudar de plano.** A Política diz que o nome fica no registro por no máximo 7 dias. Vale no
-plano grátis e no Pro. Antes de ir ao Team ou acima, ou se o Supabase mudar a tabela de prazos, o texto volta a ele.
+**Volta ao Jurídico antes de mudar de plano.** A Política diz que o Frila só consulta esse registro por no máximo 7 dias, o
+que vale no plano grátis e no Pro. Antes de ir ao Team ou acima, ou se a Supabase mudar a tabela de prazos ou o contrato de
+dados (os 365 dias), o texto volta a ele. Publique sempre o arquivo mais novo que o Jurídico entregou.
 
 ## Passo 0: painéis (ninguém vê)
 
