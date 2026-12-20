@@ -9,13 +9,24 @@
 //   https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens
 //   https://developer.apple.com/documentation/signinwithapplerestapi/revoke-tokens
 //
-// Nada daqui lança exceção: a Apple nunca decide se a conta é excluída. O que dá errado vira
-// uma linha de log com o motivo, sem código, token, segredo ou id de conta.
+// Nada daqui lança exceção: a Apple nunca decide se a conta é excluída. O resultado vira uma
+// linha de log com o passo e o tempo de cada chamada, sem código, token, segredo ou id de conta,
+// e a falha volta a quem chamou para virar alerta.
 
 const APPLE = "https://appleid.apple.com";
 
-/** Prazo único para as duas chamadas juntas: é o máximo que a exclusão espera pela Apple. */
-export const PRAZO_APPLE_MS = 3_000;
+/**
+ * Prazo de cada passo: um para a troca e outro, inteiro, para a revogação com as repetições, para uma
+ * troca lenta não tirar tempo de revogar. Não é tempo da exclusão: a função responde sem esperar a
+ * Apple e os dois correm em segundo plano (ver index.ts), 40 s no pior caso, dentro do limite de
+ * duração do worker (150 s no plano Free, 400 s nos pagos).
+ *   https://supabase.com/docs/guides/functions/limits
+ */
+export const PRAZO_APPLE_MS = 20_000;
+
+// Só a revogação se repete: o token já está na mão. O código é de uso único, e /auth/token vai uma vez.
+// Cada tentativa leva no máximo um terço do prazo do passo, para uma sem resposta deixar tempo à próxima.
+const TENTATIVAS_REVOGACAO = 3;
 
 // Códigos de erro do OAuth 2.0 que a Apple devolve. Só eles vão para o log: o resto do corpo não.
 const ERROS_CONHECIDOS = [
@@ -60,7 +71,26 @@ interface ClienteApple {
   redirectUri?: string;
 }
 
-class Falha extends Error {}
+/** O que vai para o log e, quando falha, para `privado.falha_execucao`. Nada pessoal cabe aqui. */
+export interface RegistroApple {
+  motivo?: string;
+  /** Status e código de erro do OAuth que a Apple respondeu. */
+  status?: number;
+  erro?: string;
+  /** Onde parou: na troca do código ou na revogação do token. */
+  passo?: "troca" | "revogacao";
+  troca_ms?: number;
+  /** Uma entrada por tentativa de revogação: quanto durou e como terminou. */
+  revogacao_ms?: number[];
+  revogacao?: string[];
+}
+
+/** A Apple respondeu, e a resposta não serve. */
+class Falha extends Error {
+  constructor(motivo: string, readonly status?: number, readonly erro?: string) {
+    super(motivo);
+  }
+}
 
 /**
  * Os `provider_id` das identidades `apple` em `identities` de GET /auth/v1/user. Nessa resposta o
@@ -141,7 +171,7 @@ async function chamarApple(
 
   const erro = await res.json().then((c) => c?.error).catch(() => undefined);
   const motivo = caminho === "token" ? "token_recusado" : "revogacao_recusada";
-  throw new Falha(`${motivo} status=${res.status}${ERROS_CONHECIDOS.includes(erro) ? ` erro=${erro}` : ""}`);
+  throw new Falha(motivo, res.status, ERROS_CONHECIDOS.includes(erro) ? erro : undefined);
 }
 
 // Devolve o `sub` de um `id_token` emitido pela Apple, para este cliente e dentro da validade.
@@ -158,21 +188,15 @@ function subDoIdToken(idToken: unknown, clientId: string): string {
   throw new Falha("id_token_invalido");
 }
 
-async function trocarERevogar(
+/** Troca o código pelo token e confere que ele é da pessoa que está excluindo. */
+async function trocar(
   cliente: ClienteApple,
+  credencial: Record<string, string>,
   codigo: string,
   identidades: string[],
   fetchFn: typeof fetch,
   sinal: AbortSignal,
-): Promise<void> {
-  let clientSecret: string;
-  try {
-    clientSecret = await gerarClientSecret(cliente);
-  } catch {
-    throw new Falha("chave_invalida");
-  }
-  const credencial = { client_id: cliente.clientId, client_secret: clientSecret };
-
+): Promise<{ token: string; token_type_hint: string }> {
   const resToken = await chamarApple(fetchFn, "token", {
     ...credencial,
     grant_type: "authorization_code",
@@ -181,38 +205,110 @@ async function trocarERevogar(
   }, sinal);
 
   const tokens = await resToken.json().catch(() => null);
+  sinal.throwIfAborted(); // o corpo que não chegou a tempo é prazo, não resposta inválida
   const tipo = tokens?.refresh_token ? "refresh_token" : "access_token";
   const token = tokens?.[tipo];
   if (typeof token !== "string" || !token) throw new Falha("resposta_invalida");
   if (!identidades.includes(subDoIdToken(tokens.id_token, cliente.clientId))) throw new Falha("outra_conta_apple");
-
-  const resRevogacao = await chamarApple(fetchFn, "revoke", { ...credencial, token, token_type_hint: tipo }, sinal);
-  await resRevogacao.body?.cancel();
+  return { token, token_type_hint: tipo };
 }
 
 /**
- * Sem código, não faz nada. Com código, tenta revogar dentro do prazo e registra o resultado.
- * `prazoMs` zero ou negativo quer dizer que não sobrou tempo: a Apple é pulada.
+ * Repete só o que é passageiro (rede, tempo ou 5xx). Sucesso é o 200, que a Apple também devolve
+ * para token já inválido, inclusive o revogado numa tentativa anterior que ficou sem resposta:
+ * "revoked successfully or was previously invalid". Erro nenhum conta como sucesso.
+ *   https://developer.apple.com/documentation/signinwithapplerestapi/revoke-tokens
+ *
+ * Anota cada tentativa em `registro`. Devolve `null` quando revogou; senão, o motivo da última.
  */
-export async function revogarApple(pedido: PedidoApple, opcoes: OpcoesApple): Promise<void> {
-  if (pedido.codigo === undefined || pedido.codigo === null) return;
+async function revogar(
+  campos: Record<string, string>,
+  fetchFn: typeof fetch,
+  prazoMs: number,
+  registro: RegistroApple,
+): Promise<Pick<RegistroApple, "motivo" | "status" | "erro"> | null> {
+  const sinal = AbortSignal.timeout(prazoMs);
+  const tempos: number[] = [];
+  const desfechos: string[] = [];
+  let falha: Pick<RegistroApple, "motivo" | "status" | "erro"> = { motivo: "prazo_estourado" };
 
-  const registrarFalha = (motivo: string) => console.warn(`excluir-conta: apple_nao_revogada motivo=${motivo}`);
+  // Com o prazo já vencido, nada é enviado: o motivo não pode dizer que ficou sem resposta.
+  while (!sinal.aborted && tempos.length < TENTATIVAS_REVOGACAO) {
+    const inicio = performance.now();
+    let tentativa: AbortSignal | undefined;
+    let resposta: Response | undefined;
+    try {
+      tentativa = AbortSignal.any([sinal, AbortSignal.timeout(Math.ceil(prazoMs / TENTATIVAS_REVOGACAO))]);
+      resposta = await chamarApple(fetchFn, "revoke", campos, tentativa);
+    } catch (err) {
+      const semResposta = sinal.aborted ? "prazo_estourado_sem_resposta" : "revogacao_sem_resposta";
+      falha = err instanceof Falha
+        ? { motivo: err.message, status: err.status, erro: err.erro }
+        : { motivo: tentativa?.aborted ? semResposta : "apple_fora_do_ar" };
+    }
+    tempos.push(desde(inicio));
+    desfechos.push(resposta ? "ok" : falha.motivo!);
+    registro.revogacao_ms = tempos;
+    registro.revogacao = desfechos;
+
+    if (resposta) {
+      // A Apple já confirmou: descartar o corpo não pode virar erro.
+      await resposta.body?.cancel().catch(() => {});
+      return null;
+    }
+    if (falha.status !== undefined && falha.status < 500) break;
+    if (tempos.length < TENTATIVAS_REVOGACAO) await new Promise((seguir) => setTimeout(seguir, prazoMs / 40));
+  }
+  return falha;
+}
+
+const desde = (inicio: number) => Math.round(performance.now() - inicio);
+
+const linha = (registro: RegistroApple) =>
+  Object.entries(registro).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}=${v}`).join("");
+
+/**
+ * Sem código, não faz nada. Com código, tenta revogar dentro do prazo e registra o resultado.
+ * Devolve `null` quando não há o que avisar; senão, o registro da falha.
+ */
+export async function revogarApple(pedido: PedidoApple, opcoes: OpcoesApple): Promise<RegistroApple | null> {
+  if (pedido.codigo === undefined || pedido.codigo === null) return null;
+
+  const falhar = (registro: RegistroApple) => {
+    console.warn(`excluir-conta: apple_nao_revogada${linha(registro)}`);
+    return registro;
+  };
   const origem = pedido.origem ?? "ios";
   if (typeof pedido.codigo !== "string" || !pedido.codigo || (origem !== "ios" && origem !== "web")) {
-    return registrarFalha("pedido_invalido");
+    return falhar({ motivo: "pedido_invalido" });
   }
-  if (pedido.identidades.length === 0) return registrarFalha("sem_identidade_apple");
+  if (pedido.identidades.length === 0) return falhar({ motivo: "sem_identidade_apple" });
   const cliente = clienteDaOrigem(origem, opcoes.config);
-  if (!cliente) return registrarFalha("nao_configurada");
-  if (opcoes.prazoMs <= 0) return registrarFalha("sem_tempo");
+  if (!cliente) return falhar({ motivo: "nao_configurada" });
+
+  let credencial: Record<string, string>;
+  try {
+    credencial = { client_id: cliente.clientId, client_secret: await gerarClientSecret(cliente) };
+  } catch {
+    return falhar({ motivo: "chave_invalida" });
+  }
 
   const sinal = AbortSignal.timeout(opcoes.prazoMs);
+  const inicio = performance.now();
+  let token: Awaited<ReturnType<typeof trocar>>;
   try {
-    await trocarERevogar(cliente, pedido.codigo, pedido.identidades, opcoes.fetchFn, sinal);
-    console.info("excluir-conta: apple_revogada");
+    token = await trocar(cliente, credencial, pedido.codigo, pedido.identidades, opcoes.fetchFn, sinal);
   } catch (err) {
-    if (sinal.aborted) return registrarFalha("prazo_estourado");
-    registrarFalha(err instanceof Falha ? err.message : "apple_fora_do_ar");
+    const falha = err instanceof Falha
+      ? { motivo: err.message, status: err.status, erro: err.erro }
+      : { motivo: sinal.aborted ? "prazo_estourado" : "apple_fora_do_ar" };
+    return falhar({ ...falha, passo: "troca", troca_ms: desde(inicio) });
   }
+
+  const registro: RegistroApple = { passo: "revogacao", troca_ms: desde(inicio) };
+  const falha = await revogar({ ...credencial, ...token }, opcoes.fetchFn, opcoes.prazoMs, registro);
+  if (falha) return falhar({ ...falha, ...registro });
+
+  console.info(`excluir-conta: apple_revogada${linha({ ...registro, passo: undefined })}`);
+  return null;
 }
