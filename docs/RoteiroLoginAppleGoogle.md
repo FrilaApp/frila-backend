@@ -130,9 +130,14 @@ unset FRILA_DB_URL; exit
    Esperado: `com_nome` 0, e `total` e `ultima_gravada` iguais antes e depois das entradas de prova. Em 20/12 às 16:02 o
    real tinha `total` 0.
 
+   **Onde o Google só manda o e-mail (caminho direto),** a prova é mostrar que nome e foto não chegam nem à conta nem ao
+   registro do serviço de contas: depois de uma entrada de prova, a ligação e os dados da conta sem chave de nome ou foto
+   (o `conferir.sql` do `pacote-20261220` lista as chaves) e a linha dessa entrada nos logs do Auth, no painel, sem nome
+   nem endereço de foto.
+
 **Volta ao Jurídico antes de mudar de plano.** A Política diz que o Frila só consulta esse registro por no máximo 7 dias, o
-que vale no plano grátis e no Pro. Antes de ir ao Team ou acima, ou se a Supabase mudar a tabela de prazos ou o contrato de
-dados (os 365 dias), o texto volta a ele. Publique sempre o arquivo mais novo que o Jurídico entregou.
+que vale no plano grátis e no Pro. Antes de ir ao Team ou acima, ou se a Supabase mudar a tabela de prazos, o texto volta
+a ele. Publique sempre o arquivo mais novo que o Jurídico entregou (se mudar, os sha256 do passo 4a mudam junto).
 
 ## Passo 0: painéis (ninguém vê)
 
@@ -335,7 +340,18 @@ real**. Com o mesmo e-mail, o Auth liga sozinho na conta que já existe, e o tes
 
 ### 4a. Abrir
 
-1. **Política 1.8 e Termos 1.2.3 no ar**, com o texto exato e a data do dia (condições provadas). Só depois o resto.
+1. **Política 1.8 e Termos 1.2.3 no ar**, com o texto exato e a data do dia (condições provadas). **Antes de trocar a
+   data e publicar, confira os dois arquivos** do Jurídico (`equipe/juridico`, no Mac do Cauê):
+
+   ```bash
+   (cd <pasta do Jurídico> && shasum -a 256 -c <<'FIM'
+   fdb988299f8c26b8c6ed22fec377ce1b86f8b69add52e1ec077ba9644587a84e  politica-1.8-final.md
+   6c4fcaed5f6402101943965fb9b3180b8c11736342ef8f301094bec3b234b67d  termos-1.2.3-final.html
+   FIM
+   )
+   ```
+
+   Os dois têm que responder `OK`. Senão, pare: não é o texto aprovado (o `a4759124…` não vale mais). Só depois o resto.
 2. **Apple:** ligar, com *Client IDs* `com.frila.org.app.web,com.frila.org.app` (o primeiro é o da web; o segundo, o do
    iPhone) e o *Secret Key* da seção "Segredo da Apple". **Google:** já está ligado; não mexer.
 3. `supabase secrets set LOGIN_SOCIAL_ATIVO=true --project-ref hbjkkcenbudiezmamiak` (só o texto `true`).
