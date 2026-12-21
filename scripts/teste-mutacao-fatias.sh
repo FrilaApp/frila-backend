@@ -81,6 +81,7 @@ if [ -z "\$MUTADO" ] || [ "\$MUTADO" = "$vivo" ]; then
 fi
 echo "/app/supabase/tests/999_suite_inteira.sql .. Dubious, test returned 3"
 echo "Failed 1/1 subtests"
+echo "Result: FAIL"
 exit 1
 EOF
   chmod +x "$dir/bin/supabase"
