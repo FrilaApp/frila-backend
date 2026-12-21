@@ -293,6 +293,10 @@ function recusa(http: number, corpo: unknown): Recusado {
 // Só estes provam que nada foi criado. 408, 409, 429, 3xx e 5xx num POST ficam incertos.
 const HTTP_RECUSA = new Set([400, 401, 403, 404, 422]);
 
+interface Intencao<T> {
+  execucao: Promise<Escrita<T>>;
+  conferir: (corpo: unknown) => Promise<Escrita<T> | null>;
+}
 interface Config {
   base: string;
   chaves: Record<ContaAsaas, string>;
@@ -322,7 +326,7 @@ export type ClienteAsaas = ReturnType<typeof criarClienteAsaas>;
 export function criarClienteAsaas(ler: (nome: string) => string | undefined, deps: DepsAsaas = {}) {
   const { base, chaves } = configurar(ler);
   const buscar = deps.fetch ?? fetch;
-  const intencoes = new Map<string, Promise<Escrita<unknown>>>();
+  const intencoes = new Map<string, Intencao<unknown>>();
 
   async function chamar(conta: ContaAsaas, metodo: "GET" | "POST", rota: string, corpo?: Objeto): Promise<Bruta> {
     let http: number | null = null;
@@ -378,6 +382,9 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
   /**
    * O único caminho de POST. `antes` pode encerrar sem enviar; `conferir` procura o efeito por GET e
    * devolve `null` quando ele ainda não aparece, o que não prova que o POST falhou.
+   *
+   * Erro antes do envio sobe e libera a intenção. Depois do envio nada sobe nem libera: qualquer
+   * defeito vira `incerto`, porque soltar a intenção deixaria a próxima chamada enviar outro POST.
    */
   function escrever<T>(
     intencao: string,
@@ -387,19 +394,29 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
       conferir: (corpo: unknown) => Promise<Escrita<T> | null>;
     },
   ): Promise<Escrita<T>> {
-    const anterior = intencoes.get(intencao) as Promise<Escrita<T>> | undefined;
-    if (anterior) return anterior.then(async (r) => (r.tipo === "incerto" ? await p.conferir(null) ?? r : r));
+    const conferir = async (corpo: unknown): Promise<Escrita<T> | null> => {
+      try {
+        return await p.conferir(corpo);
+      } catch {
+        return null;
+      }
+    };
+    const anterior = intencoes.get(intencao) as Intencao<T> | undefined;
+    // A reconsulta usa o `conferir` da primeira chamada: só ele sabe o que existia antes do envio.
+    if (anterior) {
+      return anterior.execucao.then(async (r) => (r.tipo === "incerto" ? await anterior.conferir(null) ?? r : r));
+    }
     const execucao = (async (): Promise<Escrita<T>> => {
       const pronto = await p.antes();
       if (pronto) return pronto;
       const r = await p.enviar();
       if (!("tipo" in r) && HTTP_RECUSA.has(r.http)) return recusa(r.http, r.corpo);
       const respondeu = !("tipo" in r) && r.http >= 200 && r.http < 300;
-      return await p.conferir(respondeu ? r.corpo : null) ??
+      return await conferir(respondeu ? r.corpo : null) ??
         { tipo: "incerto", motivo: "tipo" in r ? r.motivo : "resposta", http: r.http };
     })();
-    intencoes.set(intencao, execucao);
-    // Sem POST enviado, a intenção continua livre para uma nova tentativa.
+    intencoes.set(intencao, { execucao, conferir } as Intencao<unknown>);
+    // Só rejeita ou volta `nao_enviado` quem não chegou a enviar: a intenção fica livre.
     const soltar = () => intencoes.delete(intencao);
     execucao.then((r) => r.tipo === "nao_enviado" && soltar(), soltar);
     return execucao;
@@ -420,7 +437,10 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
   function consultarPorReferencia(referencia: string): Promise<Leitura<Cobranca[]>> {
     const ref = exigirId(referencia, "referencia");
     return consultar("emissora", `payments?externalReference=${encodeURIComponent(ref)}&limit=100`, (c) => {
-      const achadas = listaObrigatoria(obj(c).data).map(lerCobranca);
+      const o = obj(c);
+      // Página cortada esconderia uma cobrança em dobro.
+      if (o.hasMore === true) ilegivel();
+      const achadas = listaObrigatoria(o.data).map(lerCobranca);
       // Se o filtro fosse ignorado, a cobrança de outra pessoa passaria por esta.
       if (achadas.some((x) => x.referencia !== ref)) ilegivel();
       return achadas;

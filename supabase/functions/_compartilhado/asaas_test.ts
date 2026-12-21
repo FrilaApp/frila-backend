@@ -3,7 +3,7 @@
 // O Asaas falso guarda estado, e os testes contam os POST que chegaram nele. Um retorno certo com
 // dois POST é cobrança em dobro. As respostas imitam as vistas no sandbox em 21/12/2026.
 
-import { assert, assertEquals, assertFalse, assertThrows } from "jsr:@std/assert@1.0.19";
+import { assert, assertEquals, assertFalse, assertRejects, assertThrows } from "jsr:@std/assert@1.0.19";
 import {
   centavosParaReais,
   criarClienteAsaas,
@@ -314,6 +314,7 @@ Deno.test("asaas: sem consulta prévia confiável nada é enviado, e a intençã
     () => new Response("<html>"),
     () => responder({}),
     () => responder({ data: [cobranca({ externalReference: "de-outra-pessoa" })] }),
+    () => responder({ hasMore: true, data: [] }),
   ];
   for (const falha of falhas) {
     const m = mundo({ get: (_r, n) => n === 1 ? falha() : undefined });
@@ -435,6 +436,70 @@ Deno.test("asaas: garantia encerrada ou ausente não recebe POST; 200 sem DONE f
   assertEquals(await estranha.cliente.encerrarGarantia("pay_1"), { tipo: "nao_enviado", motivo: "consulta_falhou" });
   assertEquals((await teimosa.cliente.encerrarGarantia("pay_1")).tipo, "incerto");
   assertEquals([pronta, sem, estranha, teimosa].map((m) => m.posts().length), [0, 0, 0, 1]);
+});
+
+// --- Depois do envio, a intenção não se solta -------------------------------------------
+
+/** Resposta cuja leitura estoura com um erro que o cliente não prevê. */
+const bomba = () => {
+  const r = responder({});
+  r.text = () => {
+    const original = JSON.parse;
+    JSON.parse = () => {
+      JSON.parse = original;
+      return new Proxy({}, {
+        get() {
+          throw new Error("defeito inesperado");
+        },
+      });
+    };
+    return Promise.resolve("{}");
+  };
+  return r;
+};
+
+Deno.test("asaas: erro inesperado depois do envio fica incerto, e a segunda chamada não envia outro POST", async () => {
+  const pedidos: [string, (m: ReturnType<typeof mundo>) => Promise<Escrita<unknown>>][] = [
+    ["cobrança", (m) => m.cliente.criarCobrancaPix({ ...PEDIDO, referencia: "outra" })],
+    ["estorno", (m) => m.cliente.solicitarEstorno(ESTORNO)],
+    ["garantia", (m) => m.cliente.encerrarGarantia("pay_1")],
+  ];
+  for (const [nome, pedir] of pedidos) {
+    // Estoura na resposta do POST e em toda consulta depois dele, inclusive na reconsulta.
+    const m = comCobranca({
+      post: { executa: false, resposta: bomba },
+      get: () => m.posts().length ? bomba() : undefined,
+    });
+    m.w.garantia = ATIVA;
+    assertEquals((await pedir(m)).tipo, "incerto", nome);
+    assertEquals((await pedir(m)).tipo, "incerto", nome);
+    assertEquals(m.posts().length, 1, nome);
+  }
+});
+
+Deno.test("asaas: erro inesperado antes do envio libera a intenção", async () => {
+  const m = mundo({ get: (_r, n) => n === 1 ? bomba() : undefined });
+  await assertRejects(() => m.cliente.criarCobrancaPix(PEDIDO), Error, "defeito inesperado");
+  assertEquals(m.posts().length, 0);
+  valor(await m.cliente.criarCobrancaPix(PEDIDO));
+  assertEquals(m.posts().length, 1);
+});
+
+Deno.test("asaas: a reconsulta compara com o que a primeira chamada viu", async () => {
+  // Garantia: o efeito aparece só depois da segunda chamada.
+  const g = comCobranca({ post: { executa: false, resposta: semTempo } });
+  g.w.garantia = ATIVA;
+  assertEquals((await g.cliente.encerrarGarantia("pay_1")).tipo, "incerto");
+  g.w.garantia = { ...ATIVA, status: "DONE" };
+  assertEquals(valor(await g.cliente.encerrarGarantia("pay_1")).estado, "DONE");
+  // Estorno: já havia um cancelado, do mesmo valor.
+  const cancelado = { status: "CANCELLED", value: 143, refundedSplits: [] };
+  const e = comCobranca({ post: { executa: false, resposta: semTempo } }, { refunds: [cancelado] });
+  const pedido = { ...ESTORNO, estornosConhecidos: 1 };
+  assertEquals((await e.cliente.solicitarEstorno(pedido)).tipo, "incerto");
+  e.w.cobrancas[0].refunds = [cancelado, { ...cancelado, status: "PENDING" }];
+  assertEquals(valor(await e.cliente.solicitarEstorno(pedido)).estornos.length, 2);
+  assertEquals([g.posts().length, e.posts().length], [1, 1]);
 });
 
 // --- Leitura ---------------------------------------------------------------------------
