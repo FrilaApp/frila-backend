@@ -112,6 +112,10 @@ export interface Estorno {
 export interface Cobranca {
   id: string;
   referencia: string | null;
+  clienteId: string;
+  venceEm: string;
+  /** Vencimento na criação. Igual a `venceEm` quando o Asaas não o devolve à parte. */
+  venciaEm: string;
   /** Número da fatura: a única ligação entre a cobrança e o bloqueio da garantia no extrato. */
   fatura: string | null;
   estado: Ou<typeof ESTADOS_COBRANCA>;
@@ -214,6 +218,9 @@ function lerCobranca(v: unknown): Cobranca {
   return {
     id: texto(o.id),
     referencia: textoOuNulo(o.externalReference),
+    clienteId: texto(o.customer),
+    venceEm: texto(o.dueDate),
+    venciaEm: textoOuNulo(o.originalDueDate) ?? texto(o.dueDate),
     fatura: textoOuNulo(typeof o.invoiceNumber === "number" ? String(o.invoiceNumber) : o.invoiceNumber),
     estado: estado(o.status, ESTADOS_COBRANCA),
     removida: o.deleted === true,
@@ -503,6 +510,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     exigirSplits(n.splits, n.splits.map((s) => s.carteiraId), n.valorCentavos);
     const bate = (c: Cobranca) =>
       c.referencia === referencia && !c.removida && c.valorCentavos === n.valorCentavos &&
+      c.clienteId === n.clienteId && c.venciaEm === n.vencimento &&
       c.splits.length === n.splits.length &&
       n.splits.every((s) => c.splits.some((x) => x.carteiraId === s.carteiraId && x.valorCentavos === s.valorCentavos));
     const julgar = (c: Cobranca): Escrita<Cobranca> =>

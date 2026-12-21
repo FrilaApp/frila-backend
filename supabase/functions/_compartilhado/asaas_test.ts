@@ -89,6 +89,9 @@ function mundo(
           id: `pay_${w.cobrancas.length + 1}`,
           value: corpo.value,
           externalReference: corpo.externalReference,
+          customer: corpo.customer,
+          dueDate: corpo.dueDate,
+          originalDueDate: corpo.dueDate,
           split: corpo.split.map((s: Json, i: number) => ({ id: `s${i + 1}`, status: "PENDING", ...s })),
         }),
       );
@@ -120,6 +123,9 @@ function mundo(
 const cobranca = (x: Json = {}): Json => ({
   id: "pay_1",
   externalReference: "intencao-1",
+  customer: "cus_1",
+  dueDate: "2026-12-24",
+  originalDueDate: "2026-12-24",
   invoiceNumber: "26382160",
   status: "RECEIVED",
   deleted: false,
@@ -306,6 +312,38 @@ Deno.test("asaas: cobrança que já existe não é criada de novo; diferente ou 
   dobro.w.cobrancas.push(cobranca({ id: "pay_2" }));
   assertEquals(await dobro.cliente.criarCobrancaPix(PEDIDO), { tipo: "conferencia", motivo: "duplicada" });
   assertEquals([existe.posts().length, dobro.posts().length], [0, 0]);
+});
+
+Deno.test("asaas: cobrança já existente é comparada também por cliente e vencimento original", async () => {
+  const divergente = { tipo: "conferencia", motivo: "divergente" } as const;
+  const falhou = { tipo: "nao_enviado", motivo: "consulta_falhou" } as const;
+  const casos: [string, Json, Escrita<unknown> | "aceito"][] = [
+    ["outro cliente", { customer: "cus_2" }, divergente],
+    ["outro vencimento", { dueDate: "2026-12-25", originalDueDate: "2026-12-25" }, divergente],
+    ["prorrogada depois de criada", { dueDate: "2026-12-30" }, "aceito"],
+    ["prorrogada até o vencimento pedido", { originalDueDate: "2026-12-20" }, divergente],
+    ["sem o original, vale o atual", { originalDueDate: null }, "aceito"],
+    ["sem o original, atual diferente", { originalDueDate: undefined, dueDate: "2026-12-25" }, divergente],
+    ["sem cliente", { customer: undefined }, falhou],
+    ["cliente nulo", { customer: null }, falhou],
+    ["sem vencimento", { dueDate: undefined, originalDueDate: undefined }, falhou],
+    ["sem o atual, só o original", { dueDate: null }, falhou],
+  ];
+  for (const [nome, c, esperado] of casos) {
+    // Já existia antes do pedido.
+    const antes = comCobranca({}, c);
+    const r = await antes.cliente.criarCobrancaPix(PEDIDO);
+    if (esperado === "aceito") assertEquals(r.tipo, "aceito", nome);
+    else assertEquals(r, esperado, nome);
+    assertEquals(antes.posts().length, 0, nome);
+    // Só aparece na consulta depois de um POST incerto: campo ausente não confirma nada.
+    const depois = mundo({ post: { executa: false, resposta: semTempo } });
+    assertEquals((await depois.cliente.criarCobrancaPix(PEDIDO)).tipo, "incerto", nome);
+    depois.w.cobrancas.push(cobranca(c));
+    const tipo = esperado === "aceito" ? "aceito" : esperado === falhou ? "incerto" : "conferencia";
+    assertEquals((await depois.cliente.criarCobrancaPix(PEDIDO)).tipo, tipo, nome);
+    assertEquals(depois.posts().length, 1, nome);
+  }
 });
 
 Deno.test("asaas: sem consulta prévia confiável nada é enviado, e a intenção segue livre", async () => {
@@ -607,7 +645,7 @@ Deno.test("asaas: leitura distingue inexistente, falha e valor ilegível", async
   assertEquals((await ler(() => erro(404))).tipo, "recusado");
   assertEquals(await ler(semTempo), { tipo: "indisponivel", motivo: "tempo", http: null });
   assertEquals(await ler(semRede), { tipo: "indisponivel", motivo: "rede", http: null });
-  for (const c of [{ value: "143" }, { value: 1.005 }, { refunds: {} }, { status: null }]) {
+  for (const c of [{ value: "143" }, { value: 1.005 }, { refunds: {} }, { status: null }, { originalDueDate: 5 }]) {
     assertEquals(await ler(() => responder(cobranca(c))), { tipo: "indisponivel", motivo: "resposta", http: 200 });
   }
   const novo = await ler(() => responder(cobranca({ status: "ESTADO_NOVO" })));
