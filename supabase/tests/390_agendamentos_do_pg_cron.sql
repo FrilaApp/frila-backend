@@ -144,9 +144,11 @@ select set_eq(
     -- Limpeza limitada de transações PKCE e hashes de id_token expirados há mais de 1h, uma vez por hora (20261125213000).
     'limpar_artefatos_login_social_expirados',
     -- Apaga o aparelho confiável e o pedido de confirmação 30 dias depois de vencidos, uma vez por dia (20261219234000).
-    'apagar_registros_de_aparelho_vencidos'
+    'apagar_registros_de_aparelho_vencidos',
+    -- Apaga a entrada não terminada depois de 1 dia, uma vez por dia (LGPD, 20261220110500).
+    'apagar_entradas_nao_terminadas'
   ],
-  'Os jobs agendados são exatamente os vinte e oito conhecidos: job novo entra aqui junto com a migração');
+  'Os jobs agendados são exatamente os vinte e nove conhecidos: job novo entra aqui junto com a migração');
 
 select * from finish();
 rollback;
