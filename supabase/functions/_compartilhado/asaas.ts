@@ -270,6 +270,10 @@ function exigirSplits(splits: { valorCentavos: number }[], ids: string[], total:
   if (new Set(ids).size !== ids.length) throw new ErroEntradaAsaas("split repetido");
 }
 
+/** Texto comparável do corpo do pedido. A ordem dos splits não muda o pedido. */
+function descrever(corpo: Objeto, splits: Objeto[] = []): string {
+  return JSON.stringify([{ ...corpo, split: null, splitRefunds: null }, splits.map((s) => JSON.stringify(s)).sort()]);
+}
 function recusa(http: number, corpo: unknown): Recusado {
   const erros = corpo !== null && typeof corpo === "object" && Array.isArray((corpo as Objeto).errors)
     ? (corpo as Objeto).errors as Objeto[]
@@ -294,6 +298,8 @@ function recusa(http: number, corpo: unknown): Recusado {
 const HTTP_RECUSA = new Set([400, 401, 403, 404, 422]);
 
 interface Intencao<T> {
+  /** Os dados do pedido. A mesma intenção com outros dados não pode receber o resultado da primeira. */
+  pedido: string;
   execucao: Promise<Escrita<T>>;
   conferir: (corpo: unknown) => Promise<Escrita<T> | null>;
 }
@@ -388,6 +394,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
    */
   function escrever<T>(
     intencao: string,
+    pedido: string,
     p: {
       antes: () => Promise<Escrita<T> | null>;
       enviar: () => Promise<Bruta>;
@@ -403,6 +410,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     };
     const anterior = intencoes.get(intencao) as Intencao<T> | undefined;
     // A reconsulta usa o `conferir` da primeira chamada: só ele sabe o que existia antes do envio.
+    if (anterior && anterior.pedido !== pedido) return Promise.resolve({ tipo: "conferencia", motivo: "divergente" });
     if (anterior) {
       return anterior.execucao.then(async (r) => (r.tipo === "incerto" ? await anterior.conferir(null) ?? r : r));
     }
@@ -415,7 +423,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
       return await conferir(respondeu ? r.corpo : null) ??
         { tipo: "incerto", motivo: "tipo" in r ? r.motivo : "resposta", http: r.http };
     })();
-    intencoes.set(intencao, { execucao, conferir } as Intencao<unknown>);
+    intencoes.set(intencao, { pedido, execucao, conferir } as Intencao<unknown>);
     // Só rejeita ou volta `nao_enviado` quem não chegou a enviar: a intenção fica livre.
     const soltar = () => intencoes.delete(intencao);
     execucao.then((r) => r.tipo === "nao_enviado" && soltar(), soltar);
@@ -508,7 +516,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
         valor: outras.length ? { tipo: "conferencia", motivo: "duplicada" } : uma ? julgar(uma) : null,
       };
     };
-    return escrever<Cobranca>(`cobranca:${referencia}`, {
+    return escrever<Cobranca>(`cobranca:${referencia}`, descrever(corpo, corpo.split), {
       antes: async () => {
         const r = await procurar();
         return r.tipo === "ok" ? r.valor : { tipo: "nao_enviado", motivo: "consulta_falhou" };
@@ -554,7 +562,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
         ? { tipo: "aceito", valor: c }
         : { tipo: "conferencia", motivo: "estornos_mudaram" };
     };
-    return escrever<Cobranca>(`estorno:${id}:${n.estornosConhecidos}`, {
+    return escrever<Cobranca>(`estorno:${id}:${n.estornosConhecidos}`, descrever(corpo, corpo.splitRefunds), {
       antes: async () => {
         const r = await consultarCobranca(id);
         if (r.tipo !== "ok") return { tipo: "nao_enviado", motivo: "consulta_falhou" };
@@ -583,7 +591,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
   function encerrarGarantia(cobrancaId: string): Promise<Escrita<Garantia>> {
     const id = exigirId(cobrancaId, "cobrancaId");
     let garantiaId = "";
-    return escrever<Garantia>(`garantia:${id}`, {
+    return escrever<Garantia>(`garantia:${id}`, "", {
       antes: async () => {
         const r = await consultarGarantia(id);
         if (r.tipo !== "ok" || r.valor?.estado === "desconhecido") {

@@ -502,6 +502,58 @@ Deno.test("asaas: a reconsulta compara com o que a primeira chamada viu", async 
   assertEquals([g.posts().length, e.posts().length], [1, 1]);
 });
 
+Deno.test("asaas: mesma intenção com dados diferentes pede conferência, sem enviar nem mudar a primeira", async () => {
+  const splits = [{ carteiraId: "w-pf", valorCentavos: 13000 }, { carteiraId: "w-2", valorCentavos: 100 }];
+  const cobrancaBase = { ...PEDIDO, referencia: "outra", splits };
+  const estornoBase = { ...ESTORNO, splits: [...ESTORNO.splits, { splitId: "s2", valorCentavos: 100 }] };
+  type Mundo = ReturnType<typeof mundo>;
+  const casos: [string, (m: Mundo, n: number) => Promise<Escrita<unknown>>, number][] = [
+    ["cobrança", (m, n) =>
+      m.cliente.criarCobrancaPix(
+        [
+          cobrancaBase,
+          { ...cobrancaBase, splits: splits.toReversed() },
+          { ...cobrancaBase, valorCentavos: 15000 },
+          { ...cobrancaBase, vencimento: "2026-12-25" },
+          { ...cobrancaBase, clienteId: "cus_2" },
+          { ...cobrancaBase, splits: splits.slice(0, 1) },
+          { ...cobrancaBase, splits: [{ carteiraId: "w-3", valorCentavos: 13000 }, splits[1]] },
+          { ...cobrancaBase, splits: [{ carteiraId: "w-pf", valorCentavos: 12999 }, splits[1]] },
+        ][n],
+      ), 8],
+    ["estorno", (m, n) =>
+      m.cliente.solicitarEstorno(
+        [
+          estornoBase,
+          { ...estornoBase, splits: estornoBase.splits.toReversed() },
+          { ...estornoBase, valorCentavos: 13100 },
+          { ...estornoBase, splits: [] },
+          { ...estornoBase, splits: [{ splitId: "s1", valorCentavos: 12999 }, estornoBase.splits[1]] },
+        ][n],
+      ), 5],
+  ];
+  const divergente = { tipo: "conferencia", motivo: "divergente" } as const;
+  const posts: [Parameters<typeof mundo>[0], Escrita<unknown>["tipo"]][] = [
+    [{}, "aceito"],
+    [{ post: { executa: false, resposta: () => erro(400) } }, "recusado"],
+    [{ post: { executa: false, resposta: semTempo } }, "incerto"],
+  ];
+  for (const [nome, pedir, total] of casos) {
+    for (const [x, tipo] of posts) {
+      const m = comCobranca(x);
+      // A primeira ainda está em andamento quando as outras chegam.
+      const r = await Promise.all(Array.from({ length: total }, (_, n) => pedir(m, n)));
+      assertEquals(r.map((e) => e.tipo), [tipo, tipo, ...Array(total - 2).fill("conferencia")], nome);
+      // E depois de terminada, sem consulta nem envio.
+      const antes = m.w.chamadas.length;
+      for (let n = 2; n < total; n++) assertEquals(await pedir(m, n), divergente, nome);
+      assertEquals(m.w.chamadas.length, antes, nome);
+      assertEquals(await pedir(m, 0), r[0], nome);
+      assertEquals(m.posts().length, 1, nome);
+    }
+  }
+});
+
 // --- Leitura ---------------------------------------------------------------------------
 
 const linha = (id: string, x: Json = {}) => ({
