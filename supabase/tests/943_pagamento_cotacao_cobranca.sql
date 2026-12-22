@@ -1,5 +1,5 @@
 begin;
-select plan(34);
+select plan(49);
 -- Dados sintéticos compartilhados com a prova em várias conexões.
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
   select ('94300000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid
@@ -106,6 +106,55 @@ select is((select count(*) from pg_class c where relnamespace='privado'::regname
     where has_table_privilege(r,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'))),5::bigint,'RLS e sem acesso direto');
 select throws_ok('select pg_temp.estornar(489)','23514',null,'soma não ultrapassa o total');
 select lives_ok('select pg_temp.estornar(488)','nova intenção só até o saldo restante');
+-- Pix antigo chega após reemissão. O substituto continua ocupando a posição.
+select throws_ok($$insert into privado.pagamento_cobranca(cotacao_id,provedor,conta_recebedora_id,pix_expira_em,revisao_tardia)
+  values(pg_temp.chave(32),'teste','recebedora',privado.agora()+interval '10 minutes',true)$$,
+  '23514',null,'4. não se pode criar uma reserva fora do índice');
+select pg_temp.cobrar(2,'antiga');
+select throws_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
+  select id,100 from privado.pagamento_cobranca where provedor_cobranca_id='antiga'$$,
+  '23514',null,'2. Pix aguardando continua inelegível');
+update privado.pagamento_cobranca set cobranca_estado='expirada' where provedor_cobranca_id='antiga';
+select pg_temp.cobrar(2,'nova');
+select lives_ok($$update privado.pagamento_cobranca set cobranca_estado='revisao_manual'
+  where provedor_cobranca_id='antiga'$$,'4. concilia Pix tardio mesmo com cobrança nova ativa');
+select is((select cobranca_estado from privado.pagamento_cobranca where provedor_cobranca_id='antiga'),
+  'revisao_manual','4. tardia permanece identificável na revisão');
+select is((select cobranca_estado from privado.pagamento_cobranca where provedor_cobranca_id='nova'),
+  'aguardando_pix','4. a cobrança nova continua ativa');
+select is((select estado::text from public.posicao where id=pg_temp.chave(22)),
+  'aberta','4. sem confirmar o turno');
+select throws_ok('select pg_temp.cobrar(2)','23505',null,'4. a posição continua protegida');
+
+-- A nova também vence e recebe um Pix atrasado, agora sem substituta.
+update privado.pagamento_cobranca set cobranca_estado='expirada' where provedor_cobranca_id='nova';
+update privado.pagamento_cobranca set cobranca_estado='revisao_manual' where provedor_cobranca_id='nova';
+select lives_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
+  select id,100 from privado.pagamento_cobranca where provedor_cobranca_id='nova'$$,
+  '2. admite intenção de estorno do Pix tardio em revisão');
+
+-- Uma revisão que nunca expirou continua ocupando a posição.
+select pg_temp.cobrar(2,'comum');
+update privado.pagamento_cobranca set cobranca_estado='revisao_manual' where provedor_cobranca_id='comum';
+select throws_ok('select pg_temp.cobrar(2)','23505',null,'4. revisão comum não libera reemissão');
+
+-- A barreira continua valendo na emissão, mas não impede a devolução.
+update privado.pagamento_intencao_estorno set estado='recusada' where estado='registrada';
+update privado.pagamento_configuracao set ativo=false;
+select lives_ok('select pg_temp.estornar(100)','1. desligar novas cobranças preserva devolução');
+select throws_ok('select pg_temp.cobrar(2)','PGRST',null,'1. pagamento desligado continua impedindo emissão');
+update privado.pagamento_intencao_estorno set estado='recusada' where estado='registrada';
+update privado.pagamento_configuracao set ativo=true;
+update public.usuario set estado='suspensa' where id=pg_temp.chave(1);
+select lives_ok('select pg_temp.estornar(100)','1. Casa suspensa não impede devolução');
+select throws_ok('select pg_temp.cobrar(2)','PGRST',null,'1. Casa suspensa não pode emitir');
+update privado.pagamento_intencao_estorno set estado='recusada' where estado='registrada';
+update public.usuario set estado='ativa' where id=pg_temp.chave(1);
+update public.usuario set estado='anonimizada', anonimizado_em=now(), telefone=null, email=null
+  where id=pg_temp.chave(2);
+select lives_ok('select pg_temp.estornar(100)','1. profissional excluído não impede devolução');
+select throws_ok('select pg_temp.cobrar(2)','PGRST',null,'1. profissional excluído não pode receber nova cobrança');
+
 set local role anon;
 select throws_ok('select * from privado.pagamento_cobranca','42501',null,'anônimo sem acesso');
 reset role;
