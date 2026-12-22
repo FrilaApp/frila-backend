@@ -48,7 +48,7 @@ $$;
 -- Fim dos dados sintéticos.
 
 insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa,tolerancia_reserva_segundos,prazo_extra_reserva_segundos)
-values(true,350,'casa',0,0);
+values(true,350,'casa',0,60);
 select pg_temp.cotar(1);
 select pg_temp.cotar(2);
 create function pg_temp.reservar_sobre_confirmada() returns void language plpgsql as $$
@@ -96,7 +96,7 @@ select pg_temp.cotar(3);
 select pg_temp.cotar_b(3);
 select pg_temp.cobrar(3,'pix-a');
 select throws_ok('select pg_temp.cobrar(3,null,true)','23505',null,'3. B não toma a reserva de A antes do vencimento');
-select set_config('frila.agora',(select pix_expira_em::text from privado.pagamento_cobranca
+select set_config('frila.agora',(select reserva_limite_em::text from privado.pagamento_cobranca
   where provedor_cobranca_id='pix-a'),true);
 select lives_ok('select pg_temp.cobrar(3,null,true)','3. B ocupa a posição de A no vencimento');
 select is((select cobranca_estado from privado.pagamento_cobranca where provedor_cobranca_id='pix-a'),

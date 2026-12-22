@@ -32,13 +32,13 @@ alter table privado.pagamento_configuracao
   add column prazo_extra_reserva_segundos integer not null default 300,
   add constraint pagamento_config_prazos_reserva_validos check (
     tolerancia_reserva_segundos between 0 and 1800
-    and prazo_extra_reserva_segundos between 0 and 1800
+    and prazo_extra_reserva_segundos between 60 and 1800
   );
 
 comment on column privado.pagamento_configuracao.tolerancia_reserva_segundos is
   'Tolerância após pix_expira_em antes da consulta final (padrão 300 s = 5 min; 0 permitido). Mudar não altera cobranças existentes.';
 comment on column privado.pagamento_configuracao.prazo_extra_reserva_segundos is
-  'Prazo extra após reserva_ate até o teto reserva_limite_em (padrão 300 s = 5 min; 0 permitido). Mudar não altera cobranças existentes.';
+  'Prazo extra após reserva_ate até o teto reserva_limite_em (padrão 300 s = 5 min; mínimo 60 s para garantir janela da consulta final). Mudar não altera cobranças existentes.';
 
 -- ── 2. Colunas obrigatórias e imutáveis `reserva_ate` e `reserva_limite_em` ───
 alter table privado.pagamento_cobranca
@@ -57,7 +57,7 @@ alter table privado.pagamento_cobranca
     isfinite(reserva_ate)
     and isfinite(reserva_limite_em)
     and pix_expira_em <= reserva_ate
-    and reserva_ate <= reserva_limite_em
+    and reserva_ate + interval '60 seconds' <= reserva_limite_em
   );
 
 comment on column privado.pagamento_cobranca.reserva_ate is
@@ -469,6 +469,54 @@ as $$
     )
 $$;
 
+-- Único lugar que calcula a próxima consulta de reconciliação (sem minuto fixo):
+-- - Enquanto `aguardando_pix` e `agora < reserva_ate`: no MÁXIMO `reserva_ate`, por qualquer motivo
+--   (inclusive falhas do provedor — nunca pula a janela da consulta final).
+-- - Enquanto `aguardando_pix` em `[reserva_ate, reserva_limite_em)`: nova tentativa em ~1 min até o teto.
+-- - Para `expirada` (pós-soltura): etapas a partir da soltura (`reserva_ate`), ou backoff 2/10/30m/1h em falha.
+create or replace function privado.calcular_proxima_consulta_reconciliacao(
+  p_cobranca_estado text,
+  p_reserva_ate timestamptz,
+  p_reserva_limite_em timestamptz,
+  p_agora timestamptz,
+  p_etapa integer,
+  p_falhas_seguidas integer,
+  p_eh_falha boolean
+)
+returns timestamptz
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_espera interval;
+begin
+  if p_eh_falha then
+    v_espera := case p_falhas_seguidas
+      when 1 then interval '2 minutes'
+      when 2 then interval '10 minutes'
+      when 3 then interval '30 minutes'
+      else interval '1 hour'
+    end;
+  end if;
+
+  if p_cobranca_estado = 'aguardando_pix' then
+    if p_agora < p_reserva_ate then
+      if p_eh_falha then
+        return least(p_agora + v_espera, p_reserva_ate);
+      end if;
+      return p_reserva_ate;
+    end if;
+    return least(p_agora + interval '1 minute', p_reserva_limite_em);
+  end if;
+
+  if p_eh_falha then
+    return p_agora + v_espera;
+  end if;
+
+  return greatest(p_agora, privado.proxima_etapa_reconciliacao(p_reserva_ate, p_etapa));
+end $$;
+
 -- ── 7. T1: `listar_cobrancas_para_reconciliacao` (prioridade consulta final + marca no banco) ──
 drop function privado.listar_cobrancas_para_reconciliacao(integer, interval);
 
@@ -561,11 +609,11 @@ begin
            and (r.proxima_consulta_em is null or r.proxima_consulta_em <= v_agora)
            and (r.ultima_consulta_em is null or r.ultima_consulta_em <= v_agora - interval '1 minute')
          )
-         -- (C) Reconciliação pós-soltura (`expirada` que chegou a sair).
+         -- (C) Reconciliação pós-soltura (`expirada` que chegou a sair), a partir de `reserva_ate`.
          or (
            c.cobranca_estado = 'expirada'
-           and c.pix_expira_em <= v_agora
-           and coalesce(r.proxima_consulta_em, c.pix_expira_em + interval '5 minutes') <= v_agora
+           and c.reserva_ate <= v_agora
+           and coalesce(r.proxima_consulta_em, c.reserva_ate) <= v_agora
          )
        )
      order by
@@ -581,7 +629,7 @@ begin
               and c.reserva_ate <= v_agora
               and v_agora < c.reserva_limite_em
            then c.reserva_limite_em
-         else coalesce(r.proxima_consulta_em, case when c.pix_expira_em <= v_agora then c.pix_expira_em + interval '5 minutes' else c.pix_expira_em end)
+         else coalesce(r.proxima_consulta_em, case when c.reserva_ate <= v_agora then c.reserva_ate else c.pix_expira_em end)
        end asc,
        c.id asc
   loop
@@ -593,7 +641,7 @@ begin
       0,
       case
         when v_cand.eh_consulta_final then v_agora
-        when v_cand.cob_expira <= v_agora then v_cand.cob_expira + interval '5 minutes'
+        when v_cand.cob_reserva_ate <= v_agora then v_cand.cob_reserva_ate
         else v_agora
       end,
       v_agora
@@ -952,24 +1000,20 @@ begin
       end if;
 
       v_novas_falhas := v_rec.falhas_seguidas + 1;
-      if v_em_consulta_final then
-        v_espera := interval '1 minute';
-      else
-        v_espera := case v_novas_falhas
-          when 1 then interval '2 minutes'
-          when 2 then interval '10 minutes'
-          when 3 then interval '30 minutes'
-          else interval '1 hour'
-        end;
-      end if;
+      v_proxima_rec := privado.calcular_proxima_consulta_reconciliacao(
+        v_cob_estado_mvcc,
+        v_cob_res_ate_mvcc,
+        v_cob_res_lim_mvcc,
+        v_agora,
+        v_rec.etapa,
+        v_novas_falhas,
+        true
+      );
 
       update privado.pagamento_reconciliacao
          set falhas_seguidas = v_novas_falhas,
              ultima_consulta_em = v_agora,
-             proxima_consulta_em = case
-               when v_em_consulta_final then least(v_agora + v_espera, v_cob_res_lim_mvcc)
-               else v_agora + v_espera
-             end,
+             proxima_consulta_em = v_proxima_rec,
              reservada_ate = null,
              consulta_iniciada_em = null,
              consulta_marca = null,
@@ -1106,7 +1150,9 @@ begin
              where id = v_ped.id;
           end if;
 
-          v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, 1));
+          v_proxima_rec := privado.calcular_proxima_consulta_reconciliacao(
+            'expirada', v_c.reserva_ate, v_c.reserva_limite_em, v_agora, greatest(v_rec.etapa, 1), 0, false
+          );
           update privado.pagamento_reconciliacao
              set etapa = greatest(etapa, 1),
                  falhas_seguidas = 0,
@@ -1135,7 +1181,9 @@ begin
           update privado.pagamento_reconciliacao
              set falhas_seguidas = 0,
                  ultima_consulta_em = v_agora,
-                 proxima_consulta_em = greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, 1)),
+                 proxima_consulta_em = privado.calcular_proxima_consulta_reconciliacao(
+                   'expirada', v_c.reserva_ate, v_c.reserva_limite_em, v_agora, greatest(v_rec.etapa, 1), 0, false
+                 ),
                  reservada_ate = null,
                  consulta_iniciada_em = null,
                  consulta_marca = null,
@@ -1146,10 +1194,9 @@ begin
           update privado.pagamento_reconciliacao
              set falhas_seguidas = 0,
                  ultima_consulta_em = v_agora,
-                 proxima_consulta_em = case
-                   when v_agora < v_c.reserva_ate then v_c.reserva_ate
-                   else least(v_agora + interval '1 minute', v_c.reserva_limite_em)
-                 end,
+                 proxima_consulta_em = privado.calcular_proxima_consulta_reconciliacao(
+                   v_c.cobranca_estado, v_c.reserva_ate, v_c.reserva_limite_em, v_agora, v_rec.etapa, 0, false
+                 ),
                  reservada_ate = null,
                  consulta_iniciada_em = null,
                  consulta_marca = null,
@@ -1161,11 +1208,13 @@ begin
         v_resultado := 'etapa_ja_avancada';
       elsif v_rec.encerrada_em is not null then
         v_resultado := 'reconciliacao_ja_encerrada';
-      elsif v_agora < v_c.pix_expira_em then
+      elsif v_agora < v_c.reserva_ate then
         update privado.pagamento_reconciliacao
            set falhas_seguidas = 0,
                ultima_consulta_em = v_agora,
-               proxima_consulta_em = v_c.pix_expira_em + interval '5 minutes',
+               proxima_consulta_em = privado.calcular_proxima_consulta_reconciliacao(
+                 v_c.cobranca_estado, v_c.reserva_ate, v_c.reserva_limite_em, v_agora, v_rec.etapa, 0, false
+               ),
                reservada_ate = null,
                consulta_iniciada_em = null,
                consulta_marca = null,
@@ -1188,7 +1237,9 @@ begin
            where cobranca_id = v_c.id;
           v_resultado := 'reconciliacao_encerrada';
         else
-          v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, v_nova_etapa));
+          v_proxima_rec := privado.calcular_proxima_consulta_reconciliacao(
+            v_c.cobranca_estado, v_c.reserva_ate, v_c.reserva_limite_em, v_agora, v_nova_etapa, 0, false
+          );
           update privado.pagamento_reconciliacao
              set etapa = v_nova_etapa,
                  falhas_seguidas = 0,
@@ -1284,10 +1335,9 @@ begin
              set falhas_seguidas = 0,
                  alerta_nao_recebido_teto_emitido = true,
                  ultima_consulta_em = v_agora,
-                 proxima_consulta_em = case
-                   when v_agora < v_c.reserva_ate then v_c.reserva_ate
-                   else least(v_agora + interval '1 minute', v_c.reserva_limite_em)
-                 end,
+                 proxima_consulta_em = privado.calcular_proxima_consulta_reconciliacao(
+                   v_c.cobranca_estado, v_c.reserva_ate, v_c.reserva_limite_em, v_agora, v_rec.etapa, 0, false
+                 ),
                  reservada_ate = null,
                  consulta_iniciada_em = null,
                  consulta_marca = null,
@@ -1298,7 +1348,9 @@ begin
           update privado.pagamento_reconciliacao
              set falhas_seguidas = 0,
                  ultima_consulta_em = v_agora,
-                 proxima_consulta_em = v_c.reserva_ate,
+                 proxima_consulta_em = privado.calcular_proxima_consulta_reconciliacao(
+                   v_c.cobranca_estado, v_c.reserva_ate, v_c.reserva_limite_em, v_agora, v_rec.etapa, 0, false
+                 ),
                  reservada_ate = null,
                  consulta_iniciada_em = null,
                  consulta_marca = null,
@@ -1310,7 +1362,9 @@ begin
         update privado.pagamento_reconciliacao
            set falhas_seguidas = 0,
                ultima_consulta_em = v_agora,
-               proxima_consulta_em = v_c.pix_expira_em + interval '5 minutes',
+               proxima_consulta_em = privado.calcular_proxima_consulta_reconciliacao(
+                 v_c.cobranca_estado, v_c.reserva_ate, v_c.reserva_limite_em, v_agora, v_rec.etapa, 0, false
+               ),
                reservada_ate = null,
                consulta_iniciada_em = null,
                consulta_marca = null,
@@ -1341,7 +1395,9 @@ begin
            where cobranca_id = v_c.id;
           v_resultado := 'reconciliacao_encerrada_alerta';
         else
-          v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, v_nova_etapa));
+          v_proxima_rec := privado.calcular_proxima_consulta_reconciliacao(
+            'expirada', v_c.reserva_ate, v_c.reserva_limite_em, v_agora, v_nova_etapa, 0, false
+          );
           update privado.pagamento_reconciliacao
              set etapa = v_nova_etapa,
                  falhas_seguidas = 0,
@@ -1688,6 +1744,7 @@ revoke all on function
   privado.reserva_pagamento_ativa(uuid, text, text, timestamptz, timestamptz, timestamptz),
   privado.soltar_reserva_vencida(uuid, text),
   privado.pode_atualizar_reconciliacao(privado.pagamento_reconciliacao, bigint, uuid),
+  privado.calcular_proxima_consulta_reconciliacao(text, timestamptz, timestamptz, timestamptz, integer, integer, boolean),
   privado.listar_cobrancas_para_reconciliacao(integer, interval),
   privado.aplicar_consulta_cobranca_pagamento(
     bigint, uuid, text, text, text, text, text, bigint, text, bigint, text, integer,

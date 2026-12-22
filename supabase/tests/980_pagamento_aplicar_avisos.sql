@@ -508,12 +508,12 @@ select set_config('frila.agora', '2026-12-22 12:30:00+00', true); -- +2h
 select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 2);
 select is(
   (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55)),
-  timestamptz '2026-12-23 10:30:00+00',
-  'após 2h sem pagamento, próxima etapa é 24h após pix_expira_em'
+  timestamptz '2026-12-23 10:35:00+00',
+  'após 2h sem pagamento, próxima etapa é 24h após reserva_ate'
 );
 
--- Em +24h, acha o pagamento feito 3h depois -> revisao_tardia!
-select set_config('frila.agora', '2026-12-23 10:30:00+00', true);
+-- Em +24h de reserva_ate, acha o pagamento feito 3h depois -> revisao_tardia!
+select set_config('frila.agora', '2026-12-23 10:35:00+00', true);
 select is(
   (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(55)),
   pg_temp.chave(55),

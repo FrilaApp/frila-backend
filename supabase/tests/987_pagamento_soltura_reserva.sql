@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(58);
+select plan(67);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -115,8 +115,8 @@ select results_eq(
   'cobrança congela reserva_ate (+5m) e reserva_limite_em (+10m) na criação'
 );
 
--- Mudar configuração para 0/0 não altera cobrança existente, e funciona para nova cobrança
-update privado.pagamento_configuracao set tolerancia_reserva_segundos = 0, prazo_extra_reserva_segundos = 0 where id;
+-- Mudar configuração para tolerância 0 + prazo extra mínimo 60 s não altera cobrança existente, e funciona para nova cobrança
+update privado.pagamento_configuracao set tolerancia_reserva_segundos = 0, prazo_extra_reserva_segundos = 60 where id;
 
 select is(
   (select reserva_ate from privado.pagamento_cobranca where id = pg_temp.chave(601)),
@@ -131,8 +131,15 @@ values (pg_temp.chave(602), pg_temp.chave(502), 'asaas', 'wal_prof_a', timestamp
 
 select results_eq(
   $$select pix_expira_em, reserva_ate, reserva_limite_em from privado.pagamento_cobranca where id = pg_temp.chave(602)$$,
-  $$values (timestamptz '2026-12-22 10:10:00+00', timestamptz '2026-12-22 10:10:00+00', timestamptz '2026-12-22 10:10:00+00')$$,
-  'tolerância zero e prazo extra zero funcionam na criação'
+  $$values (timestamptz '2026-12-22 10:10:00+00', timestamptz '2026-12-22 10:10:00+00', timestamptz '2026-12-22 10:11:00+00')$$,
+  'tolerância zero e prazo extra mínimo de 60 s funcionam na criação'
+);
+
+-- Prazo extra < 60 s (ex.: 0 ou 59) é recusado pela constraint
+select throws_ok(
+  $$update privado.pagamento_configuracao set prazo_extra_reserva_segundos = 59 where id$$,
+  '23514', null,
+  'prazo_extra_reserva_segundos < 60 é recusado (mínimo 60 s para garantir janela da consulta final)'
 );
 
 select throws_ok(
@@ -645,6 +652,129 @@ select is(
     where id between pg_temp.chave(4001) and pg_temp.chave(4030) and cobranca_estado = 'expirada'),
   30,
   'todas as 30 cobranças passaram para expirada'
+);
+
+-- ── 10b. Provas da Lupa: 1, 2, 3 e 4 falhas antes do vencimento (tolerância 0, 3 e 5 min) NUNCA pulam a consulta final ──
+-- Tolerância 3 min (180 s) + extra 5 min (300 s): cobrança 610 (pix_expira=10:10, reserva_ate=10:13, reserva_limite=10:18)
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+update privado.pagamento_configuracao set tolerancia_reserva_segundos = 180, prazo_extra_reserva_segundos = 300 where id;
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(510), pg_temp.chave(310), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(610), pg_temp.chave(510), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_987_10', timestamptz '2026-12-22 10:10:00+00');
+
+-- Tolerância 0 min (0 s) + extra 60 s: cobrança 611 (pix_expira=10:10, reserva_ate=10:10, reserva_limite=10:11)
+update privado.pagamento_configuracao set tolerancia_reserva_segundos = 0, prazo_extra_reserva_segundos = 60 where id;
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(511), pg_temp.chave(311), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(611), pg_temp.chave(511), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_987_11', timestamptz '2026-12-22 10:10:00+00');
+
+-- Tolerância 5 min (300 s) + extra 5 min (300 s): cobrança 612 (pix_expira=10:10, reserva_ate=10:15, reserva_limite=10:20)
+update privado.pagamento_configuracao set tolerancia_reserva_segundos = 300, prazo_extra_reserva_segundos = 300 where id;
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(512), pg_temp.chave(312), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(612), pg_temp.chave(512), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_987_12', timestamptz '2026-12-22 10:10:00+00');
+
+-- 4 falhas seguidas antes do vencimento em 610 (tolerância 3 min): em TODAS, proxima_consulta_em <= reserva_ate (10:13:00)!
+do $$
+declare
+  v_i integer;
+  v_t timestamptz := timestamptz '2026-12-22 10:07:00+00';
+  v_prox timestamptz;
+begin
+  for v_i in 1..4 loop
+    perform set_config('frila.agora', v_t::text, true);
+    perform privado.aplicar_consulta_cobranca_pagamento(
+      null, pg_temp.chave(610), 'pay_987_10', pg_temp.chave(610)::text, 'wal_emissora', null,
+      'CONSULTA_FALHOU', null, null, null, 'http_503', 0, null, null, null, false, true, null
+    );
+    select proxima_consulta_em into v_prox from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(610);
+    if v_prox > timestamptz '2026-12-22 10:13:00+00' then
+      raise exception 'falha % antes do vencimento pulou reserva_ate: proxima_consulta_em=%', v_i, v_prox;
+    end if;
+    v_t := v_t + interval '30 seconds';
+  end loop;
+end $$;
+select pass('1, 2, 3 e 4 falhas antes do vencimento (tolerância 3 min) mantêm proxima_consulta_em <= reserva_ate');
+
+-- Mesma garantia em 611 (tolerância 0 min -> teto 10:10:00) e 612 (tolerância 5 min -> teto 10:15:00)
+select set_config('frila.agora', '2026-12-22 10:08:00+00', true);
+do $$
+declare v_i integer;
+begin
+  for v_i in 1..4 loop
+    perform privado.aplicar_consulta_cobranca_pagamento(
+      null, pg_temp.chave(611), 'pay_987_11', pg_temp.chave(611)::text, 'wal_emissora', null,
+      'CONSULTA_FALHOU', null, null, null, 'http_503', 0, null, null, null, false, true, null
+    );
+    perform privado.aplicar_consulta_cobranca_pagamento(
+      null, pg_temp.chave(612), 'pay_987_12', pg_temp.chave(612)::text, 'wal_emissora', null,
+      'CONSULTA_FALHOU', null, null, null, 'http_503', 0, null, null, null, false, true, null
+    );
+  end loop;
+end $$;
+select is(
+  (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(611)),
+  timestamptz '2026-12-22 10:10:00+00',
+  '4 falhas antes do vencimento com tolerância 0 min limitam proxima_consulta_em a reserva_ate (10:10)'
+);
+select is(
+  (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(612)),
+  timestamptz '2026-12-22 10:15:00+00',
+  '4 falhas antes do vencimento com tolerância 5 min limitam proxima_consulta_em a reserva_ate (10:15)'
+);
+
+-- Provedor volta em reserva_ate (10:13 para 610 -> PENDING solta; 10:10 para 611 -> RECEIVED grava recebimento sem perder consulta!)
+update privado.pagamento_reconciliacao_estado set falhas_provedor = 0, alerta_episodio_emitido = false where id;
+
+select set_config('frila.agora', '2026-12-22 10:10:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm611_final', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(611);
+select ok((select m is not null from pg_temp.marcas where k = 'm611_final'), '611 (tolerância 0) entra na consulta final em 10:10 após 4 falhas prévias');
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(611), 'pay_987_11', pg_temp.chave(611)::text, 'wal_emissora', 'fat_11',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', 0, 'so_data', null, date '2026-12-22',
+    false, false, (select m from pg_temp.marcas where k = 'm611_final')
+  ),
+  'recebida',
+  '611 paga nesse meio-tempo é encontrada na consulta final em 10:10 e não perde a vaga'
+);
+
+select set_config('frila.agora', '2026-12-22 10:13:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm610_final', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(610);
+select ok((select m is not null from pg_temp.marcas where k = 'm610_final'), '610 (tolerância 3 min) entra na consulta final em 10:13 após 4 falhas prévias');
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(610), 'pay_987_10', pg_temp.chave(610)::text, 'wal_emissora', null,
+    'PENDING', null, null, null, 'pending', 0, null, null, null,
+    false, false, (select m from pg_temp.marcas where k = 'm610_final')
+  ),
+  'reserva_solta',
+  '610 não paga é solta pela consulta final em 10:13 após 4 falhas prévias'
+);
+
+-- 612 (tolerância 5 min): provedor volta em 10:15 e solta
+select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm612_final', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(612);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(612), 'pay_987_12', pg_temp.chave(612)::text, 'wal_emissora', null,
+    'OVERDUE', null, null, null, 'overdue', 0, null, null, null,
+    false, false, (select m from pg_temp.marcas where k = 'm612_final')
+  ),
+  'reserva_solta',
+  '612 (tolerância 5 min) é solta pela consulta final em 10:15 após 4 falhas prévias'
 );
 
 -- ── 11. Cobertura de mutação das 3 novas constraints (conferindo nome exato) ─
