@@ -47,12 +47,16 @@ def nova_cobranca(cotar, chave):
               privado.agora() + interval '10 minutes') returning id;""").strip()
     marca = a.sql("select marca from privado.reivindicar_busca_pix('wal_emissora');").strip()
     exigir(marca, 'nada reivindicado')
-    return (f"select privado.concluir_busca_pix('{cobranca}','{marca}','codigo-da-corrida');",
-            lambda estado: f"update privado.pagamento_cobranca set cobranca_estado='{estado}' where id='{cobranca}';")
+    return (cobranca, f"select privado.concluir_busca_pix('{cobranca}','{marca}','codigo-da-corrida');",
+            lambda estado: pagar(f"id='{cobranca}'") if estado == 'recebida' else
+                f"update privado.pagamento_cobranca set cobranca_estado='{estado}' where id='{cobranca}';")
+
+def estado_de(cobranca):
+    return obs.sql(f"select cobranca_estado from privado.pagamento_cobranca where id='{cobranca}';").strip()
 
 # 1 e 2. A cobrança é solta, ou paga, primeiro: a conclusão atrasada espera e descarta.
 for estado, cotar, chave in (('expirada', 'pg_temp.cotar(1)', 31), ('recebida', 'pg_temp.cotar_b(1)', 41)):
-    concluir, mudar = nova_cobranca(cotar, chave)
+    cobranca, concluir, mudar = nova_cobranca(cotar, chave)
     a.sql('begin;'); b.sql('begin;')
     a.sql(mudar(estado))
     b.enviar(concluir)
@@ -61,9 +65,10 @@ for estado, cotar, chave in (('expirada', 'pg_temp.cotar(1)', 31), ('recebida', 
     exigir(b.ler()[0].strip() == 'descartado', f'resposta atrasada não foi descartada ({estado})')
     b.sql('commit;')
     exigir(guardados() == '0', f'código gravado depois de {estado}')
+    exigir(estado_de(cobranca) == estado, f'cobrança não ficou {estado}')
 
 # 3. A conclusão chega primeiro: o pagamento espera e o gatilho apaga.
-concluir, mudar = nova_cobranca('pg_temp.cotar(2)', 32)
+cobranca, concluir, mudar = nova_cobranca('pg_temp.cotar(2)', 32)
 a.sql('begin;'); b.sql('begin;')
 exigir(a.sql(concluir).strip() == 'guardado', 'não guardou')
 b.enviar(mudar('recebida'))
@@ -72,6 +77,7 @@ a.sql('commit;')
 b.ler()
 b.sql('commit;')
 exigir(guardados() == '0', 'código sobrou depois de pago')
+exigir(estado_de(cobranca) == 'recebida', 'pagamento não foi gravado')
 
 for s in (a, b, obs):
     s.fechar()
