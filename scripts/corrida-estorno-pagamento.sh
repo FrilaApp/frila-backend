@@ -256,7 +256,36 @@ try:
         b.sql('commit;'); a.sql('commit;')
         exigir(obs.sql('select count(*) from privado.pagamento_devolucao_pendente where cobranca_id=pg_temp.chave(42);')=='1',
             'cancelamento não registrou')
-    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação, confirmação do turno, check-in, fechamento dos turnos e rotina de devolução, 10 rodadas cada, 0 deadlocks', flush=True)
+    # 8. Duas rotinas disputando o último espaço do teto: só uma registra.
+    for rodada in range(10):
+        prefixo = f'68{rodada}'
+        preparar(prefixo)
+        segundo_pedido(prefixo)
+        # Duas cobranças pagas sem turno, sem estorno anterior, e espaço para uma só.
+        obs.sql('''update privado.pagamento_devolucao_pendente set motivo='fora_da_prova' where motivo is null;''')
+        for n, pos, prof in ((4, 24, 3), (5, 25, 6)):
+            obs.sql(f'''insert into public.posicao(id,vaga_id,inicio_em,fim_em)
+                  select pg_temp.chave({pos}),vaga_id,inicio_em,fim_em from public.posicao where id=pg_temp.chave(2{n - 3});
+              insert into privado.pagamento_cotacao(id,posicao_id,contratante_id,favorecido_profissional_id)
+                values(pg_temp.chave(3{n}),pg_temp.chave({pos}),pg_temp.chave(1),pg_temp.chave({prof}));
+              insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
+                values(pg_temp.chave(4{n}),pg_temp.chave(3{n}),'teste','recebedora',privado.agora()+interval '10 minutes');''')
+        obs.sql('''update privado.pagamento_configuracao set devolucao_automatica_teto_centavos=
+            (select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(34));''')
+        for n in (4, 5):
+            obs.sql(f'''update privado.pagamento_cobranca set cobranca_estado='revisao_manual',
+                conta_emissora_id='''' + conta(prefixo) + f'''',provedor_cobranca_id='pay{n}_{prefixo}',
+                recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
+                recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(3{n}))
+              where id=pg_temp.chave(4{n});''')
+        a.sql('begin;'); b.sql('begin;')
+        a.sql('select privado.processar_devolucao_sem_turno();')
+        b.enviar('select privado.processar_devolucao_sem_turno();')
+        bloqueada(b,a)
+        a.sql('commit;'); b.ler(); b.sql('commit;')
+        exigir(obs.sql(f'''select count(*) from privado.pagamento_pedido_estorno
+            where automatico and conta_emissora_id='''' + conta(prefixo) + '''';''')=='1', 'passaram juntas pelo teto')
+    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação, confirmação do turno, check-in, fechamento dos turnos, rotina de devolução e teto diário, 10 rodadas cada, 0 deadlocks', flush=True)
     obs.sql('delete from privado.pagamento_configuracao;')
 finally:
     for sessao in (a,b,obs):

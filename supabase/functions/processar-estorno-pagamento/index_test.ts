@@ -448,3 +448,27 @@ Deno.test("desligado: nenhuma devolução vira pedido", async () => {
   await c.rodar(env({ ASAAS_LIGADO: "nao" }));
   assertEquals(c.devolucoes.chamadas, 0);
 });
+
+Deno.test("automático: só envia cobrança paga, sem disputa, com valor e divisão exatos", async () => {
+  const exata = { ...cobranca(), split: [{ id: "spl_1", walletId: "wal_prof_0001", status: "DONE", totalValue: 130 }] };
+  const casos: [string, unknown][] = [
+    ["disputa", { ...exata, status: "CHARGEBACK_REQUESTED" }],
+    ["removida", { ...exata, deleted: true }],
+    ["um centavo a menos", { ...exata, value: 142.99 }],
+    ["outra divisão", { ...exata, split: [{ ...exata.split[0], totalValue: 129.99 }] }],
+    ["duas divisões", {
+      ...exata,
+      split: [...exata.split, { ...exata.split[0], id: "spl_2", walletId: "wal_x_0002", totalValue: 1 }],
+    }],
+  ];
+  const automatico = () => pedido({ acao: "enviar", automatico: true, valor_centavos: 14300, repasse_centavos: 13000 });
+  for (const [nome, resposta] of casos) {
+    const c = cenario([automatico()], () => [200, resposta]);
+    await c.rodar(env());
+    assertEquals(c.posts().length, 0, nome);
+    assertEquals(c.conclusoes[0].motivo, "releitura_divergente", nome);
+  }
+  const c = cenario([automatico()], () => [200, exata]);
+  await c.rodar(env());
+  assertEquals(c.posts().length, 1);
+});

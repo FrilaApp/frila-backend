@@ -45,6 +45,8 @@ export interface PedidoEstorno {
   estornos_conhecidos: number;
   concluidos_mesmo_valor: number;
   cancelados_mesmo_valor: number;
+  /** Pix recebido sem turno: a releitura antes do envio exige cobrança paga, inteira e sem disputa. */
+  automatico?: boolean;
 }
 
 export interface Conclusao {
@@ -182,6 +184,15 @@ export async function processarUmEstorno(
     };
   }
   const split = cobranca.splits.filter((s) => s.carteiraId === p.carteira_destino_id);
+  // Sem ninguém olhando, qualquer diferença segura: paga, sem remoção nem disputa, valor e divisão exatos.
+  if (
+    p.automatico &&
+    (!["RECEIVED", "CONFIRMED"].includes(cobranca.estado) || cobranca.removida ||
+      cobranca.valorCentavos !== p.valor_centavos || cobranca.splits.length !== 1 ||
+      split.length !== 1 || split[0].valorCentavos !== p.repasse_centavos)
+  ) {
+    return { resultado: semEnvio, http: 200, motivo: "releitura_divergente" };
+  }
   if (p.repasse_centavos > 0 && split.length !== 1) {
     return {
       resultado: semEnvio,
@@ -254,6 +265,7 @@ function lerPedido(linhas: readonly Record<string, unknown>[]): PedidoEstorno | 
     estornos_conhecidos: Number(r.estornos_conhecidos),
     concluidos_mesmo_valor: Number(r.concluidos_mesmo_valor),
     cancelados_mesmo_valor: Number(r.cancelados_mesmo_valor),
+    ...(r.automatico === true ? { automatico: true } : {}),
   };
 }
 
@@ -269,7 +281,9 @@ export function criarSqlClient(url: string): SqlClient {
   return {
     processarDevolucao: () =>
       com(async (sql) => {
-        const [r] = await sql`select privado.processar_devolucao_pendente() as feito`;
+        // O CASE garante a ordem: o cancelamento primeiro; o pagamento sem turno só quando não há mais nenhum.
+        const [r] = await sql`select case when privado.processar_devolucao_pendente() then true
+          else privado.processar_devolucao_sem_turno() end as feito`;
         return r.feito === true;
       }),
     reivindicar: () => com(async (sql) => lerPedido(await sql`select * from privado.reivindicar_pedido_estorno()`)),
@@ -280,7 +294,10 @@ export function criarSqlClient(url: string): SqlClient {
       }),
     reivindicarEnvio: (conta, saldo) =>
       com(async (sql) =>
-        lerPedido(await sql`select * from privado.reivindicar_envio_estorno(${conta}, ${saldo}::bigint)`)
+        lerPedido(
+          await sql`select r.*, p.automatico from privado.reivindicar_envio_estorno(${conta}, ${saldo}::bigint) r
+            join privado.pagamento_pedido_estorno p on p.id = r.pedido_id`,
+        )
       ),
     recusarCredencial: (http) =>
       com(async (sql) => {
