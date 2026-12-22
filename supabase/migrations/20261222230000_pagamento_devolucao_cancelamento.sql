@@ -18,6 +18,7 @@ create table privado.pagamento_devolucao_pendente (
   criada_em timestamptz not null default privado.agora(),
   proxima_em timestamptz,
   processada_em timestamptz,
+  falhas_passageiras integer not null default 0,
   constraint pagamento_devolucao_pendente_uma_por_cobranca unique (cobranca_id),
   constraint pagamento_devolucao_pendente_origem_valida check (
     (origem = 'cancelamento' and ocorrencia_id is not null and situacao in ('a_processar', 'processada'))
@@ -70,6 +71,7 @@ declare
   v_repasse bigint;
   v_p privado.pagamento_pedido_estorno;
   v_erro text;
+  v_passageiro boolean;
 begin
   if not exists (select from privado.pagamento_configuracao where id and processamento_ativo) then
     return false;
@@ -109,12 +111,17 @@ begin
     -- Fica na fila, com espera; uma linha com erro não para as outras. Só o código do erro é guardado.
     get stacked diagnostics v_erro = message_text;
     v_erro := case when v_erro ~ '^[a-z0-9_]{1,60}$' then v_erro else 'erro_' || lower(sqlstate) end;
+    -- Disputa de travas passa sozinha: volta logo e só alerta se repetir.
+    v_passageiro := sqlstate in ('40P01', '40001', '55P03');
     update privado.pagamento_devolucao_pendente
        set motivo = v_erro,
-           proxima_em = v_agora + case when v_erro = 'estorno_em_andamento' then interval '5 minutes'
+           falhas_passageiras = case when v_passageiro then falhas_passageiras + 1 else 0 end,
+           proxima_em = v_agora + case when v_passageiro then interval '1 minute'
+                                       when v_erro = 'estorno_em_andamento' then interval '5 minutes'
                                        else interval '1 hour' end
      where id = v_d.id;
-    if v_erro <> 'estorno_em_andamento' and v_d.motivo is distinct from v_erro then
+    if (v_passageiro and v_d.falhas_passageiras = 1)
+       or (not v_passageiro and v_erro <> 'estorno_em_andamento' and v_d.motivo is distinct from v_erro) then
       perform privado.registrar_falha_execucao('pedido_estorno', 'devolucao_nao_registrada',
         jsonb_build_object('cobranca_id', v_d.cobranca_id, 'motivo', v_erro));
     end if;

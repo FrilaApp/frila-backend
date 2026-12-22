@@ -1,7 +1,7 @@
 -- PR-08c: o cancelamento de turno pago registra a devolução; pagamento sem turno é só listado.
 
 begin;
-select plan(31);
+select plan(38);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -133,7 +133,7 @@ $$;
 select pg_temp.cobrar(1);
 select pg_temp.receber(1, 'recebida', 13488, true);
 select is(pg_temp.fila(), 0, 'turno pago e de pé: nada');
-select pg_temp.cancelar(26);
+select pg_temp.cancelar(27);
 select is(pg_temp.fila(), 0, 'cancelamento sem pagamento não grava nada');
 select pg_temp.cancelar(21);
 select is((pg_temp.linha(1)).origem || '/' || (pg_temp.linha(1)).situacao, 'cancelamento/a_processar',
@@ -195,6 +195,31 @@ select pg_temp.cobrar(5);
 update privado.pagamento_cobranca set recebimento_divergente = true where id = pg_temp.chave(45);
 select pg_temp.receber(5, 'revisao_manual', 13488);
 select is((pg_temp.linha(5)).id, null, 'divergente não entra na lista');
+
+-- ── 6. Erro passageiro volta em 1 minuto e só alerta se repetir ──────────────
+select pg_temp.cobrar(6);
+select pg_temp.receber(6, 'recebida', 13488, true);
+select pg_temp.cancelar(26);
+create function pg_temp.disputa() returns trigger language plpgsql as $$
+begin
+  raise exception 'deadlock detected' using errcode = '40P01';
+end $$;
+create trigger teste_disputa before insert on privado.pagamento_pedido_estorno
+  for each row execute function pg_temp.disputa();
+select is(privado.processar_devolucao_pendente(), true, 'tenta e esbarra na disputa');
+select is((pg_temp.linha(6)).motivo, 'erro_40p01', 'guarda só o código');
+select is((pg_temp.linha(6)).proxima_em, privado.agora() + interval '1 minute', 'volta em 1 minuto');
+select is(pg_temp.alertas('devolucao_nao_registrada'), 0, 'uma vez não alerta');
+select pg_temp.passar('1 minute');
+select privado.processar_devolucao_pendente();
+select is(pg_temp.alertas('devolucao_nao_registrada'), 1, 'repetiu: alerta');
+select pg_temp.passar('1 minute');
+select privado.processar_devolucao_pendente();
+select is(pg_temp.alertas('devolucao_nao_registrada'), 1, 'e não repete o alerta');
+drop trigger teste_disputa on privado.pagamento_pedido_estorno;
+select pg_temp.passar('1 minute');
+select privado.processar_devolucao_pendente();
+select is((pg_temp.linha(6)).situacao, 'processada', 'passada a disputa, registra');
 
 select * from finish();
 rollback;
