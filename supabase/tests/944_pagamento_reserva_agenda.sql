@@ -1,5 +1,5 @@
 begin;
-select plan(14);
+select plan(18);
 insert into privado.ambiente(id,eh_teste) values(true,true) on conflict(id) do update set eh_teste=true;
 -- Dados sintéticos compartilhados com a prova em várias conexões.
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
@@ -13,6 +13,10 @@ from generate_series(1,2) i;
 
 insert into public.profissional(id,usuario_id,ponto_base)
 values(pg_temp.chave(3),pg_temp.chave(2),'POINT(-47 -15)');
+insert into public.usuario(id,perfil,nome,telefone,email,nascimento,termos_versao,termos_aceite_em)
+values(pg_temp.chave(5),'profissional','Teste B','+5561994400005','p5@example.test','1990-01-01','2026-09-22',now());
+insert into public.profissional(id,usuario_id,ponto_base)
+values(pg_temp.chave(6),pg_temp.chave(5),'POINT(-47 -15)');
 insert into public.estabelecimento(id,nome,documento,tipo,endereco,ponto)
 values(pg_temp.chave(4),'Casa teste','TESTE944000000','outro','Local','POINT(-47 -15)');
 insert into public.membro_estabelecimento(usuario_id,estabelecimento_id,papel)
@@ -33,9 +37,13 @@ create function pg_temp.cotar(i int) returns void language sql as $$
   insert into privado.pagamento_cotacao(id,posicao_id,contratante_id,favorecido_profissional_id)
   values(pg_temp.chave(30+i),pg_temp.chave(20+i),pg_temp.chave(1),pg_temp.chave(3))
 $$;
-create function pg_temp.cobrar(i int, externo text default null) returns void language sql as $$
+create function pg_temp.cobrar(i int, externo text default null, para_b boolean default false) returns void language sql as $$
   insert into privado.pagamento_cobranca(cotacao_id,provedor,conta_emissora_id,conta_recebedora_id,provedor_cobranca_id,pix_expira_em)
-  values(pg_temp.chave(30+i),'teste','emissora','recebedora',externo,privado.agora()+interval '10 minutes')
+  values(pg_temp.chave((case when para_b then 40 else 30 end)+i),'teste','emissora','recebedora',externo,privado.agora()+interval '10 minutes')
+$$;
+create function pg_temp.cotar_b(i int) returns void language sql as $$
+  insert into privado.pagamento_cotacao(id,posicao_id,contratante_id,favorecido_profissional_id)
+  values(pg_temp.chave(40+i),pg_temp.chave(20+i),pg_temp.chave(1),pg_temp.chave(6))
 $$;
 -- Fim dos dados sintéticos.
 
@@ -78,5 +86,21 @@ select ok(not exists(select from pg_proc where pronamespace='privado'::regnamesp
   and prosrc ~* 'from public[.]profissional[^;]*for update'),'nenhuma trava exclusiva no perfil');
 select is((select count(*) from privado.pagamento_evento where estado_novo='revisao_manual'),2::bigint,
   'cancelamento e mudança de conta deixam trilha');
+-- Mesma posição, outro profissional. A transição anterior para revisão
+-- continua protegendo aquela posição. Usar uma posição nova para a troca.
+update public.usuario set demonstracao=false where id=pg_temp.chave(2);
+insert into public.posicao(id,vaga_id,inicio_em,fim_em)
+select pg_temp.chave(23),id,inicio_em,fim_em from public.vaga where id=pg_temp.chave(11);
+select pg_temp.cotar(3);
+select pg_temp.cotar_b(3);
+select pg_temp.cobrar(3,'pix-a');
+select throws_ok('select pg_temp.cobrar(3,null,true)','23505',null,'3. B não toma a reserva de A antes do vencimento');
+select set_config('frila.agora',(select pix_expira_em::text from privado.pagamento_cobranca
+  where provedor_cobranca_id='pix-a'),true);
+select lives_ok('select pg_temp.cobrar(3,null,true)','3. B ocupa a posição de A no vencimento');
+select is((select cobranca_estado from privado.pagamento_cobranca where provedor_cobranca_id='pix-a'),
+  'expirada','3. expira a reserva do outro profissional');
+select is((select favorecido_profissional_id from privado.pagamento_cobranca
+  where posicao_id=pg_temp.chave(23) and cobranca_estado='aguardando_pix'),pg_temp.chave(6),'3. só B ocupa a posição');
 select * from finish();
 rollback;

@@ -67,6 +67,8 @@ bateria = [
     (cobrar, excluir, ('00000', 'PGRST')),
     ('select pg_temp.cobrar(2);', 'select privado.travar_agenda_pagamento(pg_temp.chave(3));', ('00000',)),
     (cobrar, cobrar, ('23505','23P01')),
+    # Após vencerem A em X e B em Y, disputar B em X e A em Y nas duas ordens.
+    ('select pg_temp.cobrar(1,null,true);', 'select pg_temp.cobrar(2);', ('00000',)),
 ]
 
 def exigir(condicao, contexto):
@@ -104,7 +106,10 @@ try:
             obs.sql('begin;\n'+dados.replace('944',prefixo).replace('@example.test',prefixo+'@example.test')+'\nselect pg_temp.cotar(1); select pg_temp.cotar(2); commit;')
             if n in (3,5):
                 obs.sql(cobrar)
-            if n==5:
+            if n==7:
+                obs.sql("select pg_temp.cotar_b(1); select pg_temp.cotar_b(2);")
+                obs.sql("select pg_temp.cobrar(1); select pg_temp.cobrar(2,null,true);")
+            if n in (5,7):
                 for sessao in (a,b):
                     sessao.sql("select set_config('frila.agora',(now()+interval '11 minutes')::text,false);")
             invertida = rodada%2
@@ -123,7 +128,15 @@ try:
                 exigir(obs.sql("select estado from public.usuario where id=pg_temp.chave(2);")=='anonimizada','conta não excluída')
             if n==5:
                 exigir(estado=='expirada,aguardando_pix',estado)
-        print(f'L-{n}: 10 disputas observadas, 0 deadlocks',flush=True)
+            if n==7:
+                troca = obs.sql("""select count(*) filter (where cobranca_estado='expirada') = 2
+                  and count(*) filter (where cobranca_estado='aguardando_pix' and
+                    (posicao_id,favorecido_profissional_id) in
+                    ((pg_temp.chave(21),pg_temp.chave(6)),(pg_temp.chave(22),pg_temp.chave(3)))) = 2
+                  from privado.pagamento_cobranca where posicao_id in (pg_temp.chave(21),pg_temp.chave(22));""")
+                exigir(troca=='t',estado)
+        caso = 'troca A/B' if n==7 else f'L-{n}'
+        print(f'{caso}: 10 disputas observadas, 0 deadlocks',flush=True)
     obs.sql('delete from privado.pagamento_configuracao;')
 finally:
     for sessao in (a,b,obs):
