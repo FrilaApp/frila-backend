@@ -122,7 +122,7 @@ begin
     -- Disputa de travas: a linha fica como estava e volta na próxima rodada.
     if sqlstate in ('40P01', '40001', '55P03') then return false; end if;
     get stacked diagnostics v_erro = message_text;
-    v_erro := case when sqlstate = 'PGRST' then v_erro::jsonb ->> 'code' else 'erro_' || lower(sqlstate) end;
+    v_erro := privado.codigo_do_erro(v_erro, sqlstate);
     update privado.pagamento_devolucao_pendente set motivo = v_erro where id = v_d.id;
     perform privado.registrar_falha_execucao('pedido_estorno', 'devolucao_nao_registrada',
       jsonb_build_object('cobranca_id', v_d.cobranca_id, 'motivo', v_erro));
