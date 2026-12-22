@@ -147,10 +147,12 @@ select set_eq(
     'apagar_registros_de_aparelho_vencidos',
     -- Apaga a entrada não terminada depois de 1 dia, uma vez por dia (LGPD, 20261220110500).
     'apagar_entradas_nao_terminadas',
+    -- Apaga avisos de pagamento após 180 dias de retenção, uma vez por dia (PR-09a, 20261222150000).
+    'limpar_avisos_pagamento_vencidos',
     -- Varre reservas de pagamento vencidas (1 agenda por transação, sem tocar em envio incerto, PR-08a).
     'varrer_reservas_pagamento_vencidas'
   ],
-  'Os jobs agendados são exatamente os trinta conhecidos: job novo entra aqui junto com a migração');
+  'Os jobs agendados são exatamente os trinta e um conhecidos: job novo entra aqui junto com a migração');
 
 select * from finish();
 rollback;
