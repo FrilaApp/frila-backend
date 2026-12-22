@@ -1509,7 +1509,7 @@ create unique index pagamento_estorno_um_por_emissora on privado.pagamento_pedid
 alter table privado.pagamento_pedido_estorno enable row level security;
 revoke all on privado.pagamento_pedido_estorno from public, anon, authenticated, service_role;
 
-create function privado.recusar_devolucao_total(p_pedido_id uuid, p_motivo text)
+create function privado.recusar_devolucao(p_pedido_id uuid, p_motivo text)
 returns privado.pagamento_pedido_estorno language plpgsql security definer set search_path = '' as $$
 declare
   v_p privado.pagamento_pedido_estorno;
@@ -1521,7 +1521,7 @@ begin
   returning * into v_p;
   update privado.pagamento_intencao_estorno set estado = 'recusada' where id = v_p.intencao_id;
   perform privado.registrar_falha_execucao(
-    'pedido_estorno', 'devolucao_total_recusada',
+    'pedido_estorno', 'devolucao_recusada',
     jsonb_build_object('cobranca_id', v_p.cobranca_id, 'motivo', p_motivo));
   return v_p;
 end $$;
@@ -1603,9 +1603,9 @@ begin
   returning * into v_p;
 
   -- A recusa fica gravada, com motivo e alerta: um erro desfaria o próprio alerta.
-  v_recusa := privado.motivo_recusa_devolucao_total(p_cobranca_id, p_valor_centavos);
+  v_recusa := privado.motivo_recusa_devolucao(p_cobranca_id);
   if v_recusa is not null then
-    v_p := privado.recusar_devolucao_total(v_p.id, v_recusa);
+    v_p := privado.recusar_devolucao(v_p.id, v_recusa);
   end if;
 
   return v_p;
@@ -1707,11 +1707,11 @@ begin
   end loop;
 end $$;
 
--- Devolução TOTAL de cobrança `recebida` só é automática com o turno comprovadamente desfeito antes do
+-- Devolver QUALQUER valor de cobrança `recebida` só é automático com o turno comprovadamente desfeito antes do
 -- início, por ato de pessoa e sem check-in. Nulo: pode. Senão, o motivo da recusa. `autor_id` e `falta`
 -- não provam nada: o fechamento automático grava o próprio profissional como autor. Quem chama já travou a
 -- posição e a cobrança. O estorno nunca cancela turno.
-create function privado.motivo_recusa_devolucao_total(p_cobranca_id uuid, p_valor_centavos bigint)
+create function privado.motivo_recusa_devolucao(p_cobranca_id uuid)
 returns text language sql security definer set search_path = '' as $$
   select case
     when p.estado = 'cumprida' then 'turno_cumprido'
@@ -1722,7 +1722,6 @@ returns text language sql security definer set search_path = '' as $$
     when o.criada_em >= p.inicio_em then 'cancelado_apos_inicio'
   end
     from privado.pagamento_cobranca c
-    join privado.pagamento_cotacao q on q.id = c.cotacao_id
     join public.posicao p on p.id = c.posicao_id
     join public.turno t on t.id = c.turno_id
     left join lateral (
@@ -1731,9 +1730,6 @@ returns text language sql security definer set search_path = '' as $$
        order by x.criada_em desc, x.id desc limit 1) o on true
    where c.id = p_cobranca_id
      and c.cobranca_estado = 'recebida'
-     and p_valor_centavos >= least(q.valor_total_centavos, c.recebimento_valor_centavos)
-           - (select coalesce(sum(i.valor_centavos), 0) from privado.pagamento_intencao_estorno i
-               where i.cobranca_id = c.id and i.estado = 'concluida')
 $$;
 
 -- Um critério só de quem concorre ao envio: a hora chegou, ou espera apenas pela nossa leitura de saldo.
@@ -1846,9 +1842,9 @@ begin
     if not found then continue; end if;
 
     -- Reconferido sob trava, logo antes de o dinheiro sair.
-    v_recusa := privado.motivo_recusa_devolucao_total(v_p.cobranca_id, v_p.valor_centavos);
+    v_recusa := privado.motivo_recusa_devolucao(v_p.cobranca_id);
     if v_recusa is not null then
-      perform privado.recusar_devolucao_total(v_p.id, v_recusa);
+      perform privado.recusar_devolucao(v_p.id, v_recusa);
       continue;
     end if;
 
@@ -2141,8 +2137,8 @@ end $$;
 
 revoke all on function privado.estorno_concorre(privado.pagamento_pedido_estorno) from public, anon, authenticated;
 revoke all on function privado.estorno_dispara_leitura(privado.pagamento_pedido_estorno) from public, anon, authenticated;
-revoke all on function privado.motivo_recusa_devolucao_total(uuid, bigint),
-  privado.recusar_devolucao_total(uuid, text) from public, anon, authenticated, service_role;
+revoke all on function privado.motivo_recusa_devolucao(uuid),
+  privado.recusar_devolucao(uuid, text) from public, anon, authenticated, service_role;
 
 revoke all on function
   privado.dados_pedido_estorno(uuid, text),

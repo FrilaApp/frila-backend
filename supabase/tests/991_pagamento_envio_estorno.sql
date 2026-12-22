@@ -2,7 +2,7 @@
 -- PR-08b: fila do estorno. Só `concluido` devolve; só o total libera posição e agenda; nunca reenvia às cegas.
 
 begin;
-select plan(135);
+select plan(137);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -379,35 +379,39 @@ select privado.anotar_carteira_estorno('emissora', null);
 select privado.anotar_carteira_estorno('emissora', 'carteira_nao_conferida');
 select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 2, 'episódio novo alerta de novo');
 
--- ── 15. Devolução total: só com cancelamento de pessoa antes do início ────────
+-- ── 15. Devolver qualquer valor: só com cancelamento de pessoa antes do início ────────
 -- Só no teste: a ocorrência é imutável.
 alter table public.ocorrencia disable trigger ocorrencia_imutavel;
 create temporary table recusada as select (privado.registrar_pedido_estorno(
   pg_temp.chave(48), 13488, 13000, pg_temp.chave(120))).*;
 select is((select estado || '/' || ultimo_motivo from recusada), 'recusado/turno_de_pe',
   'total com o turno de pé é recusado, com motivo');
-select is(pg_temp.alertas('devolucao_total_recusada'), 1, 'e alerta');
+select is(pg_temp.alertas('devolucao_recusada'), 1, 'e alerta');
 select is(pg_temp.intencao(120), 'recusada', 'a intenção não fica aberta');
-select pg_temp.pedir(8, 100, 0, 121);
-select is((pg_temp.pedido(121)).estado, 'pendente', 'parcial continua aceito');
-select pg_temp.concluir(121, 'concluido');
-select pg_temp.pedir(8, 13388, 13000, 122);
-select is((pg_temp.pedido(122)).ultimo_motivo, 'turno_de_pe', 'o resto que completa o total também é total');
+-- 1 centavo e o total menos 1 centavo seguem a mesma regra.
+create function pg_temp.pedir_quase(um int, quase int) returns text language sql as $$
+  select pg_temp.pedir(8, 1, 0, um);
+  select pg_temp.pedir(8, 13487, 13000, quase);
+  select (pg_temp.pedido(um)).ultimo_motivo || '/' || (pg_temp.pedido(quase)).ultimo_motivo
+$$;
+select is(pg_temp.pedir_quase(121, 122), 'turno_de_pe/turno_de_pe', 'turno de pé: nem 1 centavo');
 
 create function pg_temp.recusa() returns text language sql as $$
-  select privado.motivo_recusa_devolucao_total(pg_temp.chave(48), 13388)
+  select privado.motivo_recusa_devolucao(pg_temp.chave(48))
 $$;
 update public.posicao set estado = 'cumprida', confirmado_em = privado.agora(), profissional_id = (
    select q.favorecido_profissional_id from privado.pagamento_cobranca c
      join privado.pagamento_cotacao q on q.id = c.cotacao_id where c.id = pg_temp.chave(48))
  where id = pg_temp.chave(28);
 select is(pg_temp.recusa(), 'turno_cumprido', 'turno cumprido');
+select is(pg_temp.pedir_quase(125, 126), 'turno_cumprido/turno_cumprido', 'cumprido: nem 1 centavo');
 update public.posicao set estado = 'cancelada' where id = pg_temp.chave(28);
 select is(pg_temp.recusa(), 'sem_ocorrencia_de_cancelamento', 'cancelada sem ocorrência não prova nada');
 select pg_temp.cancelar(28, 'vaga_cancelada', '2 hours');
 select is(pg_temp.recusa(), null, 'cancelada por pessoa antes do início');
 select pg_temp.cancelar(28, 'no_show_sem_checkin', '1 hour');
 select is(pg_temp.recusa(), 'sem_checkin', 'o fechamento automático não serve, mesmo datado antes');
+select is(pg_temp.pedir_quase(127, 128), 'sem_checkin/sem_checkin', 'sem check-in: nem 1 centavo');
 select pg_temp.cancelar(28, 'reabertura_por_atraso', '50 minutes');
 select is(pg_temp.recusa(), 'sem_checkin', 'nem a reabertura por atraso');
 select pg_temp.cancelar(28, 'desisti', '0 seconds');
@@ -419,6 +423,9 @@ delete from public.ocorrencia where posicao_id = pg_temp.chave(28) and criada_em
 update public.turno set checkin_em = privado.agora(), checkin_tipo = 'manual' where id = pg_temp.chave(88);
 select is(pg_temp.recusa(), 'com_checkin', 'com check-in não devolve sozinho');
 update public.turno set checkin_em = null, checkin_tipo = null where id = pg_temp.chave(88);
+select pg_temp.pedir(8, 100, 0, 130);
+select is((pg_temp.pedido(130)).estado, 'pendente', 'cancelamento válido: parcial aceito');
+select pg_temp.concluir(130, 'concluido');
 select pg_temp.pedir(8, 13388, 13000, 123);
 select is((pg_temp.pedido(123)).estado, 'pendente', 'tudo verdade: aceita');
 
