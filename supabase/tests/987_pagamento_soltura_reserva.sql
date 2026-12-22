@@ -55,20 +55,22 @@ values
   (pg_temp.chave(1), pg_temp.chave(4), 'operador'),
   (pg_temp.chave(7), pg_temp.chave(8), 'operador');
 
--- 12 vagas Casa 1 (dias 1..12) + 2 vagas Casa 2 nos mesmos horários dos dias 1 e 2
+-- 12 vagas Casa 1 (dias 6..17) + 2 vagas Casa 2 nos mesmos horários dos dias 6 e 7
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(100 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-  now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Local 1', 'POINT(-47 -15)',
-  13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(100 + i), pg_temp.chave(1)
+  greatest(now(), privado.agora()) + ((i + 5) || ' days')::interval,
+  greatest(now(), privado.agora()) + ((i + 6) || ' days')::interval,
+  'Local 1', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(100 + i), pg_temp.chave(1)
 from generate_series(1, 12) i;
 
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(200 + i), pg_temp.chave(8), funcao_id, inicio_em, fim_em, 'Local 2', 'POINT(-47 -15)',
-  13000, 1, false, false, false, 'Casa 2', 'urgencia', pg_temp.chave(200 + i), pg_temp.chave(7)
+  13000, 1, false, false, false, 'Casa 2', 'selecao', pg_temp.chave(200 + i), pg_temp.chave(7)
   from generate_series(1, 2) i
   join public.vaga on id = pg_temp.chave(100 + i);
 
@@ -76,6 +78,10 @@ insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(300 + i), id, inicio_em, fim_em
   from generate_series(1, 12) i
   join public.vaga on id = pg_temp.chave(100 + i);
+
+insert into public.candidatura (posicao_id, profissional_id)
+select pg_temp.chave(300 + i), pg_temp.chave(3)
+  from generate_series(1, 12) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(400 + i), id, inicio_em, fim_em
@@ -539,7 +545,7 @@ select is(
 );
 update privado.pagamento_configuracao set processamento_ativo = true where id;
 
--- ── 9. Pago depois de pix_expira_em (dentro da tolerância) continua em revisao_manual com recebimento gravado (Ajuste 7) ──
+-- ── 9. Pago depois de pix_expira_em (dentro da tolerância) confirma no PR-09c ──
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
 values (pg_temp.chave(508), pg_temp.chave(308), pg_temp.chave(1), pg_temp.chave(3));
@@ -553,13 +559,13 @@ select is(
     'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', null,
     'so_data', null, date '2026-12-22', false, false, null
   ),
-  'revisao_apos_prazo',
-  'no PR-09e, pago na tolerância (10:12) ainda vai para revisao_apos_prazo (confirmar é do PR-09c)'
+  'recebida',
+  'pago dentro da tolerância (10:12, reserva ativa) confirma e retorna recebida no PR-09c'
 );
 select results_eq(
   $$select cobranca_estado, recebimento_gravado from privado.pagamento_cobranca where id = pg_temp.chave(608)$$,
-  $$values ('revisao_manual'::text, true)$$,
-  'pago na tolerância grava recebimento em revisao_manual'
+  $$values ('recebida'::text, true)$$,
+  'pago na tolerância grava recebimento e confirma como recebida'
 );
 
 -- ── 9b. RECEIVED com marca vencida ainda grava recebimento, sem apagar a marca de uma T1 nova em voo ──

@@ -44,26 +44,32 @@ values
   (pg_temp.chave(1), pg_temp.chave(4), 'operador'),
   (pg_temp.chave(7), pg_temp.chave(8), 'operador');
 
--- Vagas 11..15 na Casa 1 (dias 1..5); Vaga 16 na Casa 2 no MESMO horário da vaga 11 (dia 1)
+-- Vagas 11..15 na Casa 1 (dias 6..10); Vaga 16 na Casa 2 no MESMO horário da vaga 11 (dia 6)
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-  now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Local 1', 'POINT(-47 -15)',
-  13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
+  greatest(now(), privado.agora()) + ((i + 5) || ' days')::interval,
+  greatest(now(), privado.agora()) + ((i + 6) || ' days')::interval,
+  'Local 1', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(10 + i), pg_temp.chave(1)
 from generate_series(1, 5) i;
 
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(16), pg_temp.chave(8), funcao_id, inicio_em, fim_em, 'Local 2', 'POINT(-47 -15)',
-  13000, 1, false, false, false, 'Casa 2', 'urgencia', pg_temp.chave(16), pg_temp.chave(7)
+  13000, 1, false, false, false, 'Casa 2', 'selecao', pg_temp.chave(16), pg_temp.chave(7)
   from public.vaga where id = pg_temp.chave(11);
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
   from generate_series(1, 6) i
   join public.vaga on id = pg_temp.chave(10 + i);
+
+insert into public.candidatura (posicao_id, profissional_id)
+select pg_temp.chave(20 + i), pg_temp.chave(3)
+  from generate_series(1, 6) i;
 
 -- ── 1. Segurança e desligado por padrão ───────────────────────────────────────
 select ok(
@@ -141,8 +147,8 @@ select is(
 
 select is(
   (select estado from public.posicao where id = pg_temp.chave(21)),
-  'aberta',
-  'PR-09b ainda não confirma a posição/turno'
+  'confirmada',
+  'PR-09c confirma a posição/turno na mesma transação do recebimento'
 );
 
 -- Repetição do mesmo aviso já aplicado é idempotente
@@ -218,14 +224,14 @@ select ok(
 );
 rollback to savepoint sp_susp_recebida;
 
--- ── 4. Gravação 1 segundo DEPOIS de pix_expira_em (ainda aguardando_pix) -> revisao_manual + alerta ──
+-- ── 4. Gravação 1 segundo DEPOIS do teto da reserva (ainda aguardando_pix) -> revisao_manual + alerta ──
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
 values (pg_temp.chave(32), pg_temp.chave(22), pg_temp.chave(1), pg_temp.chave(3));
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
 values (pg_temp.chave(42), pg_temp.chave(32), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_2', timestamptz '2026-12-22 10:10:00+00');
 
-select set_config('frila.agora', '2026-12-22 10:10:01+00', true); -- 1 s depois!
+select set_config('frila.agora', '2026-12-22 10:20:01+00', true); -- 1 s depois do teto (10:20:00)!
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     null, pg_temp.chave(42), 'pay_2', pg_temp.chave(42)::text, 'wal_emissora', '222',
@@ -380,11 +386,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
   responsavel_local, modo, chave_cliente, publicado_por)
 values
   (pg_temp.chave(17), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-   now() + interval '7 days', now() + interval '8 days', 'Local 1', 'POINT(-47 -15)',
-   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(17), pg_temp.chave(1)),
+   greatest(now(), privado.agora()) + interval '12 days', greatest(now(), privado.agora()) + interval '13 days', 'Local 1', 'POINT(-47 -15)',
+   13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(17), pg_temp.chave(1)),
   (pg_temp.chave(18), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-   now() + interval '9 days', now() + interval '10 days', 'Local 1', 'POINT(-47 -15)',
-   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(18), pg_temp.chave(1));
+   greatest(now(), privado.agora()) + interval '14 days', greatest(now(), privado.agora()) + interval '15 days', 'Local 1', 'POINT(-47 -15)',
+   13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(18), pg_temp.chave(1));
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(27), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(17)
 union all
