@@ -41,7 +41,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 8) i;
+from generate_series(1, 9) i;
 
 -- A vaga 16 tem o mesmo horário da 11: serve para provar a agenda.
 update public.vaga set (inicio_em, fim_em) = (select inicio_em, fim_em from public.vaga where id = pg_temp.chave(11))
@@ -49,7 +49,7 @@ update public.vaga set (inicio_em, fim_em) = (select inicio_em, fim_em from publ
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 8) i
+  from generate_series(1, 9) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (ativo, processamento_ativo, estorno_ativo, taxa_bps, pagador_taxa)
@@ -369,9 +369,9 @@ select is(pg_temp.provedor_diz(1, 'refunded'), 'estorno_nosso', 'total devolvido
 select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int, 'nenhum alerta');
 select is(pg_temp.provedor_diz(1, 'chargeback_requested'), 'revisao_manual', 'disputa alerta sempre');
 select is(pg_temp.provedor_diz(2, 'refunded'), 'revisao_manual', 'devolvido mais do que pedimos alerta');
-select pg_temp.cobrar(8);
-select pg_temp.receber(8, 'recebida', 13488, true);
-select is(pg_temp.provedor_diz(8, 'refunded'), 'revisao_manual', 'devolução sem pedido nosso alerta');
+select pg_temp.cobrar(9);
+select pg_temp.receber(9, 'recebida', 13488, true);
+select is(pg_temp.provedor_diz(9, 'refunded'), 'revisao_manual', 'devolução sem pedido nosso alerta');
 select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int + 3, 'três alertas');
 
 -- ── 14. Conta não conferida fica gravada, uma vez por episódio ───────────────
@@ -382,8 +382,8 @@ select privado.anotar_carteira_estorno('emissora', 'carteira_nao_conferida');
 select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 2, 'episódio novo alerta de novo');
 
 -- ── 15. Devolver qualquer valor: só com cancelamento de pessoa antes do início ────────
--- A cobrança 8 recebeu estorno externo na seção 13 (PR-13); encerra a nosso favor para testar as regras de turno abaixo.
-select privado.encerrar_contestacao_provedor(pg_temp.chave(48), 'a_nosso_favor', 'teste_991', 'falso_positivo_provedor');
+select pg_temp.cobrar(8);
+select pg_temp.receber(8, 'recebida', 13488, true);
 -- Só no teste: a ocorrência é imutável.
 alter table public.ocorrencia disable trigger ocorrencia_imutavel;
 -- E o check-in gravado em posição cancelada é o da corrida antiga com o cancelamento.

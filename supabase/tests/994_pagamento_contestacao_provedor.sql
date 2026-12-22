@@ -1,7 +1,7 @@
 -- PR-13: marca própria e imutável de contestação/estorno externo vindo do provedor.
 
 begin;
-select plan(38);
+select plan(41);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -383,8 +383,33 @@ select is(
   coalesce(privado.motivo_recusa_devolucao(pg_temp.chave(41)), 'livre') || '/' ||
   exists (select 1 from privado.listar_devolucoes_pendentes()
            where cobranca_id = pg_temp.chave(41) and origem = 'contestacao_provedor'),
-  'false/false/livre/false',
-  'a_nosso_favor libera telas, repasse, devolução e sai da lista'
+  'false/false/contestacao_provedor_encerrada/false',
+  'a_nosso_favor libera telas e repasse e sai da lista, mas mantém devolução automática bloqueada'
+);
+
+-- PR-08d também permanece bloqueado mesmo após encerramento a_nosso_favor.
+select privado.encerrar_contestacao_provedor(pg_temp.chave(47), 'a_nosso_favor', 'op_s3', 'disputa_ganha');
+update privado.pagamento_devolucao_pendente set motivo = null where cobranca_id = pg_temp.chave(47);
+select privado.processar_devolucao_sem_turno();
+select is(
+  (select situacao || '/' || coalesce(motivo, '-') || '/' || (pedido_id is null)
+     from privado.pagamento_devolucao_pendente where cobranca_id = pg_temp.chave(47)),
+  'aguarda_operacao/contestacao_provedor_encerrada/true',
+  'PR-08d mantém devolução automática bloqueada após encerramento a_nosso_favor'
+);
+
+-- Sinal novo do provedor (ESTORNO_OU_DISPUTA) em linha já encerrada gera 1 alerta sem alterar a marca e sem repetir.
+select pg_temp.provedor_diz(1, 'chargeback_requested', null);
+select pg_temp.provedor_diz(1, 'chargeback_requested', null);
+select is(
+  (select k.tipo || '/' || k.motivo_provedor || '/' || k.desfecho || '/' || k.motivo_fechamento || '/' ||
+          (select count(*)::int from privado.falha_execucao f
+            where f.origem = 'aplicar_avisos'
+              and f.codigo = 'contestacao_provedor_apos_encerramento'
+              and f.detalhes ->> 'cobranca_id' = k.cobranca_id::text)
+     from privado.pagamento_contestacao_provedor k where k.cobranca_id = pg_temp.chave(41)),
+  'estorno_externo/refunded/a_nosso_favor/disputa_ganha/1',
+  'sinal novo em linha encerrada gera 1 alerta sem alterar a marca nem repetir'
 );
 
 select throws_ok(
@@ -408,6 +433,40 @@ select is(
            where cobranca_id = pg_temp.chave(42) and origem = 'contestacao_provedor'),
   'false/true/contestacao_provedor_contra_nos/false',
   'contra_nos mantém repasse e devolução bloqueados como fato final'
+);
+
+-- Sinal novo via RECEIVED com valor estornado divergente em linha já encerrada também gera 1 alerta sem repetir.
+select privado.aplicar_consulta_cobranca_pagamento(
+  p_cobranca_id => pg_temp.chave(42),
+  p_recurso_id => 'pay_994_2',
+  p_referencia_externa => pg_temp.chave(42)::text,
+  p_conta_emissora_id => 'emissora',
+  p_status_provedor => 'RECEIVED',
+  p_valor_centavos => 13488,
+  p_split_carteira_id => 'wal_prof_a',
+  p_split_valor_centavos => 13000,
+  p_valor_estornado_centavos => 4000
+);
+select privado.aplicar_consulta_cobranca_pagamento(
+  p_cobranca_id => pg_temp.chave(42),
+  p_recurso_id => 'pay_994_2',
+  p_referencia_externa => pg_temp.chave(42)::text,
+  p_conta_emissora_id => 'emissora',
+  p_status_provedor => 'RECEIVED',
+  p_valor_centavos => 13488,
+  p_split_carteira_id => 'wal_prof_a',
+  p_split_valor_centavos => 13000,
+  p_valor_estornado_centavos => 4000
+);
+select is(
+  (select k.tipo || '/' || k.motivo_provedor || '/' || k.desfecho || '/' ||
+          (select count(*)::int from privado.falha_execucao f
+            where f.origem = 'aplicar_avisos'
+              and f.codigo = 'contestacao_provedor_apos_encerramento'
+              and f.detalhes ->> 'cobranca_id' = k.cobranca_id::text)
+     from privado.pagamento_contestacao_provedor k where k.cobranca_id = pg_temp.chave(42)),
+  'disputa/chargeback_requested/contra_nos/1',
+  'sinal novo em RECEIVED após encerramento gera 1 alerta sem alterar a marca nem repetir'
 );
 
 select * from finish();

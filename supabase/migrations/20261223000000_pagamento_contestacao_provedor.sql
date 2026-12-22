@@ -228,10 +228,10 @@ returns text language sql security definer set search_path = '' as $$
     (select case
         when k.encerrada_em is null then 'contestacao_provedor_aberta'
         when k.desfecho = 'contra_nos' then 'contestacao_provedor_contra_nos'
+        else 'contestacao_provedor_encerrada'
       end
        from privado.pagamento_contestacao_provedor k
-      where k.cobranca_id = p_cobranca_id
-        and (k.encerrada_em is null or k.desfecho = 'contra_nos')))
+      where k.cobranca_id = p_cobranca_id))
 $$;
 
 create or replace function privado.processar_devolucao_sem_turno()
@@ -278,6 +278,9 @@ begin
       when exists (select from privado.pagamento_contestacao_provedor k
                     where k.cobranca_id = v_c.id and k.desfecho = 'contra_nos')
         then 'contestacao_provedor_contra_nos'
+      when exists (select from privado.pagamento_contestacao_provedor k
+                    where k.cobranca_id = v_c.id)
+        then 'contestacao_provedor_encerrada'
       when v_c.cobranca_estado <> 'revisao_manual' or v_c.recebimento_divergente
         or v_c.recebimento_valor_centavos is distinct from v_q.valor_total_centavos
         then 'valor_ou_divisao_divergente'
@@ -1193,6 +1196,28 @@ begin
               'valor_estornado_centavos', p_valor_estornado_centavos
             )
           );
+        elsif exists (
+          select 1
+            from privado.pagamento_contestacao_provedor k
+           where k.cobranca_id = v_c.id
+             and k.encerrada_em is not null
+        ) and not exists (
+          select 1
+            from privado.falha_execucao f
+           where f.origem = 'aplicar_avisos'
+             and f.codigo = 'contestacao_provedor_apos_encerramento'
+             and f.detalhes ->> 'cobranca_id' = v_c.id::text
+        ) then
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'contestacao_provedor_apos_encerramento',
+            jsonb_build_object(
+              'cobranca_id', v_c.id,
+              'tipo', v_tipo_contestacao,
+              'motivo', v_motivo_contestacao,
+              'valor_estornado_centavos', p_valor_estornado_centavos
+            )
+          );
         end if;
       end if;
 
@@ -1751,6 +1776,28 @@ begin
           perform privado.registrar_falha_execucao(
             'aplicar_avisos',
             'contestacao_provedor_sem_pedido',
+            jsonb_build_object(
+              'cobranca_id', v_c.id,
+              'tipo', 'estorno_externo',
+              'motivo', 'estorno_parcial_em_recebida',
+              'valor_estornado_centavos', p_valor_estornado_centavos
+            )
+          );
+        elsif exists (
+          select 1
+            from privado.pagamento_contestacao_provedor k
+           where k.cobranca_id = v_c.id
+             and k.encerrada_em is not null
+        ) and not exists (
+          select 1
+            from privado.falha_execucao f
+           where f.origem = 'aplicar_avisos'
+             and f.codigo = 'contestacao_provedor_apos_encerramento'
+             and f.detalhes ->> 'cobranca_id' = v_c.id::text
+        ) then
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'contestacao_provedor_apos_encerramento',
             jsonb_build_object(
               'cobranca_id', v_c.id,
               'tipo', 'estorno_externo',
