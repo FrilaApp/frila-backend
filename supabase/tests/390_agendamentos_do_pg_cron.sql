@@ -146,9 +146,11 @@ select set_eq(
     -- Apaga o aparelho confiável e o pedido de confirmação 30 dias depois de vencidos, uma vez por dia (20261219234000).
     'apagar_registros_de_aparelho_vencidos',
     -- Apaga a entrada não terminada depois de 1 dia, uma vez por dia (LGPD, 20261220110500).
-    'apagar_entradas_nao_terminadas'
+    'apagar_entradas_nao_terminadas',
+    -- Varre reservas de pagamento vencidas (1 agenda por transação, sem tocar em envio incerto, PR-08a).
+    'varrer_reservas_pagamento_vencidas'
   ],
-  'Os jobs agendados são exatamente os vinte e nove conhecidos: job novo entra aqui junto com a migração');
+  'Os jobs agendados são exatamente os trinta conhecidos: job novo entra aqui junto com a migração');
 
 select * from finish();
 rollback;
