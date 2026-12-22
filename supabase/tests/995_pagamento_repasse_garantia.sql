@@ -1,7 +1,7 @@
 -- PR-11a: situação do repasse pela garantia (ACTIVE/DONE/404, nao_verificado, devolvido e contestação).
 
 begin;
-select plan(36);
+select plan(40);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -280,7 +280,28 @@ select is(
   'sinal novo após encerramento segura o repasse ao reaplicar DONE'
 );
 
--- ── 9. Validações e recusa de credencial ─────────────────────────────────────
+-- ── 9. Validações, restrições CHECK e recusa de credencial ──────────────────
+select pg_temp.cobrar_e_receber(9);
+select throws_ok(
+  $$insert into privado.pagamento_repasse (cobranca_id, situacao)
+    values (pg_temp.chave(49), 'invalida')$$,
+  '23514', null, 'CHECK pagamento_repasse_situacao_valida barra situação inválida'
+);
+select throws_ok(
+  $$insert into privado.pagamento_repasse (cobranca_id, garantia_id)
+    values (pg_temp.chave(49), 'id invalido!')$$,
+  '23514', null, 'CHECK pagamento_repasse_garantia_id_valido barra garantia_id inválido'
+);
+select throws_ok(
+  $$insert into privado.pagamento_repasse (cobranca_id, garantia_vence_em)
+    values (pg_temp.chave(49), 'infinity')$$,
+  '23514', null, 'CHECK pagamento_repasse_datas_finitas barra data infinita'
+);
+select throws_ok(
+  $$insert into privado.pagamento_repasse (cobranca_id, motivo)
+    values (pg_temp.chave(49), 'motivo_livre')$$,
+  '23514', null, 'CHECK pagamento_repasse_motivo_valido barra motivo fora do enum'
+);
 select throws_ok(
   $$select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(41), 'invalido')$$,
   'PGRST', null, 'resultado inválido rejeitado'
