@@ -3,11 +3,11 @@
 -- A chave da moderação de fotos (20261223100000): nasce parada; parada ou ilegível, nem o cron nem o gatilho chamam a
 -- Edge Function; fila sem mensagem visível também não chama, e a foto recém-enfileirada já conta como visível; três
 -- falhas seguidas param com um aviso só; parada não gasta reserva; o teste conta no teto do mês; e só gente religa,
--- com motivo e teste da Azure de até 15 minutos. A corrida fica em scripts/corrida-parada-moderacao.sh.
+-- com motivo e teste do provedor de até 15 minutos. A corrida fica em scripts/corrida-parada-moderacao.sh.
 -- Massa sintética; o arquivo desfaz tudo no rollback.
 
 begin;
-select plan(65);
+select plan(68);
 
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local "frila.agora" = '2026-12-23 12:00:00+00';
@@ -36,6 +36,8 @@ select throws_ok($$ insert into privado.moderacao_controle (unica) values (false
   'moderacao_controle_unica: não existe segunda linha');
 select throws_ok($$ update privado.moderacao_controle set parada_motivo = 'qualquer' $$, '23514', null,
   'moderacao_controle_motivo: motivo fora da lista é recusado');
+select throws_ok($$ update privado.moderacao_controle set teste_provedor = 'qualquer' $$, '23514', null,
+  'moderacao_controle_teste_provedor: provedor fora da lista é recusado');
 select ok(not has_table_privilege('service_role', 'privado.moderacao_controle', 'update'),
   'service_role não liga a chave por update direto');
 
@@ -127,9 +129,13 @@ select is(privado.reservar_teste_moderacao('azure', '2099-07', 1), false, 'e res
 -- ── 8. Retomada só com motivo e teste recente ─────────────────────────────────
 select throws_ok($$ select privado.religar_moderacao('Azure voltou') $$, '55000', 'teste_ausente_ou_vencido',
   'sem teste não religa');
-select privado.registrar_teste_moderacao('openai', true);
+select privado.registrar_teste_moderacao('local', true);
+select is((select teste_provedor || '/' || (teste_ok_em is not null) from privado.moderacao_controle), 'local/true',
+  'o teste grava o provedor que passou');
+select privado.registrar_teste_moderacao('azure', false);
+select is((select teste_provedor from privado.moderacao_controle), 'local', 'teste que falha não vira provedor aprovado');
 select throws_ok($$ select privado.religar_moderacao('Azure voltou') $$, '55000', 'teste_ausente_ou_vencido',
-  'teste de outro provedor não serve');
+  'teste que falha apaga o anterior');
 select privado.registrar_teste_moderacao('azure', true);
 set local "frila.agora" = '2026-12-23 12:15:01+00';
 select throws_ok($$ select privado.religar_moderacao('Azure voltou') $$, '55000', 'teste_ausente_ou_vencido',
@@ -138,9 +144,9 @@ set local "frila.agora" = '2026-12-23 12:15:00+00';
 select throws_ok($$ select privado.religar_moderacao('   ') $$, '22023', 'motivo_obrigatorio', 'sem motivo não religa');
 select lives_ok($$ select privado.religar_moderacao(' Azure voltou ') $$, 'com motivo e teste de 15 minutos, religa');
 select is((select parada || '/' || falhas_seguidas || '/' || religada_motivo || '/' ||
-                  (religada_em = '2026-12-23 12:15:00+00') || '/' || (teste_ok_em is null)
+                  (religada_em = '2026-12-23 12:15:00+00') || '/' || (teste_ok_em is null) || '/' || teste_provedor
              from privado.moderacao_controle),
-  'false/0/Azure voltou/true/true', 'motivo e data gravados, contagem zerada e teste consumido');
+  'false/0/Azure voltou/true/true/azure', 'motivo, data e provedor gravados, contagem zerada e teste consumido');
 select is(pg_temp.reservar(), 'ok/2', 'ligada: a foto reserva, e o teste já contava no mês');
 select throws_ok($$ select privado.religar_moderacao('de novo') $$, '55000', 'moderacao_ja_ligada', 'não religa o que está ligado');
 

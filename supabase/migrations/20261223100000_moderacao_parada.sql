@@ -6,7 +6,7 @@
 -- 2. faz privado.disparar_moderar_midia (cron e gatilho) ler a chave e a fila antes de chamar a função;
 -- 3. para sozinha: configuração inválida na hora, ou 3 falhas seguidas do provedor. Um aviso por parada;
 -- 4. confere a chave na mesma transação que reserva a chamada: parada confirmada, nenhuma foto gasta mais reserva;
--- 5. conta o teste do provedor no teto mensal, porque ele consome a mesma cota.
+-- 5. conta o teste de provedor externo no teto mensal, porque ele consome a mesma cota.
 --
 -- Foto parada continua em_analise e na fila; nada é publicado sem aprovação. Sem agendamento novo.
 --
@@ -27,6 +27,8 @@ create table privado.moderacao_controle (
   parada_em       timestamptz not null default privado.agora(),
   falhas_seguidas integer not null default 0,
   teste_ok_em     timestamptz,
+  teste_provedor  text
+                    constraint moderacao_controle_teste_provedor check (teste_provedor in ('azure', 'openai', 'local')),
   religada_em     timestamptz,
   religada_motivo text
 );
@@ -36,7 +38,9 @@ comment on table privado.moderacao_controle is
 comment on column privado.moderacao_controle.parada_motivo is 'Motivo da parada mais recente; continua gravado depois de religar.';
 comment on column privado.moderacao_controle.falhas_seguidas is 'Falhas do provedor desde o último veredito. Na terceira, para.';
 comment on column privado.moderacao_controle.teste_ok_em is
-  'Último teste da Azure com sucesso. Apagado por teste que falha, por nova parada e ao religar: cada teste vale para uma retomada.';
+  'Último teste com sucesso do provedor configurado. Apagado por teste que falha, por nova parada e ao religar: cada teste vale para uma retomada.';
+comment on column privado.moderacao_controle.teste_provedor is
+  'Provedor do último teste com sucesso; continua gravado depois de religar. local só chega aqui onde a Edge Function o permite, nunca no Prod.';
 comment on column privado.moderacao_controle.religada_motivo is 'Motivo escrito por quem religou. Sem dado pessoal (RN15).';
 
 insert into privado.moderacao_controle default values;
@@ -251,7 +255,7 @@ as $$
 $$;
 
 comment on function privado.testar_moderacao() is
-  'Pede à Edge Function um teste da Azure com imagem sintética, mesmo com a moderação parada. O resultado aparece em privado.moderacao_controle.teste_ok_em. Só o service_role executa.';
+  'Pede à Edge Function um teste do provedor configurado com imagem sintética, mesmo com a moderação parada. O resultado aparece em privado.moderacao_controle.teste_ok_em. Só o service_role executa.';
 
 create function privado.reservar_teste_moderacao(p_provedor text, p_mes text, p_teto_mensal integer)
 returns boolean
@@ -284,12 +288,13 @@ security definer
 set search_path = ''
 as $$
   update privado.moderacao_controle
-     set teste_ok_em = case when p_sucesso and p_provedor = 'azure' then privado.agora() end
+     set teste_ok_em    = case when p_sucesso then privado.agora() end,
+         teste_provedor = case when p_sucesso then p_provedor else teste_provedor end
    where unica
 $$;
 
 comment on function privado.registrar_teste_moderacao(text, boolean) is
-  'Grava o resultado do teste do provedor. Só sucesso da Azure libera a retomada; qualquer outro resultado apaga o teste anterior. Só o service_role executa.';
+  'Grava o resultado do teste do provedor e qual foi. Sucesso libera a retomada; falha apaga o teste anterior. Quem barra o provedor local fora de onde ele é permitido é a Edge Function (exigirProvedorReal). Só o service_role executa.';
 
 create function privado.religar_moderacao(p_motivo text)
 returns void
@@ -328,7 +333,7 @@ begin
 end $$;
 
 comment on function privado.religar_moderacao(text) is
-  'Religa a moderação de fotos por decisão humana, com motivo e data gravados. Recusa sem teste da Azure com sucesso nos últimos 15 minutos. Nada no sistema a chama sozinho. Só o service_role executa.';
+  'Religa a moderação de fotos por decisão humana, com motivo e data gravados. Recusa sem teste do provedor configurado com sucesso nos últimos 15 minutos. Nada no sistema a chama sozinho. Só o service_role executa.';
 
 revoke execute on function
   privado.parar_moderacao(text),

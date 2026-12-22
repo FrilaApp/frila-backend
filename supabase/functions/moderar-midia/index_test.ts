@@ -518,7 +518,7 @@ interface Mundo {
   lerLoteArgs: Array<[number, number]>;
   reservasPedidas: Array<{ mes: string; teto: number; maximoPorFoto: number }>;
   /** Espelho de privado.moderacao_controle. Os testes de moderação partem dela ligada. */
-  controle: { parada: boolean; motivo: string; falhas: number; testeOk: boolean };
+  controle: { parada: boolean; motivo: string; falhas: number; testeOk: boolean; testeProvedor?: string };
   leiturasDaChave: number;
   reservasDeTeste: number;
   falhaStorage?: (metodo: string, caminho: string) => FalhaStorage;
@@ -665,7 +665,8 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
       },
       registrarTeste: (provedor, sucesso) => {
         if (quebrar(mundo, "registrarTeste")) return Promise.reject(new Error("banco fora"));
-        mundo.controle.testeOk = sucesso && provedor === "azure";
+        mundo.controle.testeOk = sucesso;
+        if (sucesso) mundo.controle.testeProvedor = provedor;
         return Promise.resolve();
       },
       lerLote: (q, v) => {
@@ -2213,7 +2214,8 @@ Deno.test("teste do provedor: roda com a moderação parada, sem tocar em fila, 
   };
   const { resp, corpo } = await rodar(criarDeps(mundo, { env: AZURE }), { acao: "testar" });
   assertEquals(resp.status, 200);
-  assertEquals(corpo, { ok: true, teste: "sucesso" });
+  assertEquals(corpo, { ok: true, teste: "sucesso", provedor: "azure" });
+  assertEquals(mundo.controle.testeProvedor, "azure");
   assertEquals(enviada, btoa(String.fromCharCode(...imagemDeTeste())));
   assertEquals(mundo.controle.testeOk, true);
   assertEquals(mundo.controle.parada, true, "o teste não religa");
@@ -2240,10 +2242,8 @@ Deno.test("teste do provedor: falha, reprovação ou resposta estranha apagam o 
   }
 });
 
-Deno.test("teste do provedor: só a Azure serve; teto esgotado e configuração inválida não chamam ninguém", async () => {
+Deno.test("teste do provedor: teto esgotado e configuração inválida não chamam ninguém", async () => {
   const casos: Array<[Record<string, string>, number, string]> = [
-    [{ MODERACAO_PROVEDOR: "local" }, 409, "teste_exige_azure"],
-    [{ MODERACAO_PROVEDOR: "openai", OPENAI_API_KEY: "k" }, 409, "teste_exige_azure"],
     [{ ...AZURE, MODERACAO_TETO_MENSAL: "0" }, 409, "teto_mensal"],
     [{ MODERACAO_PROVEDOR: "azure" }, 500, "erro_configuracao"],
   ];
@@ -2253,6 +2253,29 @@ Deno.test("teste do provedor: só a Azure serve; teto esgotado e configuração 
     assertEquals([resp.status, corpo.code], [status, code]);
     assertEquals(mundo.chamadasProvedor, 0, code);
     assertEquals(mundo.controle.testeOk, false, code);
+  }
+});
+
+Deno.test("teste do provedor: local libera a retomada na pilha local e no DEV permitido, nunca no Prod", async () => {
+  const PERMITE = { MODERACAO_PROVEDOR: "local", MODERACAO_PERMITE_LOCAL: "1" };
+  const casos: Array<[string, string, Record<string, string>, boolean]> = [
+    ["pilha local", MOCK_URL, {}, true],
+    ["DEV com permissão", URL_HOSPEDADA, PERMITE, true],
+    ["DEV sem permissão", URL_HOSPEDADA, { MODERACAO_PROVEDOR: "local" }, false],
+    ["Prod com permissão", `https://${HOST_PROD}`, PERMITE, false],
+    ["Prod sem provedor", `https://${HOST_PROD}`, {}, false],
+  ];
+  for (const [nome, supabaseUrl, env, libera] of casos) {
+    const mundo = novoMundo();
+    mundo.controle.parada = true;
+    // Teto zero: o provedor local não sai pela rede e não depende da cota.
+    const deps = criarDeps(mundo, { env: { ...env, MODERACAO_TETO_MENSAL: "0" }, supabaseUrl });
+    const { resp, corpo } = await rodar(deps, { acao: "testar" });
+    assertEquals(resp.status, libera ? 200 : 500, nome);
+    assertEquals(corpo.code, libera ? undefined : "erro_configuracao", nome);
+    assertEquals(mundo.controle.testeOk, libera, nome);
+    assertEquals(mundo.controle.testeProvedor, libera ? "local" : undefined, nome);
+    assertEquals([mundo.chamadasProvedor, mundo.reservasDeTeste], [0, 0], nome);
   }
 });
 

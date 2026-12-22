@@ -984,8 +984,9 @@ export function imagemDeTeste(): Uint8Array {
 }
 
 /**
- * Teste pedido por gente, com a moderação parada ou não. Gasta uma chamada do teto do mês, porque o
- * provedor a cobra igual. Só o sucesso da Azure fica gravado como autorização para religar.
+ * Teste pedido por gente, com a moderação parada ou não, no mesmo provedor que vai moderar e depois da
+ * mesma guarda (`exigirProvedorReal`): `local` só chega aqui onde é permitido, nunca em HOST_PROD. Provedor
+ * externo gasta uma chamada do teto do mês, porque a cobra igual.
  */
 async function testarProvedor(
   sqlClient: SqlClient,
@@ -995,10 +996,8 @@ async function testarProvedor(
 ): Promise<Response> {
   const erro = (status: number, code: string, details: unknown = null) =>
     resposta(status, { code, message: code, details });
-  if (provedor.nome !== "azure") return erro(409, "teste_exige_azure", { provedor: provedor.nome });
-
   try {
-    if (!await sqlClient.reservarTeste(provedor.nome, mes, tetoMensal)) return erro(409, "teto_mensal");
+    if (provedor.externo && !await sqlClient.reservarTeste(provedor.nome, mes, tetoMensal)) return erro(409, "teto_mensal");
   } catch (_err) {
     return erro(500, "erro_interno");
   }
@@ -1018,7 +1017,7 @@ async function testarProvedor(
   } catch (_err) {
     return erro(500, "erro_interno");
   }
-  return sucesso ? resposta(200, { ok: true, teste: "sucesso" }) : erro(502, "teste_falhou", { status });
+  return sucesso ? resposta(200, { ok: true, teste: "sucesso", provedor: provedor.nome }) : erro(502, "teste_falhou", { status });
 }
 
 function resposta(status: number, corpo: unknown): Response {
