@@ -134,6 +134,7 @@ export interface ParametrosAplicacao {
   credencialRecusada?: boolean;
   falhaProvedor?: boolean;
   consultaMarca?: string | null;
+  valorEstornadoCentavos?: number | null;
 }
 
 export interface SqlClient {
@@ -162,6 +163,17 @@ const ESTADOS_ESTORNO_OU_DISPUTA = new Set([
   "DUNNING_REQUESTED",
   "DUNNING_RECEIVED",
 ]);
+
+export function calcularValorEstornadoCentavos(c: Cobranca): number | null {
+  let soma = 0;
+  let temAtivo = false;
+  for (const e of c.estornos) {
+    if (e.estado === "cancelado") continue;
+    soma += e.valorCentavos;
+    temAtivo = true;
+  }
+  return temAtivo ? soma : null;
+}
 
 export function classificarCobrancaAsaas(c: Cobranca): {
   status: StatusProvedorAplicacao;
@@ -301,7 +313,8 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${params.recebimentoProvedorData ?? null}::date,
             ${params.credencialRecusada ?? false}::boolean,
             ${params.falhaProvedor ?? false}::boolean,
-            ${params.consultaMarca ?? null}::uuid
+            ${params.consultaMarca ?? null}::uuid,
+            ${params.valorEstornadoCentavos ?? null}::bigint
           ) as resultado
         `;
         return String(rows[0]?.resultado ?? "");
@@ -428,6 +441,7 @@ export async function processarUmAviso(
   const c = consulta.cobranca;
   const classif = classificarCobrancaAsaas(c);
   const horaProvedor = classif.status === "RECEIVED" ? classificarHoraProvedor(c.pagoEm) : null;
+  const valorEstornadoCentavos = calcularValorEstornadoCentavos(c);
   const resultado = await sqlClient.aplicarConsulta({
     avisoId: aviso.aviso_id,
     cobrancaId: aviso.cobranca_id,
@@ -443,6 +457,7 @@ export async function processarUmAviso(
     recebimentoProvedorPrecisao: horaProvedor?.precisao ?? null,
     recebimentoProvedorEm: horaProvedor?.instanteIso ?? null,
     recebimentoProvedorData: horaProvedor?.data ?? null,
+    valorEstornadoCentavos,
   });
   return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
@@ -503,6 +518,7 @@ export async function reconciliarUmaCobranca(
   const c = consulta.cobranca;
   const classif = classificarCobrancaAsaas(c);
   const horaProvedor = classif.status === "RECEIVED" ? classificarHoraProvedor(c.pagoEm) : null;
+  const valorEstornadoCentavos = calcularValorEstornadoCentavos(c);
   const resultado = await sqlClient.aplicarConsulta({
     cobrancaId: cob.cobranca_id,
     recursoId: c.id,
@@ -519,6 +535,7 @@ export async function reconciliarUmaCobranca(
     recebimentoProvedorEm: horaProvedor?.instanteIso ?? null,
     recebimentoProvedorData: horaProvedor?.data ?? null,
     consultaMarca: cob.consulta_marca ?? null,
+    valorEstornadoCentavos,
   });
   return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
