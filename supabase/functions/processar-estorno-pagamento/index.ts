@@ -67,6 +67,8 @@ export type SituacaoEnvio =
 
 export interface SqlClient {
   /** Só consultas. */
+  /** Transforma uma devolução registrada pelo cancelamento em pedido; falso quando não há o que fazer. */
+  processarDevolucao: () => Promise<boolean>;
   reivindicar: () => Promise<PedidoEstorno | null>;
   situacaoEnvio: (conta: string) => Promise<SituacaoEnvio>;
   reivindicarEnvio: (conta: string, saldoCentavos: number) => Promise<PedidoEstorno | null>;
@@ -265,6 +267,11 @@ export function criarSqlClient(url: string): SqlClient {
     }
   };
   return {
+    processarDevolucao: () =>
+      com(async (sql) => {
+        const [r] = await sql`select privado.processar_devolucao_pendente() as feito`;
+        return r.feito === true;
+      }),
     reivindicar: () => com(async (sql) => lerPedido(await sql`select * from privado.reivindicar_pedido_estorno()`)),
     situacaoEnvio: (conta) =>
       com(async (sql) => {
@@ -360,6 +367,9 @@ export async function handler(
     if (conclusao.falhaProvedor) falhasSeguidas++;
     else if (!conclusao.neutro) falhasSeguidas = 0;
   };
+
+  // Devoluções registradas pelo cancelamento viram pedido aqui, uma por transação.
+  for (let i = 0; i < LIMITE_PEDIDOS && await sql.processarDevolucao(); i++);
 
   // Um pedido por vez: reivindica imediatamente antes de cada chamada externa. Consultas primeiro.
   while (podeSeguir()) {
