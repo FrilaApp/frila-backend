@@ -1,7 +1,7 @@
 -- PR-13: marca própria e imutável de contestação/estorno externo vindo do provedor.
 
 begin;
-select plan(41);
+select plan(42);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -350,11 +350,15 @@ select pg_temp.receber(8, 'revisao_manual', 13488, false);
 select privado.processar_devolucao_sem_turno();
 select pg_temp.provedor_diz(8, 'refunded', 13488);
 select is(
-  coalesce((select acao from privado.reivindicar_envio_estorno('emissora', 1000000)), 'nenhum') || '/' ||
+  (select acao from privado.reivindicar_envio_estorno('emissora', 1000000)),
+  null,
+  'reivindicar_envio_estorno não envia pedido automático se contestação chegou depois'
+);
+select is(
   (select estado || '/' || ultimo_motivo
      from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(48)),
-  'nenhum/recusado/contestacao_provedor_aberta',
-  'reivindicar_envio_estorno barra pedido automático se contestação chegou depois'
+  'recusado/contestacao_provedor_aberta',
+  'e recusa o pedido automático com contestacao_provedor_aberta'
 );
 
 -- ── 7. Fechamento explícito pela operação (uso único) ────────────────────────
