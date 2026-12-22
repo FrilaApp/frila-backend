@@ -66,6 +66,7 @@ declare
   v_q privado.pagamento_cotacao;
   v_p privado.pagamento_pedido_estorno;
   v_motivo text;
+  v_erro text;
   v_somado bigint;
 begin
   select devolucao_automatica_teto_centavos into v_teto from privado.pagamento_configuracao
@@ -120,9 +121,11 @@ begin
   exception when others then
     -- Disputa de travas: a linha fica como estava e volta na próxima rodada.
     if sqlstate in ('40P01', '40001', '55P03') then return false; end if;
-    update privado.pagamento_devolucao_pendente set motivo = 'erro_' || lower(sqlstate) where id = v_d.id;
+    get stacked diagnostics v_erro = message_text;
+    v_erro := case when sqlstate = 'PGRST' then v_erro::jsonb ->> 'code' else 'erro_' || lower(sqlstate) end;
+    update privado.pagamento_devolucao_pendente set motivo = v_erro where id = v_d.id;
     perform privado.registrar_falha_execucao('pedido_estorno', 'devolucao_nao_registrada',
-      jsonb_build_object('cobranca_id', v_d.cobranca_id, 'motivo', 'erro_' || lower(sqlstate)));
+      jsonb_build_object('cobranca_id', v_d.cobranca_id, 'motivo', v_erro));
   end;
 
   return true;

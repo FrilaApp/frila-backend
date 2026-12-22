@@ -1,7 +1,7 @@
 -- PR-08d: Pix recebido sem turno devolve sozinho, com condições e teto diário.
 
 begin;
-select plan(16);
+select plan(18);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -66,12 +66,12 @@ begin
 end $$;
 -- `recebida` só existe com turno e recebimento gravado; `revisao_manual` leva só o recebimento.
 -- Cancelamento com a ocorrência datada de propósito (`criada_em` usa now()).
-create function pg_temp.cancelar(posicao int, motivo text default 'vaga_cancelada', antes interval default '1 hour')
+create function pg_temp.cancelar(n_pos int, motivo text default 'vaga_cancelada', antes interval default '1 hour')
 returns void language sql as $$
-  update public.posicao set estado = 'cancelada' where id = pg_temp.chave(posicao);
+  update public.posicao set estado = 'cancelada' where id = pg_temp.chave(n_pos);
   insert into public.ocorrencia (tipo, posicao_id, autor_id, motivo, criada_em)
   select 'cancelamento', p.id, pg_temp.chave(1), motivo, p.inicio_em - antes
-    from public.posicao p where p.id = pg_temp.chave(posicao);
+    from public.posicao p where p.id = pg_temp.chave(n_pos);
 $$;
 -- Recebida, o turno é cancelado antes do início, salvo pedido.
 create function pg_temp.receber(n int, estado text default 'recebida', valor bigint default 13488, de_pe boolean default false)
@@ -176,6 +176,22 @@ update privado.pagamento_pedido_estorno set estado = 'recusado', proxima_em = nu
 select is(pg_temp.enviar(), null, 'turno apareceu depois do registro: não envia');
 select is((select ultimo_motivo from privado.pagamento_pedido_estorno where id = (pg_temp.linha(7)).pedido_id),
   'turno_encontrado', 'com o motivo');
+
+-- ── 5. Recusa do banco: a operação vê o código ───────────────────────────────
+update privado.pagamento_configuracao set devolucao_automatica_teto_centavos = 1000000;
+update privado.pagamento_devolucao_pendente set motivo = null where cobranca_id = pg_temp.chave(45);
+create function pg_temp.recusar() returns trigger language plpgsql as $$
+begin
+  perform public.erro(409, 'erro_de_teste');
+  return new;
+end $$;
+create trigger teste_recusa before insert on privado.pagamento_pedido_estorno
+  for each row execute function pg_temp.recusar();
+select privado.processar_devolucao_sem_turno();
+select is((pg_temp.linha(5)).motivo, 'erro_de_teste', 'na lista fica o código, não o envelope');
+select is((select detalhes ->> 'motivo' from privado.falha_execucao
+            where origem = 'pedido_estorno' and codigo = 'devolucao_nao_registrada'), 'erro_de_teste', 'e no alerta');
+drop trigger teste_recusa on privado.pagamento_pedido_estorno;
 
 select * from finish();
 rollback;

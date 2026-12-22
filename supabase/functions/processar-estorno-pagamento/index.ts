@@ -187,7 +187,7 @@ export async function processarUmEstorno(
   // Sem ninguém olhando, qualquer diferença segura: paga, sem remoção nem disputa, valor e divisão exatos.
   if (
     p.automatico &&
-    (!["RECEIVED", "CONFIRMED"].includes(cobranca.estado) || cobranca.removida ||
+    (cobranca.estado !== "RECEIVED" || cobranca.removida ||
       cobranca.valorCentavos !== p.valor_centavos || cobranca.splits.length !== 1 ||
       split.length !== 1 || split[0].valorCentavos !== p.repasse_centavos)
   ) {

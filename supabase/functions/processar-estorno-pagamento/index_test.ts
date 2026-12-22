@@ -454,6 +454,7 @@ Deno.test("automático: só envia cobrança paga, sem disputa, com valor e divis
   const casos: [string, unknown][] = [
     ["disputa", { ...exata, status: "CHARGEBACK_REQUESTED" }],
     ["removida", { ...exata, deleted: true }],
+    ["só confirmada", { ...exata, status: "CONFIRMED" }],
     ["um centavo a menos", { ...exata, value: 142.99 }],
     ["outra divisão", { ...exata, split: [{ ...exata.split[0], totalValue: 129.99 }] }],
     ["duas divisões", {
