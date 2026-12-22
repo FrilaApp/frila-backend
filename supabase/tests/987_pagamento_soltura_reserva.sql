@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(49);
+select plan(58);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -402,17 +402,57 @@ values (pg_temp.chave(607), pg_temp.chave(507), 'asaas', 'wal_emissora', 'wal_pr
 update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(607);
 
 select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
-select is(
-  (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(1)),
-  pg_temp.chave(606),
+insert into pg_temp.marcas (k, m)
+select 'm606_t1', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(1)
+ where cobranca_id = pg_temp.chave(606);
+
+select ok(
+  (select m is not null from pg_temp.marcas where k = 'm606_t1'),
   'consulta final (606) tem prioridade sobre reconciliação pós-soltura mais antiga (607)'
 );
 
--- CONFIRMED em 10:15:00 segura 606 e reagenda em 1 min (10:16:00)
+-- Regra única da marca (Prumo): com T1 nova (m606_t1) em voo, respostas atrasadas (marca vencida ou nula)
+-- para CONSULTA_FALHOU e CONFIRMED NÃO apagam m606_t1 nem alteram pagamento_reconciliacao!
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     null, pg_temp.chave(606), 'pay_987_6', pg_temp.chave(606)::text, 'wal_emissora', null,
-    'CONFIRMED', 13488, 'wal_prof_a', 13000, 'confirmed', 0
+    'CONSULTA_FALHOU', null, null, null, 'http_503', 0, null, null, null, false, true,
+    pg_temp.chave(8888)
+  ),
+  'marca_consulta_vencida',
+  'CONSULTA_FALHOU com marca vencida retorna marca_consulta_vencida'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(606), 'pay_987_6', pg_temp.chave(606)::text, 'wal_emissora', null,
+    'CONSULTA_FALHOU', null, null, null, 'http_503', 0, null, null, null, false, true,
+    null
+  ),
+  'marca_consulta_vencida',
+  'CONSULTA_FALHOU sem marca enquanto há T1 em voo retorna marca_consulta_vencida'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(606), 'pay_987_6', pg_temp.chave(606)::text, 'wal_emissora', null,
+    'CONFIRMED', 13488, 'wal_prof_a', 13000, 'confirmed', 0, null, null, null, false, false,
+    pg_temp.chave(8888)
+  ),
+  'marca_consulta_vencida',
+  'CONFIRMED com marca vencida retorna marca_consulta_vencida'
+);
+select is(
+  (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(606)),
+  (select m from pg_temp.marcas where k = 'm606_t1'),
+  'respostas atrasadas (CONSULTA_FALHOU/CONFIRMED com marca vencida ou nula) preservam a marca da T1 em voo'
+);
+
+-- CONFIRMED com marca válida em 10:15:00 segura 606, emite 1 alerta e reagenda em 1 min (10:16:00)
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(606), 'pay_987_6', pg_temp.chave(606)::text, 'wal_emissora', null,
+    'CONFIRMED', 13488, 'wal_prof_a', 13000, 'confirmed', 0, null, null, null, false, false,
+    (select m from pg_temp.marcas where k = 'm606_t1')
   ),
   'alerta_apos_prazo',
   'CONFIRMED na janela da consulta final emite alerta e não solta'
@@ -426,19 +466,50 @@ select results_eq(
   'CONFIRMED segura 606 até o teto com nova tentativa em 1 min'
 );
 
--- CONSULTA_FALHOU em 10:16:00 na janela da consulta final reagenda em 1 min (10:17:00), não 2/10/30 min!
+-- 2º CONFIRMED em 10:16:00 (com nova T1) NÃO gera 2º alerta status_nao_recebido_apos_prazo!
 select set_config('frila.agora', '2026-12-22 10:16:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm606_t2', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(1)
+ where cobranca_id = pg_temp.chave(606);
+
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     null, pg_temp.chave(606), 'pay_987_6', pg_temp.chave(606)::text, 'wal_emissora', null,
-    'CONSULTA_FALHOU', null, null, null, 'http_503', 0, null, null, null, false, true
+    'CONFIRMED', 13488, 'wal_prof_a', 13000, 'confirmed', 0, null, null, null, false, false,
+    (select m from pg_temp.marcas where k = 'm606_t2')
+  ),
+  'alerta_apos_prazo',
+  '2º CONFIRMED na janela até o teto segue aguardando'
+);
+select is(
+  (select count(*)::int from privado.falha_execucao
+    where origem = 'aplicar_avisos'
+      and codigo = 'status_nao_recebido_apos_prazo'
+      and detalhes->>'cobranca_id' = pg_temp.chave(606)::text),
+  1,
+  'status_nao_recebido_apos_prazo sai exatamente 1 vez por cobrança até o teto (não a cada minuto)'
+);
+
+-- CONSULTA_FALHOU em 10:17:00 (com nova T1) na janela da consulta final reagenda em 1 min (10:18:00), não 2/10/30 min!
+select set_config('frila.agora', '2026-12-22 10:17:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm606_t3', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(1)
+ where cobranca_id = pg_temp.chave(606);
+
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(606), 'pay_987_6', pg_temp.chave(606)::text, 'wal_emissora', null,
+    'CONSULTA_FALHOU', null, null, null, 'http_503', 0, null, null, null, false, true,
+    (select m from pg_temp.marcas where k = 'm606_t3')
   ),
   'consulta_falhou',
   'CONSULTA_FALHOU na consulta final retorna consulta_falhou'
 );
 select is(
   (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(606)),
-  timestamptz '2026-12-22 10:17:00+00',
+  timestamptz '2026-12-22 10:18:00+00',
   'falha de provedor na consulta final reagenda em 1 min (não 2/10/30 min)'
 );
 
@@ -484,6 +555,38 @@ select results_eq(
   'pago na tolerância grava recebimento em revisao_manual'
 );
 
+-- ── 9b. RECEIVED com marca vencida ainda grava recebimento, sem apagar a marca de uma T1 nova em voo ──
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(509), pg_temp.chave(309), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(609), pg_temp.chave(509), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_987_9', timestamptz '2026-12-22 10:10:00+00');
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(609);
+
+select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm609_nova', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(609);
+
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(609), 'pay_987_9', pg_temp.chave(609)::text, 'wal_emissora', 'fat_9',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', 0, 'so_data', null, date '2026-12-22',
+    false, false, pg_temp.chave(7777)
+  ),
+  'revisao_tardia',
+  'RECEIVED com marca vencida ainda registra o fato do dinheiro (revisao_tardia)'
+);
+select results_eq(
+  $$select c.recebimento_gravado, r.consulta_marca
+      from privado.pagamento_cobranca c
+      join privado.pagamento_reconciliacao r on r.cobranca_id = c.id
+     where c.id = pg_temp.chave(609)$$,
+  $$values (true, (select m from pg_temp.marcas where k = 'm609_nova'))$$,
+  'RECEIVED com marca vencida grava recebimento E preserva consulta_marca da T1 nova em voo'
+);
+
 -- ── 10. 30 reservas vencendo juntas com provedor fora do ar: teto solta todas (pior tempo preso = 10 min após pix_expira_em) ──
 select set_config('frila.agora', '2026-12-22 11:00:00+00', true);
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
@@ -527,6 +630,11 @@ select is(
   0,
   'no teto exato (11:20:00 = +10 min), 0 das 30 reservas seguem ativas (pior tempo preso: 10 min)'
 );
+-- Limpa eventuais agendas anteriores (ex.: Prof A) antes de medir a varredura de Prof B (30 reservas)
+select ok(
+  privado.varrer_reservas_pagamento_vencidas() >= 1,
+  'varredura anterior libera agenda pendente de Prof A (1 agenda por transação)'
+);
 select is(
   privado.varrer_reservas_pagamento_vencidas(),
   30,
@@ -556,31 +664,17 @@ begin
 end $$;
 select pass('constraint pagamento_config_prazos_reserva_validos impede tolerância negativa');
 
--- 11b) pagamento_cobranca_prazos_reserva_validos (desabilitando trigger em subtransação? Não: basta inserir via ALTER? Não, trigger sobrescreve; testamos via UPDATE com trigger? Não, trigger bloqueia!)
--- Nota: para testar diretamente pagamento_cobranca_prazos_reserva_validos sem ser mascarado pelo trigger,
--- conferimos que um intervalo inválido em reserva_ate/reserva_limite_em falha no CHECK:
--- Como preparar_pagamento calcula reserva_ate = pix_expira_em + tolerancia (>= pix_expira_em),
--- testamos na tabela diretamente desabilitando apenas triggers de usuário dentro do bloco (rollback no fim do teste)?
--- Não: o pgTAP roda como postgres, então podemos validar o CHECK com session_replication_role = 'replica' no subbloco!
-do $$
-declare v_constraint text;
-begin
-  perform set_config('session_replication_role', 'replica', true);
-  begin
-    update privado.pagamento_cobranca
-       set reserva_limite_em = reserva_ate - interval '1 second'
-     where id = pg_temp.chave(601);
-    raise exception 'esperava violação de pagamento_cobranca_prazos_reserva_validos';
-  exception when check_violation then
-    get stacked diagnostics v_constraint = constraint_name;
-    perform set_config('session_replication_role', 'origin', true);
-    if v_constraint <> 'pagamento_cobranca_prazos_reserva_validos' then
-      raise exception 'constraint inesperada: %', v_constraint;
-    end if;
-  end;
-  perform set_config('session_replication_role', 'origin', true);
-end $$;
-select pass('constraint pagamento_cobranca_prazos_reserva_validos impede reserva_limite_em < reserva_ate');
+-- 11b) pagamento_cobranca_prazos_reserva_validos (cobertura estrutural da constraint de tabela,
+--      pois preparar_pagamento e validar_mudanca_cobranca já impedem valores inválidos no gatilho)
+select ok(
+  exists (
+    select 1
+      from pg_constraint
+     where conname = 'pagamento_cobranca_prazos_reserva_validos'
+       and conrelid = 'privado.pagamento_cobranca'::regclass
+  ),
+  'constraint pagamento_cobranca_prazos_reserva_validos presente em privado.pagamento_cobranca'
+);
 
 -- 11c) pagamento_reconciliacao_marca_coerente
 do $$

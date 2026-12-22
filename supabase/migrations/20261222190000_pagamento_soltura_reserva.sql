@@ -433,6 +433,7 @@ end $$;
 alter table privado.pagamento_reconciliacao
   add column consulta_iniciada_em timestamptz,
   add column consulta_marca uuid,
+  add column alerta_nao_recebido_teto_emitido boolean not null default false,
   add constraint pagamento_reconciliacao_marca_coerente check (
     (consulta_marca is null) = (consulta_iniciada_em is null)
   );
@@ -441,6 +442,32 @@ comment on column privado.pagamento_reconciliacao.consulta_iniciada_em is
   'Instante gravado pelo relógio do banco na T1 (listar_cobrancas_para_reconciliacao). Nunca vem da Edge Function.';
 comment on column privado.pagamento_reconciliacao.consulta_marca is
   'Marca única da reserva da consulta gravada na T1 e conferida na T2; marca vencida nunca solta a reserva.';
+comment on column privado.pagamento_reconciliacao.alerta_nao_recebido_teto_emitido is
+  'Garante que status_nao_recebido_apos_prazo seja emitido no máximo 1 vez por cobrança durante a espera até o teto.';
+
+-- Regra única da marca (conferida sob a trava de pagamento_reconciliacao):
+-- só a T2 com a marca ATUAL pode mexer na linha da conferência.
+-- Aviso (p_aviso_id not null), marca vencida, trocada ou nula nunca alteram uma consulta em andamento.
+create or replace function privado.pode_atualizar_reconciliacao(
+  p_rec privado.pagamento_reconciliacao,
+  p_aviso_id bigint,
+  p_consulta_marca uuid
+)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select p_aviso_id is null
+    and (
+      case
+        when p_rec.consulta_marca is not null
+          then p_consulta_marca is not null and p_rec.consulta_marca = p_consulta_marca
+        else
+          p_consulta_marca is null
+      end
+    )
+$$;
 
 -- ── 7. T1: `listar_cobrancas_para_reconciliacao` (prioridade consulta final + marca no banco) ──
 drop function privado.listar_cobrancas_para_reconciliacao(integer, interval);
@@ -919,6 +946,11 @@ begin
        where cobranca_id = v_cob_id
          for update;
 
+      -- Regra única da marca: resposta atrasada ou sem marca não apaga consulta nova em andamento.
+      if not privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        return 'marca_consulta_vencida';
+      end if;
+
       v_novas_falhas := v_rec.falhas_seguidas + 1;
       if v_em_consulta_final then
         v_espera := interval '1 minute';
@@ -1035,97 +1067,95 @@ begin
        where cobranca_id = v_c.id
          for update;
 
-      v_marca_valida := (
-        p_consulta_marca is not null
-        and v_rec.consulta_marca is not distinct from p_consulta_marca
-        and v_rec.consulta_iniciada_em is not null
-      );
-
-      if v_c.cobranca_estado = 'aguardando_pix' then
-        if p_consulta_marca is not null and not v_marca_valida then
-          v_resultado := 'marca_consulta_vencida';
-        else
-          v_pode_soltar_nao_paga := (
-            v_marca_valida
-            and v_rec.consulta_iniciada_em >= v_c.reserva_ate
-            and not v_c.recebimento_gravado
-            and (
-              p_status_provedor in ('PENDING', 'OVERDUE')
-              or (
-                p_status_provedor = 'NAO_ENCONTRADA'
-                and v_c.provedor_cobranca_id is null
-                and v_ped.id is not null
-                and v_ped.estado = 'incerto'
-              )
+      -- Regra única da marca: só T2 com a marca atual pode mexer na linha da conferência.
+      if not privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        v_resultado := 'marca_consulta_vencida';
+      elsif v_c.cobranca_estado = 'aguardando_pix' then
+        v_marca_valida := (
+          p_consulta_marca is not null
+          and v_rec.consulta_marca = p_consulta_marca
+          and v_rec.consulta_iniciada_em is not null
+        );
+        v_pode_soltar_nao_paga := (
+          v_marca_valida
+          and v_rec.consulta_iniciada_em >= v_c.reserva_ate
+          and not v_c.recebimento_gravado
+          and (
+            p_status_provedor in ('PENDING', 'OVERDUE')
+            or (
+              p_status_provedor = 'NAO_ENCONTRADA'
+              and v_c.provedor_cobranca_id is null
+              and v_ped.id is not null
+              and v_ped.estado = 'incerto'
             )
-          );
+          )
+        );
 
-          if v_pode_soltar_nao_paga then
-            update privado.pagamento_cobranca
-               set cobranca_estado = 'expirada'
-             where id = v_c.id
-               and cobranca_estado = 'aguardando_pix';
+        if v_pode_soltar_nao_paga then
+          update privado.pagamento_cobranca
+             set cobranca_estado = 'expirada'
+           where id = v_c.id
+             and cobranca_estado = 'aguardando_pix';
 
-            if p_status_provedor = 'NAO_ENCONTRADA' and v_ped.id is not null and v_ped.estado = 'incerto' then
-              update privado.pagamento_pedido_cobranca
-                 set estado = 'recusado',
-                     proxima_consulta_em = null,
-                     ultimo_motivo = 'nao_encontrada_consulta_final',
-                     atualizado_em = v_agora
-               where id = v_ped.id;
-            end if;
-
-            v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, 1));
-            update privado.pagamento_reconciliacao
-               set etapa = greatest(etapa, 1),
-                   falhas_seguidas = 0,
-                   ultima_consulta_em = v_agora,
-                   proxima_consulta_em = v_proxima_rec,
-                   reservada_ate = null,
-                   consulta_iniciada_em = null,
-                   consulta_marca = null,
+          if p_status_provedor = 'NAO_ENCONTRADA' and v_ped.id is not null and v_ped.estado = 'incerto' then
+            update privado.pagamento_pedido_cobranca
+               set estado = 'recusado',
+                   proxima_consulta_em = null,
+                   ultimo_motivo = 'nao_encontrada_consulta_final',
                    atualizado_em = v_agora
-             where cobranca_id = v_c.id;
-            v_resultado := 'reserva_solta';
-          elsif v_rec.consulta_iniciada_em is not null and v_rec.consulta_iniciada_em < v_c.reserva_ate then
-            -- Consulta iniciada antes de reserva_ate nunca solta: marca outra em reserva_ate (ou agora se já passou).
-            update privado.pagamento_reconciliacao
-               set falhas_seguidas = 0,
-                   ultima_consulta_em = v_agora,
-                   proxima_consulta_em = greatest(v_agora, v_c.reserva_ate),
-                   reservada_ate = null,
-                   consulta_iniciada_em = null,
-                   consulta_marca = null,
-                   atualizado_em = v_agora
-             where cobranca_id = v_c.id;
-            v_resultado := 'nao_pago';
-          elsif v_agora >= v_c.reserva_limite_em then
-            perform privado.soltar_reserva_vencida(v_c.id, 'teto_em_consulta');
-            update privado.pagamento_reconciliacao
-               set falhas_seguidas = 0,
-                   ultima_consulta_em = v_agora,
-                   proxima_consulta_em = greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, 1)),
-                   reservada_ate = null,
-                   consulta_iniciada_em = null,
-                   consulta_marca = null,
-                   atualizado_em = v_agora
-             where cobranca_id = v_c.id;
-            v_resultado := 'reserva_solta_por_teto';
-          else
-            update privado.pagamento_reconciliacao
-               set falhas_seguidas = 0,
-                   ultima_consulta_em = v_agora,
-                   proxima_consulta_em = case
-                     when v_agora < v_c.reserva_ate then v_c.reserva_ate
-                     else least(v_agora + interval '1 minute', v_c.reserva_limite_em)
-                   end,
-                   reservada_ate = null,
-                   consulta_iniciada_em = null,
-                   consulta_marca = null,
-                   atualizado_em = v_agora
-             where cobranca_id = v_c.id;
-            v_resultado := 'nao_pago';
+             where id = v_ped.id;
           end if;
+
+          v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, 1));
+          update privado.pagamento_reconciliacao
+             set etapa = greatest(etapa, 1),
+                 falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = v_proxima_rec,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          v_resultado := 'reserva_solta';
+        elsif v_rec.consulta_iniciada_em is not null and v_rec.consulta_iniciada_em < v_c.reserva_ate then
+          -- Consulta iniciada antes de reserva_ate nunca solta: marca outra em reserva_ate (ou agora se já passou).
+          update privado.pagamento_reconciliacao
+             set falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = greatest(v_agora, v_c.reserva_ate),
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          v_resultado := 'nao_pago';
+        elsif v_agora >= v_c.reserva_limite_em then
+          perform privado.soltar_reserva_vencida(v_c.id, 'teto_em_consulta');
+          update privado.pagamento_reconciliacao
+             set falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, 1)),
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          v_resultado := 'reserva_solta_por_teto';
+        else
+          update privado.pagamento_reconciliacao
+             set falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = case
+                   when v_agora < v_c.reserva_ate then v_c.reserva_ate
+                   else least(v_agora + interval '1 minute', v_c.reserva_limite_em)
+                 end,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          v_resultado := 'nao_pago';
         end if;
       elsif p_etapa_esperada is not null and v_rec.etapa is distinct from p_etapa_esperada then
         v_resultado := 'etapa_ja_avancada';
@@ -1234,20 +1264,25 @@ begin
        where cobranca_id = v_c.id
          for update;
 
-      if p_etapa_esperada is not null and v_rec.etapa is distinct from p_etapa_esperada then
+      if not privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        v_resultado := 'marca_consulta_vencida';
+      elsif p_etapa_esperada is not null and v_rec.etapa is distinct from p_etapa_esperada then
         v_resultado := 'etapa_ja_avancada';
       elsif v_rec.encerrada_em is not null then
         v_resultado := 'reconciliacao_ja_encerrada';
       elsif v_c.cobranca_estado = 'aguardando_pix' and v_agora < v_c.reserva_limite_em then
-        -- Segura a reserva até o teto; antes de pix_expira_em sem alerta; depois alerta e retenta em ~1 min.
+        -- Segura a reserva até o teto; antes de pix_expira_em sem alerta; depois alerta 1x por cobrança e retenta em ~1 min.
         if v_agora > v_c.pix_expira_em then
-          perform privado.registrar_falha_execucao(
-            'aplicar_avisos',
-            'status_nao_recebido_apos_prazo',
-            jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor), 'etapa', v_rec.etapa)
-          );
+          if not v_rec.alerta_nao_recebido_teto_emitido then
+            perform privado.registrar_falha_execucao(
+              'aplicar_avisos',
+              'status_nao_recebido_apos_prazo',
+              jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor), 'etapa', v_rec.etapa)
+            );
+          end if;
           update privado.pagamento_reconciliacao
              set falhas_seguidas = 0,
+                 alerta_nao_recebido_teto_emitido = true,
                  ultima_consulta_em = v_agora,
                  proxima_consulta_em = case
                    when v_agora < v_c.reserva_ate then v_c.reserva_ate
@@ -1435,11 +1470,27 @@ begin
                recebimento_conhecido_em = v_agora
          where id = v_c.id;
       end if;
-      insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
-      values (v_c.id, 5, v_agora, null, v_agora, v_agora)
-      on conflict (cobranca_id) do update
-        set ultima_consulta_em = v_agora, proxima_consulta_em = null, reservada_ate = null,
-            consulta_iniciada_em = null, consulta_marca = null, encerrada_em = v_agora, atualizado_em = v_agora;
+      -- Só atualiza pagamento_reconciliacao se a marca for a atual (aviso ou marca vencida não apaga consulta em voo).
+      select * into v_rec
+        from privado.pagamento_reconciliacao
+       where cobranca_id = v_c.id
+         for update;
+      if not found then
+        if p_aviso_id is null and p_consulta_marca is null then
+          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+          values (v_c.id, 5, v_agora, null, v_agora, v_agora);
+        end if;
+      elsif privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        update privado.pagamento_reconciliacao
+           set ultima_consulta_em = v_agora,
+               proxima_consulta_em = null,
+               reservada_ate = null,
+               consulta_iniciada_em = null,
+               consulta_marca = null,
+               encerrada_em = v_agora,
+               atualizado_em = v_agora
+         where cobranca_id = v_c.id;
+      end if;
       perform privado.registrar_falha_execucao(
         'aplicar_avisos',
         'cobranca_recebida_divergente',
@@ -1520,11 +1571,26 @@ begin
              recebimento_provedor_data = case when not recebimento_gravado then v_rec_data else recebimento_provedor_data end,
              recebimento_conhecido_em = case when not recebimento_gravado then v_agora else recebimento_conhecido_em end
        where id = v_c.id;
-      insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
-      values (v_c.id, 5, v_agora, null, v_agora, v_agora)
-      on conflict (cobranca_id) do update
-        set ultima_consulta_em = v_agora, proxima_consulta_em = null, reservada_ate = null,
-            consulta_iniciada_em = null, consulta_marca = null, encerrada_em = v_agora, atualizado_em = v_agora;
+      select * into v_rec
+        from privado.pagamento_reconciliacao
+       where cobranca_id = v_c.id
+         for update;
+      if not found then
+        if p_aviso_id is null and p_consulta_marca is null then
+          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+          values (v_c.id, 5, v_agora, null, v_agora, v_agora);
+        end if;
+      elsif privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        update privado.pagamento_reconciliacao
+           set ultima_consulta_em = v_agora,
+               proxima_consulta_em = null,
+               reservada_ate = null,
+               consulta_iniciada_em = null,
+               consulta_marca = null,
+               encerrada_em = v_agora,
+               atualizado_em = v_agora
+         where cobranca_id = v_c.id;
+      end if;
       perform privado.registrar_falha_execucao(
         'aplicar_avisos',
         'pagamento_recebido_tardio',
@@ -1621,6 +1687,7 @@ revoke all on function
   privado.cobranca_saiu_para_provedor(uuid, text),
   privado.reserva_pagamento_ativa(uuid, text, text, timestamptz, timestamptz, timestamptz),
   privado.soltar_reserva_vencida(uuid, text),
+  privado.pode_atualizar_reconciliacao(privado.pagamento_reconciliacao, bigint, uuid),
   privado.listar_cobrancas_para_reconciliacao(integer, interval),
   privado.aplicar_consulta_cobranca_pagamento(
     bigint, uuid, text, text, text, text, text, bigint, text, bigint, text, integer,

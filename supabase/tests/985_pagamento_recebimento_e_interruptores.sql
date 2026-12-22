@@ -55,17 +55,17 @@ select pg_temp.chave(20 + i), id, inicio_em, fim_em
 select ok(
   not has_function_privilege(
     'anon',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid)',
     'execute'
   )
   and not has_function_privilege(
     'authenticated',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid)',
     'execute'
   )
   and has_function_privilege(
     'service_role',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid)',
     'execute'
   ),
   'nova assinatura de aplicar_consulta_cobranca_pagamento restrita a service_role'
@@ -189,7 +189,8 @@ select is(
     (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_2' limit 1),
     pg_temp.chave(42), 'pay_985_2', pg_temp.chave(42)::text, 'wal_emissora', null,
     'CONSULTA_FALHOU', null, null, null, 'credencial_recusada', null,
-    null, null, null, true
+    null, null, null, true, false,
+    (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(42))
   ),
   'consulta_falhou',
   '401/403 em consulta retorna consulta_falhou'
