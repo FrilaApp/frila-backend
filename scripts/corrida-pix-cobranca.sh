@@ -48,24 +48,25 @@ def nova_cobranca(cotar, chave):
     marca = a.sql("select marca from privado.reivindicar_busca_pix('wal_emissora');").strip()
     exigir(marca, 'nada reivindicado')
     return (f"select privado.concluir_busca_pix('{cobranca}','{marca}','codigo-da-corrida');",
-            f"update privado.pagamento_cobranca set cobranca_estado='recebida' where id='{cobranca}';")
+            lambda estado: f"update privado.pagamento_cobranca set cobranca_estado='{estado}' where id='{cobranca}';")
 
-# 1. O pagamento chega primeiro: a conclusão espera a cobrança e descarta.
-concluir, pagar = nova_cobranca('pg_temp.cotar(1)', 31)
-a.sql('begin;'); b.sql('begin;')
-a.sql(pagar)
-b.enviar(concluir)
-esperar_bloqueio()
-a.sql('commit;')
-exigir(b.ler()[0].strip() == 'descartado', 'resposta atrasada não foi descartada')
-b.sql('commit;')
-exigir(guardados() == '0', 'código gravado depois de pago')
+# 1 e 2. A cobrança é solta, ou paga, primeiro: a conclusão atrasada espera e descarta.
+for estado, cotar, chave in (('expirada', 'pg_temp.cotar(1)', 31), ('recebida', 'pg_temp.cotar_b(1)', 41)):
+    concluir, mudar = nova_cobranca(cotar, chave)
+    a.sql('begin;'); b.sql('begin;')
+    a.sql(mudar(estado))
+    b.enviar(concluir)
+    esperar_bloqueio()
+    a.sql('commit;')
+    exigir(b.ler()[0].strip() == 'descartado', f'resposta atrasada não foi descartada ({estado})')
+    b.sql('commit;')
+    exigir(guardados() == '0', f'código gravado depois de {estado}')
 
-# 2. A conclusão chega primeiro: o pagamento espera e o gatilho apaga.
-concluir, pagar = nova_cobranca('pg_temp.cotar_b(2)', 42)
+# 3. A conclusão chega primeiro: o pagamento espera e o gatilho apaga.
+concluir, mudar = nova_cobranca('pg_temp.cotar(2)', 32)
 a.sql('begin;'); b.sql('begin;')
 exigir(a.sql(concluir).strip() == 'guardado', 'não guardou')
-b.enviar(pagar)
+b.enviar(mudar('recebida'))
 esperar_bloqueio()
 a.sql('commit;')
 b.ler()
@@ -74,5 +75,5 @@ exigir(guardados() == '0', 'código sobrou depois de pago')
 
 for s in (a, b, obs):
     s.fechar()
-print('OK: duas ordens, nenhum código sobra depois do pagamento.')
+print('OK: resposta atrasada depois de solto e de pago é descartada; pagamento depois da conclusão apaga.')
 PY

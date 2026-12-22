@@ -1,7 +1,7 @@
 -- 989_pagamento_pix_copia_e_cola.sql
 -- PR-10: busca, guarda, apagamento e leitura do Pix copia e cola.
 begin;
-select plan(33);
+select plan(40);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -144,8 +144,26 @@ select privado.limpar_pix_vencidos();
 select ok((pg_temp.pix(1)).cobranca_id is not null and (pg_temp.pix(1)).copia_e_cola is null,
   'validade do provedor passada: apaga o código e permite buscar outro');
 
+-- Restrições
+select throws_ok($$update privado.pagamento_pix set copia_e_cola = 'sem-validade', expira_em = null
+  where cobranca_id = pg_temp.chave(602)$$, '23514', null, 'código sem validade é recusado');
+select throws_ok($$update privado.pagamento_pix set falhas = -1 where cobranca_id = pg_temp.chave(602)$$,
+  '23514', null, 'falhas negativas são recusadas');
+
 -- Mudança de estado apaga, e resposta atrasada não regrava
 select pg_temp.reivindicar() from generate_series(1, 3);
+
+-- Chave recusada: só a marca atual desliga a geração
+select is(privado.concluir_busca_pix(pg_temp.chave(601), gen_random_uuid(), null, null, true), 'marca_vencida',
+  'recusa com marca antiga só é descartada');
+select ok((select ativo from privado.pagamento_configuracao where id), 'e não desliga nada');
+select is(privado.concluir_busca_pix(pg_temp.chave(601),
+  (select marca from busca where cobranca_id = pg_temp.chave(601) order by ctid desc limit 1), null, null, true),
+  'falha', 'recusa com a marca atual é falha');
+select ok(not (select ativo from privado.pagamento_configuracao where id), 'desliga a geração');
+select is((select count(*)::int from privado.falha_execucao
+  where origem = 'buscar_pix' and codigo = 'credencial_provedor_recusada'), 1, 'e alerta uma vez, só pela atual');
+
 update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(601);
 select ok((pg_temp.pix(1)).cobranca_id is null, 'cobrança solta: linha apagada na mesma transação');
 select is(pg_temp.concluir(1, 'codigo-um'), 'descartado', 'resposta atrasada não grava o código de novo');

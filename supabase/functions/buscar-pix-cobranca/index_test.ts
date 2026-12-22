@@ -91,14 +91,34 @@ Deno.test("buscar-pix: 401 e 403 param a rodada na primeira", async () => {
   }
 });
 
-Deno.test("buscar-pix: três falhas seguidas param a rodada; um acerto zera a conta", async () => {
-  const seguidas = mundo(9, [falha(500)]);
-  await handler(pedido(), { lerEnv: env(), ...seguidas });
-  assertEquals(seguidas.chamadas.length, 3);
+const semRede = () => {
+  throw new TypeError("sem rede");
+};
 
-  const alternada = mundo(6, [falha(500), falha(429), ok, falha(404), falha(500), ok]);
-  await handler(pedido(), { lerEnv: env(), ...alternada });
-  assertEquals(alternada.chamadas.length, 6);
+Deno.test("buscar-pix: 429, 5xx e rede param a rodada na terceira falha seguida", async () => {
+  for (const resposta of [falha(429), falha(500), falha(503), semRede]) {
+    const m = mundo(9, [resposta]);
+    await handler(pedido(), { lerEnv: env(), ...m });
+    assertEquals(m.chamadas.length, 3);
+    assertEquals(m.conclusoes[0], { credencialRecusada: false });
+  }
+});
+
+Deno.test("buscar-pix: 404 não conta e não atrapalha as outras cobranças", async () => {
+  const m = mundo(6, [falha(404)]);
+  await handler(pedido(), { lerEnv: env(), ...m });
+  assertEquals(m.chamadas.length, 6);
+  assert(m.conclusoes.every((c) => c.credencialRecusada === false));
+});
+
+Deno.test("buscar-pix: só o acerto zera a conta; o 404 no meio não zera", async () => {
+  const comAcerto = mundo(5, [falha(500), falha(500), ok, falha(500), falha(500)]);
+  await handler(pedido(), { lerEnv: env(), ...comAcerto });
+  assertEquals(comAcerto.chamadas.length, 5);
+
+  const com404 = mundo(9, [falha(500), falha(500), falha(404), falha(500), ok]);
+  await handler(pedido(), { lerEnv: env(), ...com404 });
+  assertEquals(com404.chamadas.length, 4);
 });
 
 Deno.test("buscar-pix: erro do banco não leva o código para fora", async () => {

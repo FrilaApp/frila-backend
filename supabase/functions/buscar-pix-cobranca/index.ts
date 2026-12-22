@@ -4,7 +4,8 @@
 // Regras:
 // 1. A reivindicação é confirmada no Postgres antes do HTTP; nenhuma trava atravessa a chamada.
 // 2. Só GET: nunca cria nem altera cobrança. Falha tenta de novo depois (5 s, 15 s, 30 s, 60 s).
-// 3. 401/403 ou três falhas seguidas do provedor param a rodada.
+// 3. 401/403 param a rodada e desligam a geração. Três falhas seguidas do provedor (429, 5xx, rede)
+//    também param; 404 e outras recusas são problema daquela cobrança e não contam.
 // 4. O código Pix nunca vai para resposta, log ou mensagem de erro. O erro do `postgres.js` leva os
 //    parâmetros da consulta, por isso nenhuma exceção sai daqui.
 
@@ -101,6 +102,11 @@ async function buscarUm(busca: BuscaReivindicada, asaas: ClienteAsaas) {
   }
 }
 
+/** 429, 5xx e rede. Recusa de um pedido (404, 422) ou resposta ilegível é da cobrança, não do provedor. */
+function provedorFalhou(l: Awaited<ReturnType<typeof buscarUm>>): boolean {
+  return l?.tipo === "indisponivel" && (l.motivo !== "resposta" || l.http === 429 || (l.http ?? 0) >= 500);
+}
+
 function json(status: number, corpo: Record<string, unknown>): Response {
   return new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } });
 }
@@ -158,7 +164,8 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
         : { credencialRecusada };
       resumo[await sql.concluir(busca, dados)]++;
       processados++;
-      falhasSeguidas = leitura?.tipo === "ok" ? 0 : falhasSeguidas + 1;
+      if (leitura?.tipo === "ok") falhasSeguidas = 0;
+      else if (provedorFalhou(leitura)) falhasSeguidas++;
       if (credencialRecusada || falhasSeguidas >= FALHAS_QUE_PARAM) break;
     }
   } catch {

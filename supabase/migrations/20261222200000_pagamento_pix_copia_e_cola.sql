@@ -1,7 +1,7 @@
 -- PR-10: buscar e guardar o Pix copia e cola da cobrança.
 -- O código é credencial de pagamento: só existe enquanto a cobrança está `aguardando_pix` e dentro
 -- do prazo, só membro da Casa lê (por função) e nunca vai para log, erro ou alerta.
--- Ordem de travas: pagamento_cobranca -> pagamento_pix, sempre.
+-- Ordem de travas: pagamento_configuracao (só com chave recusada) -> pagamento_cobranca -> pagamento_pix.
 
 create table privado.pagamento_pix (
   cobranca_id uuid primary key references privado.pagamento_cobranca(id) on delete cascade,
@@ -105,15 +105,28 @@ declare
   v_validade timestamptz;
   v_resultado text;
 begin
+  -- A configuração é a primeira trava.
   if p_credencial_recusada then
-    perform privado.registrar_falha_execucao('buscar_pix', 'credencial_provedor_recusada',
-      jsonb_build_object('cobranca_id', p_cobranca_id));
+    perform 1 from privado.pagamento_configuracao where id for update;
   end if;
 
   select * into v_c from privado.pagamento_cobranca where id = p_cobranca_id for no key update;
   if not found then
     return 'descartado';
   end if;
+
+  -- Chave recusada desliga a geração, para não nascer cobrança que ninguém consegue pagar. Só com a
+  -- marca atual: recusa antiga, que chega depois da troca da chave, não desliga nada.
+  if p_credencial_recusada then
+    perform 1 from privado.pagamento_pix
+     where cobranca_id = p_cobranca_id and marca = p_marca for update;
+    if found then
+      update privado.pagamento_configuracao set ativo = false where id;
+      perform privado.registrar_falha_execucao('buscar_pix', 'credencial_provedor_recusada',
+        jsonb_build_object('cobranca_id', p_cobranca_id));
+    end if;
+  end if;
+
   if v_c.cobranca_estado <> 'aguardando_pix' or v_c.pix_expira_em <= v_agora then
     delete from privado.pagamento_pix where cobranca_id = p_cobranca_id;
     return 'descartado';
