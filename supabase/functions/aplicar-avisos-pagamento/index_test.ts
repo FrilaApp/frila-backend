@@ -264,6 +264,7 @@ Deno.test("varredura de aviso perdido (reconciliar=true): consulta via GET e apl
     repasse_centavos: 13000,
     carteira_destino_id: "wal_prof_a",
     conta_emissora_id: EMISSORA,
+    etapa: 0,
   };
   const mock = mockSql([], [cob]);
   const res = await handler(reqPost({ reconciliar: true, limite_reconciliacao: 5 }), {
@@ -276,6 +277,7 @@ Deno.test("varredura de aviso perdido (reconciliar=true): consulta via GET e apl
   assertEquals(body.reconciliadas, 1);
   assertEquals(mock.aplicacoes[0].cobrancaId, cob.cobranca_id);
   assertEquals(mock.aplicacoes[0].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes[0].etapaEsperada, 0);
 });
 
 Deno.test("reconciliação com cobrança não encontrada no provedor registra NAO_ENCONTRADA para avançar etapa", async () => {
@@ -288,6 +290,7 @@ Deno.test("reconciliação com cobrança não encontrada no provedor registra NA
     repasse_centavos: 13000,
     carteira_destino_id: "wal_prof_a",
     conta_emissora_id: EMISSORA,
+    etapa: 1,
   };
   const mock = mockSql([], [cob]);
   const res = await handler(reqPost({ reconciliar: true }), {
@@ -298,4 +301,34 @@ Deno.test("reconciliação com cobrança não encontrada no provedor registra NA
   assertEquals(res.status, 200);
   assertEquals(mock.aplicacoes.length, 1);
   assertEquals(mock.aplicacoes[0].statusProvedor, "NAO_ENCONTRADA");
+  assertEquals(mock.aplicacoes[0].etapaEsperada, 1);
+});
+
+Deno.test("três falhas seguidas do provedor param a rodada imediatamente (não consulta a 4ª nem a 5ª)", async () => {
+  const cobs: CobrancaParaReconciliacao[] = [1, 2, 3, 4, 5].map((n) => ({
+    cobranca_id: `98000000-0000-4000-8000-00000000004${n}`,
+    provedor_cobranca_id: `pay_fail_${n}`,
+    referencia_externa: `98000000-0000-4000-8000-00000000004${n}`,
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+  }));
+  const mock = mockSql([], cobs);
+  let gets = 0;
+  const res = await handler(reqPost({ reconciliar: true, limite_reconciliacao: 5 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      gets++;
+      return Promise.resolve(respostaJson(503, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.reconciliadas, 3);
+  assertEquals(gets, 3);
+  assertEquals(mock.aplicacoes.length, 3);
 });

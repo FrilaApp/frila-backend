@@ -296,15 +296,18 @@ end $$;
 create table privado.pagamento_reconciliacao (
   cobranca_id uuid primary key references privado.pagamento_cobranca(id),
   etapa integer not null default 0,
+  falhas_seguidas integer not null default 0,
   ultima_consulta_em timestamptz,
   proxima_consulta_em timestamptz,
+  reservada_ate timestamptz,
   encerrada_em timestamptz,
   atualizado_em timestamptz not null default privado.agora(),
-  constraint pagamento_reconciliacao_etapa_valida check (etapa between 0 and 5)
+  constraint pagamento_reconciliacao_etapa_valida check (etapa between 0 and 5),
+  constraint pagamento_reconciliacao_falhas_validas check (falhas_seguidas >= 0)
 );
 
 comment on table privado.pagamento_reconciliacao is
-  'Agenda de consultas pós-prazo (5m, 30m, 2h, 24h, 72h) para cobranças enviadas com aviso perdido (PR-09b). Consulta falha não gasta etapa; após 72h sem pagamento, encerra sem alerta.';
+  'Agenda de consultas pós-prazo (5m, 30m, 2h, 24h, 72h) para cobranças enviadas com aviso perdido (PR-09b). Consulta falha aplica espera crescente (2, 10, 30 min, 1 h) sem gastar etapa; reserva de 60 s evita duas execuções simultâneas na mesma etapa; após 72h sem pagamento, encerra sem alerta.';
 
 create index pagamento_reconciliacao_pendente_idx
   on privado.pagamento_reconciliacao (proxima_consulta_em, cobranca_id)
@@ -312,6 +315,20 @@ create index pagamento_reconciliacao_pendente_idx
 
 alter table privado.pagamento_reconciliacao enable row level security;
 revoke all on privado.pagamento_reconciliacao from public, anon, authenticated, service_role;
+
+-- Disjuntor do provedor na reconciliação: 3 falhas seguidas limitam a próxima rodada a 1 sonda
+-- e emitem no máximo 1 alerta por episódio até voltar a responder.
+create table privado.pagamento_reconciliacao_estado (
+  id boolean primary key default true constraint pagamento_rec_estado_unico check (id),
+  falhas_provedor integer not null default 0 check (falhas_provedor >= 0),
+  alerta_episodio_emitido boolean not null default false,
+  atualizado_em timestamptz not null default privado.agora()
+);
+
+alter table privado.pagamento_reconciliacao_estado enable row level security;
+revoke all on privado.pagamento_reconciliacao_estado from public, anon, authenticated, service_role;
+
+insert into privado.pagamento_reconciliacao_estado (id) values (true) on conflict do nothing;
 
 create or replace function privado.proxima_etapa_reconciliacao(
   p_pix_expira_em timestamptz,
@@ -334,8 +351,7 @@ $$;
 
 create or replace function privado.listar_cobrancas_para_reconciliacao(
   p_limite integer default 10,
-  p_janela_antes interval default interval '3 minutes',
-  p_janela_depois interval default interval '72 hours'
+  p_janela_antes interval default interval '3 minutes'
 )
 returns table (
   cobranca_id uuid,
@@ -345,7 +361,8 @@ returns table (
   valor_total_centavos bigint,
   repasse_centavos bigint,
   carteira_destino_id text,
-  conta_emissora_id text
+  conta_emissora_id text,
+  etapa integer
 )
 language plpgsql
 security definer
@@ -354,48 +371,103 @@ as $$
 declare
   v_agora timestamptz := privado.agora();
   v_lim integer := least(greatest(coalesce(p_limite, 10), 1), 50);
+  v_falhas_prov integer := 0;
+  v_retornados integer := 0;
+  v_cand record;
+  v_rec privado.pagamento_reconciliacao;
 begin
-  if not exists (select 1 from privado.pagamento_configuracao where id and ativo) then
+  perform 1 from privado.pagamento_configuracao where id and ativo for share;
+  if not found then
     return;
   end if;
 
-  return query
-  select c.id,
-         c.provedor_cobranca_id,
-         coalesce(p.referencia_externa, c.id::text),
-         c.pix_expira_em,
-         q.valor_total_centavos,
-         q.repasse_centavos,
-         coalesce(p.carteira_destino_id, c.conta_recebedora_id),
-         c.conta_emissora_id
-    from privado.pagamento_cobranca c
-    join privado.pagamento_cotacao q on q.id = c.cotacao_id
-    left join privado.pagamento_pedido_cobranca p on p.cobranca_id = c.id
-    left join privado.pagamento_reconciliacao r on r.cobranca_id = c.id
-   where r.encerrada_em is null
-     and c.cobranca_estado in ('aguardando_pix', 'expirada')
-     -- Apenas cobranças que chegaram a ser enviadas (ou podem ter sido):
-     -- exclui as nunca enviadas e as recusadas definitivamente com consulta vazia.
-     and (
-       c.provedor_cobranca_id is not null
-       or p.estado in ('enviando', 'incerto', 'revisao_manual')
-     )
-     and (
-       -- Perto de vencer ainda em aguardando_pix (antes do prazo)
-       (
-         c.cobranca_estado = 'aguardando_pix'
-         and c.pix_expira_em > v_agora
-         and c.pix_expira_em <= v_agora + p_janela_antes
-         and (r.ultima_consulta_em is null or r.ultima_consulta_em <= v_agora - interval '1 minute')
+  -- Se o provedor teve 3+ falhas seguidas, a próxima rodada tenta apenas 1 cobrança antes de seguir.
+  select coalesce(e.falhas_provedor, 0) into v_falhas_prov
+    from privado.pagamento_reconciliacao_estado e
+   where e.id;
+  if v_falhas_prov >= 3 then
+    v_lim := 1;
+  end if;
+
+  for v_cand in
+    select c.id as cob_id,
+           c.provedor_cobranca_id as cob_prov_id,
+           coalesce(p.referencia_externa, c.id::text) as cob_ref,
+           c.pix_expira_em as cob_expira,
+           c.cobranca_estado as cob_estado,
+           q.valor_total_centavos as cob_valor,
+           q.repasse_centavos as cob_repasse,
+           coalesce(p.carteira_destino_id, c.conta_recebedora_id) as cob_carteira,
+           c.conta_emissora_id as cob_emissora
+      from privado.pagamento_cobranca c
+      join privado.pagamento_cotacao q on q.id = c.cotacao_id
+      left join privado.pagamento_pedido_cobranca p on p.cobranca_id = c.id
+      left join privado.pagamento_reconciliacao r on r.cobranca_id = c.id
+     where (r.encerrada_em is null)
+       and (r.reservada_ate is null or r.reservada_ate <= v_agora)
+       and c.cobranca_estado in ('aguardando_pix', 'expirada')
+       -- Apenas cobranças que chegaram a ser enviadas (ou podem ter sido):
+       -- exclui as nunca enviadas e as recusadas definitivamente com consulta vazia.
+       and (
+         c.provedor_cobranca_id is not null
+         or p.estado in ('enviando', 'incerto', 'revisao_manual')
        )
-       -- Pós-prazo (aguardando_pix ou expirada): etapas em 5m, 30m, 2h, 24h e 72h
-       or (
-         c.pix_expira_em <= v_agora
-         and coalesce(r.proxima_consulta_em, c.pix_expira_em + interval '5 minutes') <= v_agora
+       and (
+         (
+           c.cobranca_estado = 'aguardando_pix'
+           and c.pix_expira_em > v_agora
+           and c.pix_expira_em <= v_agora + p_janela_antes
+           and (r.proxima_consulta_em is null or r.proxima_consulta_em <= v_agora)
+           and (r.ultima_consulta_em is null or r.ultima_consulta_em <= v_agora - interval '1 minute')
+         )
+         or (
+           c.pix_expira_em <= v_agora
+           and coalesce(r.proxima_consulta_em, c.pix_expira_em + interval '5 minutes') <= v_agora
+         )
        )
-     )
-   order by coalesce(r.proxima_consulta_em, case when c.pix_expira_em <= v_agora then c.pix_expira_em + interval '5 minutes' else c.pix_expira_em end) asc, c.id asc
-   limit v_lim;
+     order by coalesce(r.proxima_consulta_em, case when c.pix_expira_em <= v_agora then c.pix_expira_em + interval '5 minutes' else c.pix_expira_em end) asc, c.id asc
+  loop
+    exit when v_retornados >= v_lim;
+
+    -- Garante linha de controle e reserva com SKIP LOCKED (prazo de 60 s; sem trava durante o GET).
+    insert into privado.pagamento_reconciliacao (cobranca_id, etapa, proxima_consulta_em, atualizado_em)
+    values (
+      v_cand.cob_id,
+      0,
+      case when v_cand.cob_expira <= v_agora then v_cand.cob_expira + interval '5 minutes' else v_cand.cob_expira end,
+      v_agora
+    )
+    on conflict (cobranca_id) do nothing;
+
+    select * into v_rec
+      from privado.pagamento_reconciliacao
+     where cobranca_id = v_cand.cob_id
+       for update skip locked;
+    if not found then continue; end if;
+
+    -- Reconferência sob trava: não entrega se já foi encerrada ou reservada por outra execução.
+    if v_rec.encerrada_em is not null
+       or (v_rec.reservada_ate is not null and v_rec.reservada_ate > v_agora) then
+      continue;
+    end if;
+
+    update privado.pagamento_reconciliacao
+       set reservada_ate = v_agora + interval '60 seconds',
+           atualizado_em = v_agora
+     where cobranca_id = v_cand.cob_id;
+
+    cobranca_id := v_cand.cob_id;
+    provedor_cobranca_id := v_cand.cob_prov_id;
+    referencia_externa := v_cand.cob_ref;
+    pix_expira_em := v_cand.cob_expira;
+    valor_total_centavos := v_cand.cob_valor;
+    repasse_centavos := v_cand.cob_repasse;
+    carteira_destino_id := v_cand.cob_carteira;
+    conta_emissora_id := v_cand.cob_emissora;
+    etapa := v_rec.etapa;
+    v_retornados := v_retornados + 1;
+    return next;
+  end loop;
 end $$;
 
 -- ── 5. Aplicar resultado da consulta ao Asaas na cobrança e no aviso ──────────
@@ -412,7 +484,8 @@ create or replace function privado.aplicar_consulta_cobranca_pagamento(
   p_valor_centavos bigint default null,
   p_split_carteira_id text default null,
   p_split_valor_centavos bigint default null,
-  p_motivo text default null
+  p_motivo text default null,
+  p_etapa_esperada integer default null
 )
 returns text
 language plpgsql
@@ -435,7 +508,9 @@ declare
   v_carteira_esperada text;
   v_divergente boolean := false;
   v_rec privado.pagamento_reconciliacao;
+  v_rec_estado privado.pagamento_reconciliacao_estado;
   v_nova_etapa integer;
+  v_novas_falhas integer;
   v_proxima_rec timestamptz;
   v_ref_esperada text;
 begin
@@ -518,7 +593,8 @@ begin
     return 'sem_par';
   end if;
 
-  -- Consulta falhou: nunca vira pago nem não pago; reagenda o aviso se houver.
+  -- Consulta falhou: nunca vira pago nem não pago; aplica espera crescente (2, 10, 30 min, 1 h)
+  -- sem gastar a etapa e conta falha do provedor (1 alerta por episódio após 3 falhas seguidas).
   if p_status_provedor = 'CONSULTA_FALHOU' then
     if p_aviso_id is not null then
       select * into v_proc from privado.pagamento_aviso_processamento where aviso_id = p_aviso_id for update;
@@ -555,6 +631,54 @@ begin
            where aviso_id = p_aviso_id;
           return 'reagendado_consulta';
         end if;
+      end if;
+    else
+      -- Reconciliação: espera crescente (2, 10, 30 min, depois 1 h) sem gastar a etapa.
+      insert into privado.pagamento_reconciliacao (cobranca_id, etapa, falhas_seguidas, ultima_consulta_em, proxima_consulta_em, reservada_ate, atualizado_em)
+      values (v_cob_id, 0, 0, v_agora, v_agora, null, v_agora)
+      on conflict (cobranca_id) do nothing;
+
+      select * into strict v_rec
+        from privado.pagamento_reconciliacao
+       where cobranca_id = v_cob_id
+         for update;
+
+      v_novas_falhas := v_rec.falhas_seguidas + 1;
+      v_espera := case v_novas_falhas
+        when 1 then interval '2 minutes'
+        when 2 then interval '10 minutes'
+        when 3 then interval '30 minutes'
+        else interval '1 hour'
+      end;
+
+      update privado.pagamento_reconciliacao
+         set falhas_seguidas = v_novas_falhas,
+             ultima_consulta_em = v_agora,
+             proxima_consulta_em = v_agora + v_espera,
+             reservada_ate = null,
+             atualizado_em = v_agora
+       where cobranca_id = v_cob_id;
+
+      select * into v_rec_estado
+        from privado.pagamento_reconciliacao_estado
+       where id
+         for update;
+
+      update privado.pagamento_reconciliacao_estado
+         set falhas_provedor = falhas_provedor + 1,
+             alerta_episodio_emitido = case
+               when falhas_provedor + 1 >= 3 then true
+               else alerta_episodio_emitido
+             end,
+             atualizado_em = v_agora
+       where id;
+
+      if v_rec_estado.falhas_provedor + 1 >= 3 and not v_rec_estado.alerta_episodio_emitido then
+        perform privado.registrar_falha_execucao(
+          'aplicar_avisos',
+          'provedor_reconciliacao_indisponivel',
+          jsonb_build_object('falhas_seguidas', v_rec_estado.falhas_provedor + 1)
+        );
       end if;
     end if;
     return 'consulta_falhou';
@@ -606,8 +730,16 @@ begin
     end if;
   end if;
 
+  -- Provedor respondeu: zera contador de falhas do provedor (encerra episódio se havia).
+  update privado.pagamento_reconciliacao_estado
+     set falhas_provedor = 0,
+         alerta_episodio_emitido = false,
+         atualizado_em = v_agora
+   where id and (falhas_provedor > 0 or alerta_episodio_emitido);
+
   -- Aviso falso / ainda pendente ou não encontrado no provedor: não avança dinheiro.
-  -- Se já passou do prazo, avança a etapa de reconciliação (5m, 30m, 2h, 24h, 72h -> encerra sem alerta).
+  -- Se já passou do prazo, avança a etapa de reconciliação (5m, 30m, 2h, 24h, 72h -> encerra sem alerta)
+  -- SOMENTE se a etapa atual ainda for a reservada (`p_etapa_esperada`).
   if p_status_provedor in ('PENDING', 'OVERDUE', 'NAO_ENCONTRADA') then
     if p_aviso_id is not null then
       update privado.pagamento_aviso_processamento
@@ -619,38 +751,51 @@ begin
     end if;
 
     if p_aviso_id is null then
-      select * into v_rec
+      insert into privado.pagamento_reconciliacao (cobranca_id, etapa, falhas_seguidas, ultima_consulta_em, proxima_consulta_em, reservada_ate, atualizado_em)
+      values (v_c.id, 0, 0, v_agora, v_c.pix_expira_em + interval '5 minutes', null, v_agora)
+      on conflict (cobranca_id) do nothing;
+
+      select * into strict v_rec
         from privado.pagamento_reconciliacao
        where cobranca_id = v_c.id
          for update;
 
+      -- Proteção contra duas execuções na mesma etapa: só avança se a etapa ainda for a reservada.
+      if p_etapa_esperada is not null and v_rec.etapa is distinct from p_etapa_esperada then
+        return 'etapa_ja_avancada';
+      end if;
+
       if v_agora < v_c.pix_expira_em then
-        insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, atualizado_em)
-        values (v_c.id, 0, v_agora, v_c.pix_expira_em + interval '5 minutes', v_agora)
-        on conflict (cobranca_id) do update
-          set ultima_consulta_em = v_agora,
-              atualizado_em = v_agora;
+        update privado.pagamento_reconciliacao
+           set falhas_seguidas = 0,
+               ultima_consulta_em = v_agora,
+               proxima_consulta_em = v_c.pix_expira_em + interval '5 minutes',
+               reservada_ate = null,
+               atualizado_em = v_agora
+         where cobranca_id = v_c.id;
       else
-        v_nova_etapa := coalesce(v_rec.etapa, 0) + 1;
+        v_nova_etapa := v_rec.etapa + 1;
         if v_nova_etapa >= 5 then
-          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
-          values (v_c.id, 5, v_agora, null, v_agora, v_agora)
-          on conflict (cobranca_id) do update
-            set etapa = 5,
-                ultima_consulta_em = v_agora,
-                proxima_consulta_em = null,
-                encerrada_em = v_agora,
-                atualizado_em = v_agora;
+          update privado.pagamento_reconciliacao
+             set etapa = 5,
+                 falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = null,
+                 reservada_ate = null,
+                 encerrada_em = v_agora,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
           return 'reconciliacao_encerrada';
         else
           v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, v_nova_etapa));
-          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, atualizado_em)
-          values (v_c.id, v_nova_etapa, v_agora, v_proxima_rec, v_agora)
-          on conflict (cobranca_id) do update
-            set etapa = v_nova_etapa,
-                ultima_consulta_em = v_agora,
-                proxima_consulta_em = v_proxima_rec,
-                atualizado_em = v_agora;
+          update privado.pagamento_reconciliacao
+             set etapa = v_nova_etapa,
+                 falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = v_proxima_rec,
+                 reservada_ate = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
         end if;
       end if;
     end if;
@@ -933,12 +1078,12 @@ revoke all on function
   privado.enfileirar_aviso_pagamento(),
   privado.proxima_etapa_reconciliacao(timestamptz, integer),
   privado.reivindicar_aviso_pagamento(),
-  privado.listar_cobrancas_para_reconciliacao(integer, interval, interval),
-  privado.aplicar_consulta_cobranca_pagamento(bigint, uuid, text, text, text, text, text, bigint, text, bigint, text)
+  privado.listar_cobrancas_para_reconciliacao(integer, interval),
+  privado.aplicar_consulta_cobranca_pagamento(bigint, uuid, text, text, text, text, text, bigint, text, bigint, text, integer)
 from public, anon, authenticated;
 
 grant execute on function
   privado.reivindicar_aviso_pagamento(),
-  privado.listar_cobrancas_para_reconciliacao(integer, interval, interval),
-  privado.aplicar_consulta_cobranca_pagamento(bigint, uuid, text, text, text, text, text, bigint, text, bigint, text)
+  privado.listar_cobrancas_para_reconciliacao(integer, interval),
+  privado.aplicar_consulta_cobranca_pagamento(bigint, uuid, text, text, text, text, text, bigint, text, bigint, text, integer)
 to service_role;

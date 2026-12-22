@@ -4,7 +4,7 @@
 -- suspensão com cobrança recebida (só alerta), queda entre GET e gravação, desligado/religado.
 
 begin;
-select plan(47);
+select plan(55);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -408,20 +408,74 @@ select is(
   'cobrança nunca enviada (ou recusada vazia) gera zero consultas na reconciliação'
 );
 
--- Consulta falha NÃO gasta a etapa 0 (+5m) de 55
+-- Consulta falha NÃO gasta a etapa 0 (+5m) de 55, e aplica espera crescente (2m, 10m, 30m, 1h):
+-- simulando provedor fora por 1 h a partir de 10:35 -> apenas 4 consultas (10:35, 10:37, 10:47, 11:17; próxima só 12:17).
 select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
 select is(
-  (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(55)),
-  pg_temp.chave(55),
-  'consulta falha não gasta a etapa de reconciliação'
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(55)),
+  0,
+  'após 1ª falha do provedor, cobrança aguarda 2 min (não volta imediatamente na mesma rodada)'
+);
+select set_config('frila.agora', '2026-12-22 10:37:00+00', true); -- +2 min -> 2ª tentativa falha -> espera 10 min
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select set_config('frila.agora', '2026-12-22 10:47:00+00', true); -- +10 min -> 3ª tentativa falha -> espera 30 min + 1 alerta + disjuntor liga
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select is(
+  (select count(*)::int from privado.falha_execucao where origem = 'aplicar_avisos' and codigo = 'provedor_reconciliacao_indisponivel'),
+  1,
+  'após 3 falhas seguidas do provedor, emite exatamente 1 alerta para o episódio'
+);
+select set_config('frila.agora', '2026-12-22 11:17:00+00', true); -- +30 min -> 4ª falha -> espera 1 h (12:17), sem 2º alerta!
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select is(
+  (select count(*)::int from privado.falha_execucao where origem = 'aplicar_avisos' and codigo = 'provedor_reconciliacao_indisponivel'),
+  1,
+  '4ª falha no mesmo episódio não emite 2º alerta'
+);
+select is(
+  (select etapa from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55)),
+  0,
+  '4 falhas em 1 h não gastaram a etapa 0 de reconciliação'
+);
+select is(
+  (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55)),
+  timestamptz '2026-12-22 12:17:00+00',
+  'após 4ª falha (2m, 10m, 30m), próxima consulta só em +1 h (4 consultas em 1 h simulada)'
 );
 
--- Passa pelas etapas 5m (etapa 0->1), 30m (1->2), 2h (2->3) sem pagamento; paga 3h depois -> achada na etapa de 24h!
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE');
-select set_config('frila.agora', '2026-12-22 11:00:00+00', true); -- +30m
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE');
+-- Em 12:17, disjuntor está ativo (>=3 falhas): próxima listagem tenta apenas 1 cobrança (sonda)
+select set_config('frila.agora', '2026-12-22 12:17:00+00', true);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(10)),
+  1,
+  'com disjuntor ativo (3+ falhas do provedor), próxima rodada reserva apenas 1 cobrança (sonda)'
+);
+-- Queda após reservar: antes de 60 s não lista de novo; após 60 s (12:18:01) libera!
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(10) where cobranca_id = pg_temp.chave(55)),
+  0,
+  'cobrança reservada não é entregue a outra execução dentro dos 60 s de reserva'
+);
+select set_config('frila.agora', '2026-12-22 12:18:01+00', true);
+select is(
+  (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(10) where cobranca_id = pg_temp.chave(55)),
+  pg_temp.chave(55),
+  'queda após reservar libera a cobrança após 60 s'
+);
+
+-- Duas conclusões com a mesma etapa_esperada = 0: apenas a 1ª avança (0->1); a 2ª não pula etapa!
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 0);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 0),
+  'etapa_ja_avancada',
+  'segunda execução na mesma etapa_esperada não pula etapa'
+);
+
+-- Passa pelas etapas 30m (1->2) e 2h (2->3) sem pagamento; paga 3h depois -> achada na etapa de 24h!
+select set_config('frila.agora', '2026-12-22 12:20:00+00', true);
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 1);
 select set_config('frila.agora', '2026-12-22 12:30:00+00', true); -- +2h
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE');
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 2);
 select is(
   (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55)),
   timestamptz '2026-12-23 10:30:00+00',

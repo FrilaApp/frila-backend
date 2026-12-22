@@ -53,6 +53,7 @@ export interface CobrancaParaReconciliacao {
   repasse_centavos: number;
   carteira_destino_id: string;
   conta_emissora_id: string | null;
+  etapa: number;
 }
 
 export interface ParametrosAplicacao {
@@ -67,6 +68,7 @@ export interface ParametrosAplicacao {
   splitCarteiraId?: string | null;
   splitValorCentavos?: number | null;
   motivo?: string | null;
+  etapaEsperada?: number | null;
 }
 
 export interface SqlClient {
@@ -197,6 +199,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           repasse_centavos: Number(r.repasse_centavos),
           carteira_destino_id: String(r.carteira_destino_id),
           conta_emissora_id: r.conta_emissora_id ? String(r.conta_emissora_id) : null,
+          etapa: Number(r.etapa ?? 0),
         }));
       });
     },
@@ -214,7 +217,8 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${params.valorCentavos ?? null}::bigint,
             ${params.splitCarteiraId ?? null},
             ${params.splitValorCentavos ?? null}::bigint,
-            ${params.motivo ?? null}
+            ${params.motivo ?? null},
+            ${params.etapaEsperada ?? null}::integer
           ) as resultado
         `;
         return String(rows[0]?.resultado ?? "");
@@ -330,41 +334,47 @@ export async function reconciliarUmaCobranca(
   asaas: ClienteAsaas,
   sqlClient: SqlClient,
   contaEmissoraId: string,
-): Promise<string> {
+): Promise<{ resultado: string; falhaProvedor: boolean }> {
   const consulta = await consultarNoAsaas(asaas, cob.provedor_cobranca_id, cob.referencia_externa);
   const emissora = cob.conta_emissora_id ?? contaEmissoraId;
 
   if (consulta.tipo === "falhou") {
-    // Consulta falha nunca vira pago nem não pago.
-    return await sqlClient.aplicarConsulta({
+    // Consulta falha nunca vira pago nem não pago e conta para o disjuntor do provedor.
+    const resultado = await sqlClient.aplicarConsulta({
       cobrancaId: cob.cobranca_id,
       contaEmissoraId: emissora,
       statusProvedor: "CONSULTA_FALHOU",
       motivo: consulta.motivo,
+      etapaEsperada: cob.etapa,
     });
+    return { resultado, falhaProvedor: true };
   }
 
   if (consulta.tipo === "nao_encontrada") {
-    return await sqlClient.aplicarConsulta({
+    const resultado = await sqlClient.aplicarConsulta({
       cobrancaId: cob.cobranca_id,
       contaEmissoraId: emissora,
       statusProvedor: "NAO_ENCONTRADA",
       motivo: "nao_encontrada_reconciliacao",
+      etapaEsperada: cob.etapa,
     });
+    return { resultado, falhaProvedor: false };
   }
 
   if (consulta.tipo === "duplicada") {
-    return await sqlClient.aplicarConsulta({
+    const resultado = await sqlClient.aplicarConsulta({
       cobrancaId: cob.cobranca_id,
       contaEmissoraId: emissora,
       statusProvedor: "DUPLICADA",
       motivo: "duplicada_reconciliacao",
+      etapaEsperada: cob.etapa,
     });
+    return { resultado, falhaProvedor: false };
   }
 
   const c = consulta.cobranca;
   const classif = classificarCobrancaAsaas(c);
-  return await sqlClient.aplicarConsulta({
+  const resultado = await sqlClient.aplicarConsulta({
     cobrancaId: cob.cobranca_id,
     recursoId: c.id,
     referenciaExterna: c.referencia,
@@ -375,7 +385,9 @@ export async function reconciliarUmaCobranca(
     splitCarteiraId: classif.splitCarteiraId,
     splitValorCentavos: classif.splitValorCentavos,
     motivo: classif.motivo,
+    etapaEsperada: cob.etapa,
   });
+  return { resultado, falhaProvedor: false };
 }
 
 function json(status: number, corpo: Record<string, unknown>): Response {
@@ -457,12 +469,20 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
 
   const resultadosReconciliacao: Record<string, number> = {};
   let reconciliadas = 0;
+  let falhasSeguidasProvedor = 0;
   if (reconciliar) {
     const candidatas = await sqlClient.listarCobrancasParaReconciliacao(limiteReconciliacao);
     for (const cob of candidatas) {
-      const res = await reconciliarUmaCobranca(cob, asaas, sqlClient, contaEmissoraId);
-      resultadosReconciliacao[res] = (resultadosReconciliacao[res] ?? 0) + 1;
+      const r = await reconciliarUmaCobranca(cob, asaas, sqlClient, contaEmissoraId);
+      resultadosReconciliacao[r.resultado] = (resultadosReconciliacao[r.resultado] ?? 0) + 1;
       reconciliadas++;
+      if (r.falhaProvedor) {
+        falhasSeguidasProvedor++;
+        // Três falhas seguidas do PROVEDOR param a rodada imediatamente.
+        if (falhasSeguidasProvedor >= 3) break;
+      } else {
+        falhasSeguidasProvedor = 0;
+      }
     }
   }
 
