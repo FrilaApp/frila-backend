@@ -10,6 +10,7 @@ const env = (extra: Record<string, string> = {}) => (nome: string) =>
     ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
     ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
     ASAAS_CONTA_EMISSORA_ID: "emissora",
+    ASAAS_CARTEIRA_EMISSORA_ID: "wal_emissora",
     ...extra,
   } as Record<string, string>)[nome];
 
@@ -49,6 +50,7 @@ function cenario(
   pedidos: PedidoEstorno[],
   responder: (metodo: string, n: number, id: string) => Resposta,
   saldo: () => Resposta = () => [200, { balance: 1000 }],
+  carteiras: () => Resposta = () => [200, { hasMore: false, data: [{ id: "wal_emissora" }] }],
 ) {
   const fila = [...pedidos];
   const conclusoes: Conclusao[] = [];
@@ -56,6 +58,7 @@ function cenario(
   const saldosLidos: number[] = [];
   const credenciais: number[] = [];
   let leiturasDeSaldo = 0;
+  let leiturasDeCarteira = 0;
   const tirar = (acao: string) => fila[0]?.acao === acao ? fila.shift()! : null;
   const sql: SqlClient = {
     reivindicar: () => Promise.resolve(tirar("consultar")),
@@ -78,6 +81,10 @@ function cenario(
       ? Promise.reject(new TypeError("sem rede"))
       : Promise.resolve(new Response(JSON.stringify(r[1]), { status: r[0] }));
   const falso = ((url: string, init: RequestInit) => {
+    if (url.endsWith("/wallets/")) {
+      leiturasDeCarteira++;
+      return responderCom(carteiras());
+    }
     if (url.endsWith("/finance/balance")) {
       leiturasDeSaldo++;
       return responderCom(saldo());
@@ -99,6 +106,7 @@ function cenario(
     saldosLidos,
     credenciais,
     leiturasDeSaldo: () => leiturasDeSaldo,
+    leiturasDeCarteira: () => leiturasDeCarteira,
     posts: () => chamadas.filter((c) => c.metodo === "POST"),
     fila,
   };
@@ -298,6 +306,7 @@ Deno.test("lê o saldo antes de cada envio e entrega o valor ao banco em centavo
   );
   await c.rodar();
   assertEquals(c.saldosLidos, [30050, 15750]);
+  assertEquals(c.leiturasDeCarteira(), 1);
   assertEquals(c.posts().length, 2);
 });
 
@@ -349,4 +358,30 @@ Deno.test("consulta depois da recusa fora do ar conta como falha do provedor", a
   await c.rodar();
   assertEquals(c.conclusoes.map((x) => x.falhaProvedor), [true, true, true]);
   assertEquals(c.fila.length, 2);
+});
+
+Deno.test("chave de outra conta, resposta ruim ou carteira não configurada: não lê saldo nem envia", async () => {
+  const lista = (...ids: string[]): Resposta => [200, { hasMore: false, data: ids.map((id) => ({ id })) }];
+  const casos: [Resposta, string, number[]][] = [
+    [lista("wal_outra"), "chave_de_outra_conta", []],
+    [lista(), "chave_de_outra_conta", []],
+    [lista("wal_emissora", "wal_outra"), "chave_de_outra_conta", []],
+    [[200, { hasMore: true, data: [{ id: "wal_emissora" }] }], "carteira_nao_conferida", []],
+    [[200, { id: "wal_emissora" }], "carteira_nao_conferida", []],
+    [[503, {}], "carteira_nao_conferida", []],
+    ["rede", "carteira_nao_conferida", []],
+    [[401, {}], "carteira_nao_conferida", [401]],
+    [[403, {}], "carteira_nao_conferida", [403]],
+  ];
+  for (const [resposta, motivo, credenciais] of casos) {
+    const c = cenario([pedido()], () => [200, cobranca()], undefined, () => resposta);
+    const res = await c.rodar();
+    assertEquals(res.corpo.semEnvio, motivo, JSON.stringify(resposta));
+    assertEquals([c.leiturasDeSaldo(), c.posts().length, c.fila.length], [0, 0, 1]);
+    assertEquals(c.credenciais, credenciais);
+  }
+  const semCarteira = cenario([pedido()], () => [200, cobranca()]);
+  const res = await semCarteira.rodar(env({ ASAAS_CARTEIRA_EMISSORA_ID: "" }));
+  assertEquals(res.corpo.semEnvio, "sem_carteira_configurada");
+  assertEquals([semCarteira.leiturasDeCarteira(), semCarteira.chamadas.length], [0, 0]);
 });

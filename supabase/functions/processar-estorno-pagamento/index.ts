@@ -8,7 +8,9 @@
 // 3. Aceito não é concluído: só o estado que o Asaas informar do estorno conclui.
 // 4. 401/403 para a rodada na primeira resposta; três falhas seguidas do provedor também.
 // 5. Antes de cada envio lê o saldo livre da emissora; sem leitura boa, não envia.
-// 6. Protegida por x-agendador-secret; nada de dado pessoal em log ou resposta (RN15).
+// 6. Uma vez por rodada, antes do primeiro saldo, confere que a chave é da emissora: a carteira que ela
+//    devolve tem de ser a de ASAAS_CARTEIRA_EMISSORA_ID. O saldo não diz de qual conta é.
+// 7. Protegida por x-agendador-secret; nada de dado pessoal em log ou resposta (RN15).
 
 import postgres from "npm:postgres@3.4.4";
 import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
@@ -276,6 +278,19 @@ export function criarSqlClient(url: string): SqlClient {
   };
 }
 
+/**
+ * `null` quando a chave é da emissora. Exige uma carteira só e igual: a documentação não diz qual seria a da
+ * própria conta se viessem várias, e o formato não foi medido por nós.
+ */
+async function conferirCarteira(asaas: ClienteAsaas, sql: SqlClient, esperada: string): Promise<string | null> {
+  const r = await asaas.consultarCarteiras();
+  if (r.tipo !== "ok") {
+    if (r.http !== null && credencial(r.http)) await sql.recusarCredencial(r.http);
+    return "carteira_nao_conferida";
+  }
+  return r.valor.length === 1 && r.valor[0] === esperada ? null : "chave_de_outra_conta";
+}
+
 function json(status: number, corpo: Record<string, unknown>): Response {
   return new Response(JSON.stringify(corpo), {
     status,
@@ -337,12 +352,19 @@ export async function handler(
   }
 
   const conta = ler("ASAAS_CONTA_EMISSORA_ID")?.trim();
-  let semEnvio: string | null = conta ? null : "sem_conta_emissora";
-  while (conta && podeSeguir()) {
+  const carteira = ler("ASAAS_CARTEIRA_EMISSORA_ID")?.trim();
+  let semEnvio: string | null = !conta ? "sem_conta_emissora" : !carteira ? "sem_carteira_configurada" : null;
+  let carteiraConferida = false;
+  while (conta && carteira && podeSeguir()) {
     const situacao = await sql.situacaoEnvio(conta);
     if (situacao !== "ler_saldo") {
       semEnvio = situacao === "sem_envio" ? null : situacao;
       break;
+    }
+    if (!carteiraConferida) {
+      semEnvio = await conferirCarteira(asaas, sql, carteira);
+      if (semEnvio) break;
+      carteiraConferida = true;
     }
     // O saldo é o da conta da chave da emissora, a mesma que estorna.
     const saldo = await asaas.consultarSaldo();
