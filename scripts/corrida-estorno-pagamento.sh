@@ -141,6 +141,8 @@ try:
       insert into privado.pagamento_configuracao(ativo,processamento_ativo,estorno_ativo,taxa_bps,pagador_taxa,
         estorno_margem_centavos,estorno_reserva_minima_centavos) values(true,true,true,375,'casa',0,0);
       commit;''')
+    # Banco descartável: simula o check-in gravado junto do cancelamento, que o gatilho recusa depois do fato.
+    obs.sql('alter table public.turno disable trigger turno_checkin_nunca_em_posicao_cancelada;')
     for rodada in range(10):
         # 1. Dois envios ao mesmo tempo, da mesma intenção e de duas, com saldo para um só.
         for dois in (False, True):
