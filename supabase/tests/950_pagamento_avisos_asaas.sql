@@ -11,10 +11,11 @@
 -- 3. Independência de ordem (F-WH2/F-WH3): aceita `PAYMENT_SPLIT_DONE` antes de
 --    `PAYMENT_RECEIVED` e eventos atrasados sem erro nem alteração de estado externo.
 -- 4. Restrições de integridade (`CHECK`s de provedor, evento/tipo vazios, valor negativo,
---    recurso/referência/status vazios e coerência de retenção) e limpeza de retenção (180 dias).
+--    recurso/referência/status vazios, lista fechada de `motivo_revisao` e coerência de
+--    retenção) e limpeza diária de retenção (180 dias).
 
 begin;
-select plan(23);
+select plan(25);
 
 -- ── 1. Segurança de catálogo, RLS e privilégios ──────────────────────────────
 
@@ -28,38 +29,38 @@ select is(
 
 select is(
   (select prosecdef from pg_proc
-    where oid = 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz)'::regprocedure),
+    where oid = 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz,text)'::regprocedure),
   true,
   'registrar_aviso_pagamento é SECURITY DEFINER'
 );
 
 select ok(
   (select proconfig from pg_proc
-    where oid = 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz)'::regprocedure)
+    where oid = 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz,text)'::regprocedure)
     @> array['search_path=""'],
   'registrar_aviso_pagamento fixa search_path vazio'
 );
 
 select is(
-  has_function_privilege('public', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz)', 'execute'),
+  has_function_privilege('public', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz,text)', 'execute'),
   false,
   'public não executa registrar_aviso_pagamento'
 );
 
 select is(
-  has_function_privilege('anon', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz)', 'execute'),
+  has_function_privilege('anon', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz,text)', 'execute'),
   false,
   'anon não executa registrar_aviso_pagamento'
 );
 
 select is(
-  has_function_privilege('authenticated', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz)', 'execute'),
+  has_function_privilege('authenticated', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz,text)', 'execute'),
   false,
   'authenticated não executa registrar_aviso_pagamento'
 );
 
 select is(
-  has_function_privilege('service_role', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz)', 'execute'),
+  has_function_privilege('service_role', 'privado.registrar_aviso_pagamento(text,text,text,text,text,text,bigint,timestamptz,text)', 'execute'),
   true,
   'service_role executa registrar_aviso_pagamento'
 );
@@ -126,6 +127,15 @@ select is(
   'evento distinto para o mesmo recurso (PAYMENT_RECEIVED após SPLIT_DONE) é registrado'
 );
 
+select is(
+  privado.registrar_aviso_pagamento(
+    'asaas', 'sem_id:0123456789abcdef', 'desconhecido',
+    null, null, null, null, null, 'valor_invalido'
+  ),
+  true,
+  'aviso com motivo_revisao da lista fechada é registrado com sucesso'
+);
+
 -- ── 3. Restrições de integridade (CHECKs) ────────────────────────────────────
 
 select throws_ok(
@@ -175,6 +185,13 @@ select throws_ok(
   '23514',
   null,
   'recusa status_recurso em branco'
+);
+
+select throws_ok(
+  $$select privado.registrar_aviso_pagamento('asaas', 'evt_950_bad7', 'PAYMENT_RECEIVED', null, null, null, null, null, 'motivo_inventado')$$,
+  '23514',
+  null,
+  'recusa motivo_revisao fora da lista fechada (pagamento_aviso_motivo_revisao_valido)'
 );
 
 -- ── 4. Retenção (180 dias) e limpeza de vencidos ─────────────────────────────
