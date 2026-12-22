@@ -427,3 +427,10 @@ Deno.test("envio de estorno desligado: não lê saldo nem envia, mas acompanha o
     assertEquals([c.leiturasDeSaldo(), c.leiturasDeCarteira(), c.posts().length], [0, 0, 0]);
   }
 });
+
+Deno.test("o provedor devolve outra cobrança: não envia", async () => {
+  const c = cenario([pedido()], () => [200, { ...cobranca(), id: "pay_999999" }]);
+  await c.rodar();
+  assertEquals(c.conclusoes.map((x) => x.resultado), ["revisao_sem_envio"]);
+  assertEquals(c.posts().length, 0);
+});
