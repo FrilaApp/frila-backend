@@ -7,7 +7,7 @@
 -- Massa sintética; o arquivo desfaz tudo no rollback.
 
 begin;
-select plan(101);
+select plan(114);
 
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local "frila.agora" = '2026-12-23 12:00:00+00';
@@ -202,6 +202,14 @@ select is((select parada_motivo || '/' || falhas_seguidas from privado.moderacao
 select is(pg_temp.sonda('falha'), 'true/false', 'parada, não avisa de novo');
 
 update privado.moderacao_controle set teste_ok_em = privado.agora();
+select cron.alter_job((select jobid from cron.job where jobname = 'processar_fila_moderacao_midia'), active := false);
+select throws_ok($$ select privado.religar_moderacao('Teste 971') $$, '55000', 'agendador_pausado',
+  'com o agendador inativo, não religa');
+select cron.unschedule('processar_fila_moderacao_midia');
+select throws_ok($$ select privado.religar_moderacao('Teste 971') $$, '55000', 'agendador_pausado',
+  'nem com o agendador ausente');
+select ok((select parada and teste_ok_em is not null from privado.moderacao_controle), 'e a recusa não gasta o teste');
+select cron.schedule('processar_fila_moderacao_midia', '* * * * *', 'select privado.disparar_moderar_midia()');
 select lives_ok($$ select privado.religar_moderacao('Teste 971') $$, 'o teste manual vale mesmo durante a espera');
 select ok((select testes_falhos = 0 and espera_ate is null and sonda_em is null and servico_ok_em is null
              from privado.moderacao_controle), 'religar zera a espera e os testes falhos');
@@ -251,6 +259,27 @@ select is(pg_temp.espera(19), 3600, 'e no máximo 60');
 select privado.adiar_foto(pg_temp.msg(19), 'memoria');
 select is(pg_temp.espera(19), 21600, 'foto que não cabe na memória espera 6 horas');
 select throws_ok($$ select privado.adiar_foto(1, 'outro') $$, '22023', 'motivo_invalido', 'motivo desconhecido é recusado');
+
+-- ── 10. A função cai depois da reserva: caminho inteiro, até a nova análise ───
+update privado.configuracao_app set foto_de_perfil = true;
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.f(17), 'role', 'authenticated')::text, true);
+set local "frila.agora" = '2026-12-23 14:00:00+00';
+select pg_temp.sonda('sucesso');
+select pg_temp.enfileirar(17);
+select is(pg_temp.liberar(17) || '/' || pg_temp.reservar(17), 'seguir/ok', 'a foto é reservada, e a função cai sem registrar nada');
+set local "frila.agora" = '2026-12-23 14:01:00+00';
+select is(pg_temp.liberar(17) || '/' || pg_temp.foto(17), 'em_andamento/em_analise/-', 'com 1 minuto, espera');
+set local "frila.agora" = '2026-12-23 14:02:01+00';
+select is(pg_temp.liberar(17), 'esgotada', 'passados 2 minutos, encerra sem novo envio');
+select is(pg_temp.foto(17) || '/' || (pg_temp.msg(17) is null), 'nao_publicada/nao_analisada/true', 'a foto não fica presa e sai da fila');
+
+select is(public.pedir_nova_analise_midia(pg_temp.f(17))->>'estado', 'em_analise', 'a pessoa pode pedir nova análise');
+select is((select message->>'reanalise' from pgmq.q_moderacao_midia where msg_id = pg_temp.msg(17)), 'true', 'que volta à fila com o envio extra');
+select is(pg_temp.liberar(17, true) || '/' || pg_temp.reservar(17, true), 'seguir/ok', 'e o envio extra é reservado');
+set local "frila.agora" = '2026-12-23 14:04:02+00';
+select is(pg_temp.liberar(17, true), 'esgotada', 'se a função cai de novo, encerra');
+select is(pg_temp.foto(17) || '/' || pg_temp.envios(17), 'nao_publicada/nao_analisada/2', 'com dois envios no total');
+select is(public.pedir_nova_analise_midia(pg_temp.f(17))->>'estado', 'nao_publicada', 'e um segundo pedido não reabre a foto');
 
 select * from finish();
 rollback;

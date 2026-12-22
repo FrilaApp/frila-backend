@@ -13,14 +13,21 @@ select parada, parada_motivo, parada_em, falhas_seguidas, testes_falhos, espera_
 
 1. Confirme que o serviço da Azure está ativo. A assinatura foi desligada em 07/12/2026, e foi por isso que as fotos falharam.
 2. Publique a migração e depois a versão de `moderar-midia` que conhece o teste. A versão antiga ignora o pedido e processa a fila.
-3. Peça o teste: `select privado.testar_moderacao();`. Ele manda uma imagem sintética ao provedor configurado e gasta uma chamada da cota do mês. Espere alguns segundos e confira `teste_ok_em` e `teste_provedor`. `teste_ok_em` vazio quer dizer que o teste falhou: veja o log da função.
-4. Reconfira a lista das fotos presas (abaixo).
-5. Confira a qualidade delas, só leitura (abaixo).
-6. Encerre as presas por lista de IDs (abaixo).
-7. Se passaram 15 minutos do teste, teste de novo.
-8. Religue: `select privado.religar_moderacao('motivo, sem dado pessoal');`. Isso zera a espera e os testes falhos.
+3. Confira o agendador da fila. Sem ele, foto em espera e novo teste do provedor ficam parados em silêncio.
 
-Fora do Prod, bastam os passos 2, 3 e 8.
+   ```sql
+   select jobid, active from cron.job where jobname = 'processar_fila_moderacao_midia';
+   ```
+
+   No Prod ele estava inativo em 20/12. Para reativar, só com o **OK do JP na hora**: `select cron.alter_job(<jobid>, active := true);`. Com a moderação parada, ele roda e não chama ninguém.
+4. Peça o teste: `select privado.testar_moderacao();`. Ele manda uma imagem sintética ao provedor configurado e gasta uma chamada da cota do mês. Espere alguns segundos e confira `teste_ok_em` e `teste_provedor`. `teste_ok_em` vazio quer dizer que o teste falhou: veja o log da função.
+5. Reconfira a lista das fotos presas (abaixo).
+6. Confira a qualidade delas, só leitura (abaixo).
+7. Encerre as presas por lista de IDs (abaixo).
+8. Se passaram 15 minutos do teste, teste de novo.
+9. Religue: `select privado.religar_moderacao('motivo, sem dado pessoal');`. Isso zera a espera e os testes falhos. Com o agendador pausado, a função recusa com `agendador_pausado`.
+
+Fora do Prod, bastam os passos 2, 3, 4 e 9.
 
 **Fotos presas: conferir a qualidade**
 
@@ -52,9 +59,11 @@ No Prod, só com o **OK do JP na hora**. Faça no dia de religar, e não antes: 
 
 As fotos viram `nao_publicada`, com motivo `nao_analisada`. A função exige a moderação parada e recusa foto que não esteja em análise, que ainda possa ser enviada, que tenha envio em andamento ou que já tenha veredito.
 
-O teste segue a mesma trava da moderação: o provedor `local` serve na pilha local e no DEV com `MODERACAO_PERMITE_LOCAL=1`, e **nunca no Prod**. Religar não mexe no `pg_cron`: se o job `processar_fila_moderacao_midia` estiver pausado, as fotos que já estavam na fila só andam quando chegar uma foto nova.
+O teste segue a mesma trava da moderação: o provedor `local` serve na pilha local e no DEV com `MODERACAO_PERMITE_LOCAL=1`, e **nunca no Prod**.
 
 **Parar à mão:** `select privado.parar_moderacao();`
+
+**Não pause o agendador para parar a moderação.** Use `parar_moderacao`. Só pausar deixa fotos e esperas paradas em silêncio, e a função ainda é chamada a cada foto nova.
 
 **Teste automático.** Ligada, a função testa o provedor sozinha antes de baixar uma foto, se ele não respondeu bem nos últimos 15 minutos. Se o teste falha, nenhuma foto é tocada e todas esperam 2 minutos, depois 10. Esse teste não vale para religar. A coluna `espera_ate` mostra até quando ninguém chama a função; o teste pedido à mão ignora essa espera.
 

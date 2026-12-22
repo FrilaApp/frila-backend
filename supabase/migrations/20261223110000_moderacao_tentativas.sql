@@ -545,6 +545,11 @@ begin
   if not v_controle.parada then
     raise exception 'moderacao_ja_ligada' using errcode = '55000';
   end if;
+  -- Depois de uma espera, só o agendador acorda a função: sem ele, fotos e novos testes ficam parados em silêncio.
+  if not exists (select 1 from cron.job j where j.jobname = 'processar_fila_moderacao_midia' and j.active) then
+    raise exception 'agendador_pausado' using errcode = '55000',
+      hint = 'O job processar_fila_moderacao_midia não existe ou está inativo no pg_cron. Reative antes de religar.';
+  end if;
   if v_controle.teste_ok_em is null
      or v_controle.teste_ok_em < privado.agora() - interval '15 minutes' then
     raise exception 'teste_ausente_ou_vencido' using errcode = '55000',
@@ -561,6 +566,9 @@ begin
   delete from privado.alerta_emitido
    where codigo in ('moderacao_parada_configuracao_invalida', 'moderacao_parada_falhas_do_provedor');
 end $$;
+
+comment on function privado.religar_moderacao(text) is
+  'Religa a moderação de fotos por decisão humana, com motivo e data gravados. Recusa com o agendador da fila ausente ou inativo, e sem teste do provedor configurado com sucesso nos últimos 15 minutos. Nada no sistema a chama sozinho. Só o service_role executa.';
 
 revoke execute on function
   privado.foto_tem_envio_disponivel(uuid, boolean),
