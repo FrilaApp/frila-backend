@@ -1,5 +1,6 @@
-// Edge Function processar-pedido-cobranca (PR-08a).
-// DESLIGADA por padrão: sem ASAAS_LIGADO="sim" e configuração válida, zero chamadas externas.
+// Edge Function processar-pedido-cobranca (PR-08a / PR-09d).
+// DESLIGADA por padrão: sem ASAAS_LIGADO="sim", ASAAS_GERACAO_LIGADA="sim" e configuração válida,
+// zero chamadas externas. Desligar ASAAS_GERACAO_LIGADA não para a leitura de avisos nem a conferência.
 //
 // Regras:
 // 1. Intenção e parâmetros já estão gravados e confirmados no Postgres ANTES de qualquer HTTP.
@@ -342,6 +343,11 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   }
   if (!segredoAgendadorValido(req, secretEsperado)) {
     return json(401, { ok: false, erro: "nao_autorizado" });
+  }
+
+  // Interruptor 1 (geração/envio): nasce desligado, separado do processamento de avisos.
+  if (ler("ASAAS_GERACAO_LIGADA") !== "sim") {
+    return json(200, { ok: true, desligado: true, processados: 0 });
   }
 
   // Desligado por padrão: sem ASAAS_LIGADO="sim", zero reivindicação e zero chamada externa.

@@ -1,6 +1,7 @@
 import { assertEquals } from "jsr:@std/assert@1.0.19";
 import {
   type AvisoReivindicado,
+  classificarHoraProvedor,
   type CobrancaParaReconciliacao,
   handler,
   type ParametrosAplicacao,
@@ -14,6 +15,7 @@ function envLigado(extra: Record<string, string> = {}): (nome: string) => string
   const mapa: Record<string, string> = {
     AGENDADOR_SECRET: SEGREDO,
     ASAAS_LIGADO: "sim",
+    ASAAS_PROCESSAMENTO_LIGADO: "sim",
     ASAAS_AMBIENTE: "sandbox",
     ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
     ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
@@ -196,7 +198,7 @@ Deno.test("estornado, em disputa ou removida viram ESTORNO_OU_DISPUTA / REMOVIDA
   for (const [override, esperado] of [
     [{ status: "REFUNDED" }, "ESTORNO_OU_DISPUTA"],
     [{ status: "CHARGEBACK_REQUESTED" }, "ESTORNO_OU_DISPUTA"],
-    [{ status: "RECEIVED", deleted: true }, "REMOVIDA"],
+    [{ status: "PENDING", deleted: true }, "REMOVIDA"],
   ] as const) {
     const mock = mockSql([avisoBase()]);
     const res = await handler(reqPost(), {
@@ -209,15 +211,59 @@ Deno.test("estornado, em disputa ou removida viram ESTORNO_OU_DISPUTA / REMOVIDA
   }
 });
 
-Deno.test("RECEIVED sem split único envia DIVERGENTE", async () => {
-  const mock = mockSql([avisoBase()]);
-  const res = await handler(reqPost(), {
+Deno.test("RECEIVED com 0, 1 ou 2 splits (e removida) mantém status RECEIVED; só 1 split preenche splitCarteiraId", async () => {
+  const a0 = avisoBase({ aviso_id: 110, recurso_id: "pay_s0", cobranca_provedor_id: "pay_s0" });
+  const a1 = avisoBase({ aviso_id: 111, recurso_id: "pay_s1", cobranca_provedor_id: "pay_s1" });
+  const a2 = avisoBase({ aviso_id: 112, recurso_id: "pay_s2", cobranca_provedor_id: "pay_s2" });
+  const aRem = avisoBase({ aviso_id: 113, recurso_id: "pay_srem", cobranca_provedor_id: "pay_srem" });
+  const mock = mockSql([a0, a1, a2, aRem]);
+  const respostas = [
+    cobrancaAsaasJson({ id: "pay_s0", paymentDate: "2026-12-22", split: [] }),
+    cobrancaAsaasJson({ id: "pay_s1", paymentDate: "2026-12-22" }),
+    cobrancaAsaasJson({
+      id: "pay_s2",
+      paymentDate: "2026-12-22",
+      split: [
+        { id: "spl_1", walletId: "wal_prof_a", status: "DONE", fixedValue: 100.00 },
+        { id: "spl_2", walletId: "wal_prof_b", status: "DONE", fixedValue: 30.00 },
+      ],
+    }),
+    cobrancaAsaasJson({ id: "pay_srem", paymentDate: "2026-12-22", deleted: true }),
+  ];
+  let idx = 0;
+  const res = await handler(reqPost({ limite: 4 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
-    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ split: [] }))),
+    fetch: () => Promise.resolve(respostaJson(200, respostas[idx++])),
   });
   assertEquals(res.status, 200);
-  assertEquals(mock.aplicacoes[0].statusProvedor, "DIVERGENTE");
+  assertEquals(mock.aplicacoes.length, 4);
+
+  // 0 splits: mantém RECEIVED com split nulo -> SQL grava recebimento e joga para revisao_manual_divergente
+  assertEquals(mock.aplicacoes[0].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes[0].splitCarteiraId, null);
+  assertEquals(mock.aplicacoes[0].splitValorCentavos, null);
+  assertEquals(mock.aplicacoes[0].valorCentavos, 13488);
+  assertEquals(mock.aplicacoes[0].recebimentoProvedorPrecisao, "so_data");
+  assertEquals(mock.aplicacoes[0].motivo, "splits_divergentes");
+
+  // 1 split: mantém RECEIVED com split preenchido
+  assertEquals(mock.aplicacoes[1].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes[1].splitCarteiraId, "wal_prof_a");
+  assertEquals(mock.aplicacoes[1].splitValorCentavos, 13000);
+
+  // 2 splits: mantém RECEIVED com split nulo -> SQL grava recebimento e joga para revisao_manual_divergente
+  assertEquals(mock.aplicacoes[2].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes[2].splitCarteiraId, null);
+  assertEquals(mock.aplicacoes[2].splitValorCentavos, null);
+  assertEquals(mock.aplicacoes[2].valorCentavos, 13488);
+  assertEquals(mock.aplicacoes[2].motivo, "splits_divergentes");
+
+  // RECEIVED com deleted=true: mantém RECEIVED com split nulo -> SQL grava recebimento e joga para revisao_manual_divergente
+  assertEquals(mock.aplicacoes[3].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes[3].splitCarteiraId, null);
+  assertEquals(mock.aplicacoes[3].valorCentavos, 13488);
+  assertEquals(mock.aplicacoes[3].motivo, "recebida_removida");
 });
 
 Deno.test("consulta que falha (503 ou timeout) envia CONSULTA_FALHOU (nunca pago nem não pago)", async () => {
@@ -433,4 +479,167 @@ Deno.test("falha, falha, sucesso, falha não para a rodada (resposta boa zera a 
   assertEquals(body.avisos_processados, 4);
   assertEquals(body.reconciliadas, 1);
   assertEquals(mock.getListagens(), 1);
+});
+
+Deno.test("interruptor de processamento (ASAAS_PROCESSAMENTO_LIGADO) nasce desligado mesmo com ASAAS_LIGADO=sim e geração ligada", async () => {
+  const mock = mockSql([avisoBase()]);
+  let chamadasFetch = 0;
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado({ ASAAS_PROCESSAMENTO_LIGADO: "nao", ASAAS_GERACAO_LIGADA: "sim" }),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(200, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), {
+    ok: true,
+    desligado: true,
+    avisos_processados: 0,
+    reconciliadas: 0,
+  });
+  assertEquals(chamadasFetch, 0);
+  assertEquals(mock.getReivindicacoes(), 0);
+  assertEquals(mock.getListagens(), 0);
+});
+
+Deno.test("desligar geração (ASAAS_GERACAO_LIGADA=nao) NÃO para leitura de avisos nem conferência", async () => {
+  const cob: CobrancaParaReconciliacao = {
+    cobranca_id: "98000000-0000-4000-8000-000000000081",
+    provedor_cobranca_id: "pay_000099",
+    referencia_externa: "98000000-0000-4000-8000-000000000041",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+  };
+  const mock = mockSql([avisoBase()], [cob]);
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado({ ASAAS_GERACAO_LIGADA: "nao" }),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ paymentDate: "2026-12-22" }))),
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.desligado, false);
+  assertEquals(body.avisos_processados, 1);
+  assertEquals(body.reconciliadas, 1);
+  assertEquals(mock.aplicacoes.length, 2);
+});
+
+Deno.test("classificarHoraProvedor distingue instante, só data e ausente sem nunca inventar hora", () => {
+  assertEquals(classificarHoraProvedor(null), { precisao: "ausente", instanteIso: null, data: null });
+  assertEquals(classificarHoraProvedor(""), { precisao: "ausente", instanteIso: null, data: null });
+  assertEquals(classificarHoraProvedor("2026-02-30"), { precisao: "ausente", instanteIso: null, data: null });
+  assertEquals(classificarHoraProvedor("amanha"), { precisao: "ausente", instanteIso: null, data: null });
+
+  assertEquals(classificarHoraProvedor("2026-12-22"), {
+    precisao: "so_data",
+    instanteIso: null,
+    data: "2026-12-22",
+  });
+
+  assertEquals(classificarHoraProvedor("2026-12-22T13:05:12Z"), {
+    precisao: "instante",
+    instanteIso: "2026-12-22T13:05:12.000Z",
+    data: null,
+  });
+
+  assertEquals(classificarHoraProvedor("2026-12-22 10:05:12"), {
+    precisao: "instante",
+    instanteIso: "2026-12-22T13:05:12.000Z",
+    data: null,
+  });
+});
+
+Deno.test("RECEIVED envia hora do provedor classificada (instante, só data e ausente) ao SQL", async () => {
+  const a1 = avisoBase({ aviso_id: 501, recurso_id: "pay_h1", cobranca_provedor_id: "pay_h1" });
+  const a2 = avisoBase({ aviso_id: 502, recurso_id: "pay_h2", cobranca_provedor_id: "pay_h2" });
+  const a3 = avisoBase({ aviso_id: 503, recurso_id: "pay_h3", cobranca_provedor_id: "pay_h3" });
+  const mock = mockSql([a1, a2, a3]);
+  const respostas = [
+    cobrancaAsaasJson({ id: "pay_h1", clientPaymentDate: "2026-12-22 07:05:12" }),
+    cobrancaAsaasJson({ id: "pay_h2", paymentDate: "2026-12-22" }),
+    cobrancaAsaasJson({ id: "pay_h3" }),
+  ];
+  let i = 0;
+  const res = await handler(reqPost({ limite: 3 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, respostas[i++])),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes.length, 3);
+
+  assertEquals(mock.aplicacoes[0].recebimentoProvedorPrecisao, "instante");
+  assertEquals(mock.aplicacoes[0].recebimentoProvedorEm, "2026-12-22T10:05:12.000Z");
+  assertEquals(mock.aplicacoes[0].recebimentoProvedorData, null);
+
+  assertEquals(mock.aplicacoes[1].recebimentoProvedorPrecisao, "so_data");
+  assertEquals(mock.aplicacoes[1].recebimentoProvedorEm, null);
+  assertEquals(mock.aplicacoes[1].recebimentoProvedorData, "2026-12-22");
+
+  assertEquals(mock.aplicacoes[2].recebimentoProvedorPrecisao, "ausente");
+  assertEquals(mock.aplicacoes[2].recebimentoProvedorEm, null);
+  assertEquals(mock.aplicacoes[2].recebimentoProvedorData, null);
+});
+
+Deno.test("401/403 envia credencialRecusada=true para o SQL parar envios e alertar, e interrompe a rodada", async () => {
+  const mock = mockSql([avisoBase({ aviso_id: 601 }), avisoBase({ aviso_id: 602 })]);
+  const res = await handler(reqPost({ limite: 2 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(401, { errors: [{ code: "unauthorized" }] })),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes.length, 1);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(mock.aplicacoes[0].credencialRecusada, true);
+  assertEquals(mock.aplicacoes[0].falhaProvedor, true);
+  assertEquals(mock.getReivindicacoes(), 1);
+});
+
+Deno.test("429, 503 e falha de rede marcam falhaProvedor=true; 400 (do aviso) marca falhaProvedor=false", async () => {
+  // 429
+  const m429 = mockSql([avisoBase({ aviso_id: 701 })]);
+  await handler(reqPost({ limite: 1 }), {
+    lerEnv: envLigado(),
+    sqlClient: m429.client,
+    fetch: () => Promise.resolve(respostaJson(429, {})),
+  });
+  assertEquals(m429.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(m429.aplicacoes[0].falhaProvedor, true);
+
+  // 503
+  const m503 = mockSql([avisoBase({ aviso_id: 702 })]);
+  await handler(reqPost({ limite: 1 }), {
+    lerEnv: envLigado(),
+    sqlClient: m503.client,
+    fetch: () => Promise.resolve(respostaJson(503, {})),
+  });
+  assertEquals(m503.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(m503.aplicacoes[0].falhaProvedor, true);
+
+  // Rede
+  const mRede = mockSql([avisoBase({ aviso_id: 703 })]);
+  await handler(reqPost({ limite: 1 }), {
+    lerEnv: envLigado(),
+    sqlClient: mRede.client,
+    fetch: () => Promise.reject(new TypeError("network down")),
+  });
+  assertEquals(mRede.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(mRede.aplicacoes[0].falhaProvedor, true);
+
+  // 400 (erro do próprio aviso, não do provedor)
+  const m400 = mockSql([avisoBase({ aviso_id: 704 })]);
+  await handler(reqPost({ limite: 1 }), {
+    lerEnv: envLigado(),
+    sqlClient: m400.client,
+    fetch: () => Promise.resolve(respostaJson(400, { errors: [{ code: "invalid_request" }] })),
+  });
+  assertEquals(m400.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(m400.aplicacoes[0].falhaProvedor, false);
 });
