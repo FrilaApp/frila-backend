@@ -276,7 +276,7 @@ begin
     and not exists (
       select 1 from privado.pagamento_repasse r where r.cobranca_id = c.id
     )
-  on conflict (cobranca_id) do nothing;
+  on conflict on constraint pagamento_repasse_pkey do nothing;
 
   -- Cobranças já devolvidas por inteiro saem da fila sem gastar GET no provedor.
   update privado.pagamento_repasse r
