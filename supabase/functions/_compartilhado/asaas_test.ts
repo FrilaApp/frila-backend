@@ -671,3 +671,26 @@ Deno.test("asaas: nada vai para o log e a chave não aparece em nenhum resultado
   }
   assertEquals(saida, []);
 });
+
+Deno.test("asaas: pagoEm preserva hora quando existe, data quando só há data, e null quando ausente", async () => {
+  const ler = (extras: Record<string, unknown>) =>
+    mundo({ get: () => responder(cobranca(extras)) }).cliente.consultarCobranca("pay_1");
+
+  const ausente = await ler({});
+  assert(ausente.tipo === "ok" && ausente.valor.pagoEm === null);
+
+  const soData = await ler({ paymentDate: "2026-12-22" });
+  assert(soData.tipo === "ok" && soData.valor.pagoEm === "2026-12-22");
+
+  const clienteComHora = await ler({
+    clientPaymentDate: "2026-12-22 10:05:12",
+    paymentDate: "2026-12-22",
+  });
+  assert(clienteComHora.tipo === "ok" && clienteComHora.valor.pagoEm === "2026-12-22 10:05:12");
+
+  const provedorComHora = await ler({
+    clientPaymentDate: "2026-12-22",
+    paymentDate: "2026-12-22T13:05:12Z",
+  });
+  assert(provedorComHora.tipo === "ok" && provedorComHora.valor.pagoEm === "2026-12-22T13:05:12Z");
+});

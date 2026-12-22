@@ -118,6 +118,8 @@ export interface Cobranca {
   venciaEm: string;
   /** Número da fatura: a única ligação entre a cobrança e o bloqueio da garantia no extrato. */
   fatura: string | null;
+  /** Data ou data/hora de pagamento informada pelo provedor (`clientPaymentDate` ou `paymentDate`), sem inventar hora. */
+  pagoEm: string | null;
   estado: Ou<typeof ESTADOS_COBRANCA>;
   removida: boolean;
   valorCentavos: number;
@@ -213,6 +215,14 @@ function lerEstorno(v: unknown): Estorno {
     })),
   };
 }
+function lerPagoEm(o: Objeto): string | null {
+  const cliente = textoOuNulo(o.clientPaymentDate);
+  const provedor = textoOuNulo(o.paymentDate);
+  const temHora = (s: string | null) => s !== null && /[T ]\d{2}:\d{2}/.test(s);
+  if (temHora(cliente)) return cliente;
+  if (temHora(provedor)) return provedor;
+  return cliente ?? provedor;
+}
 function lerCobranca(v: unknown): Cobranca {
   const o = obj(v);
   return {
@@ -222,6 +232,7 @@ function lerCobranca(v: unknown): Cobranca {
     venceEm: texto(o.dueDate),
     venciaEm: textoOuNulo(o.originalDueDate) ?? texto(o.dueDate),
     fatura: textoOuNulo(typeof o.invoiceNumber === "number" ? String(o.invoiceNumber) : o.invoiceNumber),
+    pagoEm: lerPagoEm(o),
     estado: estado(o.status, ESTADOS_COBRANCA),
     removida: o.deleted === true,
     valorCentavos: dinheiro(o.value),
