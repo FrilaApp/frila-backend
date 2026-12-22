@@ -1,7 +1,7 @@
 -- PR-13: marca própria e imutável de contestação/estorno externo vindo do provedor.
 
 begin;
-select plan(42);
+select plan(46);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -302,7 +302,28 @@ select is(
   'motivo do provedor fora do enum cai em outro_estorno_ou_disputa'
 );
 
--- ── 5. Imutabilidade garantida por trigger ───────────────────────────────────
+-- ── 5. Imutabilidade e restrições CHECK garantidas pelo banco ───────────────
+select pg_temp.cobrar(9);
+select throws_ok(
+  $$insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo, motivo_provedor)
+    values (pg_temp.chave(49), 'invalido', 'refunded')$$,
+  '23514', null, 'CHECK pagamento_contestacao_tipo_valido barra tipo inválido'
+);
+select throws_ok(
+  $$insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo, detectada_em, motivo_provedor)
+    values (pg_temp.chave(49), 'disputa', 'infinity', 'chargeback_requested')$$,
+  '23514', null, 'CHECK pagamento_contestacao_detectada_em_finita barra data infinita'
+);
+select throws_ok(
+  $$insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo, motivo_provedor)
+    values (pg_temp.chave(49), 'disputa', 'motivo_livre')$$,
+  '23514', null, 'CHECK pagamento_contestacao_motivo_provedor_valido barra motivo fora do enum'
+);
+select throws_ok(
+  $$insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo, motivo_provedor, encerrada_em)
+    values (pg_temp.chave(49), 'disputa', 'chargeback_requested', privado.agora())$$,
+  '23514', null, 'CHECK pagamento_contestacao_fechamento_coerente barra fechamento incompleto'
+);
 select throws_ok(
   $$delete from privado.pagamento_contestacao_provedor where cobranca_id = pg_temp.chave(41)$$,
   '23514', null, 'DELETE na contestação é proibido'
@@ -374,7 +395,6 @@ select throws_ok(
   $$select privado.encerrar_contestacao_provedor(pg_temp.chave(41), 'a_nosso_favor', 'João Silva', 'disputa_ganha')$$,
   'PGRST', null, 'encerrada_por fora do padrão é rejeitado com 422 sem reescrita'
 );
-select pg_temp.cobrar(9);
 select throws_ok(
   $$select privado.encerrar_contestacao_provedor(pg_temp.chave(49), 'a_nosso_favor', 'op_s3', 'disputa_ganha')$$,
   'PGRST', null, 'cobrança sem contestação retorna erro'
