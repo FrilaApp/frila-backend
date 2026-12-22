@@ -181,8 +181,9 @@ begin
     end if;
   exception when others then
     -- Fica na fila, com espera; uma linha com erro não para as outras. Só o código do erro é guardado.
+    -- `public.erro` leva o código dentro do JSON da mensagem.
     get stacked diagnostics v_erro = message_text;
-    v_erro := case when v_erro ~ '^[a-z0-9_]{1,60}$' then v_erro else 'erro_' || lower(sqlstate) end;
+    v_erro := case when sqlstate = 'PGRST' then v_erro::jsonb ->> 'code' else 'erro_' || lower(sqlstate) end;
     -- Disputa de travas passa sozinha: volta logo e só alerta se repetir.
     v_passageiro := sqlstate in ('40P01', '40001', '55P03');
     update privado.pagamento_devolucao_pendente
