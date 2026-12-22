@@ -2,7 +2,7 @@
 -- PR-08b: fila do estorno. Só `concluido` devolve; só o total libera posição e agenda; nunca reenvia às cegas.
 
 begin;
-select plan(105);
+select plan(135);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -52,9 +52,10 @@ select pg_temp.chave(20 + i), id, inicio_em, fim_em
   from generate_series(1, 8) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
-insert into privado.pagamento_configuracao (ativo, taxa_bps, pagador_taxa)
-values (true, 375, 'casa')
-on conflict (id) do update set ativo = true, taxa_bps = 375, pagador_taxa = 'casa';
+insert into privado.pagamento_configuracao (ativo, processamento_ativo, estorno_ativo, taxa_bps, pagador_taxa)
+values (true, true, true, 375, 'casa')
+on conflict (id) do update set ativo = true, processamento_ativo = true, estorno_ativo = true,
+  taxa_bps = 375, pagador_taxa = 'casa';
 
 -- Cobrança `n` (posição 20+n, profissional A). Total 13488, repasse 13000.
 create function pg_temp.cobrar(n int) returns void language plpgsql as $$
@@ -65,7 +66,16 @@ begin
   values (pg_temp.chave(40 + n), pg_temp.chave(30 + n), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
 end $$;
 -- `recebida` só existe com turno e recebimento gravado; `revisao_manual` leva só o recebimento.
-create function pg_temp.receber(n int, estado text default 'recebida', valor bigint default 13488)
+-- Cancelamento com a ocorrência datada de propósito (`criada_em` usa now()).
+create function pg_temp.cancelar(posicao int, motivo text default 'vaga_cancelada', antes interval default '1 hour')
+returns void language sql as $$
+  update public.posicao set estado = 'cancelada' where id = pg_temp.chave(posicao);
+  insert into public.ocorrencia (tipo, posicao_id, autor_id, motivo, criada_em)
+  select 'cancelamento', p.id, pg_temp.chave(1), motivo, p.inicio_em - antes
+    from public.posicao p where p.id = pg_temp.chave(posicao);
+$$;
+-- Recebida, o turno é cancelado antes do início, salvo pedido.
+create function pg_temp.receber(n int, estado text default 'recebida', valor bigint default 13488, de_pe boolean default false)
 returns void language sql as $$
   insert into public.turno (id, posicao_id, valor_acordado_centavos)
   select pg_temp.chave(80 + n), pg_temp.chave(20 + n), 13000 where estado = 'recebida';
@@ -74,7 +84,8 @@ returns void language sql as $$
          turno_id = case when estado = 'recebida' then pg_temp.chave(80 + n) end,
          recebimento_gravado = true, recebimento_valor_centavos = valor,
          recebimento_provedor_precisao = 'ausente', recebimento_conhecido_em = privado.agora()
-   where id = pg_temp.chave(40 + n)
+   where id = pg_temp.chave(40 + n);
+  select pg_temp.cancelar(20 + n) where estado = 'recebida' and not de_pe;
 $$;
 create function pg_temp.pedir(n int, valor bigint, repasse bigint, chave int) returns uuid language sql as $$
   select (privado.registrar_pedido_estorno(pg_temp.chave(40 + n), valor, repasse, pg_temp.chave(chave))).id
@@ -357,7 +368,7 @@ select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int, 'nenhum al
 select is(pg_temp.provedor_diz(1, 'chargeback_requested'), 'revisao_manual', 'disputa alerta sempre');
 select is(pg_temp.provedor_diz(2, 'refunded'), 'revisao_manual', 'devolvido mais do que pedimos alerta');
 select pg_temp.cobrar(8);
-select pg_temp.receber(8);
+select pg_temp.receber(8, 'recebida', 13488, true);
 select is(pg_temp.provedor_diz(8, 'refunded'), 'revisao_manual', 'devolução sem pedido nosso alerta');
 select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int + 3, 'três alertas');
 
@@ -367,6 +378,88 @@ select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 1, 'um alerta por e
 select privado.anotar_carteira_estorno('emissora', null);
 select privado.anotar_carteira_estorno('emissora', 'carteira_nao_conferida');
 select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 2, 'episódio novo alerta de novo');
+
+-- ── 15. Devolução total: só com cancelamento de pessoa antes do início ────────
+-- Só no teste: a ocorrência é imutável.
+alter table public.ocorrencia disable trigger ocorrencia_imutavel;
+create temporary table recusada as select (privado.registrar_pedido_estorno(
+  pg_temp.chave(48), 13488, 13000, pg_temp.chave(120))).*;
+select is((select estado || '/' || ultimo_motivo from recusada), 'recusado/turno_de_pe',
+  'total com o turno de pé é recusado, com motivo');
+select is(pg_temp.alertas('devolucao_total_recusada'), 1, 'e alerta');
+select is(pg_temp.intencao(120), 'recusada', 'a intenção não fica aberta');
+select pg_temp.pedir(8, 100, 0, 121);
+select is((pg_temp.pedido(121)).estado, 'pendente', 'parcial continua aceito');
+select pg_temp.concluir(121, 'concluido');
+select pg_temp.pedir(8, 13388, 13000, 122);
+select is((pg_temp.pedido(122)).ultimo_motivo, 'turno_de_pe', 'o resto que completa o total também é total');
+
+create function pg_temp.recusa() returns text language sql as $$
+  select privado.motivo_recusa_devolucao_total(pg_temp.chave(48), 13388)
+$$;
+update public.posicao set estado = 'cumprida', confirmado_em = privado.agora(), profissional_id = (
+   select q.favorecido_profissional_id from privado.pagamento_cobranca c
+     join privado.pagamento_cotacao q on q.id = c.cotacao_id where c.id = pg_temp.chave(48))
+ where id = pg_temp.chave(28);
+select is(pg_temp.recusa(), 'turno_cumprido', 'turno cumprido');
+update public.posicao set estado = 'cancelada' where id = pg_temp.chave(28);
+select is(pg_temp.recusa(), 'sem_ocorrencia_de_cancelamento', 'cancelada sem ocorrência não prova nada');
+select pg_temp.cancelar(28, 'vaga_cancelada', '2 hours');
+select is(pg_temp.recusa(), null, 'cancelada por pessoa antes do início');
+select pg_temp.cancelar(28, 'no_show_sem_checkin', '1 hour');
+select is(pg_temp.recusa(), 'sem_checkin', 'o fechamento automático não serve, mesmo datado antes');
+select pg_temp.cancelar(28, 'reabertura_por_atraso', '50 minutes');
+select is(pg_temp.recusa(), 'sem_checkin', 'nem a reabertura por atraso');
+select pg_temp.cancelar(28, 'desisti', '0 seconds');
+select is(pg_temp.recusa(), 'cancelado_apos_inicio', 'no instante do início já não serve');
+select pg_temp.cancelar(28, 'desisti', '-1 hour');
+select is(pg_temp.recusa(), 'cancelado_apos_inicio', 'a mais recente é a que vale');
+delete from public.ocorrencia where posicao_id = pg_temp.chave(28) and criada_em >= (
+  select inicio_em - interval '1 hour' from public.posicao where id = pg_temp.chave(28));
+update public.turno set checkin_em = privado.agora(), checkin_tipo = 'manual' where id = pg_temp.chave(88);
+select is(pg_temp.recusa(), 'com_checkin', 'com check-in não devolve sozinho');
+update public.turno set checkin_em = null, checkin_tipo = null where id = pg_temp.chave(88);
+select pg_temp.pedir(8, 13388, 13000, 123);
+select is((pg_temp.pedido(123)).estado, 'pendente', 'tudo verdade: aceita');
+
+-- Reconferido antes de enviar.
+select pg_temp.cancelar(28, 'desisti', '-1 hour');
+update privado.pagamento_pedido_estorno set ocupa_lugar = false where ocupa_lugar;
+update privado.pagamento_pedido_estorno set estado = 'recusado', proxima_em = null
+  where estado in ('pendente', 'aguardando_saldo') and chave <> pg_temp.chave(123);
+select is(pg_temp.enviar(), null, 'na hora de enviar, a recusa vale de novo');
+select is((pg_temp.pedido(123)).ultimo_motivo, 'cancelado_apos_inicio', 'e fica gravada');
+
+-- ── 16. Chave própria do envio e ritmo de leitura do saldo ───────────────────
+delete from public.ocorrencia where posicao_id = pg_temp.chave(28) and motivo = 'desisti';
+select pg_temp.pedir(8, 13388, 13000, 124);
+update privado.pagamento_configuracao set estorno_ativo = false, estorno_reserva_minima_centavos = 0;
+select is(privado.situacao_envio_estorno('emissora'), 'estorno_desligado', 'envio desligado não lê saldo');
+select is(pg_temp.enviar(), null, 'e o banco não entrega');
+select is((pg_temp.pedido(124)).estado, 'pendente', 'a devolução pendente continua registrada');
+update privado.pagamento_configuracao set estorno_ativo = true, ativo = false;
+select is(pg_temp.enviar(1), null, 'sem saldo');
+select is(privado.situacao_envio_estorno('emissora'), 'sem_envio', 'quem só espera saldo não é lido a cada rodada');
+select is((pg_temp.pedido(124)).proxima_em, privado.agora() + interval '1 minute', '1 minuto');
+select pg_temp.passar('1 minute');
+select is(privado.situacao_envio_estorno('emissora'), 'ler_saldo', 'na hora do mais antigo, lê');
+select pg_temp.enviar(1);
+select is((pg_temp.pedido(124)).proxima_em, privado.agora() + interval '2 minutes', '2 minutos');
+select pg_temp.passar('2 minutes');
+select pg_temp.enviar(1);
+select is((pg_temp.pedido(124)).proxima_em, privado.agora() + interval '5 minutes', '5 minutos');
+select pg_temp.passar('5 minutes');
+select pg_temp.enviar(1);
+select is((pg_temp.pedido(124)).proxima_em, privado.agora() + interval '10 minutes', '10 minutos');
+select pg_temp.passar('10 minutes');
+select pg_temp.enviar(1);
+select is((pg_temp.pedido(124)).proxima_em, privado.agora() + interval '10 minutes', 'e não passa de 10');
+select is(pg_temp.enviar(), 'enviar', 'desligar a geração não impede devolver');
+update privado.pagamento_configuracao set processamento_ativo = false;
+select pg_temp.passar('2 minutes');
+select is((select count(*)::int from privado.reivindicar_pedido_estorno()), 0, 'sem processamento não acompanha');
+update privado.pagamento_configuracao set processamento_ativo = true;
+select is((select acao from privado.reivindicar_pedido_estorno()), 'consultar', 'ligado, acompanha');
 
 select * from finish();
 rollback;

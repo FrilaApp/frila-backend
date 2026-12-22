@@ -6,6 +6,7 @@ const env = (extra: Record<string, string> = {}) => (nome: string) =>
   ({
     AGENDADOR_SECRET: SEGREDO,
     ASAAS_LIGADO: "sim",
+    ASAAS_ESTORNO_LIGADO: "sim",
     ASAAS_AMBIENTE: "sandbox",
     ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
     ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
@@ -415,4 +416,14 @@ Deno.test("404 numa cobrança não conta nas três falhas nem zera a contagem", 
   const misto = cenario(pedidos(), (_, n) => respostas[n - 1] ?? [500, {}]);
   await misto.rodar();
   assertEquals(misto.conclusoes.length, 4);
+});
+
+Deno.test("envio de estorno desligado: não lê saldo nem envia, mas acompanha o que já saiu", async () => {
+  for (const valor of [undefined, "nao"]) {
+    const c = cenario([pedido({ acao: "consultar" }), pedido({ acao: "enviar" })], () => [200, cobranca()]);
+    const r = await c.rodar(env({ ASAAS_ESTORNO_LIGADO: valor as string }));
+    assertEquals(r.corpo.semEnvio, "estorno_desligado");
+    assertEquals(c.conclusoes.length, 1);
+    assertEquals([c.leiturasDeSaldo(), c.leiturasDeCarteira(), c.posts().length], [0, 0, 0]);
+  }
 });

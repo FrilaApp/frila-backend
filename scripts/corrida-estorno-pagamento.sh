@@ -82,6 +82,11 @@ def preparar(prefixo):
         values(pg_temp.chave(41),pg_temp.chave(31),'teste','recebedora',privado.agora()+interval '10 minutes');
       insert into public.turno(id,posicao_id,valor_acordado_centavos)
         values(pg_temp.chave(81),pg_temp.chave(21),13000);
+      -- Devolução total: cancelado por pessoa antes do início.
+      update public.posicao set estado='cancelada' where id=pg_temp.chave(21);
+      insert into public.ocorrencia(tipo,posicao_id,autor_id,motivo,criada_em)
+        select 'cancelamento',id,pg_temp.chave(1),'vaga_cancelada',inicio_em-interval '1 hour'
+          from public.posicao where id=pg_temp.chave(21);
       update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(81),
         recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
         recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(31)),
@@ -103,6 +108,11 @@ def segundo_pedido(prefixo):
         values(pg_temp.chave(42),pg_temp.chave(32),'teste','recebedora',privado.agora()+interval '10 minutes');
       insert into public.turno(id,posicao_id,valor_acordado_centavos)
         values(pg_temp.chave(82),pg_temp.chave(22),13000);
+      -- Devolução total: cancelado por pessoa antes do início.
+      update public.posicao set estado='cancelada' where id=pg_temp.chave(22);
+      insert into public.ocorrencia(tipo,posicao_id,autor_id,motivo,criada_em)
+        select 'cancelamento',id,pg_temp.chave(1),'vaga_cancelada',inicio_em-interval '1 hour'
+          from public.posicao where id=pg_temp.chave(22);
       update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(82),
         recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
         recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(32)),
@@ -128,8 +138,8 @@ try:
     exigir(obs.sql('select count(*) from privado.pagamento_cobranca;')=='0','exige banco novo')
     obs.sql('''begin;
       insert into privado.ambiente(id,eh_teste) values(true,true) on conflict do nothing;
-      insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa,
-        estorno_margem_centavos,estorno_reserva_minima_centavos) values(true,375,'casa',0,0);
+      insert into privado.pagamento_configuracao(ativo,processamento_ativo,estorno_ativo,taxa_bps,pagador_taxa,
+        estorno_margem_centavos,estorno_reserva_minima_centavos) values(true,true,true,375,'casa',0,0);
       commit;''')
     for rodada in range(10):
         # 1. Dois envios ao mesmo tempo, da mesma intenção e de duas, com saldo para um só.
@@ -168,7 +178,31 @@ try:
         a.sql(x); b.enviar(y); bloqueada(b,a)
         a.sql('commit;'); b.ler(); b.sql('commit;')
         devolvida()
-    print('estorno: envio em dobro e um por emissora, candidatura nova e reconciliação, 10 rodadas cada, 0 deadlocks', flush=True)
+    # 4. Pedido de devolução total enquanto o turno é confirmado: espera a cobrança e é recusado.
+    for rodada in range(10):
+        prefixo = f'64{rodada}'
+        preparar(prefixo)
+        segundo_pedido(prefixo)
+        # Volta a segunda cobrança para antes da confirmação, num pedido ainda não registrado.
+        obs.sql('''insert into privado.pagamento_cotacao(id,posicao_id,contratante_id,favorecido_profissional_id)
+          values(pg_temp.chave(33),pg_temp.chave(23),pg_temp.chave(1),pg_temp.chave(6));
+          insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
+          values(pg_temp.chave(43),pg_temp.chave(33),'teste','recebedora',privado.agora()+interval '10 minutes');''')
+        a.sql('begin;'); b.sql('begin;')
+        a.sql('''insert into public.turno(id,posicao_id,valor_acordado_centavos)
+            values(pg_temp.chave(83),pg_temp.chave(23),13000);
+          update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(83),
+            conta_emissora_id='''' + conta(prefixo) + '''',provedor_cobranca_id='pay3_''' + prefixo + '''',
+            recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
+            recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(33))
+           where id=pg_temp.chave(43);''')
+        b.enviar('''select (privado.registrar_pedido_estorno(pg_temp.chave(43),q.valor_total_centavos,q.repasse_centavos,
+            pg_temp.chave(53))).ultimo_motivo from privado.pagamento_cotacao q where q.id=pg_temp.chave(33);''')
+        bloqueada(b,a)
+        a.sql('commit;')
+        exigir(b.ler()[0].strip()=='turno_de_pe', 'devolveu tudo com o turno de pé')
+        b.sql('commit;')
+    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação e confirmação do turno, 10 rodadas cada, 0 deadlocks', flush=True)
     obs.sql('delete from privado.pagamento_configuracao;')
 finally:
     for sessao in (a,b,obs):

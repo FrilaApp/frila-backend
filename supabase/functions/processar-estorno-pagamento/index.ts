@@ -57,7 +57,13 @@ export interface Conclusao {
   neutro?: boolean;
 }
 
-export type SituacaoEnvio = "ler_saldo" | "sem_envio" | "sem_limite_configurado" | "outra_conta" | "lugar_ocupado";
+export type SituacaoEnvio =
+  | "ler_saldo"
+  | "sem_envio"
+  | "estorno_desligado"
+  | "sem_limite_configurado"
+  | "outra_conta"
+  | "lugar_ocupado";
 
 export interface SqlClient {
   /** Só consultas. */
@@ -364,9 +370,17 @@ export async function handler(
 
   const conta = ler("ASAAS_CONTA_EMISSORA_ID")?.trim();
   const carteira = ler("ASAAS_CARTEIRA_EMISSORA_ID")?.trim();
-  let semEnvio: string | null = !conta ? "sem_conta_emissora" : !carteira ? "sem_carteira_configurada" : null;
+  // Enviar estorno novo tem chave própria; as consultas do que já saiu, acima, não dependem dela.
+  const envioLigado = ler("ASAAS_ESTORNO_LIGADO") === "sim";
+  let semEnvio: string | null = !envioLigado
+    ? "estorno_desligado"
+    : !conta
+    ? "sem_conta_emissora"
+    : !carteira
+    ? "sem_carteira_configurada"
+    : null;
   let carteiraConferida = false;
-  while (conta && carteira && podeSeguir()) {
+  while (envioLigado && conta && carteira && podeSeguir()) {
     const situacao = await sql.situacaoEnvio(conta);
     if (situacao !== "ler_saldo") {
       semEnvio = situacao === "sem_envio" ? null : situacao;

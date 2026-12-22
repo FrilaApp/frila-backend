@@ -4,8 +4,9 @@
 --   pagamento_configuracao -> agenda -> usuario -> pagamento_cobranca -> pagamento_pedido_cobranca
 --   -> pagamento_pedido_estorno (e a intenção dele)
 --
--- Devolver dinheiro não depende da geração ligada nem de a conta estar ativa: a chave que desliga o envio
--- é ASAAS_LIGADO, na função. Aceito não é devolvido: a intenção só conclui quando o provedor informar.
+-- Devolver dinheiro não depende da geração ligada nem de a conta estar ativa. O ENVIO de estorno novo tem
+-- chave própria (`estorno_ativo` e ASAAS_ESTORNO_LIGADO, desligadas por padrão); acompanhar o que já saiu
+-- segue `processamento_ativo`. Aceito não é devolvido: a intenção só conclui quando o provedor informar.
 
 -- ── 1. Devolução total libera a posição e a agenda ───────────────────────────
 alter table privado.pagamento_cobranca add column devolvida_em timestamptz;
@@ -1431,6 +1432,7 @@ end $$;
 -- ── 2. Saldo da emissora ────────────────────────────────────────────────────
 -- Sem valor no código e sem padrão: faltando um dos dois, nenhum estorno é enviado.
 alter table privado.pagamento_configuracao
+  add column estorno_ativo boolean not null default false,
   add column estorno_margem_centavos bigint,
   add column estorno_reserva_minima_centavos bigint,
   add constraint pagamento_estorno_margem_valida check (estorno_margem_centavos >= 0),
@@ -1507,6 +1509,23 @@ create unique index pagamento_estorno_um_por_emissora on privado.pagamento_pedid
 alter table privado.pagamento_pedido_estorno enable row level security;
 revoke all on privado.pagamento_pedido_estorno from public, anon, authenticated, service_role;
 
+create function privado.recusar_devolucao_total(p_pedido_id uuid, p_motivo text)
+returns privado.pagamento_pedido_estorno language plpgsql security definer set search_path = '' as $$
+declare
+  v_p privado.pagamento_pedido_estorno;
+begin
+  update privado.pagamento_pedido_estorno
+     set estado = 'recusado', proxima_em = null, ultimo_motivo = p_motivo,
+         atualizado_em = privado.agora()
+   where id = p_pedido_id
+  returning * into v_p;
+  update privado.pagamento_intencao_estorno set estado = 'recusada' where id = v_p.intencao_id;
+  perform privado.registrar_falha_execucao(
+    'pedido_estorno', 'devolucao_total_recusada',
+    jsonb_build_object('cobranca_id', v_p.cobranca_id, 'motivo', p_motivo));
+  return v_p;
+end $$;
+
 -- ── 4. Registrar o pedido (única porta; quem decide estornar é quem chama) ──
 create function privado.registrar_pedido_estorno(
   p_cobranca_id uuid,
@@ -1523,11 +1542,16 @@ declare
   v_intencao uuid;
   v_devolvido bigint;
   v_repasse_devolvido bigint;
+  v_recusa text;
 begin
   if p_cobranca_id is null or p_chave is null or p_valor_centavos is null or p_repasse_centavos is null then
     perform public.erro(422, 'campo_invalido');
   end if;
 
+  -- Ordem das travas: posição antes de cobrança.
+  perform 1 from public.posicao p
+    where p.id = (select c.posicao_id from privado.pagamento_cobranca c where c.id = p_cobranca_id)
+      for share;
   select * into v_c from privado.pagamento_cobranca where id = p_cobranca_id for no key update;
   if not found then perform public.erro(404, 'nao_encontrado'); end if;
 
@@ -1577,6 +1601,12 @@ begin
     (v_intencao, p_cobranca_id, p_chave, v_c.conta_emissora_id, p_valor_centavos, p_repasse_centavos,
      privado.agora(), privado.agora(), privado.agora())
   returning * into v_p;
+
+  -- A recusa fica gravada, com motivo e alerta: um erro desfaria o próprio alerta.
+  v_recusa := privado.motivo_recusa_devolucao_total(p_cobranca_id, p_valor_centavos);
+  if v_recusa is not null then
+    v_p := privado.recusar_devolucao_total(v_p.id, v_recusa);
+  end if;
 
   return v_p;
 end $$;
@@ -1631,6 +1661,10 @@ declare
   v_cand record;
   v_p privado.pagamento_pedido_estorno;
 begin
+  if not exists (select 1 from privado.pagamento_configuracao where id and processamento_ativo) then
+    return;
+  end if;
+
   -- Envio interrompido no meio do HTTP nunca volta a pendente: só consulta.
   update privado.pagamento_pedido_estorno p
      set estado = 'incerto', proxima_em = v_agora, ultimo_motivo = 'envio_interrompido', atualizado_em = v_agora
@@ -1673,10 +1707,49 @@ begin
   end loop;
 end $$;
 
+-- Devolução TOTAL de cobrança `recebida` só é automática com o turno comprovadamente desfeito antes do
+-- início, por ato de pessoa e sem check-in. Nulo: pode. Senão, o motivo da recusa. `autor_id` e `falta`
+-- não provam nada: o fechamento automático grava o próprio profissional como autor. Quem chama já travou a
+-- posição e a cobrança. O estorno nunca cancela turno.
+create function privado.motivo_recusa_devolucao_total(p_cobranca_id uuid, p_valor_centavos bigint)
+returns text language sql security definer set search_path = '' as $$
+  select case
+    when p.estado = 'cumprida' then 'turno_cumprido'
+    when p.estado <> 'cancelada' then 'turno_de_pe'
+    when o.motivo is null then 'sem_ocorrencia_de_cancelamento'
+    when o.motivo in ('no_show_sem_checkin', 'reabertura_por_atraso') then 'sem_checkin'
+    when t.checkin_em is not null then 'com_checkin'
+    when o.criada_em >= p.inicio_em then 'cancelado_apos_inicio'
+  end
+    from privado.pagamento_cobranca c
+    join privado.pagamento_cotacao q on q.id = c.cotacao_id
+    join public.posicao p on p.id = c.posicao_id
+    join public.turno t on t.id = c.turno_id
+    left join lateral (
+      select x.motivo, x.criada_em from public.ocorrencia x
+       where x.posicao_id = p.id and x.tipo = 'cancelamento'
+       order by x.criada_em desc, x.id desc limit 1) o on true
+   where c.id = p_cobranca_id
+     and c.cobranca_estado = 'recebida'
+     and p_valor_centavos >= least(q.valor_total_centavos, c.recebimento_valor_centavos)
+           - (select coalesce(sum(i.valor_centavos), 0) from privado.pagamento_intencao_estorno i
+               where i.cobranca_id = c.id and i.estado = 'concluida')
+$$;
+
 -- Um critério só de quem concorre ao envio: a hora chegou, ou espera apenas pela nossa leitura de saldo.
 create function privado.estorno_concorre(p privado.pagamento_pedido_estorno)
 returns boolean language sql stable set search_path = '' as $$
   select p.estado in ('pendente', 'aguardando_saldo') and (p.proxima_em <= privado.agora() or p.faltas_saldo > 0)
+$$;
+
+-- Hora de ler o saldo: pedido novo, na hora; quem só espera saldo segue a próxima tentativa do mais antigo.
+create function privado.estorno_dispara_leitura(p privado.pagamento_pedido_estorno)
+returns boolean language sql stable set search_path = '' as $$
+  select privado.estorno_concorre(p) and p.proxima_em <= privado.agora()
+     and (p.faltas_saldo = 0 or not exists (
+       select from privado.pagamento_pedido_estorno o
+        where o.conta_emissora_id = p.conta_emissora_id and o.estado = 'aguardando_saldo' and o.faltas_saldo > 0
+          and (o.criado_em, o.id) < (p.criado_em, p.id)))
 $$;
 
 -- Antes de ler o saldo: há o que enviar? Devolve 'ler_saldo' ou o motivo de não enviar.
@@ -1685,13 +1758,15 @@ returns text
 language sql security definer set search_path = '' as $$
   select case
     when not exists (select from privado.pagamento_pedido_estorno p
-                      where privado.estorno_concorre(p))
+                      where privado.estorno_dispara_leitura(p))
       then 'sem_envio'
+    when not exists (select from privado.pagamento_configuracao c where c.estorno_ativo)
+      then 'estorno_desligado'
     when not exists (select from privado.pagamento_configuracao c
                       where c.estorno_margem_centavos is not null and c.estorno_reserva_minima_centavos is not null)
       then 'sem_limite_configurado'
     when not exists (select from privado.pagamento_pedido_estorno p
-                      where privado.estorno_concorre(p)
+                      where privado.estorno_dispara_leitura(p)
                         and p.conta_emissora_id = p_conta_emissora_id)
       then 'outra_conta'
     when exists (select from privado.pagamento_pedido_estorno p
@@ -1721,10 +1796,11 @@ declare
   v_reserva bigint;
   v_cand record;
   v_p privado.pagamento_pedido_estorno;
+  v_recusa text;
 begin
   if p_conta_emissora_id is null or p_saldo_centavos is null then return; end if;
   select c.estorno_margem_centavos, c.estorno_reserva_minima_centavos into v_margem, v_reserva
-    from privado.pagamento_configuracao c where c.id for share;
+    from privado.pagamento_configuracao c where c.id and c.estorno_ativo for share;
   if v_margem is null or v_reserva is null then return; end if;
   -- Sem esperar: quem chega junto sai sem nada. A garantia é o índice de um por emissora.
   if not pg_try_advisory_xact_lock(hashtext('frila_estorno_emissora'), hashtext(p_conta_emissora_id)) then
@@ -1756,6 +1832,11 @@ begin
        and privado.estorno_concorre(p)
      order by p.criado_em, p.id
   loop
+    -- Posição antes de cobrança.
+    perform 1 from public.posicao x
+      where x.id = (select c.posicao_id from privado.pagamento_cobranca c where c.id = v_cand.cobranca_id)
+        for share skip locked;
+    if not found then continue; end if;
     perform 1 from privado.pagamento_cobranca where id = v_cand.cobranca_id for no key update skip locked;
     if not found then continue; end if;
 
@@ -1764,6 +1845,13 @@ begin
        for update skip locked;
     if not found then continue; end if;
 
+    -- Reconferido sob trava, logo antes de o dinheiro sair.
+    v_recusa := privado.motivo_recusa_devolucao_total(v_p.cobranca_id, v_p.valor_centavos);
+    if v_recusa is not null then
+      perform privado.recusar_devolucao_total(v_p.id, v_recusa);
+      continue;
+    end if;
+
     if v_p.valor_centavos + v_margem > p_saldo_centavos then
       if v_p.proxima_em <= v_agora then
         update privado.pagamento_pedido_estorno
@@ -1771,9 +1859,9 @@ begin
                faltas_saldo = v_p.faltas_saldo + 1,
                proxima_em = v_agora + case v_p.faltas_saldo
                  when 0 then interval '1 minute'
-                 when 1 then interval '5 minutes'
-                 when 2 then interval '15 minutes'
-                 else interval '1 hour'
+                 when 1 then interval '2 minutes'
+                 when 2 then interval '5 minutes'
+                 else interval '10 minutes'
                end,
                ultimo_motivo = 'saldo_lido_insuficiente',
                atualizado_em = v_agora
@@ -2052,6 +2140,9 @@ begin
 end $$;
 
 revoke all on function privado.estorno_concorre(privado.pagamento_pedido_estorno) from public, anon, authenticated;
+revoke all on function privado.estorno_dispara_leitura(privado.pagamento_pedido_estorno) from public, anon, authenticated;
+revoke all on function privado.motivo_recusa_devolucao_total(uuid, bigint),
+  privado.recusar_devolucao_total(uuid, text) from public, anon, authenticated, service_role;
 
 revoke all on function
   privado.dados_pedido_estorno(uuid, text),
