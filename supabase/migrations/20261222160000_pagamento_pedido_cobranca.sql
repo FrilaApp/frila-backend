@@ -764,7 +764,7 @@ begin
       perform cron.schedule(
         'varrer_reservas_pagamento_vencidas',
         '*/5 * * * *',
-        'select privado.varrer_reservas_pagamento_vencidas();'
+        'select privado.varrer_reservas_pagamento_vencidas()'
       );
     end if;
   end if;
