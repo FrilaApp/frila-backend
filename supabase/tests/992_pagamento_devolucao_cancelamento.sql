@@ -1,7 +1,7 @@
 -- PR-08c: o cancelamento de turno pago registra a devolução; pagamento sem turno é só listado.
 
 begin;
-select plan(56);
+select plan(74);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -264,6 +264,105 @@ select is(privado.codigo_do_erro(null, 'PGRST'), 'erro_pgrst', 'nulo');
 select is(privado.codigo_do_erro('{"code":"Nome Sobrenome nao pagou"}', 'PGRST'), 'erro_pgrst', 'code com texto livre');
 select is(privado.codigo_do_erro('{"code":"' || repeat('a', 61) || '"}', 'PGRST'), 'erro_pgrst', 'code longo demais');
 select is(privado.codigo_do_erro('deadlock detected', '40P01'), 'erro_40p01', 'outro erro leva o SQLSTATE');
+
+-- ── 8. Origem, situação e ocorrência andam juntas ────────────────────────────
+-- Vaga e posição `n` em dia próprio, além das oito do preparo.
+create function pg_temp.nova(n int) returns void language sql as $$
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+    valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+    responsavel_local, modo, chave_cliente, publicado_por)
+  values (pg_temp.chave(10 + n), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+    now() + (n || ' days')::interval, now() + ((n + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
+    13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + n), pg_temp.chave(1));
+  insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+  select pg_temp.chave(20 + n), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(10 + n);
+$$;
+
+select throws_ok(format(
+    'insert into privado.pagamento_devolucao_pendente (cobranca_id, posicao_id, origem, situacao)
+     values (%L, %L, %L, %L)', pg_temp.chave(48), pg_temp.chave(28), c.origem, c.situacao),
+  '23514', 'new row for relation "pagamento_devolucao_pendente" violates check constraint "pagamento_devolucao_pendente_origem_valida"',
+  c.caso)
+  from (values ('cancelamento', 'a_processar', 'cancelamento sem ocorrência'),
+               ('pagamento_sem_turno', 'a_processar', 'sem turno nunca entra para processar')) c(origem, situacao, caso);
+
+select pg_temp.nova(n) from generate_series(11, 13) n;
+update privado.pagamento_devolucao_pendente set situacao = 'processada' where situacao = 'a_processar';
+
+-- ── 9. Cancelar uma vaga com duas posições pagas (DEV-C02) ───────────────────
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+values (pg_temp.chave(19), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + interval '9 days', now() + interval '10 days', 'Teste', 'POINT(-47 -15)',
+  13000, 2, false, false, false, 'Teste', 'urgencia', pg_temp.chave(19), pg_temp.chave(1));
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(n), id, inicio_em, fim_em from public.vaga, unnest(array[29, 30]) n
+ where id = pg_temp.chave(19);
+select pg_temp.cobrar(9);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(40), pg_temp.chave(30), pg_temp.chave(1), pg_temp.chave(6));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(50), pg_temp.chave(40), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
+select pg_temp.receber(n, 'recebida', 13488, true) from unnest(array[9, 10]) n;
+update public.posicao set estado = 'confirmada', confirmado_em = privado.agora(),
+  profissional_id = case when id = pg_temp.chave(29) then pg_temp.chave(3) else pg_temp.chave(6) end
+ where id in (pg_temp.chave(29), pg_temp.chave(30));
+select set_config('request.jwt.claims',
+  json_build_object('sub', pg_temp.chave(1), 'role', 'authenticated')::text, true);
+select lives_ok($$ select public.cancelar_vaga(pg_temp.chave(19), 'Cancelamento de teste') $$, 'cancela a vaga');
+select is((select count(*)::int from privado.pagamento_devolucao_pendente
+            where posicao_id in (pg_temp.chave(29), pg_temp.chave(30)) and situacao = 'a_processar'), 2,
+  'uma linha por turno pago');
+select is(privado.processar_devolucao_pendente(), true, 'processa a primeira');
+select is((select count(*)::int from privado.pagamento_devolucao_pendente
+            where posicao_id in (pg_temp.chave(29), pg_temp.chave(30)) and situacao = 'processada'), 1,
+  'uma linha por transação');
+select is(privado.processar_devolucao_pendente(), true, 'processa a segunda');
+select is(privado.processar_devolucao_pendente(), false, 'e acabou');
+select is((select string_agg(p.estado || '/' || p.valor_centavos, ',') from privado.pagamento_pedido_estorno p
+            where p.cobranca_id in (pg_temp.chave(49), pg_temp.chave(50))), 'pendente/13488,pendente/13488',
+  'dois pedidos integrais');
+
+-- ── 10. O que falta devolver, e o que já foi (DEV-C03) ───────────────────────
+select pg_temp.cobrar(11);
+select pg_temp.receber(11);
+select pg_temp.pedir(11, 3000, 3000, 211);
+select pg_temp.concluir(211, 'concluido');
+select privado.processar_devolucao_pendente();
+select is((select p.valor_centavos || '/' || p.repasse_centavos from privado.pagamento_pedido_estorno p
+            where p.id = (pg_temp.linha(11)).pedido_id), '10488/10000', 'o saldo, com o repasse que resta');
+select pg_temp.cobrar(12);
+select pg_temp.receber(12);
+select pg_temp.pedir(12, 13488, 13000, 212);
+select pg_temp.concluir(212, 'concluido');
+select privado.processar_devolucao_pendente();
+select is((pg_temp.linha(12)).situacao || '/' || (pg_temp.linha(12)).motivo, 'processada/ja_devolvida',
+  'já devolvida sai da fila');
+select is((select count(*)::int from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(52)), 1,
+  'sem pedido novo');
+select is((select count(*)::int from privado.listar_devolucoes_pendentes() where cobranca_id = pg_temp.chave(52)), 0,
+  'e fora da lista da operação');
+
+-- ── 11. Fechamento sem check-in passa pela fila e sai recusado (DEV-C04) ─────
+select pg_temp.cobrar(13);
+select pg_temp.receber(13, 'recebida', 13488, true);
+update public.posicao set estado = 'confirmada', profissional_id = pg_temp.chave(3),
+  confirmado_em = privado.agora() where id = pg_temp.chave(33);
+select set_config('teste.recusadas', pg_temp.alertas('devolucao_recusada')::text, true);
+select set_config('frila.agora', (select (fim_em + interval '1 minute')::text from public.posicao
+  where id = pg_temp.chave(33)), true);
+select privado.fechar_turnos_passados();
+select is((pg_temp.linha(13)).origem || '/' || (pg_temp.linha(13)).situacao, 'cancelamento/a_processar',
+  'o fechamento real grava a linha');
+select privado.processar_devolucao_pendente() from generate_series(1, 5);
+select is((select p.estado || '/' || p.ultimo_motivo from privado.pagamento_pedido_estorno p
+            where p.id = (pg_temp.linha(13)).pedido_id), 'recusado/sem_checkin', 'o pedido sai recusado');
+select is((select p.chave from privado.pagamento_pedido_estorno p where p.id = (pg_temp.linha(13)).pedido_id),
+  (pg_temp.linha(13)).ocorrencia_id, 'com a ocorrência como chave');
+select is(pg_temp.alertas('devolucao_recusada'), current_setting('teste.recusadas')::int + 1, 'um alerta');
+select is((select motivo from privado.listar_devolucoes_pendentes() where cobranca_id = pg_temp.chave(53)),
+  'sem_checkin', 'e aparece para a operação');
 
 select * from finish();
 rollback;
