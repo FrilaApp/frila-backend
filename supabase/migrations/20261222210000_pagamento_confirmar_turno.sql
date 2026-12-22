@@ -10,7 +10,7 @@
 --    (sem nenhuma mudança de comportamento nem permissão para clientes) e pelo PR-09c (confirmando
 --    a posição exata e o profissional da cobrança, com o valor da cotação).
 -- 3. Regra das 24 h: vale na criação da cobrança (`preparar_pagamento`); na confirmação pelo
---    pagamento basta o turno não ter começado (`agora < inicio_em`). `privado.fechar_selecoes_vencidas`
+--    pagamento basta o turno não ter começado (`agora < inicio_em`). `privado.fechar_selecoes`
 --    não fecha vaga que tenha reserva de pagamento ativa (`reserva_pagamento_ativa`).
 -- 4. Falha ao confirmar: regra de negócio ou erro inesperado desfaz apenas a confirmação, grava
 --    o recebimento e move a cobrança diretamente para `revisao_manual` com alerta (estado escrito
@@ -149,7 +149,7 @@ begin
 end $$;
 
 -- Não fechar vaga de modo seleção nas 24 h enquanto houver reserva de pagamento ativa.
-create or replace function privado.fechar_selecoes_vencidas()
+create or replace function privado.fechar_selecoes()
 returns integer
 language plpgsql
 security definer
@@ -161,6 +161,9 @@ declare
   v_cand     record;
   v_fechadas integer := 0;
 begin
+  -- `skip locked`: a vaga que uma escolha está segurando fica para o minuto seguinte, em
+  -- vez de o job esperar por ela. A escolha que comita primeiro vale; a que chega depois
+  -- do fechamento relê a vaga e recebe `vaga_encerrada`.
   for v in
     select g.id, g.estabelecimento_id
       from public.vaga g
@@ -212,6 +215,9 @@ begin
 
   return v_fechadas;
 end $$;
+
+comment on function privado.fechar_selecoes() is
+  'Job a cada minuto (RN24): a 24 h do início, fecha a vaga de seleção (exceto se houver reserva de pagamento ativa). Posições abertas → cancelada, pendentes → expirada com aviso selecao_encerrada, a casa avisada, e a vaga vai a encerrada (sem escolha) ou preenchida (com alguma).';
 
 -- ── 4. `conferir_agenda_posicao`: permite confirmar a própria cobrança em promoção ──
 create or replace function privado.conferir_agenda_posicao()
@@ -1689,7 +1695,7 @@ end $$;
 
 revoke all on function
   privado.confirmar_turno_selecao(uuid, uuid, uuid, integer, boolean),
-  privado.fechar_selecoes_vencidas()
+  privado.fechar_selecoes()
 from public, anon, authenticated, service_role;
 
-grant execute on function privado.fechar_selecoes_vencidas() to service_role;
+grant execute on function privado.fechar_selecoes() to service_role;

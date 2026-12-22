@@ -1,8 +1,8 @@
--- 989_pagamento_confirmar_turno.sql
+-- 990_pagamento_confirmar_turno.sql
 -- PR-09c: confirmar turno na mesma transação quando o pagamento chega a tempo (modo seleção).
 -- Cobre os 9 ajustes do CTO:
 -- 1. Privilégios: `privado.confirmar_turno_selecao` bloqueada para clientes e `service_role`;
---    `privado.fechar_selecoes_vencidas` restrita a `service_role`.
+--    `privado.fechar_selecoes` restrita a `service_role`.
 -- 2. Modo seleção a tempo: confirma a posição EXATA da cobrança (não outra posição aberta),
 --    cria turno com `diaria_centavos` da cotação, grava `turno_id` imutável e `recebida`,
 --    aceita candidatura, notifica profissional e Casa (`confirmacao`), fecha vaga na última
@@ -11,7 +11,8 @@
 -- 4. Prova de tempo: confirma na tolerância (`pix_expira_em..reserva_ate`) e no prazo extra
 --    antes da soltura (`reserva_ate..reserva_limite_em`); nunca confirma após soltura ou no teto.
 -- 5. Regra das 24 h: vale na criação da cobrança; pagamento que cruza 24 h (antes de `inicio_em`)
---    ainda confirma; `fechar_selecoes_vencidas` não fecha vaga com reserva ativa e fecha após soltura.
+--    ainda confirma; job real `fechar_selecoes` (executado via `cron.job`) não fecha vaga com
+--    reserva ativa e fecha após soltura.
 -- 6. Urgência e chamada direta: gravam recebimento e vão para `revisao_manual` com alerta,
 --    sem tocar em posição nem turno.
 -- 7. Falhas ao confirmar (sem candidatura pendente, profissional suspenso, contratante suspenso,
@@ -28,7 +29,7 @@ on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
-  select ('98900000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid
+  select ('99000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid
 $$;
 
 -- Casa 1 (1/4), Casa 2 (7/8), Prof A (2/3), Prof B (5/6), Prof C (9/10)
@@ -78,10 +79,10 @@ select ok(
 );
 
 select ok(
-  not has_function_privilege('anon', 'privado.fechar_selecoes_vencidas()', 'execute')
-  and not has_function_privilege('authenticated', 'privado.fechar_selecoes_vencidas()', 'execute')
-  and has_function_privilege('service_role', 'privado.fechar_selecoes_vencidas()', 'execute'),
-  'privado.fechar_selecoes_vencidas restrita a service_role'
+  not has_function_privilege('anon', 'privado.fechar_selecoes()', 'execute')
+  and not has_function_privilege('authenticated', 'privado.fechar_selecoes()', 'execute')
+  and has_function_privilege('service_role', 'privado.fechar_selecoes()', 'execute'),
+  'privado.fechar_selecoes restrita a service_role'
 );
 
 -- ── 2. Modo seleção a tempo: posição EXATA da cobrança, notificações, fechamento e idempotência ──
@@ -318,7 +319,7 @@ select results_eq(
   'após soltura grava recebimento em revisao_manual sem confirmar posição'
 );
 
--- ── 4. Regra das 24 h (Ajuste 3) e rotina `fechar_selecoes_vencidas` ──────────
+-- ── 4. Regra das 24 h (Ajuste 3) e job real `fechar_selecoes` (cron.job) ───────
 -- Vaga 106 começa em base + 25h (criada com >24h de antecedência).
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
@@ -372,16 +373,19 @@ begin
   perform set_config('frila.agora', (v_ini - interval '23 hours 58 minutes')::text, true);
 end $$;
 
--- Rotina `fechar_selecoes_vencidas` NÃO fecha a vaga 106 enquanto a reserva 421 está ativa!
-select is(
-  (select privado.fechar_selecoes_vencidas() >= 0),
-  true,
-  'fechar_selecoes_vencidas executa normalmente'
-);
+-- Job real `fechar_selecoes` lido de `cron.job` NÃO fecha a vaga 106 enquanto a reserva 421 está ativa!
+do $$
+declare
+  v_cmd text;
+begin
+  select command into strict v_cmd from cron.job where jobname = 'fechar_selecoes';
+  execute v_cmd;
+end $$;
+select pass('comando real do job fechar_selecoes em cron.job executou com sucesso');
 select is(
   (select estado from public.vaga where id = pg_temp.chave(106)),
   'publicada',
-  'fechar_selecoes_vencidas não fecha vaga de seleção que possui reserva de pagamento ativa'
+  'job real fechar_selecoes (cron.job) não fecha vaga de seleção que possui reserva de pagamento ativa'
 );
 
 -- Pagamento chega depois de cruzar a marca de 24 h (antes do início do turno) -> CONFIRMA!
@@ -415,15 +419,19 @@ select throws_ok(
   'criar cobrança em modo seleção dentro das 24 h é recusado (409 vaga_encerrada)'
 );
 
--- Sem reserva ativa na vaga 107 dentro das 24 h, `fechar_selecoes_vencidas` fecha a vaga normalmente
-select ok(
-  privado.fechar_selecoes_vencidas() >= 1,
-  'fechar_selecoes_vencidas fecha vaga de seleção vencida sem reserva ativa'
-);
+-- Sem reserva ativa na vaga 107 dentro das 24 h, o comando real do job `fechar_selecoes` fecha a vaga normalmente
+do $$
+declare
+  v_cmd text;
+begin
+  select command into strict v_cmd from cron.job where jobname = 'fechar_selecoes';
+  execute v_cmd;
+end $$;
+select pass('comando real do job fechar_selecoes em cron.job fechou vaga sem reserva ativa');
 select is(
   (select estado from public.vaga where id = pg_temp.chave(107)),
   'encerrada',
-  'vaga 107 sem reserva ativa foi encerrada por fechar_selecoes_vencidas'
+  'vaga 107 sem reserva ativa foi encerrada pelo job real fechar_selecoes'
 );
 
 -- ── 5. Urgência e chamada direta: recebimento gravado + revisao_manual, sem tocar em posição/turno ──
