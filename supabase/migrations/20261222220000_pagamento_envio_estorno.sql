@@ -1836,10 +1836,15 @@ begin
       where x.id = (select c.posicao_id from privado.pagamento_cobranca c where c.id = v_cand.cobranca_id)
         for share skip locked;
     if not found then continue; end if;
-    -- Aqui se espera: um check-in em andamento termina antes de o motivo ser perguntado.
+    -- Nunca esperar o turno aqui: `fechar_turnos_passados` trava turno e depois posição. Ocupado, o pedido
+    -- fica para a próxima rodada. Em revisão a cobrança não tem turno e segue.
     perform 1 from public.turno t
       where t.id = (select c.turno_id from privado.pagamento_cobranca c where c.id = v_cand.cobranca_id)
-        for share;
+        for share skip locked;
+    if not found and exists (select from privado.pagamento_cobranca c
+                              where c.id = v_cand.cobranca_id and c.turno_id is not null) then
+      continue;
+    end if;
     perform 1 from privado.pagamento_cobranca where id = v_cand.cobranca_id for no key update skip locked;
     if not found then continue; end if;
 

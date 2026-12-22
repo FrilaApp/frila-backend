@@ -202,21 +202,39 @@ try:
         a.sql('commit;')
         exigir(b.ler()[0].strip()=='turno_de_pe', 'devolveu tudo com o turno de pé')
         b.sql('commit;')
-    # 5. Check-in em andamento segura o turno: o envio espera e recusa.
+    # 5. Check-in em andamento segura o turno: o envio pula sem esperar e recusa na rodada seguinte.
+    estado = 'select estado from privado.pagamento_pedido_estorno where chave=pg_temp.chave(51);'
+    motivo = 'select ultimo_motivo from privado.pagamento_pedido_estorno where chave=pg_temp.chave(51);'
     for rodada in range(10):
         prefixo = f'65{rodada}'
         preparar(prefixo)
         a.sql('begin;'); b.sql('begin;')
         a.sql('''select id from public.turno where id=pg_temp.chave(81) for update;
           update public.turno set checkin_em=privado.agora(),checkin_tipo='manual' where id=pg_temp.chave(81);''')
-        b.enviar(enviar(prefixo))
-        bloqueada(b,a)
-        a.sql('commit;')
-        exigir(b.ler()[0].strip()=='0', 'enviou com check-in em andamento')
+        exigir(b.sql(enviar(prefixo))=='0', 'enviou com o turno ocupado')
         b.sql('commit;')
-        exigir(obs.sql('select ultimo_motivo from privado.pagamento_pedido_estorno where chave=pg_temp.chave(51);')
-            =='com_checkin', 'não recusou por check-in')
-    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação, confirmação do turno e check-in, 10 rodadas cada, 0 deadlocks', flush=True)
+        exigir(obs.sql(estado)=='pendente', 'pulou mudando o pedido')
+        a.sql('commit;')
+        exigir(obs.sql(enviar(prefixo))=='0', 'enviou depois do check-in')
+        exigir(obs.sql(motivo)=='com_checkin', 'não recusou por check-in')
+
+    # 6. Envio junto com o fechamento real dos turnos passados: sem espera e sem travamento.
+    for rodada in range(10):
+        prefixo = f'66{rodada}'
+        preparar(prefixo)
+        obs.sql('''update public.turno set checkin_em=privado.agora(),checkin_tipo='manual'
+          where id=pg_temp.chave(81);''')
+        a.sql('begin;'); b.sql('begin;')
+        a.sql('''select set_config('frila.agora',(p.fim_em+interval '48 hours')::text,true)
+            from public.posicao p where p.id=pg_temp.chave(21);
+          select privado.fechar_turnos_passados();''')
+        exigir(b.sql(enviar(prefixo))=='0', 'enviou durante o fechamento')
+        b.sql('commit;'); a.sql('commit;')
+        exigir(obs.sql('select verificacao from public.turno where id=pg_temp.chave(81);')=='nao_verificado',
+            'o fechamento não tocou o turno')
+        exigir(obs.sql(enviar(prefixo))=='0', 'enviou depois do fechamento')
+        exigir(obs.sql(motivo)=='com_checkin', 'não recusou por check-in')
+    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação, confirmação do turno, check-in e fechamento dos turnos, 10 rodadas cada, 0 deadlocks', flush=True)
     obs.sql('delete from privado.pagamento_configuracao;')
 finally:
     for sessao in (a,b,obs):
