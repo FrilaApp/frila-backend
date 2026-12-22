@@ -4,7 +4,7 @@
 -- varredura periódica (1 agenda por transação) e barreira anti-demo.
 
 begin;
-select plan(42);
+select plan(49);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -441,6 +441,70 @@ select throws_ok(
   'PGRST',
   null,
   'conta de demonstração nunca gera cotação/pedido de cobrança'
+);
+
+-- ── 11. Restrições da tabela pagamento_pedido_cobranca (defesa contra mutação) ──
+select throws_ok(
+  $$ insert into privado.pagamento_pedido_cobranca
+       (cobranca_id, referencia_externa, cliente_externo_id, carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos, estado)
+     values (pg_temp.chave(44), 'ref_estado_inv', 'cus_1', 'wal_1', date '2026-12-25', 13488, 13000, 'invalido') $$,
+  '23514',
+  'new row for relation "pagamento_pedido_cobranca" violates check constraint "pagamento_pedido_estado_valido"',
+  'check pagamento_pedido_estado_valido recusa estado fora da lista'
+);
+
+select throws_ok(
+  $$ insert into privado.pagamento_pedido_cobranca
+       (cobranca_id, referencia_externa, cliente_externo_id, carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos)
+     values (pg_temp.chave(44), 'ref invalida!', 'cus_1', 'wal_1', date '2026-12-25', 13488, 13000) $$,
+  '23514',
+  'new row for relation "pagamento_pedido_cobranca" violates check constraint "pagamento_pedido_ids_validos"',
+  'check pagamento_pedido_ids_validos recusa identificador fora do padrão'
+);
+
+select throws_ok(
+  $$ insert into privado.pagamento_pedido_cobranca
+       (cobranca_id, referencia_externa, cliente_externo_id, carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos, ultimo_motivo)
+     values (pg_temp.chave(44), 'ref_motivo_inv', 'cus_1', 'wal_1', date '2026-12-25', 13488, 13000, 'Motivo Inválido!') $$,
+  '23514',
+  'new row for relation "pagamento_pedido_cobranca" violates check constraint "pagamento_pedido_motivo_sanitizado"',
+  'check pagamento_pedido_motivo_sanitizado recusa motivo não sanitizado'
+);
+
+select throws_ok(
+  $$ insert into privado.pagamento_pedido_cobranca
+       (cobranca_id, referencia_externa, cliente_externo_id, carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos, tentativas_consulta)
+     values (pg_temp.chave(44), 'ref_tent_inv', 'cus_1', 'wal_1', date '2026-12-25', 13488, 13000, 4) $$,
+  '23514',
+  'new row for relation "pagamento_pedido_cobranca" violates check constraint "pagamento_pedido_tentativas_validas"',
+  'check pagamento_pedido_tentativas_validas recusa tentativas fora de 0..3'
+);
+
+select throws_ok(
+  $$ insert into privado.pagamento_pedido_cobranca
+       (cobranca_id, referencia_externa, cliente_externo_id, carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos)
+     values (pg_temp.chave(44), 'ref_val_inv', 'cus_1', 'wal_1', date '2026-12-25', 100, 200) $$,
+  '23514',
+  'new row for relation "pagamento_pedido_cobranca" violates check constraint "pagamento_pedido_valores_validos"',
+  'check pagamento_pedido_valores_validos recusa repasse maior que valor total'
+);
+
+select throws_ok(
+  $$ insert into privado.pagamento_pedido_cobranca
+       (cobranca_id, referencia_externa, cliente_externo_id, carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos)
+     values (pg_temp.chave(41), 'ref_dup_cobranca', 'cus_1', 'wal_1', date '2026-12-25', 13488, 13000) $$,
+  '23505',
+  'duplicate key value violates unique constraint "pagamento_pedido_cobranca_cobranca_id_key"',
+  'unicidade pagamento_pedido_cobranca_cobranca_id_key impede dois pedidos na mesma cobrança'
+);
+
+select throws_ok(
+  $$ insert into privado.pagamento_pedido_cobranca
+       (cobranca_id, referencia_externa, cliente_externo_id, carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos)
+     values (pg_temp.chave(44), pg_temp.chave(41)::text, 'cus_1', 'wal_1', date '2026-12-25', 13488, 13000) $$,
+  '23505',
+  'duplicate key value violates unique constraint "pagamento_pedido_cobranca_referencia_externa_key"',
+  'unicidade pagamento_pedido_cobranca_referencia_externa_key impede referência externa repetida'
 );
 
 select * from finish();
