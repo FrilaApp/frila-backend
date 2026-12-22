@@ -82,16 +82,16 @@ def preparar(prefixo):
         values(pg_temp.chave(41),pg_temp.chave(31),'teste','recebedora',privado.agora()+interval '10 minutes');
       insert into public.turno(id,posicao_id,valor_acordado_centavos)
         values(pg_temp.chave(81),pg_temp.chave(21),13000);
+      update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(81),
+        recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
+        recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(31)),
+        conta_emissora_id=\'''' + conta(prefixo) + '''',
+        provedor_cobranca_id='pay_''' + prefixo + '''' where id=pg_temp.chave(41);
       -- Devolução total: cancelado por pessoa antes do início.
       update public.posicao set estado='cancelada' where id=pg_temp.chave(21);
       insert into public.ocorrencia(tipo,posicao_id,autor_id,motivo,criada_em)
         select 'cancelamento',id,pg_temp.chave(1),'vaga_cancelada',inicio_em-interval '1 hour'
           from public.posicao where id=pg_temp.chave(21);
-      update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(81),
-        recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
-        recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(31)),
-        conta_emissora_id='''' + conta(prefixo) + '''',
-        provedor_cobranca_id='pay_''' + prefixo + '''' where id=pg_temp.chave(41);
       select privado.registrar_pedido_estorno(pg_temp.chave(41),q.valor_total_centavos,q.repasse_centavos,pg_temp.chave(51))
         from privado.pagamento_cotacao q where q.id=pg_temp.chave(31);
       commit;''')
@@ -108,16 +108,16 @@ def segundo_pedido(prefixo):
         values(pg_temp.chave(42),pg_temp.chave(32),'teste','recebedora',privado.agora()+interval '10 minutes');
       insert into public.turno(id,posicao_id,valor_acordado_centavos)
         values(pg_temp.chave(82),pg_temp.chave(22),13000);
+      update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(82),
+        recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
+        recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(32)),
+        conta_emissora_id=\'''' + conta(prefixo) + '''',
+        provedor_cobranca_id='pay2_''' + prefixo + '''' where id=pg_temp.chave(42);
       -- Devolução total: cancelado por pessoa antes do início.
       update public.posicao set estado='cancelada' where id=pg_temp.chave(22);
       insert into public.ocorrencia(tipo,posicao_id,autor_id,motivo,criada_em)
         select 'cancelamento',id,pg_temp.chave(1),'vaga_cancelada',inicio_em-interval '1 hour'
           from public.posicao where id=pg_temp.chave(22);
-      update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(82),
-        recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
-        recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(32)),
-        conta_emissora_id='''' + conta(prefixo) + '''',
-        provedor_cobranca_id='pay2_''' + prefixo + '''' where id=pg_temp.chave(42);
       select privado.registrar_pedido_estorno(pg_temp.chave(42),q.valor_total_centavos,q.repasse_centavos,pg_temp.chave(52))
         from privado.pagamento_cotacao q where q.id=pg_temp.chave(32);
       commit;''')
@@ -184,8 +184,7 @@ try:
     for rodada in range(10):
         prefixo = f'64{rodada}'
         preparar(prefixo)
-        segundo_pedido(prefixo)
-        # Volta a segunda cobrança para antes da confirmação, num pedido ainda não registrado.
+        # Terceira cobrança, ainda antes da confirmação; o profissional dela está com a agenda livre.
         obs.sql('''insert into privado.pagamento_cotacao(id,posicao_id,contratante_id,favorecido_profissional_id)
           values(pg_temp.chave(33),pg_temp.chave(23),pg_temp.chave(1),pg_temp.chave(6));
           insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
@@ -194,7 +193,7 @@ try:
         a.sql('''insert into public.turno(id,posicao_id,valor_acordado_centavos)
             values(pg_temp.chave(83),pg_temp.chave(23),13000);
           update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(83),
-            conta_emissora_id='''' + conta(prefixo) + '''',provedor_cobranca_id='pay3_''' + prefixo + '''',
+            conta_emissora_id=\'''' + conta(prefixo) + '''',provedor_cobranca_id='pay3_''' + prefixo + '''',
             recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
             recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(33))
            where id=pg_temp.chave(43);''')
