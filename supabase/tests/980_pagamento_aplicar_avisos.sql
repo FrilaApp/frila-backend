@@ -1,0 +1,381 @@
+-- 980_pagamento_aplicar_avisos.sql
+-- PR-09b: aplicar avisos do Asaas à cobrança via consulta, agenda protegida por `recebida`,
+-- prazo exato (-1 s vs +1 s), divergência, revisão tardia sem derrubar cobrança nova,
+-- suspensão com cobrança recebida (só alerta), queda entre GET e gravação, desligado/religado.
+
+begin;
+select plan(35);
+
+insert into privado.ambiente (id, eh_teste) values (true, true)
+on conflict (id) do update set eh_teste = true;
+
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+
+create function pg_temp.chave(n int) returns uuid language sql immutable as $$
+  select ('98000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid
+$$;
+
+-- Casa 1 (1/4), Casa 2 (7/8), Prof A (2/3), Prof B (5/6)
+insert into public.usuario (id, perfil, nome, telefone, email, nascimento, termos_versao, termos_aceite_em)
+values
+  (pg_temp.chave(1), 'contratante',  'Casa 1', '+5561998000001', 'c1_980@example.test', '1990-01-01', '2026-09-22', now()),
+  (pg_temp.chave(2), 'profissional', 'Prof A', '+5561998000002', 'p2_980@example.test', '1990-01-01', '2026-09-22', now()),
+  (pg_temp.chave(5), 'profissional', 'Prof B', '+5561998000005', 'p5_980@example.test', '1990-01-01', '2026-09-22', now()),
+  (pg_temp.chave(7), 'contratante',  'Casa 2', '+5561998000007', 'c2_980@example.test', '1990-01-01', '2026-09-22', now());
+
+insert into public.profissional (id, usuario_id, ponto_base)
+values
+  (pg_temp.chave(3), pg_temp.chave(2), 'POINT(-47 -15)'),
+  (pg_temp.chave(6), pg_temp.chave(5), 'POINT(-47 -15)');
+
+insert into public.profissional_funcao (profissional_id, funcao_id)
+select p.id, (select id from public.funcao where ativo limit 1)
+  from public.profissional p
+ where p.id in (pg_temp.chave(3), pg_temp.chave(6))
+on conflict do nothing;
+
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto)
+values
+  (pg_temp.chave(4), 'Casa 1 980', 'TESTE980000001', 'outro', 'Local 1', 'POINT(-47 -15)'),
+  (pg_temp.chave(8), 'Casa 2 980', 'TESTE980000002', 'outro', 'Local 2', 'POINT(-47 -15)');
+
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
+values
+  (pg_temp.chave(1), pg_temp.chave(4), 'operador'),
+  (pg_temp.chave(7), pg_temp.chave(8), 'operador');
+
+-- Vagas 11..15 na Casa 1 (dias 1..5); Vaga 16 na Casa 2 no MESMO horário da vaga 11 (dia 1)
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Local 1', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
+from generate_series(1, 5) i;
+
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+select pg_temp.chave(16), pg_temp.chave(8), funcao_id, inicio_em, fim_em, 'Local 2', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Casa 2', 'urgencia', pg_temp.chave(16), pg_temp.chave(7)
+  from public.vaga where id = pg_temp.chave(11);
+
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(20 + i), id, inicio_em, fim_em
+  from generate_series(1, 6) i
+  join public.vaga on id = pg_temp.chave(10 + i);
+
+-- ── 1. Segurança e desligado por padrão ───────────────────────────────────────
+select ok(
+  not has_function_privilege('anon', 'privado.reivindicar_aviso_pagamento()', 'execute')
+  and not has_function_privilege('authenticated', 'privado.reivindicar_aviso_pagamento()', 'execute')
+  and has_function_privilege('service_role', 'privado.reivindicar_aviso_pagamento()', 'execute'),
+  'reivindicar_aviso_pagamento restrito a service_role'
+);
+
+-- Aviso gravado enquanto desligado entra na fila, mas não é reivindicado até religar
+select privado.registrar_aviso_pagamento('asaas', 'evt_guardado_1', 'PAYMENT_RECEIVED', 'pay_1', pg_temp.chave(41)::text, 'RECEIVED', 13488);
+select privado.registrar_aviso_pagamento('asaas', 'evt_invalido_1', 'PAYMENT_RECEIVED', null, null, 'RECEIVED', null, null, 'cobranca_sem_id');
+
+select is(
+  (select count(*)::int from privado.pagamento_aviso_processamento where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_invalido_1')),
+  0,
+  'aviso com motivo_revisao não entra na fila de processamento'
+);
+
+select is(
+  (select count(*)::int from privado.reivindicar_aviso_pagamento()),
+  0,
+  'desligado no banco: zero avisos reivindicados'
+);
+
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(10)),
+  0,
+  'desligado no banco: varredura de aviso perdido retorna 0 linhas'
+);
+
+-- Liga pagamento com taxa configurável 375 bps (valor_total = 13488, repasse = 13000)
+insert into privado.pagamento_configuracao (ativo, taxa_bps, pagador_taxa)
+values (true, 375, 'casa')
+on conflict (id) do update set ativo = true, taxa_bps = 375, pagador_taxa = 'casa';
+
+-- Cria cobrança 41 (pos 21, Prof A, pix_expira_em = 10:10:00)
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(31), pg_temp.chave(21), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(41), pg_temp.chave(31), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_1', timestamptz '2026-12-22 10:10:00+00');
+
+-- Religado: reivindica o aviso guardado uma única vez
+select is(
+  (select recurso_id from privado.reivindicar_aviso_pagamento()),
+  'pay_1',
+  'religar processa aviso guardado enquanto estava desligado'
+);
+
+-- Queda entre GET e gravação: após >60 s em processando, recupera para pendente
+select set_config('frila.agora', '2026-12-22 10:01:05+00', true);
+select is(
+  (select recurso_id from privado.reivindicar_aviso_pagamento()),
+  'pay_1',
+  'queda entre GET e gravação (>60 s) recupera aviso para nova tentativa'
+);
+
+-- ── 2. Gravação 1 segundo antes de pix_expira_em -> recebida; repetição é idempotente ──
+select set_config('frila.agora', '2026-12-22 10:09:59+00', true);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_guardado_1'),
+    pg_temp.chave(41), 'pay_1', pg_temp.chave(41)::text, 'wal_emissora', '111',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received'
+  ),
+  'recebida',
+  'gravação 1 s antes de pix_expira_em com RECEIVED e valores conferidos -> recebida'
+);
+
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(41)),
+  'recebida',
+  'cobrança 41 passou para recebida'
+);
+
+select is(
+  (select estado from public.posicao where id = pg_temp.chave(21)),
+  'aberta',
+  'PR-09b ainda não confirma a posição/turno'
+);
+
+-- Repetição do mesmo aviso já aplicado é idempotente
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_guardado_1'),
+    pg_temp.chave(41), 'pay_1', pg_temp.chave(41)::text, 'wal_emissora', '111',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received'
+  ),
+  'ja_processado',
+  'aviso já aplicado não é aplicado uma segunda vez'
+);
+
+-- ── 3. `recebida` segura a agenda (mesmo após pix_expira_em!) contra outra Casa, sem bloquear a própria posição ──
+select set_config('frila.agora', '2026-12-22 10:30:00+00', true); -- bem depois de pix_expira_em!
+
+-- 3a) Outra Casa tentando reservar Prof A no mesmo horário (vaga 16 / pos 26) -> 23P01 pela GIST!
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(36), pg_temp.chave(26), pg_temp.chave(7), pg_temp.chave(3));
+select throws_ok(
+  $$ insert into privado.pagamento_cobranca (cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+     values (pg_temp.chave(36), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes') $$,
+  '23P01',
+  null,
+  'cobrança recebida bloqueia reserva de outra Casa no mesmo horário (GIST, sem depender de pix_expira_em)'
+);
+
+-- 3b) Outra Casa tentando confirmar Prof A na vaga 16 (pos 26) -> 23P01 em conferir_agenda_posicao!
+select throws_ok(
+  $$ update public.posicao set estado = 'confirmada', profissional_id = pg_temp.chave(3), confirmado_em = privado.agora()
+      where id = pg_temp.chave(26) $$,
+  '23P01',
+  null,
+  'cobrança recebida bloqueia confirmação de outra Casa no mesmo horário (conferir_agenda_posicao)'
+);
+
+-- 3c) Outro profissional (Prof B) na MESMA posição 21 com cobrança recebida de Prof A -> 23P01!
+select throws_ok(
+  $$ update public.posicao set estado = 'confirmada', profissional_id = pg_temp.chave(6), confirmado_em = privado.agora()
+      where id = pg_temp.chave(21) $$,
+  '23P01',
+  null,
+  'cobrança recebida bloqueia confirmação de outro profissional na mesma posição'
+);
+
+-- 3d) Própria posição 21 sendo confirmada para o MESMO profissional (Prof A) -> NÃO se bloqueia!
+savepoint sp_confirma_propria;
+update public.posicao set estado = 'confirmada', profissional_id = pg_temp.chave(3), confirmado_em = privado.agora()
+ where id = pg_temp.chave(21);
+select is(
+  (select estado from public.posicao where id = pg_temp.chave(21)),
+  'confirmada',
+  'a própria posição da cobrança recebida não se bloqueia ao confirmar o mesmo profissional'
+);
+rollback to savepoint sp_confirma_propria;
+
+-- 3e) Suspensão da conta com cobrança recebida: NÃO libera nem apaga nada, só alerta!
+savepoint sp_susp_recebida;
+update public.usuario set estado = 'suspensa' where id = pg_temp.chave(2);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(41)),
+  'recebida',
+  'suspensão da conta com cobrança recebida não altera nem libera a cobrança'
+);
+select ok(
+  exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos'
+       and codigo = 'conta_alterada_com_cobranca_recebida'
+       and detalhes->>'cobranca_id' = pg_temp.chave(41)::text
+  ),
+  'suspensão da conta com cobrança recebida grava alerta interno sem dado pessoal'
+);
+rollback to savepoint sp_susp_recebida;
+
+-- ── 4. Gravação 1 segundo DEPOIS de pix_expira_em (ainda aguardando_pix) -> revisao_manual + alerta ──
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(32), pg_temp.chave(22), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(42), pg_temp.chave(32), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_2', timestamptz '2026-12-22 10:10:00+00');
+
+select set_config('frila.agora', '2026-12-22 10:10:01+00', true); -- 1 s depois!
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(42), 'pay_2', pg_temp.chave(42)::text, 'wal_emissora', '222',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received'
+  ),
+  'revisao_apos_prazo',
+  'gravação 1 s após pix_expira_em (ainda aguardando_pix) -> revisao_manual (nunca recebida)'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(42)),
+  'revisao_manual',
+  'cobrança 42 ficou em revisao_manual após prazo'
+);
+select ok(
+  exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos' and codigo = 'pagamento_recebido_apos_prazo'
+       and detalhes->>'cobranca_id' = pg_temp.chave(42)::text
+  ),
+  'gravação após prazo gera alerta interno'
+);
+
+-- ── 5. Pago com cobrança já em revisao_manual: registra fato e alerta, sem avançar ──
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(42), 'pay_2', pg_temp.chave(42)::text, 'wal_emissora', '222',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received'
+  ),
+  'recebido_em_revisao_manual',
+  'pago com cobrança já em revisao_manual registra fato sem avançar'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(42)),
+  'revisao_manual',
+  'cobrança permanece em revisao_manual'
+);
+
+-- ── 6. Aviso falso (PENDING), CONFIRMED, desconhecido, valor/split divergente, estornado ──
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(33), pg_temp.chave(23), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(43), pg_temp.chave(33), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_3', timestamptz '2026-12-22 10:10:00+00');
+
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(43), 'pay_3', pg_temp.chave(43)::text, 'wal_emissora', null, 'PENDING', 13488, 'wal_prof_a', 13000),
+  'nao_pago',
+  'aviso falso com cobrança PENDING no provedor não muda estado'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(43), 'pay_3', pg_temp.chave(43)::text, 'wal_emissora', null, 'CONFIRMED', 13488, 'wal_prof_a', 13000),
+  'aguardando_received',
+  'CONFIRMED não avança para recebida'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(43), 'pay_3', pg_temp.chave(43)::text, 'wal_emissora', null, 'DESCONHECIDO', 13488, 'wal_prof_a', 13000),
+  'aguardando_received',
+  'status desconhecido não avança para recebida'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(43)),
+  'aguardando_pix',
+  'cobrança 43 segue aguardando_pix após PENDING, CONFIRMED e DESCONHECIDO'
+);
+
+-- Valor divergente -> revisao_manual + alerta
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(43), 'pay_3', pg_temp.chave(43)::text, 'wal_emissora', '333', 'RECEIVED', 99999, 'wal_prof_a', 13000),
+  'revisao_manual_divergente',
+  'valor divergente da cotação vai para revisao_manual'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(43)),
+  'revisao_manual',
+  'cobrança 43 foi para revisao_manual por valor divergente'
+);
+
+-- Split divergente -> revisao_manual
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(34), pg_temp.chave(24), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(44), pg_temp.chave(34), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_4', timestamptz '2026-12-22 10:10:00+00');
+
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(44), 'pay_4', pg_temp.chave(44)::text, 'wal_emissora', '444', 'RECEIVED', 13488, 'wal_outra', 13000),
+  'revisao_manual_divergente',
+  'split com carteira divergente vai para revisao_manual'
+);
+
+-- ── 7. Pago tardio depois de `expirada` com cobrança NOVA na mesma posição ────
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(35), pg_temp.chave(25), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(45), pg_temp.chave(35), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_5_velha', timestamptz '2026-12-22 10:05:00+00');
+
+-- Expira cobrança velha e cria cobrança nova na mesma posição 25
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(45);
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(46), pg_temp.chave(35), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_5_nova', timestamptz '2026-12-22 10:20:00+00');
+
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(45), 'pay_5_velha', pg_temp.chave(45)::text, 'wal_emissora', '555', 'RECEIVED', 13488, 'wal_prof_a', 13000),
+  'revisao_tardia',
+  'pago depois de expirada vira revisao_tardia sem conflito com cobrança nova na posição'
+);
+select is(
+  (select revisao_tardia from privado.pagamento_cobranca where id = pg_temp.chave(45)),
+  true,
+  'cobrança antiga marcada com revisao_tardia = true'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(46)),
+  'aguardando_pix',
+  'cobrança nova na mesma posição não é derrubada'
+);
+
+-- ── 8. Varredura de aviso perdido (listar_cobrancas_para_reconciliacao) ───────
+select set_config('frila.agora', '2026-12-22 10:18:00+00', true); -- 2 min antes de 10:20 (dentro dos 3 min)
+select is(
+  (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(10) where cobranca_id = pg_temp.chave(46)),
+  pg_temp.chave(46),
+  'varredura de aviso perdido encontra cobrança aguardando_pix perto de vencer'
+);
+
+-- ── 9. Aviso sem par local: nunca cria cobrança; 5 tentativas -> falhou + alerta ──
+select privado.registrar_aviso_pagamento('asaas', 'evt_sem_par', 'PAYMENT_RECEIVED', 'pay_inexistente', 'ref_inexistente', 'RECEIVED', 13488);
+do $$
+declare
+  v_aid bigint := (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_sem_par');
+  i int;
+begin
+  for i in 1..5 loop
+    perform privado.aplicar_consulta_cobranca_pagamento(v_aid, null, 'pay_inexistente', 'ref_inexistente', 'wal_emissora', null, 'RECEIVED', 13488, 'wal_prof_a', 13000);
+  end loop;
+end $$;
+
+select is(
+  (select estado from privado.pagamento_aviso_processamento where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_sem_par')),
+  'falhou',
+  'aviso sem par falha após 5 tentativas'
+);
+select ok(
+  exists (select 1 from privado.falha_execucao where origem = 'aplicar_avisos' and codigo = 'aviso_sem_cobranca'),
+  'aviso sem par emite alerta interno após esgotar tentativas'
+);
+select is(
+  (select count(*)::int from privado.pagamento_cobranca where provedor_cobranca_id = 'pay_inexistente'),
+  0,
+  'aviso sem par nunca cria cobrança'
+);
+
+select * from finish();
+rollback;

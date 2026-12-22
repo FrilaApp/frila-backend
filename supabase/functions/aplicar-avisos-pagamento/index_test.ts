@@ -1,0 +1,279 @@
+import { assertEquals } from "jsr:@std/assert@1.0.19";
+import {
+  type AvisoReivindicado,
+  type CobrancaParaReconciliacao,
+  handler,
+  type ParametrosAplicacao,
+  type SqlClient,
+} from "./index.ts";
+
+const SEGREDO = "segredo-agendador-teste-09b";
+const EMISSORA = "wallet_emissora_teste";
+
+function envLigado(extra: Record<string, string> = {}): (nome: string) => string | undefined {
+  const mapa: Record<string, string> = {
+    AGENDADOR_SECRET: SEGREDO,
+    ASAAS_LIGADO: "sim",
+    ASAAS_AMBIENTE: "sandbox",
+    ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
+    ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
+    ASAAS_CONTA_EMISSORA_ID: EMISSORA,
+    ...extra,
+  };
+  return (nome) => mapa[nome];
+}
+
+function reqPost(body: unknown = {}, segredo: string | null = SEGREDO): Request {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (segredo !== null) headers.set("x-agendador-secret", segredo);
+  return new Request("http://localhost/aplicar-avisos-pagamento", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+}
+
+function avisoBase(overrides: Partial<AvisoReivindicado> = {}): AvisoReivindicado {
+  return {
+    aviso_id: 101,
+    provedor: "asaas",
+    tipo_evento: "PAYMENT_RECEIVED",
+    recurso_id: "pay_000099",
+    referencia_externa: "98000000-0000-4000-8000-000000000041",
+    tentativas: 0,
+    cobranca_id: "98000000-0000-4000-8000-000000000041",
+    cobranca_provedor_id: "pay_000099",
+    cobranca_referencia: "98000000-0000-4000-8000-000000000041",
+    ...overrides,
+  };
+}
+
+function cobrancaAsaasJson(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "pay_000099",
+    externalReference: "98000000-0000-4000-8000-000000000041",
+    customer: "cus_000001",
+    dueDate: "2026-12-25",
+    originalDueDate: "2026-12-25",
+    invoiceNumber: "554433",
+    status: "RECEIVED",
+    deleted: false,
+    value: 134.88,
+    netValue: 134.88,
+    split: [
+      {
+        id: "spl_0001",
+        walletId: "wal_prof_a",
+        status: "DONE",
+        fixedValue: 130.00,
+      },
+    ],
+    refunds: [],
+    ...overrides,
+  };
+}
+
+function mockSql(
+  avisos: AvisoReivindicado[],
+  reconciliaveis: CobrancaParaReconciliacao[] = [],
+) {
+  const fila = [...avisos];
+  const aplicacoes: ParametrosAplicacao[] = [];
+  let reivindicacoes = 0;
+  let listagens = 0;
+
+  const client: SqlClient = {
+    reivindicarAviso: () => {
+      reivindicacoes++;
+      return Promise.resolve(fila.shift() ?? null);
+    },
+    listarCobrancasParaReconciliacao: () => {
+      listagens++;
+      return Promise.resolve(reconciliaveis);
+    },
+    aplicarConsulta: (params) => {
+      aplicacoes.push(params);
+      return Promise.resolve(params.statusProvedor.toLowerCase());
+    },
+  };
+
+  return {
+    client,
+    aplicacoes,
+    getReivindicacoes: () => reivindicacoes,
+    getListagens: () => listagens,
+  };
+}
+
+function respostaJson(status: number, corpo: unknown): Response {
+  return new Response(JSON.stringify(corpo), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+Deno.test("desligado por padrão: zero consultas no banco e zero chamadas HTTP ao Asaas", async () => {
+  let chamadasFetch = 0;
+  const mock = mockSql([avisoBase()]);
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: (n) => (n === "AGENDADOR_SECRET" ? SEGREDO : undefined),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(200, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), {
+    ok: true,
+    desligado: true,
+    avisos_processados: 0,
+    reconciliadas: 0,
+  });
+  assertEquals(chamadasFetch, 0);
+  assertEquals(mock.getReivindicacoes(), 0);
+  assertEquals(mock.getListagens(), 0);
+});
+
+Deno.test("recusa requisição sem segredo válido com 401", async () => {
+  const mock = mockSql([]);
+  const res = await handler(reqPost({}, "errado"), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+  });
+  assertEquals(res.status, 401);
+});
+
+Deno.test("aviso RECEIVED só decide via GET: envia RECEIVED com valor e split conferidos, zero POST", async () => {
+  const mock = mockSql([avisoBase()]);
+  const metodos: string[] = [];
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: (_input, init) => {
+      metodos.push(init?.method ?? "GET");
+      return Promise.resolve(respostaJson(200, cobrancaAsaasJson()));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(metodos, ["GET"]);
+  assertEquals(mock.aplicacoes.length, 1);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes[0].valorCentavos, 13488);
+  assertEquals(mock.aplicacoes[0].splitCarteiraId, "wal_prof_a");
+  assertEquals(mock.aplicacoes[0].splitValorCentavos, 13000);
+  assertEquals(mock.aplicacoes[0].contaEmissoraId, EMISSORA);
+});
+
+Deno.test("aviso falso (PAYMENT_RECEIVED) com cobrança PENDING no Asaas envia PENDING e não avança", async () => {
+  const mock = mockSql([avisoBase()]);
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ status: "PENDING" }))),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "PENDING");
+});
+
+Deno.test("CONFIRMED e status desconhecido NÃO são tratados como RECEIVED", async () => {
+  for (const [statusAsaas, esperado] of [
+    ["CONFIRMED", "CONFIRMED"],
+    ["NOVO_STATUS_FUTURO", "DESCONHECIDO"],
+  ] as const) {
+    const mock = mockSql([avisoBase()]);
+    const res = await handler(reqPost(), {
+      lerEnv: envLigado(),
+      sqlClient: mock.client,
+      fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ status: statusAsaas }))),
+    });
+    assertEquals(res.status, 200);
+    assertEquals(mock.aplicacoes[0].statusProvedor, esperado);
+  }
+});
+
+Deno.test("estornado, em disputa ou removida viram ESTORNO_OU_DISPUTA / REMOVIDA (revisao_manual)", async () => {
+  for (const [override, esperado] of [
+    [{ status: "REFUNDED" }, "ESTORNO_OU_DISPUTA"],
+    [{ status: "CHARGEBACK_REQUESTED" }, "ESTORNO_OU_DISPUTA"],
+    [{ status: "RECEIVED", deleted: true }, "REMOVIDA"],
+  ] as const) {
+    const mock = mockSql([avisoBase()]);
+    const res = await handler(reqPost(), {
+      lerEnv: envLigado(),
+      sqlClient: mock.client,
+      fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson(override))),
+    });
+    assertEquals(res.status, 200);
+    assertEquals(mock.aplicacoes[0].statusProvedor, esperado);
+  }
+});
+
+Deno.test("RECEIVED sem split único envia DIVERGENTE", async () => {
+  const mock = mockSql([avisoBase()]);
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ split: [] }))),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "DIVERGENTE");
+});
+
+Deno.test("consulta que falha (503 ou timeout) envia CONSULTA_FALHOU (nunca pago nem não pago)", async () => {
+  const mock = mockSql([avisoBase()]);
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(503, {})),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+});
+
+Deno.test("aviso antes da resposta do POST (sem recurso_id) consulta por externalReference", async () => {
+  const mock = mockSql([
+    avisoBase({
+      recurso_id: null,
+      cobranca_provedor_id: null,
+      referencia_externa: "98000000-0000-4000-8000-000000000041",
+      cobranca_referencia: "98000000-0000-4000-8000-000000000041",
+    }),
+  ]);
+  const urls: string[] = [];
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: (input) => {
+      urls.push(String(input));
+      return Promise.resolve(respostaJson(200, { hasMore: false, data: [cobrancaAsaasJson()] }));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(urls[0].includes("externalReference=98000000-0000-4000-8000-000000000041"), true);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "RECEIVED");
+});
+
+Deno.test("varredura de aviso perdido (reconciliar=true): consulta via GET e aplica resultado", async () => {
+  const cob: CobrancaParaReconciliacao = {
+    cobranca_id: "98000000-0000-4000-8000-000000000041",
+    provedor_cobranca_id: "pay_000099",
+    referencia_externa: "98000000-0000-4000-8000-000000000041",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+  };
+  const mock = mockSql([], [cob]);
+  const res = await handler(reqPost({ reconciliar: true, limite_reconciliacao: 5 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson())),
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.reconciliadas, 1);
+  assertEquals(mock.aplicacoes[0].cobrancaId, cob.cobranca_id);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "RECEIVED");
+});
