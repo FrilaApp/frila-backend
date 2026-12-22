@@ -42,14 +42,20 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-  now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Local 1', 'POINT(-47 -15)',
-  13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
+  greatest(now(), privado.agora()) + ((i + 5) || ' days')::interval,
+  greatest(now(), privado.agora()) + ((i + 6) || ' days')::interval,
+  'Local 1', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(10 + i), pg_temp.chave(1)
 from generate_series(1, 12) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
   from generate_series(1, 12) i
   join public.vaga on id = pg_temp.chave(10 + i);
+
+insert into public.candidatura (posicao_id, profissional_id)
+select pg_temp.chave(20 + i), pg_temp.chave(3)
+  from generate_series(1, 12) i;
 
 -- ── 1. Privilégios da nova assinatura de aplicar_consulta_cobranca_pagamento ──
 select ok(
@@ -422,7 +428,8 @@ select results_eq(
   'revisão tardia grava recebimento completo'
 );
 
--- 8c) Aguardando Pix após pix_expira_em -> revisao_manual COM recebimento gravado
+-- 8c) Aguardando Pix após o teto da reserva -> revisao_manual COM recebimento gravado
+select set_config('frila.agora', '2026-12-22 10:20:01+00', true);
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     null, pg_temp.chave(46), 'pay_985_6', pg_temp.chave(46)::text, 'wal_emissora', 'fat_6',
@@ -430,7 +437,7 @@ select is(
     'ausente', null, null, false
   ),
   'revisao_apos_prazo',
-  'RECEIVED após pix_expira_em retorna revisao_apos_prazo'
+  'RECEIVED após teto da reserva retorna revisao_apos_prazo'
 );
 
 select results_eq(
@@ -438,9 +445,10 @@ select results_eq(
            recebimento_provedor_precisao, recebimento_conhecido_em
       from privado.pagamento_cobranca where id = pg_temp.chave(46)$$,
   $$values ('revisao_manual'::text, true, 13488::bigint,
-            'ausente'::text, timestamptz '2026-12-22 10:15:00+00')$$,
+            'ausente'::text, timestamptz '2026-12-22 10:20:01+00')$$,
   'revisão pós-prazo grava recebimento completo'
 );
+select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
 
 -- 8d) Divergente no valor (10000 != 13488) mas com identidade conferida -> revisao_manual COM valor real pago
 select is(
