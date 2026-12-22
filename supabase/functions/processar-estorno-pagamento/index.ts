@@ -1,0 +1,333 @@
+// Edge Function processar-estorno-pagamento (PR-08b).
+// DESLIGADA por padrão: sem ASAAS_LIGADO="sim" e configuração válida, zero chamadas externas.
+// NÃO depende da geração ligada no banco: devolver dinheiro continua com ela desligada.
+//
+// Regras:
+// 1. O pedido já está gravado no Postgres antes de qualquer HTTP; nada aqui decide estornar.
+// 2. `enviar` faz no máximo um POST. `consultar` nunca faz POST.
+// 3. Aceito não é concluído: só o estado que o Asaas informar do estorno conclui.
+// 4. 401/403 para a rodada na primeira resposta; três falhas seguidas do provedor também.
+// 5. Protegida por x-agendador-secret; nada de dado pessoal em log ou resposta (RN15).
+
+import postgres from "npm:postgres@3.4.4";
+import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
+import {
+  type ClienteAsaas,
+  type Cobranca,
+  criarClienteAsaas,
+  ErroAsaasDesligado,
+} from "../_compartilhado/asaas.ts";
+
+export const LIMITE_PEDIDOS = 10;
+export const FALHAS_QUE_PARAM = 3;
+
+export type ResultadoEstorno =
+  | "concluido"
+  | "aguardando_autorizacao"
+  | "em_processamento"
+  | "estado_desconhecido"
+  | "cancelado"
+  | "ausente"
+  | "incerto"
+  | "nao_enviado"
+  | "saldo_insuficiente"
+  | "recusado"
+  | "credencial_recusada"
+  | "revisao_manual";
+
+export interface PedidoEstorno {
+  pedido_id: string;
+  acao: "enviar" | "consultar";
+  provedor_cobranca_id: string;
+  carteira_destino_id: string;
+  valor_centavos: number;
+  repasse_centavos: number;
+  estornos_conhecidos: number;
+  concluidos_mesmo_valor: number;
+  cancelados_mesmo_valor: number;
+}
+
+export interface Conclusao {
+  resultado: ResultadoEstorno;
+  http?: number | null;
+  motivo?: string | null;
+  /** O provedor não respondeu direito. Conta para parar a rodada. */
+  falhaProvedor?: boolean;
+}
+
+export interface SqlClient {
+  reivindicar: () => Promise<PedidoEstorno | null>;
+  concluir: (pedidoId: string, conclusao: Conclusao) => Promise<void>;
+}
+
+export interface Dependencias {
+  agendadorSecret?: string;
+  lerEnv?: (nome: string) => string | undefined;
+  sqlClient?: SqlClient;
+  fetch?: typeof fetch;
+}
+
+/**
+ * O Asaas não dá identificador ao estorno. O nosso é o que sobra depois de descontar os já conhecidos:
+ * precisa haver exatamente um a mais na cobrança, e com o nosso valor.
+ */
+export function julgarEstornos(c: Cobranca, p: PedidoEstorno): Conclusao {
+  if (c.estornos.length === p.estornos_conhecidos) {
+    return { resultado: "ausente", http: 200 };
+  }
+  const iguais = c.estornos.filter((e) => e.valorCentavos === p.valor_centavos);
+  if (
+    c.estornos.length !== p.estornos_conhecidos + 1 ||
+    iguais.length !== p.concluidos_mesmo_valor + p.cancelados_mesmo_valor + 1
+  ) {
+    return {
+      resultado: "revisao_manual",
+      http: 200,
+      motivo: "estornos_mudaram",
+    };
+  }
+  const concluidos = iguais.filter((e) => e.estado === "concluido").length;
+  const cancelados = iguais.filter((e) => e.estado === "cancelado").length;
+  if (concluidos === p.concluidos_mesmo_valor + 1) {
+    return { resultado: "concluido", http: 200 };
+  }
+  if (cancelados === p.cancelados_mesmo_valor + 1) {
+    return { resultado: "cancelado", http: 200 };
+  }
+  const aberto = iguais.find((e) =>
+    e.estado !== "concluido" && e.estado !== "cancelado"
+  );
+  if (
+    !aberto || concluidos !== p.concluidos_mesmo_valor ||
+    cancelados !== p.cancelados_mesmo_valor
+  ) {
+    return {
+      resultado: "revisao_manual",
+      http: 200,
+      motivo: "estornos_mudaram",
+    };
+  }
+  if (
+    aberto.estado === "aguardando_autorizacao" ||
+    aberto.estado === "aguardando_cliente"
+  ) {
+    return { resultado: "aguardando_autorizacao", http: 200 };
+  }
+  return {
+    resultado: aberto.estado === "em_processamento"
+      ? "em_processamento"
+      : "estado_desconhecido",
+    http: 200,
+  };
+}
+
+const credencial = (http: number | null) => http === 401 || http === 403;
+const falhaDoProvedor = (http: number | null) =>
+  http === null || http === 429 || http >= 500;
+
+export async function processarUmEstorno(
+  p: PedidoEstorno,
+  asaas: ClienteAsaas,
+): Promise<Conclusao> {
+  const leitura = await asaas.consultarCobranca(p.provedor_cobranca_id);
+  if (leitura.tipo !== "ok") {
+    if (credencial(leitura.http)) {
+      return { resultado: "credencial_recusada", http: leitura.http };
+    }
+    if (leitura.tipo === "recusado") {
+      return {
+        resultado: "revisao_manual",
+        http: leitura.http,
+        motivo: `consulta_${leitura.motivo}`,
+      };
+    }
+    // Antes do POST nada saiu; numa consulta, o que se sabia continua valendo.
+    return {
+      resultado: p.acao === "enviar" ? "nao_enviado" : "incerto",
+      http: leitura.http,
+      motivo: `consulta_${leitura.motivo}`,
+      falhaProvedor: falhaDoProvedor(leitura.http) ||
+        leitura.motivo !== "resposta",
+    };
+  }
+  const cobranca = leitura.valor;
+  if (cobranca.id !== p.provedor_cobranca_id) {
+    return { resultado: "revisao_manual", motivo: "divergente" };
+  }
+
+  if (p.acao === "consultar") return julgarEstornos(cobranca, p);
+
+  if (cobranca.estornos.length !== p.estornos_conhecidos) {
+    return {
+      resultado: "revisao_manual",
+      http: 200,
+      motivo: "estornos_mudaram",
+    };
+  }
+  const split = cobranca.splits.filter((s) =>
+    s.carteiraId === p.carteira_destino_id
+  );
+  if (p.repasse_centavos > 0 && split.length !== 1) {
+    return {
+      resultado: "revisao_manual",
+      http: 200,
+      motivo: "split_divergente",
+    };
+  }
+
+  const escrita = await asaas.solicitarEstorno({
+    cobrancaId: p.provedor_cobranca_id,
+    valorCentavos: p.valor_centavos,
+    splits: p.repasse_centavos > 0
+      ? [{ splitId: split[0].id, valorCentavos: p.repasse_centavos }]
+      : [],
+    estornosConhecidos: p.estornos_conhecidos,
+  });
+
+  switch (escrita.tipo) {
+    case "aceito":
+      return julgarEstornos(escrita.valor, p);
+    case "conferencia":
+      return { resultado: "revisao_manual", motivo: escrita.motivo };
+    case "nao_enviado":
+      return {
+        resultado: "nao_enviado",
+        motivo: escrita.motivo,
+        falhaProvedor: true,
+      };
+    case "incerto":
+      return {
+        resultado: "incerto",
+        http: escrita.http,
+        motivo: escrita.motivo,
+        falhaProvedor: true,
+      };
+    case "recusado": {
+      const http = escrita.http;
+      if (credencial(http)) return { resultado: "credencial_recusada", http };
+      if (escrita.motivo === "saldo_insuficiente") {
+        return { resultado: "saldo_insuficiente", http };
+      }
+      // Antes de dar por recusado, provar que nada foi criado.
+      const depois = await asaas.consultarCobranca(p.provedor_cobranca_id);
+      if (depois.tipo !== "ok") {
+        return {
+          resultado: "incerto",
+          http,
+          motivo: "consulta_pos_recusa_falhou",
+        };
+      }
+      return depois.valor.estornos.length === p.estornos_conhecidos
+        ? {
+          resultado: "recusado",
+          http,
+          motivo: escrita.codigos[0] ?? escrita.motivo,
+        }
+        : julgarEstornos(depois.valor, p);
+    }
+  }
+}
+
+export function criarSqlClient(url: string): SqlClient {
+  const com = async <T>(
+    fn: (sql: ReturnType<typeof postgres>) => Promise<T>,
+  ): Promise<T> => {
+    const sql = postgres(url, { max: 1, connect_timeout: 5 });
+    try {
+      return await fn(sql);
+    } finally {
+      await sql.end({ timeout: 2 });
+    }
+  };
+  return {
+    reivindicar: () =>
+      com(async (sql) => {
+        const [r] =
+          await sql`select * from privado.reivindicar_pedido_estorno()`;
+        if (!r) return null;
+        return {
+          pedido_id: String(r.pedido_id),
+          acao: r.acao === "enviar" ? "enviar" : "consultar",
+          provedor_cobranca_id: String(r.provedor_cobranca_id),
+          carteira_destino_id: String(r.carteira_destino_id),
+          valor_centavos: Number(r.valor_centavos),
+          repasse_centavos: Number(r.repasse_centavos),
+          estornos_conhecidos: Number(r.estornos_conhecidos),
+          concluidos_mesmo_valor: Number(r.concluidos_mesmo_valor),
+          cancelados_mesmo_valor: Number(r.cancelados_mesmo_valor),
+        };
+      }),
+    concluir: (pedidoId, c) =>
+      com(async (sql) => {
+        await sql`
+          select privado.concluir_pedido_estorno(
+            ${pedidoId}::uuid, ${c.resultado}, ${c.http ?? null}::integer, ${
+          c.motivo ?? null
+        }
+          )
+        `;
+      }),
+  };
+}
+
+function json(status: number, corpo: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(corpo), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+export async function handler(
+  req: Request,
+  deps: Dependencias = {},
+): Promise<Response> {
+  if (req.method !== "POST") {
+    return json(405, { ok: false, erro: "metodo_nao_permitido" });
+  }
+
+  const ler = deps.lerEnv ?? ((n: string) => Deno.env.get(n));
+  const segredo = (deps.agendadorSecret ?? ler("AGENDADOR_SECRET"))?.trim();
+  if (!segredo) return json(503, { ok: false, erro: "servico_indisponivel" });
+  if (!segredoAgendadorValido(req, segredo)) {
+    return json(401, { ok: false, erro: "nao_autorizado" });
+  }
+
+  const desligado = () =>
+    json(200, { ok: true, desligado: true, processados: 0 });
+  let asaas: ClienteAsaas;
+  try {
+    // O próprio cliente recusa sem ASAAS_LIGADO="sim" e configuração coerente.
+    asaas = criarClienteAsaas(ler, { fetch: deps.fetch });
+  } catch (e) {
+    if (e instanceof ErroAsaasDesligado) return desligado();
+    throw e;
+  }
+
+  let sql = deps.sqlClient;
+  if (!sql) {
+    const url = (ler("SUPABASE_DB_URL") || ler("DATABASE_URL"))?.trim();
+    if (!url) return json(503, { ok: false, erro: "servico_indisponivel" });
+    sql = criarSqlClient(url);
+  }
+
+  const resumo: Partial<Record<ResultadoEstorno, number>> = {};
+  let processados = 0;
+  let falhasSeguidas = 0;
+  // Um pedido por vez: reivindica imediatamente antes de cada chamada externa.
+  while (processados < LIMITE_PEDIDOS && falhasSeguidas < FALHAS_QUE_PARAM) {
+    const pedido = await sql.reivindicar();
+    if (!pedido) break;
+    const conclusao = await processarUmEstorno(pedido, asaas);
+    await sql.concluir(pedido.pedido_id, conclusao);
+    resumo[conclusao.resultado] = (resumo[conclusao.resultado] ?? 0) + 1;
+    processados++;
+    if (conclusao.resultado === "credencial_recusada") break;
+    falhasSeguidas = conclusao.falhaProvedor ? falhasSeguidas + 1 : 0;
+  }
+
+  return json(200, { ok: true, desligado: false, processados, resumo });
+}
+
+if (import.meta.main) {
+  Deno.serve((req) => handler(req));
+}

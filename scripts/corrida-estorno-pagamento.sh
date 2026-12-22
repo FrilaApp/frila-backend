@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Uso exclusivo em banco descartável. Gera histórico imutável sintético.
+# Após a bateria descarte o banco inteiro com supabase stop --no-backup.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ ${1:-} == --descartavel && ${DOCKER_HOST:-} == unix://*/.colima/frila-benchmark/docker.sock && -z ${DOCKER_CONTEXT:-} ]] ||
+  { echo 'Exige --descartavel e DOCKER_HOST do perfil frila-benchmark.' >&2; exit 2; }
+
+python3 - <<'PY'
+from pathlib import Path
+import subprocess
+import time
+
+# Duas conexões mantidas abertas e uma terceira observando a espera real.
+class Sessao:
+    def __init__(self):
+        self.p = subprocess.Popen(
+            ['docker', 'exec', '-i', 'supabase_db_frila-backend', 'sh', '-c',
+             'exec psql -XqAt -U postgres -d postgres -v VERBOSITY=terse 2>&1'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.pid = int(self.sql("set statement_timeout='8s'; select pg_backend_pid();"))
+
+    def enviar(self, comando):
+        self.p.stdin.write(comando + "\n\\echo fim :SQLSTATE\n")
+        self.p.stdin.flush()
+
+    def ler(self, aceitos=('00000',)):
+        linhas = []
+        for linha in self.p.stdout:
+            if linha.startswith('fim '):
+                codigo = linha.split()[1]
+                if codigo not in aceitos or (codigo=='00000' and any('ERROR:' in l for l in linhas)):
+                    raise RuntimeError((codigo, linhas[:5]))
+                return '\n'.join(linhas), codigo
+            linhas.append(linha.strip())
+        raise RuntimeError('conexão encerrada')
+
+    def sql(self, comando):
+        self.enviar(comando)
+        return self.ler()[0]
+
+    def fechar(self):
+        self.p.stdin.close()
+        self.p.wait(timeout=10)
+
+a,b,obs = Sessao(),Sessao(),Sessao()
+base = Path('supabase/tests/944_pagamento_reserva_agenda.sql').read_text()
+dados = base.split('-- Dados sintéticos')[1].split('\n',1)[1].split('-- Fim dos dados')[0]
+funcoes = dados[:dados.index('insert into public.usuario')]
+dados = dados[dados.index('insert into public.usuario'):dados.index('create function pg_temp.cotar')]
+
+def exigir(condicao, contexto):
+    if not condicao:
+        raise RuntimeError(contexto)
+
+def bloqueada(quem, por):
+    prazo = time.monotonic()+4
+    while obs.sql(f'''select exists(select from pg_locks where pid={quem.pid} and not granted)
+                      and {por.pid}=any(pg_blocking_pids({quem.pid}));''') != 't':
+        exigir(time.monotonic()<prazo, 'sem disputa observável')
+        time.sleep(.01)
+
+def preparar(prefixo):
+    for s in (a,b,obs):
+        s.sql(funcoes.replace('944',prefixo).replace('create function','create or replace function'))
+    obs.sql('begin;\n' + dados.replace('944',prefixo).replace('@example.test',prefixo+'@example.test') + '''
+      -- Posição 23 no mesmo horário da 21: prova a agenda do profissional.
+      insert into public.vaga(id,estabelecimento_id,funcao_id,inicio_em,fim_em,local,ponto,
+        valor_centavos,posicoes,inclui_refeicao,inclui_transporte,exige_material_proprio,
+        responsavel_local,modo,chave_cliente,publicado_por)
+        select pg_temp.chave(13),estabelecimento_id,funcao_id,inicio_em,fim_em,local,ponto,
+          valor_centavos,1,false,false,false,'Casa','urgencia',pg_temp.chave(13),publicado_por
+          from public.vaga where id=pg_temp.chave(11);
+      insert into public.posicao(id,vaga_id,inicio_em,fim_em)
+        select pg_temp.chave(23),id,inicio_em,fim_em from public.vaga where id=pg_temp.chave(13);
+      insert into privado.pagamento_cotacao(id,posicao_id,contratante_id,favorecido_profissional_id)
+        values(pg_temp.chave(31),pg_temp.chave(21),pg_temp.chave(1),pg_temp.chave(3));
+      insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
+        values(pg_temp.chave(41),pg_temp.chave(31),'teste','recebedora',privado.agora()+interval '10 minutes');
+      update privado.pagamento_cobranca set cobranca_estado='recebida',conta_emissora_id='emissora',
+        provedor_cobranca_id='pay_''' + prefixo + '''' where id=pg_temp.chave(41);
+      select privado.registrar_pedido_estorno(pg_temp.chave(41),q.valor_total_centavos,q.repasse_centavos,pg_temp.chave(51))
+        from privado.pagamento_cotacao q where q.id=pg_temp.chave(31);
+      commit;''')
+
+reivindicar = 'select count(*) from privado.reivindicar_pedido_estorno();'
+concluir = '''select (privado.concluir_pedido_estorno(id,'concluido')).estado
+  from privado.pagamento_pedido_estorno where chave=pg_temp.chave(51);'''
+confirmar = '''update public.posicao set estado='confirmada',profissional_id=pg_temp.chave(3),
+  confirmado_em=privado.agora() where id=pg_temp.chave(23);'''
+reconciliar = '''select privado.aplicar_consulta_cobranca_pagamento(
+  p_cobranca_id => pg_temp.chave(41), p_status_provedor => 'ESTORNO_OU_DISPUTA');'''
+
+def devolvida():
+    exigir(obs.sql('''select cobranca_estado='recebida' and devolvida_em is not null
+      from privado.pagamento_cobranca where id=pg_temp.chave(41);''')=='t', 'devolução não marcada')
+    exigir(obs.sql('''select count(*) from privado.pagamento_evento
+      where cobranca_id=pg_temp.chave(41) and estado_novo='concluida';''')=='1', 'concluiu mais de uma vez')
+
+try:
+    exigir(obs.sql('select count(*) from privado.pagamento_cobranca;')=='0','exige banco novo')
+    obs.sql('''begin;
+      insert into privado.ambiente(id,eh_teste) values(true,true) on conflict do nothing;
+      insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa) values(true,375,'casa');
+      commit;''')
+    for rodada in range(10):
+        # 1. Dois envios da mesma intenção: só um reivindica.
+        preparar(f'61{rodada}')
+        a.sql('begin;'); b.sql('begin;')
+        primeiro, segundo = (b,a) if rodada%2 else (a,b)
+        exigir(primeiro.sql(reivindicar)=='1','primeiro não reivindicou')
+        exigir(segundo.sql(reivindicar)=='0','envio em dobro')
+        primeiro.sql('commit;'); segundo.sql('commit;')
+        exigir(obs.sql(reivindicar)=='0','reivindicou de novo depois do commit')
+
+        # 2. Conclusão contra candidatura nova no mesmo horário.
+        a.sql('begin;'); b.sql('begin;')
+        if rodada%2:
+            b.enviar(confirmar); b.ler(('23P01',)); b.sql('rollback;')
+            a.sql(concluir); a.sql('commit;')
+            obs.sql(confirmar)
+        else:
+            a.sql(concluir)
+            b.enviar(confirmar); bloqueada(b,a)
+            a.sql('commit;'); b.ler(); b.sql('commit;')
+        devolvida()
+
+        # 3. Estorno contra reconciliação, nas duas ordens.
+        preparar(f'62{rodada}')
+        obs.sql(reivindicar)
+        x, y = (reconciliar, concluir) if rodada%2 else (concluir, reconciliar)
+        a.sql('begin;'); b.sql('begin;')
+        a.sql(x); b.enviar(y); bloqueada(b,a)
+        a.sql('commit;'); b.ler(); b.sql('commit;')
+        devolvida()
+    print('estorno: envio em dobro, candidatura nova e reconciliação, 10 rodadas cada, 0 deadlocks', flush=True)
+    obs.sql('delete from privado.pagamento_configuracao;')
+finally:
+    for sessao in (a,b,obs):
+        sessao.fechar()
+PY
