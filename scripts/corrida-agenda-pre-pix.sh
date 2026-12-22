@@ -43,6 +43,22 @@ class Sessao:
         self.p.stdin.close()
         self.p.wait(timeout=10)
 
+# 'recebida' só existe com o turno confirmado na mesma transação (PR-09c): quem paga confirma a
+# posição e cria o turno. Sem cobrança aberta, não faz nada.
+def pagar(onde):
+    return f"""do $pagar$ declare c record; t uuid; begin
+      select id, posicao_id, favorecido_profissional_id into c from privado.pagamento_cobranca
+       where {onde} and cobranca_estado='aguardando_pix';
+      if not found then return; end if;
+      perform set_config('frila.confirmando_cobranca_id', c.id::text, true);
+      update public.posicao set estado='confirmada', profissional_id=c.favorecido_profissional_id,
+             confirmado_em=privado.agora() where id=c.posicao_id;
+      insert into public.turno(posicao_id,valor_acordado_centavos)
+        select p.id, v.valor_centavos from public.posicao p join public.vaga v on v.id=p.vaga_id
+         where p.id=c.posicao_id returning id into t;
+      update privado.pagamento_cobranca set cobranca_estado='recebida', turno_id=t where id=c.id;
+    end $pagar$;"""
+
 a,b,obs = Sessao(),Sessao(),Sessao()
 base = Path('supabase/tests/944_pagamento_reserva_agenda.sql').read_text()
 dados = base.split('-- Dados sintéticos')[1].split('\n',1)[1].split('-- Fim dos dados')[0]
@@ -57,8 +73,7 @@ receber = """select id from public.vaga where id=pg_temp.chave(11) for update;
 select id from public.posicao where id=pg_temp.chave(21) for update;
 select id from public.turno where posicao_id=pg_temp.chave(21) for update;
 select privado.travar_agenda_pagamento(pg_temp.chave(3));
-update privado.pagamento_cobranca set cobranca_estado='recebida'
- where posicao_id=pg_temp.chave(21) and cobranca_estado='aguardando_pix';"""
+""" + pagar('posicao_id=pg_temp.chave(21)')
 excluir = "select privado.excluir_conta(pg_temp.chave(2));"
 bateria = [
     (cobrar, 'select pg_temp.cobrar(2);', ('23P01',)),
@@ -95,7 +110,9 @@ try:
     exigir(obs.sql("select count(*) from privado.pagamento_cobranca;")=='0','exige banco novo')
     obs.sql("""begin;
       insert into privado.ambiente(id,eh_teste) values(true,true) on conflict do nothing;
-      insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa) values(true,375,'casa');
+      -- Sem tolerância (como no 944): a reserva vence junto com o Pix, e os 11 minutos abaixo a alcançam.
+      insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa,tolerancia_reserva_segundos,prazo_extra_reserva_segundos)
+        values(true,375,'casa',0,60);
       commit;""")
     for n,(esq,dir,aceitos) in enumerate(bateria,1):
         for rodada in range(10):

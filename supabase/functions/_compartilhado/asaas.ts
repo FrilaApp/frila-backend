@@ -512,6 +512,20 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     return { tipo: "indisponivel", motivo: "resposta", http: 200 };
   }
 
+  /** Saldo livre da conta emissora. Pode ser negativo; resposta sem número é indisponível. */
+  const consultarSaldo = () => consultar("emissora", "finance/balance", (c) => dinheiro(obj(c).balance));
+
+  /**
+   * Carteiras da conta dona da chave da emissora (`GET /v3/wallets/`, "Recuperar WalletId"). Formato lido
+   * só na documentação em 22/12/2026 (lista, `data[].id`); NÃO medido contra o Asaas.
+   */
+  const consultarCarteiras = () =>
+    consultar("emissora", "wallets/", (c) => {
+      const o = obj(c);
+      if (o.hasMore === true) ilegivel();
+      return listaObrigatoria(o.data).map((w) => texto(obj(w).id));
+    });
+
   function criarCobrancaPix(n: NovaCobranca): Promise<Escrita<Cobranca>> {
     const referencia = exigirId(n.referencia, "referencia");
     const corpo = {
@@ -644,6 +658,8 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     consultarPixQrCode,
     consultarGarantia,
     consultarExtrato,
+    consultarSaldo,
+    consultarCarteiras,
     criarCobrancaPix,
     solicitarEstorno,
     encerrarGarantia,
