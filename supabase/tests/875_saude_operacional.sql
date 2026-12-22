@@ -89,6 +89,10 @@ declare
   v_entrega bigint;
   v_registro bigint;
 begin
+  -- Isolamento dentro da transação do teste: impede que o pg_cron real grave
+  -- novas execuções em cron.job_run_details enquanto o teste simula idades com frila.agora.
+  lock table cron.job_run_details in exclusive mode;
+
   select jobid into v_entrega from cron.job where jobname = 'processar_fila_email';
   select jobid into v_registro from cron.job where jobname = 'consumir_registro_acesso';
 
