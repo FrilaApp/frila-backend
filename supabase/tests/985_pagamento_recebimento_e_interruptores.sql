@@ -61,17 +61,17 @@ select pg_temp.chave(20 + i), pg_temp.chave(3)
 select ok(
   not has_function_privilege(
     'anon',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid,bigint)',
     'execute'
   )
   and not has_function_privilege(
     'authenticated',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid,bigint)',
     'execute'
   )
   and has_function_privilege(
     'service_role',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean,uuid,bigint)',
     'execute'
   ),
   'nova assinatura de aplicar_consulta_cobranca_pagamento restrita a service_role'
