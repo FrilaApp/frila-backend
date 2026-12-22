@@ -57,6 +57,7 @@ function cenario(
   const chamadas: { metodo: string; corpo: string | null }[] = [];
   const saldosLidos: number[] = [];
   const credenciais: number[] = [];
+  const anotacoes: (string | null)[] = [];
   let leiturasDeSaldo = 0;
   let leiturasDeCarteira = 0;
   const tirar = (acao: string) => fila[0]?.acao === acao ? fila.shift()! : null;
@@ -69,6 +70,10 @@ function cenario(
     },
     recusarCredencial: (http) => {
       credenciais.push(http);
+      return Promise.resolve();
+    },
+    anotarCarteira: (_, motivo) => {
+      anotacoes.push(motivo);
       return Promise.resolve();
     },
     concluir: (_, c) => {
@@ -105,6 +110,7 @@ function cenario(
     chamadas,
     saldosLidos,
     credenciais,
+    anotacoes,
     leiturasDeSaldo: () => leiturasDeSaldo,
     leiturasDeCarteira: () => leiturasDeCarteira,
     posts: () => chamadas.filter((c) => c.metodo === "POST"),
@@ -384,4 +390,29 @@ Deno.test("chave de outra conta, resposta ruim ou carteira não configurada: nã
   const res = await semCarteira.rodar(env({ ASAAS_CARTEIRA_EMISSORA_ID: "" }));
   assertEquals(res.corpo.semEnvio, "sem_carteira_configurada");
   assertEquals([semCarteira.leiturasDeCarteira(), semCarteira.chamadas.length], [0, 0]);
+});
+
+Deno.test("a conferência da conta é anotada no banco, com o motivo ou nulo", async () => {
+  const outra = cenario([pedido({ acao: "enviar" })], () => [200, cobranca()], undefined, () => [200, {
+    hasMore: false,
+    data: [{ id: "wal_outra" }],
+  }]);
+  await outra.rodar();
+  assertEquals(outra.anotacoes, ["chave_de_outra_conta"]);
+
+  const certa = cenario([pedido({ acao: "enviar" })], () => [200, cobranca()]);
+  await certa.rodar();
+  assertEquals(certa.anotacoes, [null]);
+});
+
+Deno.test("404 numa cobrança não conta nas três falhas nem zera a contagem", async () => {
+  const pedidos = () => Array.from({ length: 6 }, () => pedido({ acao: "consultar" }));
+  const so404 = cenario(pedidos(), () => [404, {}]);
+  await so404.rodar();
+  assertEquals(so404.conclusoes.length, 6);
+
+  const respostas: Resposta[] = [[500, {}], [500, {}], [404, {}], [500, {}], [500, {}]];
+  const misto = cenario(pedidos(), (_, n) => respostas[n - 1] ?? [500, {}]);
+  await misto.rodar();
+  assertEquals(misto.conclusoes.length, 4);
 });

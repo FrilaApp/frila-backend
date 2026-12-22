@@ -44,26 +44,32 @@ values
   (pg_temp.chave(1), pg_temp.chave(4), 'operador'),
   (pg_temp.chave(7), pg_temp.chave(8), 'operador');
 
--- Vagas 11..15 na Casa 1 (dias 1..5); Vaga 16 na Casa 2 no MESMO horário da vaga 11 (dia 1)
+-- Vagas 11..15 na Casa 1 (dias 6..10); Vaga 16 na Casa 2 no MESMO horário da vaga 11 (dia 6)
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-  now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Local 1', 'POINT(-47 -15)',
-  13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
+  greatest(now(), privado.agora()) + ((i + 5) || ' days')::interval,
+  greatest(now(), privado.agora()) + ((i + 6) || ' days')::interval,
+  'Local 1', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(10 + i), pg_temp.chave(1)
 from generate_series(1, 5) i;
 
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(16), pg_temp.chave(8), funcao_id, inicio_em, fim_em, 'Local 2', 'POINT(-47 -15)',
-  13000, 1, false, false, false, 'Casa 2', 'urgencia', pg_temp.chave(16), pg_temp.chave(7)
+  13000, 1, false, false, false, 'Casa 2', 'selecao', pg_temp.chave(16), pg_temp.chave(7)
   from public.vaga where id = pg_temp.chave(11);
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
   from generate_series(1, 6) i
   join public.vaga on id = pg_temp.chave(10 + i);
+
+insert into public.candidatura (posicao_id, profissional_id)
+select pg_temp.chave(20 + i), pg_temp.chave(3)
+  from generate_series(1, 6) i;
 
 -- ── 1. Segurança e desligado por padrão ───────────────────────────────────────
 select ok(
@@ -96,9 +102,9 @@ select is(
 );
 
 -- Liga pagamento com taxa configurável 375 bps (valor_total = 13488, repasse = 13000)
-insert into privado.pagamento_configuracao (ativo, taxa_bps, pagador_taxa)
-values (true, 375, 'casa')
-on conflict (id) do update set ativo = true, taxa_bps = 375, pagador_taxa = 'casa';
+insert into privado.pagamento_configuracao (ativo, processamento_ativo, taxa_bps, pagador_taxa)
+values (true, true, 375, 'casa')
+on conflict (id) do update set ativo = true, processamento_ativo = true, taxa_bps = 375, pagador_taxa = 'casa';
 
 -- Cria cobrança 41 (pos 21, Prof A, pix_expira_em = 10:10:00)
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
@@ -141,8 +147,8 @@ select is(
 
 select is(
   (select estado from public.posicao where id = pg_temp.chave(21)),
-  'aberta',
-  'PR-09b ainda não confirma a posição/turno'
+  'confirmada',
+  'PR-09c confirma a posição/turno na mesma transação do recebimento'
 );
 
 -- Repetição do mesmo aviso já aplicado é idempotente
@@ -218,14 +224,14 @@ select ok(
 );
 rollback to savepoint sp_susp_recebida;
 
--- ── 4. Gravação 1 segundo DEPOIS de pix_expira_em (ainda aguardando_pix) -> revisao_manual + alerta ──
+-- ── 4. Gravação 1 segundo DEPOIS do teto da reserva (ainda aguardando_pix) -> revisao_manual + alerta ──
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
 values (pg_temp.chave(32), pg_temp.chave(22), pg_temp.chave(1), pg_temp.chave(3));
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
 values (pg_temp.chave(42), pg_temp.chave(32), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_2', timestamptz '2026-12-22 10:10:00+00');
 
-select set_config('frila.agora', '2026-12-22 10:10:01+00', true); -- 1 s depois!
+select set_config('frila.agora', '2026-12-22 10:20:01+00', true); -- 1 s depois do teto (10:20:00)!
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     null, pg_temp.chave(42), 'pay_2', pg_temp.chave(42)::text, 'wal_emissora', '222',
@@ -354,7 +360,7 @@ select is(
 --     na etapa de +5 min (10:25), 46 (expirada mas enviada!) ainda aparece na reconciliação;
 --     paga com aviso perdido -> revisao_manual tardia com alerta, mantendo 53 intacta!
 select set_config('frila.agora', '2026-12-22 10:25:00+00', true);
-select privado.varrer_reservas_pagamento_vencidas();
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(46);
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
 values (pg_temp.chave(53), pg_temp.chave(35), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_53_nova', timestamptz '2026-12-22 10:40:00+00');
 
@@ -380,11 +386,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
   responsavel_local, modo, chave_cliente, publicado_por)
 values
   (pg_temp.chave(17), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-   now() + interval '7 days', now() + interval '8 days', 'Local 1', 'POINT(-47 -15)',
-   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(17), pg_temp.chave(1)),
+   greatest(now(), privado.agora()) + interval '12 days', greatest(now(), privado.agora()) + interval '13 days', 'Local 1', 'POINT(-47 -15)',
+   13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(17), pg_temp.chave(1)),
   (pg_temp.chave(18), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-   now() + interval '9 days', now() + interval '10 days', 'Local 1', 'POINT(-47 -15)',
-   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(18), pg_temp.chave(1));
+   greatest(now(), privado.agora()) + interval '14 days', greatest(now(), privado.agora()) + interval '15 days', 'Local 1', 'POINT(-47 -15)',
+   13000, 1, false, false, false, 'Casa 1', 'selecao', pg_temp.chave(18), pg_temp.chave(1));
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(27), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(17)
 union all
@@ -410,23 +416,39 @@ select is(
 
 -- Consulta falha NÃO gasta a etapa 0 (+5m) de 55, e aplica espera crescente (2m, 10m, 30m, 1h):
 -- simulando provedor fora por 1 h a partir de 10:35 -> apenas 4 consultas (10:35, 10:37, 10:47, 11:17; próxima só 12:17).
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU',
+  null, null, null, null, null, null, null, null, false, false,
+  (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55))
+);
 select is(
   (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(55)),
   0,
   'após 1ª falha do provedor, cobrança aguarda 2 min (não volta imediatamente na mesma rodada)'
 );
 select set_config('frila.agora', '2026-12-22 10:37:00+00', true); -- +2 min -> 2ª tentativa falha -> espera 10 min
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU',
+  null, null, null, null, null, null, null, null, false, false,
+  (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55))
+);
 select set_config('frila.agora', '2026-12-22 10:47:00+00', true); -- +10 min -> 3ª tentativa falha -> espera 30 min + 1 alerta + disjuntor liga
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU',
+  null, null, null, null, null, null, null, null, false, false,
+  (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55))
+);
 select is(
   (select count(*)::int from privado.falha_execucao where origem = 'aplicar_avisos' and codigo = 'provedor_reconciliacao_indisponivel'),
   1,
   'após 3 falhas seguidas do provedor, emite exatamente 1 alerta para o episódio'
 );
 select set_config('frila.agora', '2026-12-22 11:17:00+00', true); -- +30 min -> 4ª falha -> espera 1 h (12:17), sem 2º alerta!
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU',
+  null, null, null, null, null, null, null, null, false, false,
+  (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55))
+);
 select is(
   (select count(*)::int from privado.falha_execucao where origem = 'aplicar_avisos' and codigo = 'provedor_reconciliacao_indisponivel'),
   1,
@@ -468,7 +490,11 @@ select is(
 
 -- Duas conclusões com a mesma etapa_esperada = 0: apenas a 1ª avança (0->1); a 2ª não pula etapa
 -- e mesmo assim zera falhas_provedor (provedor respondeu com sucesso).
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 0);
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 0,
+  null, null, null, false, false,
+  (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55))
+);
 update privado.pagamento_reconciliacao_estado set falhas_provedor = 2, alerta_episodio_emitido = true where id;
 select is(
   privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 0),
@@ -488,12 +514,12 @@ select set_config('frila.agora', '2026-12-22 12:30:00+00', true); -- +2h
 select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 2);
 select is(
   (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55)),
-  timestamptz '2026-12-23 10:30:00+00',
-  'após 2h sem pagamento, próxima etapa é 24h após pix_expira_em'
+  timestamptz '2026-12-23 10:35:00+00',
+  'após 2h sem pagamento, próxima etapa é 24h após reserva_ate'
 );
 
--- Em +24h, acha o pagamento feito 3h depois -> revisao_tardia!
-select set_config('frila.agora', '2026-12-23 10:30:00+00', true);
+-- Em +24h de reserva_ate, acha o pagamento feito 3h depois -> revisao_tardia!
+select set_config('frila.agora', '2026-12-23 10:35:00+00', true);
 select is(
   (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(55)),
   pg_temp.chave(55),
@@ -514,7 +540,11 @@ select is(
   'limite da rodada devolve 1 cobrança mais atrasada por vez sem esquecer as demais'
 );
 -- Consome as 5 etapas de 53 sem pagamento -> encerra sem alerta
-select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE',
+  null, null, null, null, null, null, null, null, false, false,
+  (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(53))
+);
 select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
 select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
 select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
@@ -583,7 +613,8 @@ select is(
   'CONFIRMED na conferência antes do prazo reagenda para pix_expira_em + 5 min'
 );
 
--- Depois do prazo: passa pelas 5 etapas (0->5), com 2 execuções na etapa 0 avançando só uma vez (1 alerta por etapa = 5 alertas no total)
+-- Depois do prazo (já solta): passa pelas 5 etapas (0->5), com 2 execuções na etapa 0 avançando só uma vez (1 alerta por etapa = 5 alertas no total)
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(57);
 select set_config('frila.agora', '2026-12-25 12:05:00+00', true);
 select is(
   privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 0),
@@ -616,7 +647,7 @@ select is(
 );
 select is(
   (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(57)),
-  'aguardando_pix',
+  'expirada',
   'CONFIRMED nunca promove cobrança para recebida'
 );
 

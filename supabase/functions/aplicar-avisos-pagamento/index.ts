@@ -1,5 +1,6 @@
-// Edge Function aplicar-avisos-pagamento (PR-09b).
-// DESLIGADA por padrão: sem ASAAS_LIGADO="sim" e configuração válida, zero consultas.
+// Edge Function aplicar-avisos-pagamento (PR-09b / PR-09d).
+// DESLIGADA por padrão: sem ASAAS_LIGADO="sim", ASAAS_PROCESSAMENTO_LIGADO="sim" e configuração
+// válida, zero consultas. Desligar ASAAS_GERACAO_LIGADA não para esta função.
 //
 // Regra central: o aviso só acorda o processo; quem decide é a CONSULTA (GET) ao Asaas
 // usando o cliente do #746 (`_compartilhado/asaas.ts`). Nenhuma trava ou transação fica
@@ -54,6 +55,64 @@ export interface CobrancaParaReconciliacao {
   carteira_destino_id: string;
   conta_emissora_id: string | null;
   etapa: number;
+  consulta_marca?: string | null;
+}
+
+export type PrecisaoHoraProvedor = "instante" | "so_data" | "ausente";
+
+export interface HoraProvedorClassificada {
+  precisao: PrecisaoHoraProvedor;
+  instanteIso: string | null;
+  data: string | null;
+}
+
+function dataCalendarioValida(ymd: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const d = new Date(`${ymd}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === ymd;
+}
+
+/**
+ * Classifica a data/hora de pagamento informada pelo provedor sem nunca inventar hora:
+ * - somente data (`YYYY-MM-DD`) -> `so_data` (instanteIso = null, data = YYYY-MM-DD);
+ * - data e hora válidas (ISO com fuso ou `YYYY-MM-DD HH:mm:ss` do Asaas em -03:00) -> `instante`;
+ * - ausente ou inválida -> `ausente` (instanteIso = null, data = null).
+ */
+export function classificarHoraProvedor(bruto: string | null | undefined): HoraProvedorClassificada {
+  if (typeof bruto !== "string") {
+    return { precisao: "ausente", instanteIso: null, data: null };
+  }
+  const limpo = bruto.trim();
+  if (limpo === "") {
+    return { precisao: "ausente", instanteIso: null, data: null };
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(limpo)) {
+    return dataCalendarioValida(limpo)
+      ? { precisao: "so_data", instanteIso: null, data: limpo }
+      : { precisao: "ausente", instanteIso: null, data: null };
+  }
+
+  const mDataHora = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:?\d{2})?$/.exec(limpo);
+  if (!mDataHora) {
+    return { precisao: "ausente", instanteIso: null, data: null };
+  }
+  const [, ymd, hh, mm, ss, frac, fuso] = mDataHora;
+  if (!dataCalendarioValida(ymd) || Number(hh) > 23 || Number(mm) > 59 || Number(ss) > 59) {
+    return { precisao: "ausente", instanteIso: null, data: null };
+  }
+  const fusoNormalizado = !fuso
+    ? "-03:00"
+    : fuso === "Z"
+    ? "Z"
+    : fuso.includes(":")
+    ? fuso
+    : `${fuso.slice(0, 3)}:${fuso.slice(3)}`;
+  const iso = `${ymd}T${hh}:${mm}:${ss}${frac ? `.${frac.slice(0, 3)}` : ""}${fusoNormalizado}`;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) {
+    return { precisao: "ausente", instanteIso: null, data: null };
+  }
+  return { precisao: "instante", instanteIso: new Date(ms).toISOString(), data: null };
 }
 
 export interface ParametrosAplicacao {
@@ -69,6 +128,12 @@ export interface ParametrosAplicacao {
   splitValorCentavos?: number | null;
   motivo?: string | null;
   etapaEsperada?: number | null;
+  recebimentoProvedorPrecisao?: PrecisaoHoraProvedor | null;
+  recebimentoProvedorEm?: string | null;
+  recebimentoProvedorData?: string | null;
+  credencialRecusada?: boolean;
+  falhaProvedor?: boolean;
+  consultaMarca?: string | null;
 }
 
 export interface SqlClient {
@@ -104,21 +169,21 @@ export function classificarCobrancaAsaas(c: Cobranca): {
   splitValorCentavos: number | null;
   motivo: string | null;
 } {
-  if (c.removida) {
-    return { status: "REMOVIDA", splitCarteiraId: null, splitValorCentavos: null, motivo: "removida" };
-  }
-  if (ESTADOS_ESTORNO_OU_DISPUTA.has(c.estado)) {
-    return {
-      status: "ESTORNO_OU_DISPUTA",
-      splitCarteiraId: null,
-      splitValorCentavos: null,
-      motivo: c.estado.toLowerCase(),
-    };
-  }
+  // Cobrança paga (RECEIVED) NUNCA perde o status RECEIVED no TS (nem com 0/2+ splits nem removida):
+  // manda split vazio quando não há exatamente 1 split ou quando removida; o SQL trata como divergente
+  // (revisao_manual) e SEMPRE grava o recebimento se identidade e valor baterem.
   if (c.estado === "RECEIVED") {
+    if (c.removida) {
+      return {
+        status: "RECEIVED",
+        splitCarteiraId: null,
+        splitValorCentavos: null,
+        motivo: "recebida_removida",
+      };
+    }
     if (c.splits.length !== 1) {
       return {
-        status: "DIVERGENTE",
+        status: "RECEIVED",
         splitCarteiraId: null,
         splitValorCentavos: null,
         motivo: "splits_divergentes",
@@ -130,6 +195,17 @@ export function classificarCobrancaAsaas(c: Cobranca): {
       splitCarteiraId: split.carteiraId,
       splitValorCentavos: split.valorCentavos,
       motivo: "received",
+    };
+  }
+  if (c.removida) {
+    return { status: "REMOVIDA", splitCarteiraId: null, splitValorCentavos: null, motivo: "removida" };
+  }
+  if (ESTADOS_ESTORNO_OU_DISPUTA.has(c.estado)) {
+    return {
+      status: "ESTORNO_OU_DISPUTA",
+      splitCarteiraId: null,
+      splitValorCentavos: null,
+      motivo: c.estado.toLowerCase(),
     };
   }
   if (c.estado === "CONFIRMED") {
@@ -200,6 +276,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           carteira_destino_id: String(r.carteira_destino_id),
           conta_emissora_id: r.conta_emissora_id ? String(r.conta_emissora_id) : null,
           etapa: Number(r.etapa ?? 0),
+          consulta_marca: r.consulta_marca ? String(r.consulta_marca) : null,
         }));
       });
     },
@@ -218,7 +295,13 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${params.splitCarteiraId ?? null},
             ${params.splitValorCentavos ?? null}::bigint,
             ${params.motivo ?? null},
-            ${params.etapaEsperada ?? null}::integer
+            ${params.etapaEsperada ?? null}::integer,
+            ${params.recebimentoProvedorPrecisao ?? null},
+            ${params.recebimentoProvedorEm ?? null}::timestamptz,
+            ${params.recebimentoProvedorData ?? null}::date,
+            ${params.credencialRecusada ?? false}::boolean,
+            ${params.falhaProvedor ?? false}::boolean,
+            ${params.consultaMarca ?? null}::uuid
           ) as resultado
         `;
         return String(rows[0]?.resultado ?? "");
@@ -305,6 +388,8 @@ export async function processarUmAviso(
       contaEmissoraId,
       statusProvedor: "CONSULTA_FALHOU",
       motivo: consulta.motivo,
+      credencialRecusada: consulta.credencialRecusada,
+      falhaProvedor: consulta.falhaProvedor,
     });
     return {
       resultado,
@@ -342,6 +427,7 @@ export async function processarUmAviso(
 
   const c = consulta.cobranca;
   const classif = classificarCobrancaAsaas(c);
+  const horaProvedor = classif.status === "RECEIVED" ? classificarHoraProvedor(c.pagoEm) : null;
   const resultado = await sqlClient.aplicarConsulta({
     avisoId: aviso.aviso_id,
     cobrancaId: aviso.cobranca_id,
@@ -354,6 +440,9 @@ export async function processarUmAviso(
     splitCarteiraId: classif.splitCarteiraId,
     splitValorCentavos: classif.splitValorCentavos,
     motivo: classif.motivo,
+    recebimentoProvedorPrecisao: horaProvedor?.precisao ?? null,
+    recebimentoProvedorEm: horaProvedor?.instanteIso ?? null,
+    recebimentoProvedorData: horaProvedor?.data ?? null,
   });
   return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
@@ -375,6 +464,9 @@ export async function reconciliarUmaCobranca(
       statusProvedor: "CONSULTA_FALHOU",
       motivo: consulta.motivo,
       etapaEsperada: cob.etapa,
+      credencialRecusada: consulta.credencialRecusada,
+      falhaProvedor: consulta.falhaProvedor,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return {
       resultado,
@@ -391,6 +483,7 @@ export async function reconciliarUmaCobranca(
       statusProvedor: "NAO_ENCONTRADA",
       motivo: "nao_encontrada_reconciliacao",
       etapaEsperada: cob.etapa,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
@@ -402,12 +495,14 @@ export async function reconciliarUmaCobranca(
       statusProvedor: "DUPLICADA",
       motivo: "duplicada_reconciliacao",
       etapaEsperada: cob.etapa,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
 
   const c = consulta.cobranca;
   const classif = classificarCobrancaAsaas(c);
+  const horaProvedor = classif.status === "RECEIVED" ? classificarHoraProvedor(c.pagoEm) : null;
   const resultado = await sqlClient.aplicarConsulta({
     cobrancaId: cob.cobranca_id,
     recursoId: c.id,
@@ -420,6 +515,10 @@ export async function reconciliarUmaCobranca(
     splitValorCentavos: classif.splitValorCentavos,
     motivo: classif.motivo,
     etapaEsperada: cob.etapa,
+    recebimentoProvedorPrecisao: horaProvedor?.precisao ?? null,
+    recebimentoProvedorEm: horaProvedor?.instanteIso ?? null,
+    recebimentoProvedorData: horaProvedor?.data ?? null,
+    consultaMarca: cob.consulta_marca ?? null,
   });
   return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
@@ -443,6 +542,11 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   }
   if (!segredoAgendadorValido(req, secretEsperado)) {
     return json(401, { ok: false, erro: "nao_autorizado" });
+  }
+
+  // Interruptor 2 (processamento): nasce desligado. Desligar ASAAS_GERACAO_LIGADA não para aqui.
+  if (ler("ASAAS_PROCESSAMENTO_LIGADO") !== "sim") {
+    return json(200, { ok: true, desligado: true, avisos_processados: 0, reconciliadas: 0 });
   }
 
   // Desligado por padrão: zero consultas ao banco ou ao Asaas.

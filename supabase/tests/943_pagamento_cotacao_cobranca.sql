@@ -79,7 +79,11 @@ select throws_ok('select pg_temp.cobrar(1)','23505',null,'uma cobrança ativa po
 select throws_ok('update privado.pagamento_cobranca set numero_fatura_provedor=null, conta_emissora_id=null',
   '23514',null,'emissora não muda');
 select throws_ok($$update privado.pagamento_cobranca set cobranca_estado='estornada'$$,'23514',null,'salto inválido');
-update privado.pagamento_cobranca set cobranca_estado='recebida',numero_fatura_provedor='fatura-1';
+select set_config('frila.confirmando_cobranca_id', (select id::text from privado.pagamento_cobranca where posicao_id=pg_temp.chave(21)), true);
+update public.posicao set estado='confirmada', profissional_id=pg_temp.chave(3), confirmado_em=privado.agora() where id=pg_temp.chave(21);
+insert into public.turno(id, posicao_id, valor_acordado_centavos) values (pg_temp.chave(71), pg_temp.chave(21), 13000);
+update privado.pagamento_cobranca set cobranca_estado='recebida', turno_id=pg_temp.chave(71), numero_fatura_provedor='fatura-1';
+select set_config('frila.confirmando_cobranca_id', '', true);
 select throws_ok($$select pg_temp.cobrar(2,'id-1')$$,'23505',null,'identidade externa única');
 select is((select count(*) from privado.pagamento_evento),2::bigint,'emissão e recebimento');
 select throws_ok('delete from privado.pagamento_evento','23514',null,'não apaga eventos');

@@ -1,8 +1,8 @@
--- 985_pagamento_envio_estorno.sql
+-- 991_pagamento_envio_estorno.sql
 -- PR-08b: fila do estorno. Só `concluido` devolve; só o total libera posição e agenda; nunca reenvia às cegas.
 
 begin;
-select plan(83);
+select plan(105);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -41,7 +41,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 6) i;
+from generate_series(1, 8) i;
 
 -- A vaga 16 tem o mesmo horário da 11: serve para provar a agenda.
 update public.vaga set (inicio_em, fim_em) = (select inicio_em, fim_em from public.vaga where id = pg_temp.chave(11))
@@ -49,7 +49,7 @@ update public.vaga set (inicio_em, fim_em) = (select inicio_em, fim_em from publ
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 6) i
+  from generate_series(1, 8) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (ativo, taxa_bps, pagador_taxa)
@@ -64,9 +64,16 @@ begin
   insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
   values (pg_temp.chave(40 + n), pg_temp.chave(30 + n), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
 end $$;
-create function pg_temp.receber(n int) returns void language sql as $$
+-- `recebida` só existe com turno e recebimento gravado; `revisao_manual` leva só o recebimento.
+create function pg_temp.receber(n int, estado text default 'recebida', valor bigint default 13488)
+returns void language sql as $$
+  insert into public.turno (id, posicao_id, valor_acordado_centavos)
+  select pg_temp.chave(80 + n), pg_temp.chave(20 + n), 13000 where estado = 'recebida';
   update privado.pagamento_cobranca
-     set cobranca_estado = 'recebida', conta_emissora_id = 'emissora', provedor_cobranca_id = 'pay_' || n
+     set cobranca_estado = estado, conta_emissora_id = 'emissora', provedor_cobranca_id = 'pay_' || n,
+         turno_id = case when estado = 'recebida' then pg_temp.chave(80 + n) end,
+         recebimento_gravado = true, recebimento_valor_centavos = valor,
+         recebimento_provedor_precisao = 'ausente', recebimento_conhecido_em = privado.agora()
    where id = pg_temp.chave(40 + n)
 $$;
 create function pg_temp.pedir(n int, valor bigint, repasse bigint, chave int) returns uuid language sql as $$
@@ -106,7 +113,8 @@ select ok(not has_function_privilege(r, f, 'execute'), r || ' não executa ' || 
                     'privado.situacao_envio_estorno(text)',
                     'privado.reivindicar_envio_estorno(text, bigint)',
                     'privado.recusar_credencial_estorno(integer)',
-                    'privado.liberar_lugar_estorno(uuid)',
+                    'privado.liberar_lugar_estorno(uuid, text, text, text)',
+                    'privado.anotar_carteira_estorno(text, text)',
                     'privado.concluir_pedido_estorno(uuid, text, integer, text)']) f;
 select ok(not has_table_privilege('service_role', 'privado.pagamento_pedido_estorno', 'insert'),
   'ninguém grava na fila por fora das funções');
@@ -223,9 +231,15 @@ select is(pg_temp.enviar(), null, 'e nada é enviado');
 select pg_temp.passar('2 hours');
 select privado.reivindicar_pedido_estorno();
 select is(pg_temp.alertas('estorno_segurando_fila'), 1, 'não para os outros em silêncio');
-select privado.liberar_lugar_estorno((pg_temp.pedido(105)).id);
-select throws_ok(format('select privado.liberar_lugar_estorno(%L)', (pg_temp.pedido(105)).id), 'PGRST', null,
-  'só há o que liberar uma vez');
+create function pg_temp.liberar(chave_n int, conferencia text default 'painel do provedor') returns text language sql as $$
+  select format('select privado.liberar_lugar_estorno(%L, ''operacao'', %L, ''sem estorno no provedor'')',
+    (pg_temp.pedido(chave_n)).id, conferencia)
+$$;
+select throws_ok(pg_temp.liberar(105, '  '), 'PGRST', null, 'sem o registro da conferência não libera');
+select lives_ok(pg_temp.liberar(105), 'com quem, o que conferiu e o motivo, libera');
+select ok((select (lugar_liberado_em, lugar_liberado_por, lugar_conferencia) is not null
+             and lugar_motivo = 'sem estorno no provedor' from pg_temp.pedido(105)), 'e fica registrado');
+select throws_ok(pg_temp.liberar(105), 'PGRST', null, 'só há o que liberar uma vez');
 select pg_temp.enviar();
 select is(pg_temp.concluir(106, 'credencial_recusada'), 'pendente', 'volta para a fila');
 select ok(not (select ativo from privado.pagamento_configuracao), 'e a geração para');
@@ -276,8 +290,7 @@ select ok(pg_temp.alertas('estorno_parado_no_provedor') >= 1
 select pg_temp.concluir(107, 'credencial_na_conferencia');
 select ok((pg_temp.pedido(107)).estado = 'incerto' and (pg_temp.pedido(107)).ocupa_lugar
   and not (select ativo from privado.pagamento_configuracao), 'segue incerto, com o lugar, e a geração para');
-select throws_ok(format('select privado.liberar_lugar_estorno(%L)', (pg_temp.pedido(107)).id), 'PGRST', null,
-  'incerto não se libera à mão');
+select throws_ok(pg_temp.liberar(107), 'PGRST', null, 'incerto não se libera à mão');
 select throws_ok(format('update privado.pagamento_pedido_estorno set ocupa_lugar = true, estado = ''aguardando'' where chave = %L',
     pg_temp.chave(108)),
   '23505', 'duplicate key value violates unique constraint "pagamento_estorno_um_por_emissora"', 'um por emissora no banco');
@@ -298,13 +311,62 @@ select throws_ok(format('update privado.pagamento_pedido_estorno set %s where ch
     ('consultas = -1', 'pagamento_estorno_pedido_contadores_validos'),
     ('faltas_saldo = -1', 'pagamento_estorno_pedido_contadores_validos'),
     ('ocupa_lugar = true', 'pagamento_estorno_pedido_lugar_valido'),
-    ('ultimo_motivo = ''Nome Sobrenome''', 'pagamento_estorno_pedido_motivo_sanitizado')
+    ('ultimo_motivo = ''Nome Sobrenome''', 'pagamento_estorno_pedido_motivo_sanitizado'),
+    ('lugar_liberado_em = now()', 'pagamento_estorno_pedido_liberacao_registrada')
   ) c(mudanca, regra);
 select throws_ok(format('update privado.pagamento_pedido_estorno set chave = %L where chave = %L', pg_temp.chave(101), pg_temp.chave(106)),
   '23505', 'duplicate key value violates unique constraint "pagamento_estorno_pedido_chave_unica"', 'chave única');
 select throws_ok(format('update privado.pagamento_pedido_estorno set intencao_id = %L where chave = %L',
     (pg_temp.pedido(101)).intencao_id, pg_temp.chave(106)),
   '23505', 'duplicate key value violates unique constraint "pagamento_estorno_pedido_intencao_unica"', 'um pedido por intenção');
+
+-- ── 12. União com o recebimento e o turno ────────────────────────────────────
+select throws_ok(
+  $$ update privado.pagamento_cobranca set recebimento_valor_centavos = 1 where id = pg_temp.chave(41) $$,
+  '23514', 'mudança de cobrança inválida', 'o recebimento continua imutável depois da devolução');
+select throws_ok(
+  $$ update privado.pagamento_cobranca set turno_id = pg_temp.chave(82) where id = pg_temp.chave(41) $$,
+  '23514', 'mudança de cobrança inválida', 'e o turno também');
+
+-- Em revisão com recebimento gravado: devolve até o que entrou, e isso basta para soltar.
+update privado.pagamento_configuracao set ativo = true;
+select pg_temp.cobrar(7);
+select throws_ok('select pg_temp.pedir(7, 100, 0, 109)', 'PGRST', null, 'sem recebimento, nem em revisão');
+select pg_temp.receber(7, 'revisao_manual', 10000);
+select throws_ok('select pg_temp.pedir(7, 10001, 9000, 109)', 'PGRST', null, 'não devolve mais do que entrou');
+select lives_ok('select pg_temp.pedir(7, 10000, 9000, 109)', 'devolve o que entrou');
+
+-- ── 13. Devolução que nós pedimos não alerta ─────────────────────────────────
+create function pg_temp.provedor_diz(n int, motivo text) returns text language sql as $$
+  select privado.aplicar_consulta_cobranca_pagamento(
+    p_cobranca_id => pg_temp.chave(40 + n), p_status_provedor => 'ESTORNO_OU_DISPUTA', p_motivo => motivo)
+$$;
+create function pg_temp.revisoes() returns int language sql as $$
+  select count(*)::int from privado.falha_execucao where origem = 'aplicar_avisos' and codigo = 'cobranca_revisao_manual'
+$$;
+select pg_temp.concluir(109, 'aguardando_autorizacao');
+select is(pg_temp.provedor_diz(7, 'refund_in_progress'), 'estorno_nosso', 'devolução pedida por nós');
+select ok((pg_temp.pedido(109)).proxima_em = privado.agora() and (pg_temp.pedido(109)).estado = 'aguardando',
+  'adianta a consulta sem concluir');
+select pg_temp.concluir(109, 'concluido');
+select ok((select devolvida_em is not null from privado.pagamento_cobranca where id = pg_temp.chave(47)),
+  'o total do que entrou solta a cobrança');
+select set_config('teste.revisoes', pg_temp.revisoes()::text, true);
+select is(pg_temp.provedor_diz(1, 'refunded'), 'estorno_nosso', 'total devolvido por nós não alerta');
+select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int, 'nenhum alerta');
+select is(pg_temp.provedor_diz(1, 'chargeback_requested'), 'revisao_manual', 'disputa alerta sempre');
+select is(pg_temp.provedor_diz(2, 'refunded'), 'revisao_manual', 'devolvido mais do que pedimos alerta');
+select pg_temp.cobrar(8);
+select pg_temp.receber(8);
+select is(pg_temp.provedor_diz(8, 'refunded'), 'revisao_manual', 'devolução sem pedido nosso alerta');
+select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int + 3, 'três alertas');
+
+-- ── 14. Conta não conferida fica gravada, uma vez por episódio ───────────────
+select privado.anotar_carteira_estorno('emissora', 'chave_de_outra_conta') from generate_series(1, 2);
+select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 1, 'um alerta por episódio');
+select privado.anotar_carteira_estorno('emissora', null);
+select privado.anotar_carteira_estorno('emissora', 'carteira_nao_conferida');
+select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 2, 'episódio novo alerta de novo');
 
 select * from finish();
 rollback;

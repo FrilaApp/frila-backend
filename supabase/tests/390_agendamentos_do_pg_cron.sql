@@ -150,9 +150,11 @@ select set_eq(
     -- Apaga avisos de pagamento após 180 dias de retenção, uma vez por dia (PR-09a, 20261222150000).
     'limpar_avisos_pagamento_vencidos',
     -- Varre reservas de pagamento vencidas (1 agenda por transação, sem tocar em envio incerto, PR-08a).
-    'varrer_reservas_pagamento_vencidas'
+    'varrer_reservas_pagamento_vencidas',
+    -- Apaga o Pix copia e cola vencido, a cada minuto (PR-10, 20261222200000).
+    'limpar_pix_vencidos'
   ],
-  'Os jobs agendados são exatamente os trinta e um conhecidos: job novo entra aqui junto com a migração');
+  'Os jobs agendados são exatamente os trinta e dois conhecidos: job novo entra aqui junto com a migração');
 
 select * from finish();
 rollback;

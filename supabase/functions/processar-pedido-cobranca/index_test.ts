@@ -14,6 +14,7 @@ function envLigado(extra: Record<string, string> = {}): (nome: string) => string
   const mapa: Record<string, string> = {
     AGENDADOR_SECRET: SEGREDO,
     ASAAS_LIGADO: "sim",
+    ASAAS_GERACAO_LIGADA: "sim",
     ASAAS_AMBIENTE: "sandbox",
     ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
     ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
@@ -408,4 +409,21 @@ Deno.test("401/403 no 1º de 3 pedidos para a fila imediatamente e os outros 2 s
   assertEquals(mock.conclusoes.length, 1);
   assertEquals(mock.conclusoes[0].resultado, "credencial_recusada");
   assertEquals(mock.conclusoes[0].dados.pausarEnvios, true);
+});
+
+Deno.test("interruptor de geração (ASAAS_GERACAO_LIGADA) nasce desligado mesmo com ASAAS_LIGADO=sim e processamento ligado", async () => {
+  const mock = mockSql([pedidoBase()]);
+  let chamadasFetch = 0;
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado({ ASAAS_GERACAO_LIGADA: "nao", ASAAS_PROCESSAMENTO_LIGADO: "sim" }),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(200, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true, desligado: true, processados: 0 });
+  assertEquals(chamadasFetch, 0);
+  assertEquals(mock.getReivindicacoes(), 0);
 });

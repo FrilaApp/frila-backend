@@ -53,6 +53,8 @@ export interface Conclusao {
   motivo?: string | null;
   /** O provedor não respondeu direito. Conta para parar a rodada. */
   falhaProvedor?: boolean;
+  /** Problema só daquela cobrança: não conta para parar a rodada nem zera a contagem. */
+  neutro?: boolean;
 }
 
 export type SituacaoEnvio = "ler_saldo" | "sem_envio" | "sem_limite_configurado" | "outra_conta" | "lugar_ocupado";
@@ -63,6 +65,8 @@ export interface SqlClient {
   situacaoEnvio: (conta: string) => Promise<SituacaoEnvio>;
   reivindicarEnvio: (conta: string, saldoCentavos: number) => Promise<PedidoEstorno | null>;
   recusarCredencial: (http: number) => Promise<void>;
+  /** Alerta gravado quando a conta não confere; `null` encerra o episódio. */
+  anotarCarteira: (conta: string, motivo: string | null) => Promise<void>;
   concluir: (pedidoId: string, conclusao: Conclusao) => Promise<void>;
 }
 
@@ -138,10 +142,12 @@ export async function processarUmEstorno(
       return { resultado: "credencial_recusada", http: leitura.http };
     }
     if (leitura.tipo === "recusado") {
+      // Recusa daquela cobrança (404, 422) não conta nem zera a contagem do provedor.
       return {
         resultado: semEnvio,
         http: leitura.http,
         motivo: `consulta_${leitura.motivo}`,
+        neutro: true,
       };
     }
     // Antes do POST nada saiu; numa consulta, o que se sabia continua valendo.
@@ -149,8 +155,8 @@ export async function processarUmEstorno(
       resultado: p.acao === "enviar" ? "nao_enviado" : "incerto",
       http: leitura.http,
       motivo: `consulta_${leitura.motivo}`,
-      falhaProvedor: falhaDoProvedor(leitura.http) ||
-        leitura.motivo !== "resposta",
+      falhaProvedor: falhaDoProvedor(leitura.http) || leitura.motivo !== "resposta",
+      neutro: true,
     };
   }
   const cobranca = leitura.valor;
@@ -267,6 +273,10 @@ export function criarSqlClient(url: string): SqlClient {
       com(async (sql) => {
         await sql`select privado.recusar_credencial_estorno(${http}::integer)`;
       }),
+    anotarCarteira: (conta, motivo) =>
+      com(async (sql) => {
+        await sql`select privado.anotar_carteira_estorno(${conta}, ${motivo})`;
+      }),
     concluir: (pedidoId, c) =>
       com(async (sql) => {
         await sql`
@@ -341,7 +351,8 @@ export async function handler(
     resumo[conclusao.resultado] = (resumo[conclusao.resultado] ?? 0) + 1;
     processados++;
     parar = conclusao.resultado === "credencial_recusada" || conclusao.resultado === "credencial_na_conferencia";
-    falhasSeguidas = conclusao.falhaProvedor ? falhasSeguidas + 1 : 0;
+    if (conclusao.falhaProvedor) falhasSeguidas++;
+    else if (!conclusao.neutro) falhasSeguidas = 0;
   };
 
   // Um pedido por vez: reivindica imediatamente antes de cada chamada externa. Consultas primeiro.
@@ -363,6 +374,7 @@ export async function handler(
     }
     if (!carteiraConferida) {
       semEnvio = await conferirCarteira(asaas, sql, carteira);
+      await sql.anotarCarteira(conta, semEnvio);
       if (semEnvio) break;
       carteiraConferida = true;
     }

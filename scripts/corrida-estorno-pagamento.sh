@@ -80,7 +80,12 @@ def preparar(prefixo):
         values(pg_temp.chave(31),pg_temp.chave(21),pg_temp.chave(1),pg_temp.chave(3));
       insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
         values(pg_temp.chave(41),pg_temp.chave(31),'teste','recebedora',privado.agora()+interval '10 minutes');
-      update privado.pagamento_cobranca set cobranca_estado='recebida',conta_emissora_id='''' + conta(prefixo) + '''',
+      insert into public.turno(id,posicao_id,valor_acordado_centavos)
+        values(pg_temp.chave(81),pg_temp.chave(21),13000);
+      update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(81),
+        recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
+        recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(31)),
+        conta_emissora_id='''' + conta(prefixo) + '''',
         provedor_cobranca_id='pay_''' + prefixo + '''' where id=pg_temp.chave(41);
       select privado.registrar_pedido_estorno(pg_temp.chave(41),q.valor_total_centavos,q.repasse_centavos,pg_temp.chave(51))
         from privado.pagamento_cotacao q where q.id=pg_temp.chave(31);
@@ -96,7 +101,12 @@ def segundo_pedido(prefixo):
         values(pg_temp.chave(32),pg_temp.chave(22),pg_temp.chave(1),pg_temp.chave(6));
       insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
         values(pg_temp.chave(42),pg_temp.chave(32),'teste','recebedora',privado.agora()+interval '10 minutes');
-      update privado.pagamento_cobranca set cobranca_estado='recebida',conta_emissora_id='''' + conta(prefixo) + '''',
+      insert into public.turno(id,posicao_id,valor_acordado_centavos)
+        values(pg_temp.chave(82),pg_temp.chave(22),13000);
+      update privado.pagamento_cobranca set cobranca_estado='recebida',turno_id=pg_temp.chave(82),
+        recebimento_gravado=true,recebimento_provedor_precisao='ausente',recebimento_conhecido_em=privado.agora(),
+        recebimento_valor_centavos=(select valor_total_centavos from privado.pagamento_cotacao where id=pg_temp.chave(32)),
+        conta_emissora_id='''' + conta(prefixo) + '''',
         provedor_cobranca_id='pay2_''' + prefixo + '''' where id=pg_temp.chave(42);
       select privado.registrar_pedido_estorno(pg_temp.chave(42),q.valor_total_centavos,q.repasse_centavos,pg_temp.chave(52))
         from privado.pagamento_cotacao q where q.id=pg_temp.chave(32);
