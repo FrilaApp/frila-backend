@@ -29,7 +29,7 @@
 alter table privado.pagamento_cobranca
   add column turno_id uuid references public.turno(id),
   add constraint pagamento_cobranca_turno_valido check (
-    turno_id is null or cobranca_estado = 'recebida'
+    (cobranca_estado = 'recebida') = (turno_id is not null)
   );
 
 create unique index pagamento_cobranca_turno_unico
@@ -523,6 +523,8 @@ declare
   v_turno_id uuid;
   v_erro_confirmacao text;
   v_sqlstate text;
+  v_sqlerrm text;
+  v_erro_json jsonb;
   v_contratante_ok boolean := false;
 begin
   if p_status_provedor is null or p_status_provedor not in (
@@ -1567,6 +1569,7 @@ begin
           exception
             when others then
               v_sqlstate := sqlstate;
+              v_sqlerrm := sqlerrm;
               perform set_config('frila.confirmando_cobranca_id', '', true);
               -- Ajuste 4: erro passageiro do banco NUNCA é engolido (sobe e desfaz a transação inteira).
               if v_sqlstate in ('40P01', '40001', '55P03', '57014')
@@ -1574,7 +1577,23 @@ begin
                 raise;
               end if;
               v_turno_id := null;
-              v_erro_confirmacao := coalesce(nullif(left(regexp_replace(lower(v_sqlstate), '[^a-z0-9_.:-]', '_', 'g'), 60), ''), 'erro_confirmacao');
+              v_erro_confirmacao := null;
+              if v_sqlstate = 'PGRST' and left(btrim(coalesce(v_sqlerrm, '')), 1) = '{' then
+                begin
+                  v_erro_json := v_sqlerrm::jsonb;
+                  v_erro_confirmacao := coalesce(
+                    nullif(btrim(v_erro_json->>'details'), ''),
+                    nullif(btrim(v_erro_json->>'code'), '')
+                  );
+                exception when others then
+                  v_erro_confirmacao := null;
+                end;
+              end if;
+              v_erro_confirmacao := coalesce(
+                nullif(left(regexp_replace(lower(coalesce(v_erro_confirmacao, '')), '[^a-z0-9_.:-]', '_', 'g'), 60), ''),
+                nullif(left(regexp_replace(lower(v_sqlstate), '[^a-z0-9_.:-]', '_', 'g'), 60), ''),
+                'erro_confirmacao'
+              );
           end;
         end if;
 

@@ -21,7 +21,7 @@
 -- 8. Cobertura de mutação de `pagamento_cobranca_turno_valido` e `pagamento_cobranca_turno_unico`.
 
 begin;
-select plan(50);
+select plan(53);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -710,12 +710,35 @@ select ok(
      where origem = 'aplicar_avisos'
        and codigo = 'falha_confirmar_turno_pagamento'
        and detalhes->>'cobranca_id' = pg_temp.chave(431)::text
+       and detalhes->>'motivo' = 'candidatura_pendente_ausente'
   ),
-  'falha ao confirmar emite alerta falha_confirmar_turno_pagamento'
+  'falha ao confirmar emite alerta com motivo candidatura_pendente_ausente'
+);
+
+select ok(
+  exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos'
+       and codigo = 'falha_confirmar_turno_pagamento'
+       and detalhes->>'cobranca_id' = pg_temp.chave(435)::text
+       and detalhes->>'motivo' = 'vaga_oculta'
+  ),
+  'alerta de vaga oculta grava o código da recusa (vaga_oculta), não só pgrst'
+);
+
+select ok(
+  exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos'
+       and codigo = 'falha_confirmar_turno_pagamento'
+       and detalhes->>'cobranca_id' = pg_temp.chave(438)::text
+       and detalhes->>'motivo' = 'vaga_encerrada'
+  ),
+  'alerta de turno já iniciado grava o código da recusa (vaga_encerrada), não só pgrst'
 );
 
 -- ── 7. Cobertura de mutação dos 2 novos alvos (conferindo nome exato) ────────
--- 7a) restrição pagamento_cobranca_turno_valido: turno_id não nulo em estado != recebida
+-- 7a) restrição pagamento_cobranca_turno_valido: ambos os sentidos da equivalência
 do $$
 declare
   v_constraint text;
@@ -735,6 +758,29 @@ begin
   end;
 end $$;
 select pass('constraint pagamento_cobranca_turno_valido impede turno_id fora de recebida');
+
+do $$
+declare
+  v_constraint text;
+begin
+  begin
+    update privado.pagamento_cobranca
+       set cobranca_estado = 'recebida',
+           turno_id = null,
+           recebimento_gravado = true,
+           recebimento_valor_centavos = 13488,
+           recebimento_provedor_precisao = 'ausente',
+           recebimento_conhecido_em = timestamptz '2026-12-22 10:05:00+00'
+     where id = pg_temp.chave(436);
+    raise exception 'esperava violação de pagamento_cobranca_turno_valido';
+  exception when check_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint <> 'pagamento_cobranca_turno_valido' then
+      raise exception 'constraint inesperada: %', v_constraint;
+    end if;
+  end;
+end $$;
+select pass('constraint pagamento_cobranca_turno_valido impede recebida sem turno_id');
 
 -- 7b) índice pagamento_cobranca_turno_unico: duas cobranças com o mesmo turno_id
 do $$

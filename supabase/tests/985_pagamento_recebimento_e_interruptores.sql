@@ -587,7 +587,7 @@ declare
 begin
   begin
     update privado.pagamento_cobranca
-       set cobranca_estado = 'recebida',
+       set cobranca_estado = 'revisao_manual',
            recebimento_gravado = true,
            recebimento_valor_centavos = 0,
            recebimento_provedor_precisao = 'ausente',
@@ -610,7 +610,7 @@ declare
 begin
   begin
     update privado.pagamento_cobranca
-       set cobranca_estado = 'recebida',
+       set cobranca_estado = 'revisao_manual',
            recebimento_gravado = true,
            recebimento_valor_centavos = 13488,
            recebimento_provedor_precisao = 'so_data',
@@ -654,7 +654,7 @@ declare
 begin
   begin
     update privado.pagamento_cobranca
-       set cobranca_estado = 'recebida',
+       set cobranca_estado = 'revisao_manual',
            recebimento_gravado = true,
            recebimento_valor_centavos = 13488,
            recebimento_provedor_precisao = 'ausente',
