@@ -164,8 +164,8 @@ select is(
   '3ª consulta agendada para +120 s'
 );
 
--- Mesmo se pix_expira_em já passou enquanto está incerto, varredura NÃO expira a cobrança!
-select set_config('frila.agora', '2026-12-22 10:30:00+00', true);
+-- Mesmo se pix_expira_em já passou enquanto está incerto (antes do teto reserva_limite_em = 10:20), varredura NÃO expira a cobrança!
+select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
 select is(
   privado.varrer_reservas_pagamento_vencidas(),
   0,

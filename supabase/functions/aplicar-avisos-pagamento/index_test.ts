@@ -643,3 +643,29 @@ Deno.test("429, 503 e falha de rede marcam falhaProvedor=true; 400 (do aviso) ma
   assertEquals(m400.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
   assertEquals(m400.aplicacoes[0].falhaProvedor, false);
 });
+
+Deno.test("PR-09e: reconciliarUmaCobranca repassa consulta_marca da T1 para a T2 (nunca inventa hora)", async () => {
+  const marca = "98700000-0000-4000-8000-000000000999";
+  const cob: CobrancaParaReconciliacao = {
+    cobranca_id: "98700000-0000-4000-8000-000000000041",
+    provedor_cobranca_id: "pay_09e_1",
+    referencia_externa: "98700000-0000-4000-8000-000000000041",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+    consulta_marca: marca,
+  };
+  const mock = mockSql([], [cob]);
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ status: "PENDING" }))),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes.length, 1);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "PENDING");
+  assertEquals(mock.aplicacoes[0].consultaMarca, marca);
+});
