@@ -47,7 +47,8 @@ create function pg_temp.cotar_b(i int) returns void language sql as $$
 $$;
 -- Fim dos dados sintéticos.
 
-insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa) values(true,350,'casa');
+insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa,tolerancia_reserva_segundos,prazo_extra_reserva_segundos)
+values(true,350,'casa',0,0);
 select pg_temp.cotar(1);
 select pg_temp.cotar(2);
 create function pg_temp.reservar_sobre_confirmada() returns void language plpgsql as $$

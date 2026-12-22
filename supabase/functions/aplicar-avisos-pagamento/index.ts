@@ -55,6 +55,7 @@ export interface CobrancaParaReconciliacao {
   carteira_destino_id: string;
   conta_emissora_id: string | null;
   etapa: number;
+  consulta_marca?: string | null;
 }
 
 export type PrecisaoHoraProvedor = "instante" | "so_data" | "ausente";
@@ -132,6 +133,7 @@ export interface ParametrosAplicacao {
   recebimentoProvedorData?: string | null;
   credencialRecusada?: boolean;
   falhaProvedor?: boolean;
+  consultaMarca?: string | null;
 }
 
 export interface SqlClient {
@@ -274,6 +276,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           carteira_destino_id: String(r.carteira_destino_id),
           conta_emissora_id: r.conta_emissora_id ? String(r.conta_emissora_id) : null,
           etapa: Number(r.etapa ?? 0),
+          consulta_marca: r.consulta_marca ? String(r.consulta_marca) : null,
         }));
       });
     },
@@ -297,7 +300,8 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${params.recebimentoProvedorEm ?? null}::timestamptz,
             ${params.recebimentoProvedorData ?? null}::date,
             ${params.credencialRecusada ?? false}::boolean,
-            ${params.falhaProvedor ?? false}::boolean
+            ${params.falhaProvedor ?? false}::boolean,
+            ${params.consultaMarca ?? null}::uuid
           ) as resultado
         `;
         return String(rows[0]?.resultado ?? "");
@@ -462,6 +466,7 @@ export async function reconciliarUmaCobranca(
       etapaEsperada: cob.etapa,
       credencialRecusada: consulta.credencialRecusada,
       falhaProvedor: consulta.falhaProvedor,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return {
       resultado,
@@ -478,6 +483,7 @@ export async function reconciliarUmaCobranca(
       statusProvedor: "NAO_ENCONTRADA",
       motivo: "nao_encontrada_reconciliacao",
       etapaEsperada: cob.etapa,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
@@ -489,6 +495,7 @@ export async function reconciliarUmaCobranca(
       statusProvedor: "DUPLICADA",
       motivo: "duplicada_reconciliacao",
       etapaEsperada: cob.etapa,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
@@ -511,6 +518,7 @@ export async function reconciliarUmaCobranca(
     recebimentoProvedorPrecisao: horaProvedor?.precisao ?? null,
     recebimentoProvedorEm: horaProvedor?.instanteIso ?? null,
     recebimentoProvedorData: horaProvedor?.data ?? null,
+    consultaMarca: cob.consulta_marca ?? null,
   });
   return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
