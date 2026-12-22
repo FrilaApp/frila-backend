@@ -22,6 +22,9 @@ import {
   gerarMiniaturaJpeg,
   handler,
   HandlerDeps,
+  imagemDeTeste,
+  lerParadaDoBanco,
+  registrarFalhaNoBanco,
   HOST_PROD,
   lerTetoMensal,
   PERCENTUAL_AVISO_COTA,
@@ -514,8 +517,12 @@ interface Mundo {
   chamadasProvedor: number;
   lerLoteArgs: Array<[number, number]>;
   reservasPedidas: Array<{ mes: string; teto: number; maximoPorFoto: number }>;
+  /** Espelho de privado.moderacao_controle. Os testes de moderação partem dela ligada. */
+  controle: { parada: boolean; motivo: string; falhas: number; testeOk: boolean };
+  leiturasDaChave: number;
+  reservasDeTeste: number;
   falhaStorage?: (metodo: string, caminho: string) => FalhaStorage;
-  falhaBanco?: Partial<Record<"obterMidia" | "marcarAprovada" | "marcarRecusada" | "lerLote" | "reservar" | "confirmarAviso", () => boolean>>;
+  falhaBanco?: Partial<Record<"obterMidia" | "marcarAprovada" | "marcarRecusada" | "lerLote" | "reservar" | "confirmarAviso" | "lerParada" | "parar" | "registrarFalha" | "registrarSucesso" | "registrarTeste", () => boolean>>;
   apiExterna?: (url: string, init?: RequestInit) => Response | Promise<Response>;
 }
 
@@ -533,6 +540,9 @@ function novoMundo(): Mundo {
     chamadasProvedor: 0,
     lerLoteArgs: [],
     reservasPedidas: [],
+    controle: { parada: false, motivo: "", falhas: 0, testeOk: false },
+    leiturasDaChave: 0,
+    reservasDeTeste: 0,
   };
 }
 
@@ -565,6 +575,13 @@ function semear(
 
 function quebrar(mundo: Mundo, nome: keyof NonNullable<Mundo["falhaBanco"]>): boolean {
   return mundo.falhaBanco?.[nome]?.() === true;
+}
+
+/** Mesma regra de privado.parar_moderacao: true só na passagem de ligada para parada. */
+function pararFake(mundo: Mundo, motivo: string): boolean {
+  if (mundo.controle.parada) return false;
+  mundo.controle = { ...mundo.controle, parada: true, motivo, testeOk: false };
+  return true;
 }
 
 function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps {
@@ -619,6 +636,38 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
     agora: () => new Date("2026-11-07T15:00:00Z"),
     alerta: (e) => mundo.alertas.push(e),
     sqlClient: {
+      lerParada: () => {
+        mundo.leiturasDaChave += 1;
+        if (quebrar(mundo, "lerParada")) return Promise.reject(new Error("chave ilegivel"));
+        return Promise.resolve(mundo.controle.parada);
+      },
+      pararPorConfiguracao: () => {
+        if (quebrar(mundo, "parar")) return Promise.reject(new Error("banco fora"));
+        return Promise.resolve(pararFake(mundo, "configuracao_invalida"));
+      },
+      registrarFalhaProvedor: () => {
+        if (quebrar(mundo, "registrarFalha")) return Promise.reject(new Error("banco fora"));
+        if (mundo.controle.parada) return Promise.resolve({ parada: true, avisar: false });
+        mundo.controle.falhas += 1;
+        if (mundo.controle.falhas < 3) return Promise.resolve({ parada: false, avisar: false });
+        return Promise.resolve({ parada: true, avisar: pararFake(mundo, "falhas_do_provedor") });
+      },
+      registrarSucessoProvedor: () => {
+        if (quebrar(mundo, "registrarSucesso")) return Promise.reject(new Error("banco fora"));
+        if (!mundo.controle.parada) mundo.controle.falhas = 0;
+        return Promise.resolve();
+      },
+      reservarTeste: (provedor, mes, teto) => {
+        const doMes = mundo.reservas.filter((r) => r.mes === mes && r.provedor === provedor).length;
+        if (doMes + mundo.reservasDeTeste >= teto) return Promise.resolve(false);
+        mundo.reservasDeTeste += 1;
+        return Promise.resolve(true);
+      },
+      registrarTeste: (provedor, sucesso) => {
+        if (quebrar(mundo, "registrarTeste")) return Promise.reject(new Error("banco fora"));
+        mundo.controle.testeOk = sucesso && provedor === "azure";
+        return Promise.resolve();
+      },
       lerLote: (q, v) => {
         mundo.lerLoteArgs.push([q, v]);
         if (quebrar(mundo, "lerLote")) return Promise.reject(new Error("fila ilegivel"));
@@ -652,6 +701,7 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
       reservarChamada: (midiaId, provedor, mes, teto, maximoPorFoto): Promise<ResultadoReserva> => {
         if (quebrar(mundo, "reservar")) return Promise.reject(new Error("tabela de consumo indisponivel"));
         mundo.reservasPedidas.push({ mes, teto, maximoPorFoto });
+        if (mundo.controle.parada) return Promise.resolve({ resultado: "parada", consumoMes: 0, avisarCota: false });
         const doMes = () => mundo.reservas.filter((r) => r.mes === mes && r.provedor === provedor).length;
         if (doMes() >= teto) return Promise.resolve({ resultado: "teto_mensal", consumoMes: doMes(), avisarCota: false });
         if (mundo.reservas.filter((r) => r.midia_id === midiaId).length >= maximoPorFoto) {
@@ -1329,7 +1379,7 @@ Deno.test("cota 80%: reservarViaFuncao chama a função do banco com o percentua
   const r = await reservarViaFuncao(sql, MIDIA_1, "azure", "2026-11", 10, 2);
   assertEquals(r, { resultado: "ok", consumoMes: 8, avisarCota: true });
   assertEquals(chamadas.length, 1);
-  assertEquals(chamadas[0].texto.includes("privado.reservar_chamada_moderacao"), true);
+  assertEquals(chamadas[0].texto.includes("privado.reservar_chamada_se_ligada"), true);
   assertEquals(chamadas[0].valores, [MIDIA_1, "azure", "2026-11", 10, 2, PERCENTUAL_AVISO_COTA]);
   assertEquals(PERCENTUAL_AVISO_COTA, 80);
 });
@@ -1929,4 +1979,300 @@ Deno.test("#433: reanalise=true nunca dá uma terceira consulta, e a segunda rec
   const { corpo } = await rodar(criarDeps(mundo, { provedor }));
   assertEquals(mundo.chamadasProvedor, 2, "teto de 2 chamadas no total por foto");
   assertFalhouFechado(mundo, corpo, msg, "limite_por_foto");
+});
+
+// ---------------------------------------------------------------------------------------
+// Parada da moderação (decisão do JP, 21/12/2026)
+// ---------------------------------------------------------------------------------------
+
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `b4c00000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`);
+const AZURE = {
+  MODERACAO_PROVEDOR: "azure",
+  AZURE_CONTENT_SAFETY_KEY: "chave-azure-mock",
+  AZURE_CONTENT_SAFETY_ENDPOINT: "https://frila.cognitiveservices.azure.com",
+};
+const azureResponde = (severidade: number) => () =>
+  json({ categoriesAnalysis: [{ category: "Sexual", severity: severidade }, { category: "Violence", severity: 0 }] });
+const avisosDeParada = (m: Mundo) =>
+  m.alertas.filter((a) => a.evento === "moderacao_parada_automatica" || a.evento === "moderacao_configuracao_invalida");
+
+function semearVarias(mundo: Mundo, n: number): string[] {
+  for (const id of ids(n)) semear(mundo, id, IMAGEM_BOA);
+  return ids(n);
+}
+
+function provedorComStatus(mundo: Mundo, status: number): ProvedorModeracao {
+  return {
+    nome: "azure",
+    externo: true,
+    analisar: () => {
+      mundo.chamadasProvedor += 1;
+      return Promise.reject(new ErroProvedor("resposta_nao_ok", status));
+    },
+  };
+}
+
+Deno.test("parada: chamada direta com o segredo não lê a fila, não toca em foto e não avisa", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  mundo.controle.parada = true;
+  // Configuração inválida junto: parada, nem isso gera aviso repetido.
+  const { resp, corpo } = await rodar(criarDeps(mundo, { env: { MODERACAO_PROVEDOR: "azure" } }));
+  assertEquals(resp.status, 200);
+  assertEquals(corpo.parada, true);
+  assertEquals(mundo.lerLoteArgs.length, 0);
+  assertEquals(mundo.chamadasStorage.length, 0);
+  assertEquals(mundo.alertas.length, 0);
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise");
+});
+
+Deno.test("parada: chave ilegível responde 500 e não lê a fila", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  mundo.falhaBanco = { lerParada: () => true };
+  const { resp } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(resp.status, 500);
+  assertEquals(mundo.lerLoteArgs.length, 0);
+  assertEquals(mundo.chamadasProvedor, 0);
+});
+
+Deno.test("parada: no banco, só `parada = false` conta como ligada", async () => {
+  const com = (linhas: Array<Record<string, unknown>>) => lerParadaDoBanco(() => Promise.resolve(linhas));
+  assertEquals(await com([{ parada: false }]), false);
+  for (const linhas of [[], [{ parada: true }], [{ parada: null }], [{}]]) assertEquals(await com(linhas), true);
+  await assertRejects(() => registrarFalhaNoBanco(() => Promise.resolve([])));
+  assertEquals(await registrarFalhaNoBanco(() => Promise.resolve([{ parada: true, avisar: true }])), { parada: true, avisar: true });
+});
+
+Deno.test("parada automática: configuração inválida para na hora e avisa uma vez", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  const deps = criarDeps(mundo, { env: { MODERACAO_PROVEDOR: "azure" } });
+  assertEquals((await rodar(deps)).resp.status, 500);
+  assertEquals(mundo.controle.motivo, "configuracao_invalida");
+  assertEquals((await rodar(deps)).corpo.parada, true);
+  await rodar(deps);
+  assertEquals(avisosDeParada(mundo).length, 1);
+  assertEquals(mundo.lerLoteArgs.length, 0);
+});
+
+Deno.test("parada automática: configuração inválida em duas execuções simultâneas avisa uma vez", async () => {
+  const mundo = novoMundo();
+  const deps = criarDeps(mundo, { env: { MODERACAO_PROVEDOR: "azure" } });
+  await Promise.all([rodar(deps), rodar(deps)]);
+  assertEquals(avisosDeParada(mundo).length, 1);
+});
+
+Deno.test("parada automática: configuração inválida que não pôde ser gravada ainda avisa", async () => {
+  const mundo = novoMundo();
+  mundo.falhaBanco = { parar: () => true };
+  const { resp } = await rodar(criarDeps(mundo, { env: { MODERACAO_PROVEDOR: "azure" } }));
+  assertEquals(resp.status, 500);
+  assertEquals(avisosDeParada(mundo).length, 1);
+});
+
+Deno.test("parada automática: a terceira falha seguida para o lote e poupa a reserva das outras fotos", async () => {
+  const mundo = novoMundo();
+  const fotos = semearVarias(mundo, 6);
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo, "falha") }));
+  assertEquals(mundo.chamadasProvedor, 3);
+  assertEquals(mundo.reservas.length, 3);
+  assertEquals(corpo.parada, true);
+  assertEquals(corpo.nao_processadas, 3);
+  assertEquals((corpo.pendentes as unknown[]).length, 3);
+  assertEquals(mundo.controle.motivo, "falhas_do_provedor");
+  assertEquals(avisosDeParada(mundo).length, 1);
+  assertEquals(mundo.removidosDaFila.length, 0);
+  for (const id of fotos) assertEquals(mundo.midias.get(id)?.estado, "em_analise");
+});
+
+Deno.test("parada automática: as falhas somam entre execuções, e um veredito zera, mesmo recusando a foto", async () => {
+  const mundo = novoMundo();
+  semearVarias(mundo, 6);
+  const roteiro = ["falha", "falha", "recusa", "falha", "falha", "falha"];
+  const provedor: ProvedorModeracao = {
+    nome: "azure",
+    externo: true,
+    analisar: () => {
+      const passo = roteiro[mundo.chamadasProvedor++];
+      return passo === "falha" ? Promise.reject(new ErroProvedor("rede", 0)) : Promise.resolve({ aprovada: false });
+    },
+  };
+  // Uma foto por execução: a que falhou sai da frente, como na visibilidade da fila.
+  const todas = [...mundo.fila];
+  const paradas: boolean[] = [];
+  for (const msg of todas) {
+    mundo.fila = [msg];
+    await rodar(criarDeps(mundo, { provedor }));
+    paradas.push(mundo.controle.parada);
+  }
+  assertEquals(paradas, [false, false, false, false, false, true]);
+});
+
+Deno.test("parada automática: duas execuções simultâneas falhando geram um aviso só", async () => {
+  const mundo = novoMundo();
+  semearVarias(mundo, 6);
+  const [a, b] = [mundo.fila.slice(0, 3), mundo.fila.slice(3)];
+  const deps = (fila: MensagemModeracao[]) => {
+    const d = criarDeps(mundo, { provedor: provedorMock(mundo, "falha") });
+    d.sqlClient!.lerLote = () => Promise.resolve(fila);
+    return d;
+  };
+  await Promise.all([rodar(deps(a)), rodar(deps(b))]);
+  assertEquals(mundo.controle.parada, true);
+  assertEquals(avisosDeParada(mundo).length, 1);
+  assert(mundo.chamadasProvedor <= 4, `no máximo a chamada que já estava em voo passa: ${mundo.chamadasProvedor}`);
+});
+
+Deno.test("parada automática: 401, 403 e 404 do provedor são configuração inválida e param na primeira", async () => {
+  for (const status of [401, 403, 404]) {
+    const mundo = novoMundo();
+    semearVarias(mundo, 3);
+    await rodar(criarDeps(mundo, { provedor: provedorComStatus(mundo, status) }));
+    assertEquals(mundo.chamadasProvedor, 1, String(status));
+    assertEquals(mundo.controle.motivo, "configuracao_invalida", String(status));
+    assertEquals(avisosDeParada(mundo).length, 1, String(status));
+  }
+  for (const status of [429, 500, 503]) {
+    const mundo = novoMundo();
+    semear(mundo, MIDIA_1, IMAGEM_BOA);
+    await rodar(criarDeps(mundo, { provedor: provedorComStatus(mundo, status) }));
+    assertEquals(mundo.controle.parada, false, String(status));
+    assertEquals(mundo.controle.falhas, 1, String(status));
+  }
+});
+
+Deno.test("parada automática: falha que não pôde ser contada para o lote, com alerta", async () => {
+  const mundo = novoMundo();
+  semearVarias(mundo, 3);
+  mundo.falhaBanco = { registrarFalha: () => true };
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo, "falha") }));
+  assertEquals(mundo.chamadasProvedor, 1);
+  assertEquals(corpo.nao_processadas, 2);
+  assert(mundo.alertas.some((a) => a.evento === "moderacao_falha_nao_registrada"));
+});
+
+Deno.test("parada: sucesso que não pôde ser contado não perde o veredito da foto", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  mundo.falhaBanco = { registrarSucesso: () => true };
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "aprovada");
+});
+
+Deno.test("parada: falha de Storage não conta como falha do provedor", async () => {
+  const mundo = novoMundo();
+  semearVarias(mundo, 4);
+  mundo.falhaStorage = () => 500;
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.controle, { parada: false, motivo: "", falhas: 0, testeOk: false });
+});
+
+Deno.test("parada no meio do lote: a foto seguinte nem é baixada, e o veredito já obtido vale", async () => {
+  for (const chaveIlegivel of [false, true]) {
+    const mundo = novoMundo();
+    const [primeira, segunda, terceira] = semearVarias(mundo, 3);
+    const provedor = provedorMock(mundo, () => {
+      if (chaveIlegivel) mundo.falhaBanco = { lerParada: () => true };
+      else pararFake(mundo, "manual");
+      return true;
+    });
+    const { corpo } = await rodar(criarDeps(mundo, { provedor }));
+    assertEquals(mundo.midias.get(primeira)?.estado, "aprovada");
+    assertEquals(mundo.midias.get(segunda)?.estado, "em_analise");
+    assertFalse(mundo.chamadasStorage.some((c) => c.includes(segunda) || c.includes(terceira)));
+    assertEquals(mundo.reservas.length, 1);
+    assertEquals(corpo.nao_processadas, 2);
+  }
+});
+
+Deno.test("parada entre a leitura da chave e a reserva: não chama o provedor nem gasta reserva", async () => {
+  const mundo = novoMundo();
+  semearVarias(mundo, 2);
+  mundo.falhaStorage = (metodo) => {
+    if (metodo === "POST") pararFake(mundo, "manual");
+    return undefined;
+  };
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.reservasPedidas.length, 1);
+  assertEquals(mundo.reservas.length, 0);
+  assertEquals(mundo.chamadasProvedor, 0);
+  assertEquals(corpo.nao_processadas, 2);
+  assertEquals((corpo.pendentes as unknown[]).length, 0);
+  assertEquals(mundo.removidosDaFila.length, 0);
+});
+
+Deno.test("teste do provedor: roda com a moderação parada, sem tocar em fila, foto ou reserva de foto", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  mundo.controle.parada = true;
+  let enviada = "";
+  mundo.apiExterna = (_url, init) => {
+    enviada = (JSON.parse(String(init?.body)) as { image: { content: string } }).image.content;
+    return azureResponde(0)();
+  };
+  const { resp, corpo } = await rodar(criarDeps(mundo, { env: AZURE }), { acao: "testar" });
+  assertEquals(resp.status, 200);
+  assertEquals(corpo, { ok: true, teste: "sucesso" });
+  assertEquals(enviada, btoa(String.fromCharCode(...imagemDeTeste())));
+  assertEquals(mundo.controle.testeOk, true);
+  assertEquals(mundo.controle.parada, true, "o teste não religa");
+  assertEquals([mundo.lerLoteArgs.length, mundo.chamadasStorage.length, mundo.reservas.length], [0, 0, 0]);
+  assertEquals(mundo.reservasDeTeste, 1, "o teste conta no teto do mês");
+});
+
+Deno.test("teste do provedor: falha, reprovação ou resposta estranha apagam o teste anterior", async () => {
+  const casos: Array<[string, () => Response | Promise<Response>]> = [
+    ["500", () => json({}, 500)],
+    ["401", () => json({}, 401)],
+    ["rede", () => Promise.reject(new TypeError("rede caiu"))],
+    ["reprovou o degradê", azureResponde(6)],
+    ["sem análise", () => json({})],
+  ];
+  for (const [nome, api] of casos) {
+    const mundo = novoMundo();
+    mundo.controle = { ...mundo.controle, parada: true, testeOk: true };
+    mundo.apiExterna = api;
+    const { resp, corpo } = await rodar(criarDeps(mundo, { env: AZURE }), { acao: "testar" });
+    assertEquals(resp.status, 502, nome);
+    assertEquals(corpo.code, "teste_falhou", nome);
+    assertEquals(mundo.controle.testeOk, false, nome);
+  }
+});
+
+Deno.test("teste do provedor: só a Azure serve; teto esgotado e configuração inválida não chamam ninguém", async () => {
+  const casos: Array<[Record<string, string>, number, string]> = [
+    [{ MODERACAO_PROVEDOR: "local" }, 409, "teste_exige_azure"],
+    [{ MODERACAO_PROVEDOR: "openai", OPENAI_API_KEY: "k" }, 409, "teste_exige_azure"],
+    [{ ...AZURE, MODERACAO_TETO_MENSAL: "0" }, 409, "teto_mensal"],
+    [{ MODERACAO_PROVEDOR: "azure" }, 500, "erro_configuracao"],
+  ];
+  for (const [env, status, code] of casos) {
+    const mundo = novoMundo();
+    const { resp, corpo } = await rodar(criarDeps(mundo, { env }), { acao: "testar" });
+    assertEquals([resp.status, corpo.code], [status, code]);
+    assertEquals(mundo.chamadasProvedor, 0, code);
+    assertEquals(mundo.controle.testeOk, false, code);
+  }
+});
+
+Deno.test("teste do provedor: sucesso que não foi gravado não é anunciado como sucesso; sem segredo, 401", async () => {
+  const mundo = novoMundo();
+  mundo.apiExterna = azureResponde(0);
+  mundo.falhaBanco = { registrarTeste: () => true };
+  assertEquals((await rodar(criarDeps(mundo, { env: AZURE }), { acao: "testar" })).resp.status, 500);
+
+  const semSegredo = await handler(
+    new Request("http://localhost/moderar-midia", { method: "POST", body: '{"acao":"testar"}' }),
+    criarDeps(mundo, { env: AZURE }),
+  );
+  assertEquals(semSegredo.status, 401);
+  assertEquals(mundo.chamadasProvedor, 1);
+});
+
+Deno.test("corpo que não é objeto cai no lote padrão", async () => {
+  const mundo = novoMundo();
+  const { resp } = await rodar(criarDeps(mundo), null);
+  assertEquals(resp.status, 200);
+  assertEquals(mundo.lerLoteArgs, [[20, 120]]);
 });

@@ -21,6 +21,11 @@
 // banco, timeout, provedor fora do ar e teto mensal estourado. Só é "recusada" o que é
 // determinístico (formato, dimensão, veredito do provedor): reler não mudaria o resultado.
 //
+// PARADA (decisão do JP, 21/12/2026). A chave `privado.moderacao_controle` é lida antes da fila, a
+// cada foto e, no banco, na mesma transação da reserva. Configuração inválida para na hora; 3 falhas
+// seguidas do provedor também. Religar é só por gente, depois de `{"acao":"testar"}`, que analisa uma
+// imagem sintética sem tocar em fila, foto ou reserva de foto.
+//
 // Nada de dado pessoal em log (RN15): o que sai daqui é id da mídia, contagem e status HTTP.
 
 import postgres from "npm:postgres@3.4.4";
@@ -57,6 +62,11 @@ export const PERCENTUAL_AVISO_COTA = 80;
 const AZURE_SEVERIDADE_REPROVACAO = 4;
 /** Limite de imagem do Azure Content Safety; acima disso vai a miniatura. */
 const AZURE_LIMITE_IMAGEM_BYTES = 4 * 1024 * 1024;
+/**
+ * O provedor recusou a credencial ou o endereço. É configuração inválida, e não queda: repetir só
+ * gastaria a reserva de outras fotos, então a moderação para já na primeira.
+ */
+const STATUS_DE_CONFIGURACAO = new Set([401, 403, 404]);
 
 export type MotivoCodigo = "formato_invalido" | "dimensoes_invalidas" | "conteudo_improprio";
 export type MotivoRecusaPublico = "foto_inadequada" | "texto_ou_dado_pessoal" | "nao_e_pessoa_ou_servico" | "nao_analisada";
@@ -573,7 +583,7 @@ export interface MidiaModeracao {
   estado: string;
 }
 
-export type ReservaChamada = "ok" | "teto_mensal" | "limite_foto";
+export type ReservaChamada = "ok" | "teto_mensal" | "limite_foto" | "parada";
 
 /**
  * Resultado de `reservarChamada`. `consumoMes` é o total do mês DEPOIS da reserva. `avisarCota` diz se
@@ -592,7 +602,10 @@ export type SqlTag = (
   ...valores: unknown[]
 ) => PromiseLike<Array<Record<string, unknown>>>;
 
-/** Chama `privado.reservar_chamada_moderacao`, que confere teto e limite, grava o consumo e marca o aviso. */
+/**
+ * Chama `privado.reservar_chamada_se_ligada`: confere a chave e, na mesma transação, o teto e o limite,
+ * grava o consumo e marca o aviso.
+ */
 export async function reservarViaFuncao(
   sql: SqlTag,
   midiaId: string,
@@ -603,12 +616,12 @@ export async function reservarViaFuncao(
 ): Promise<ResultadoReserva> {
   const linhas = await sql`
     select resultado, consumo_mes, avisar_cota
-      from privado.reservar_chamada_moderacao(
+      from privado.reservar_chamada_se_ligada(
              ${midiaId}::uuid, ${provedor}::text, ${mes}::text,
              ${tetoMensal}::integer, ${maximoPorFoto}::integer, ${PERCENTUAL_AVISO_COTA}::integer)
   `;
   const linha = linhas[0];
-  if (!linha) throw new Error("reservar_chamada_moderacao não devolveu linha");
+  if (!linha) throw new Error("reservar_chamada_se_ligada não devolveu linha");
   return {
     resultado: String(linha.resultado) as ReservaChamada,
     consumoMes: Number(linha.consumo_mes),
@@ -631,7 +644,35 @@ export async function confirmarAvisoViaFuncao(
   return linha?.confirmou === true;
 }
 
+/** `avisar` é true só para a execução que fez a passagem de ligada para parada: um aviso por parada. */
+export interface ResultadoFalha {
+  parada: boolean;
+  avisar: boolean;
+}
+
+/** Só `parada = false` lido do banco conta como ligada; linha ausente ou valor estranho é parada. */
+export async function lerParadaDoBanco(sql: SqlTag): Promise<boolean> {
+  const linhas = await sql`select parada from privado.moderacao_controle where unica`;
+  return linhas[0]?.parada !== false;
+}
+
+export async function registrarFalhaNoBanco(sql: SqlTag): Promise<ResultadoFalha> {
+  const linhas = await sql`select parada, avisar from privado.registrar_falha_moderacao()`;
+  const linha = linhas[0];
+  if (!linha) throw new Error("registrar_falha_moderacao não devolveu linha");
+  return { parada: linha.parada !== false, avisar: linha.avisar === true };
+}
+
 export interface SqlClient {
+  /** A chave da moderação. Lança quando não dá para ler. */
+  lerParada: () => Promise<boolean>;
+  /** Para por configuração inválida; devolve se esta execução deve avisar. */
+  pararPorConfiguracao: () => Promise<boolean>;
+  registrarFalhaProvedor: () => Promise<ResultadoFalha>;
+  registrarSucessoProvedor: () => Promise<void>;
+  /** Reserva a chamada do teste no teto do mês; false com o teto esgotado. */
+  reservarTeste: (provedor: string, mes: string, tetoMensal: number) => Promise<boolean>;
+  registrarTeste: (provedor: string, sucesso: boolean) => Promise<void>;
   lerLote: (quantidade: number, visibilidade: number) => Promise<MensagemModeracao[]>;
   obterMidia: (id: string) => Promise<MidiaModeracao | null>;
   /** Só muda a linha se ela ainda estiver `em_analise`; devolve se mudou. */
@@ -685,6 +726,24 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
   const dbUrl = obterVariavel("SUPABASE_DB_URL", deps?.dbUrl);
   const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
   return {
+    lerParada: () => lerParadaDoBanco(sql as unknown as SqlTag),
+    async pararPorConfiguracao() {
+      const [linha] = await sql`select privado.parar_moderacao('configuracao_invalida') as avisar`;
+      return linha?.avisar === true;
+    },
+    registrarFalhaProvedor: () => registrarFalhaNoBanco(sql as unknown as SqlTag),
+    async registrarSucessoProvedor() {
+      await sql`select privado.registrar_sucesso_moderacao()`;
+    },
+    async reservarTeste(provedor, mes, tetoMensal) {
+      const [linha] = await sql`
+        select privado.reservar_teste_moderacao(${provedor}::text, ${mes}::text, ${tetoMensal}::integer) as reservou
+      `;
+      return linha?.reservou === true;
+    },
+    async registrarTeste(provedor, sucesso) {
+      await sql`select privado.registrar_teste_moderacao(${provedor}::text, ${sucesso}::boolean)`;
+    },
     async lerLote(quantidade, visibilidade) {
       const res = await sql`
         select msg_id,
@@ -821,6 +880,9 @@ class FalhaTransitoria extends Error {
   }
 }
 
+/** A chave virou durante o lote: a foto não foi enviada nem gastou reserva, e o lote para. */
+class ModeracaoParada extends Error {}
+
 interface ContextoStorage {
   fetchFn: typeof fetch;
   supabaseUrl: string;
@@ -913,6 +975,52 @@ function mesDe(data: Date): string {
   return data.toISOString().slice(0, 7);
 }
 
+/** Imagem do teste do provedor: um degradê gerado aqui, sem relação com foto de ninguém. */
+export function imagemDeTeste(): Uint8Array {
+  const lado = 256;
+  const data = new Uint8Array(lado * lado * 4);
+  for (let i = 0; i < lado * lado; i++) data.set([i % lado, Math.floor(i / lado), 128, 255], i * 4);
+  return new Uint8Array(jpeg.encode({ data, width: lado, height: lado }, QUALIDADE_MINIATURA).data);
+}
+
+/**
+ * Teste pedido por gente, com a moderação parada ou não. Gasta uma chamada do teto do mês, porque o
+ * provedor a cobra igual. Só o sucesso da Azure fica gravado como autorização para religar.
+ */
+async function testarProvedor(
+  sqlClient: SqlClient,
+  provedor: ProvedorModeracao,
+  mes: string,
+  tetoMensal: number,
+): Promise<Response> {
+  const erro = (status: number, code: string, details: unknown = null) =>
+    resposta(status, { code, message: code, details });
+  if (provedor.nome !== "azure") return erro(409, "teste_exige_azure", { provedor: provedor.nome });
+
+  try {
+    if (!await sqlClient.reservarTeste(provedor.nome, mes, tetoMensal)) return erro(409, "teto_mensal");
+  } catch (_err) {
+    return erro(500, "erro_interno");
+  }
+
+  let sucesso = false;
+  let status = 0;
+  try {
+    const imagem = imagemDeTeste();
+    // Reprovar um degradê também é falha: o provedor respondeu, mas o veredito não serve.
+    sucesso = (await provedor.analisar({ original: imagem, miniatura: imagem })).aprovada;
+    status = 200;
+  } catch (err) {
+    status = err instanceof ErroProvedor ? err.status : 0;
+  }
+  try {
+    await sqlClient.registrarTeste(provedor.nome, sucesso);
+  } catch (_err) {
+    return erro(500, "erro_interno");
+  }
+  return sucesso ? resposta(200, { ok: true, teste: "sucesso" }) : erro(502, "teste_falhou", { status });
+}
+
 function resposta(status: number, corpo: unknown): Response {
   return new Response(JSON.stringify(corpo), {
     status,
@@ -942,27 +1050,13 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   const gerarMiniatura = deps?.gerarMiniatura ?? gerarMiniaturaJpeg;
   const ctx: ContextoStorage = { fetchFn, supabaseUrl, serviceRoleKey };
 
-  // Configuração errada é erro do operador: devolve 500 antes de tocar na fila, e nada é
-  // publicado nem consumido.
-  let provedor: ProvedorModeracao;
-  let tetoMensal: number;
+  let corpo: { lote?: unknown; acao?: unknown } = {};
   try {
-    const env = deps?.env ?? Object.fromEntries(
-      ["MODERACAO_PROVEDOR", "MODERACAO_TETO_MENSAL", "OPENAI_API_KEY", "AZURE_CONTENT_SAFETY_KEY",
-        "AZURE_CONTENT_SAFETY_ENDPOINT", "MODERACAO_PERMITE_LOCAL"].map((k) => [k, Deno.env.get(k)]),
-    );
-    // Provedor injetado só existe nos testes (o entrypoint não passa deps); a guarda vale para o do ambiente.
-    if (deps?.provedor) {
-      provedor = deps.provedor;
-    } else {
-      provedor = criarProvedor(env, fetchFn);
-      exigirProvedorReal(provedor, supabaseUrl, env);
-    }
-    tetoMensal = lerTetoMensal(env);
-  } catch (err) {
-    alerta({ evento: "moderacao_configuracao_invalida", detalhe: err instanceof Error ? err.message : "erro" });
-    return resposta(500, { code: "erro_configuracao", message: "erro_configuracao", details: null });
+    corpo = (await req.json()) ?? {};
+  } catch {
+    corpo = {};
   }
+  const testar = corpo.acao === "testar";
 
   let sqlClient: SqlClient;
   try {
@@ -972,12 +1066,57 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   }
 
   try {
-    let corpo: { lote?: unknown } = {};
-    try {
-      corpo = await req.json();
-    } catch {
-      corpo = {};
+    if (!testar) {
+      let parada: boolean;
+      try {
+        parada = await sqlClient.lerParada();
+      } catch (_err) {
+        // Sem ler a chave não dá para afirmar que está ligada: não toca na fila.
+        return resposta(500, { code: "erro_interno", message: "erro_interno", details: null });
+      }
+      if (parada) {
+        return resposta(200, {
+          ok: true,
+          parada: true,
+          mensagens_lidas: 0,
+          aprovadas: 0,
+          recusadas: 0,
+          ignoradas: 0,
+          nao_processadas: 0,
+          pendentes: [],
+          alertas: [],
+        });
+      }
     }
+
+    // Configuração errada é erro do operador: para a moderação e devolve 500 antes de tocar na fila.
+    // Nada é publicado nem consumido.
+    let provedor: ProvedorModeracao;
+    let tetoMensal: number;
+    try {
+      const env = deps?.env ?? Object.fromEntries(
+        ["MODERACAO_PROVEDOR", "MODERACAO_TETO_MENSAL", "OPENAI_API_KEY", "AZURE_CONTENT_SAFETY_KEY",
+          "AZURE_CONTENT_SAFETY_ENDPOINT", "MODERACAO_PERMITE_LOCAL"].map((k) => [k, Deno.env.get(k)]),
+      );
+      // Provedor injetado só existe nos testes (o entrypoint não passa deps); a guarda vale para o do ambiente.
+      if (deps?.provedor) {
+        provedor = deps.provedor;
+      } else {
+        provedor = criarProvedor(env, fetchFn);
+        exigirProvedorReal(provedor, supabaseUrl, env);
+      }
+      tetoMensal = lerTetoMensal(env);
+    } catch (err) {
+      // Se nem a parada puder ser gravada, avisa: o silêncio esconderia as duas falhas.
+      const avisar = testar || await sqlClient.pararPorConfiguracao().catch(() => true);
+      if (avisar) {
+        alerta({ evento: "moderacao_configuracao_invalida", detalhe: err instanceof Error ? err.message : "erro" });
+      }
+      return resposta(500, { code: "erro_configuracao", message: "erro_configuracao", details: null });
+    }
+
+    if (testar) return await testarProvedor(sqlClient, provedor, mesDe(agora()), tetoMensal);
+
     let lote = LOTE_PADRAO;
     if (typeof corpo.lote === "number" && Number.isFinite(corpo.lote)) {
       lote = Math.min(Math.max(Math.trunc(corpo.lote), 1), LOTE_MAXIMO);
@@ -992,6 +1131,8 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
     }
 
     const contagem = { aprovadas: 0, recusadas: 0, ignoradas: 0 };
+    let parada = false;
+    let naoProcessadas = 0;
     const pendentes: Pendente[] = [];
     const alertas: Array<{ midia_id: string; msg_id: number; read_ct: number }> = [];
 
@@ -1016,6 +1157,29 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       }
       await sairDaFila(msg.msg_id);
       return "recusada";
+    };
+
+    /** Conta a falha do provedor e para o lote se a moderação parou, ou se não deu para contar. */
+    const registrarFalha = async (status: number): Promise<void> => {
+      const configuracao = STATUS_DE_CONFIGURACAO.has(status);
+      try {
+        const r = configuracao
+          ? { parada: true, avisar: await sqlClient.pararPorConfiguracao() }
+          : await sqlClient.registrarFalhaProvedor();
+        parada = r.parada;
+        if (r.avisar) {
+          alerta({
+            evento: "moderacao_parada_automatica",
+            motivo: configuracao ? "configuracao_invalida" : "falhas_do_provedor",
+            provedor: provedor.nome,
+            status,
+          });
+        }
+      } catch (_err) {
+        // Sem contar a falha, seguir gastaria a reserva das outras fotos às cegas.
+        parada = true;
+        alerta({ evento: "moderacao_falha_nao_registrada", provedor: provedor.nome, status });
+      }
     };
 
     const processar = async (msg: MensagemModeracao): Promise<Desfecho> => {
@@ -1070,6 +1234,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
           tetoMensal,
           msg.reanalise ? 2 : 1,
         );
+        if (reserva === "parada") throw new ModeracaoParada();
         // O banco decide, sob a mesma trava da conta: consumo no limiar ou acima E marca (provedor, mês,
         // limiar) ainda não gravada (ou pendente com lease vencido). Um aviso por mês e por limiar, mesmo
         // que a reserva falhe por teto mensal ou limite por foto (B-080 ajuste 2).
@@ -1104,8 +1269,12 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
           aprovada = (await provedor.analisar({ original: originalRecodificado, miniatura })).aprovada;
         } catch (err) {
           // O envio ao provedor foi iniciado e consome a saída/teto de forma irreversível (achado 1 do Lince Codex).
-          throw new FalhaTransitoria("provedor_indisponivel", err instanceof ErroProvedor ? err.status : 0);
+          const status = err instanceof ErroProvedor ? err.status : 0;
+          await registrarFalha(status);
+          throw new FalhaTransitoria("provedor_indisponivel", status);
         }
+        // Se não zerar, o pior que acontece é parar cedo demais; o veredito desta foto continua valendo.
+        await sqlClient.registrarSucessoProvedor().catch(() => {});
       } else {
         aprovada = (await provedor.analisar({ original: originalRecodificado, miniatura })).aprovada;
       }
@@ -1126,13 +1295,25 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return "aprovada";
     };
 
-    for (const msg of mensagens) {
+    for (const [i, msg] of mensagens.entries()) {
+      // A primeira foto já teve a chave conferida no começo. Chave ilegível conta como parada.
+      if (!parada && i > 0) parada = await sqlClient.lerParada().catch(() => true);
+      if (parada) {
+        // As que sobraram continuam na fila e reaparecem quando a visibilidade expira.
+        naoProcessadas = mensagens.length - i;
+        break;
+      }
       try {
         const desfecho = await processar(msg);
         if (desfecho === "aprovada") contagem.aprovadas += 1;
         else if (desfecho === "recusada") contagem.recusadas += 1;
         else contagem.ignoradas += 1;
       } catch (err) {
+        if (err instanceof ModeracaoParada) {
+          parada = true;
+          naoProcessadas = mensagens.length - i;
+          break;
+        }
         // Falha fechada: não publica e não confirma. A mensagem reaparece sozinha.
         const falha = err instanceof FalhaTransitoria
           ? err
@@ -1159,10 +1340,12 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
 
     return resposta(200, {
       ok: true,
+      parada,
       mensagens_lidas: mensagens.length,
       aprovadas: contagem.aprovadas,
       recusadas: contagem.recusadas,
       ignoradas: contagem.ignoradas,
+      nao_processadas: naoProcessadas,
       pendentes,
       alertas,
     });
