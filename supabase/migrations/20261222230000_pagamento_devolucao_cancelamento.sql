@@ -147,7 +147,8 @@ begin
   exception when others then
     v := null;
   end;
-  return coalesce(nullif(btrim(v), ''), 'erro_pgrst');
+  -- Só código: texto livre ou longo não vai para a lista nem para o alerta.
+  return case when btrim(v) ~ '^[a-z0-9_]{1,60}$' then btrim(v) else 'erro_pgrst' end;
 end $$;
 
 -- ── 4. A rotina: uma linha por transação ─────────────────────────────────────
