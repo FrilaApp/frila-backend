@@ -473,6 +473,13 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     });
   }
 
+  /** Código Pix copia e cola. A imagem do QR Code é descartada; a validade vem sem fuso, como o Asaas manda. */
+  const consultarPixQrCode = (id: string) =>
+    consultar("emissora", `payments/${exigirId(id, "cobrancaId")}/pixQrCode`, (c) => {
+      const o = obj(c);
+      return { copiaECola: texto(o.payload), validade: textoOuNulo(o.expirationDate) };
+    });
+
   /**
    * Garantia da cobrança, com a chave da emissora. `null` é o 404 do Asaas, que não distingue
    * "sem garantia" de "cobrança inexistente".
@@ -634,6 +641,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
   return {
     consultarCobranca,
     consultarPorReferencia,
+    consultarPixQrCode,
     consultarGarantia,
     consultarExtrato,
     criarCobrancaPix,
