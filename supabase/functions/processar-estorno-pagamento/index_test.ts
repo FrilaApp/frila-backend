@@ -448,3 +448,10 @@ Deno.test("desligado: nenhuma devolução vira pedido", async () => {
   await c.rodar(env({ ASAAS_LIGADO: "nao" }));
   assertEquals(c.devolucoes.chamadas, 0);
 });
+
+Deno.test("o provedor devolve outra cobrança: não envia", async () => {
+  const c = cenario([pedido()], () => [200, { ...cobranca(), id: "pay_999999" }]);
+  await c.rodar();
+  assertEquals(c.conclusoes.map((x) => x.resultado), ["revisao_sem_envio"]);
+  assertEquals(c.posts().length, 0);
+});
