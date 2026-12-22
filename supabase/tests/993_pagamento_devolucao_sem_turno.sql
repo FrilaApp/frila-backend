@@ -1,7 +1,7 @@
 -- PR-08d: Pix recebido sem turno devolve sozinho, com condições e teto diário.
 
 begin;
-select plan(18);
+select plan(29);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -192,6 +192,89 @@ select is((pg_temp.linha(5)).motivo, 'erro_de_teste', 'na lista fica o código, 
 select is((select detalhes ->> 'motivo' from privado.falha_execucao
             where origem = 'pedido_estorno' and codigo = 'devolucao_nao_registrada'), 'erro_de_teste', 'e no alerta');
 drop trigger teste_recusa on privado.pagamento_pedido_estorno;
+
+-- ── 6. Teto não negativo ─────────────────────────────────────────────────────
+select throws_ok('update privado.pagamento_configuracao set devolucao_automatica_teto_centavos = -1', '23514',
+  'new row for relation "pagamento_configuracao" violates check constraint "pagamento_devolucao_teto_valido"',
+  'teto negativo não entra');
+
+-- Vaga e posição `n` em dia próprio, além das oito do preparo.
+create function pg_temp.nova(n int) returns void language sql as $$
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+    valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+    responsavel_local, modo, chave_cliente, publicado_por)
+  values (pg_temp.chave(10 + n), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+    now() + (n || ' days')::interval, now() + ((n + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
+    13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + n), pg_temp.chave(1));
+  insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+  select pg_temp.chave(20 + n), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(10 + n);
+$$;
+
+select pg_temp.nova(n) from generate_series(9, 17) n;
+update privado.pagamento_devolucao_pendente set motivo = 'encerrado_no_teste'
+ where motivo is null and situacao = 'aguarda_operacao';
+create function pg_temp.pedido_da_linha(n int) returns privado.pagamento_pedido_estorno language sql as $$
+  select p from privado.pagamento_pedido_estorno p where p.id = (pg_temp.linha(n)).pedido_id
+$$;
+
+-- ── 7. Estorno já aberto bloqueia o automático (DEV-D05) ─────────────────────
+select pg_temp.sem_turno(16);
+select pg_temp.pedir(16, 100, 0, 216);
+select privado.processar_devolucao_sem_turno();
+select is((pg_temp.linha(16)).motivo || '/' || (pg_temp.linha(16)).situacao, 'ja_ha_estorno/aguarda_operacao',
+  'fica para a operação');
+select is((select count(*)::int from privado.pagamento_pedido_estorno
+            where cobranca_id = pg_temp.chave(56) and automatico), 0, 'sem pedido automático');
+
+-- ── 8. Desligar o teto não cancela o que já foi pedido (DEV-D01) ─────────────
+update privado.pagamento_pedido_estorno set ocupa_lugar = false where ocupa_lugar;
+update privado.pagamento_pedido_estorno set estado = 'recusado', proxima_em = null
+ where estado not in ('concluido', 'recusado', 'revisao_manual');
+select pg_temp.sem_turno(17);
+select privado.processar_devolucao_sem_turno();
+update privado.pagamento_configuracao set devolucao_automatica_teto_centavos = null;
+select is((pg_temp.pedido_da_linha(17)).estado, 'pendente', 'o pedido segue pendente');
+select is(pg_temp.enviar(), 'enviar', 'e segue enviável');
+select is((pg_temp.pedido_da_linha(17)).estado, 'enviando', 'reivindicado');
+
+-- ── 9. O que conta no teto do dia (DEV-D06) ──────────────────────────────────
+select pg_temp.passar('2 days');
+update privado.pagamento_configuracao set devolucao_automatica_teto_centavos = 26976;
+create function pg_temp.sem_turno_em(n int, emissora text) returns void language sql as $$
+  select pg_temp.cobrar(n);
+  update privado.pagamento_cobranca
+     set cobranca_estado = 'revisao_manual', conta_emissora_id = emissora, provedor_cobranca_id = 'pay_' || n,
+         recebimento_gravado = true, recebimento_valor_centavos = 13488,
+         recebimento_provedor_precisao = 'ausente', recebimento_conhecido_em = privado.agora()
+   where id = pg_temp.chave(40 + n);
+$$;
+-- Outra emissora consome o teto dela inteiro.
+select pg_temp.sem_turno_em(9, 'outra_emissora');
+select privado.processar_devolucao_sem_turno();
+select pg_temp.sem_turno_em(10, 'outra_emissora');
+select privado.processar_devolucao_sem_turno();
+select is((pg_temp.linha(9)).situacao || '/' || (pg_temp.linha(10)).situacao, 'processada/processada',
+  'a outra emissora enche o teto dela');
+-- Na nossa: uma devolução por cancelamento e um automático recusado sem envio.
+select pg_temp.cobrar(11);
+select pg_temp.receber(11);
+select pg_temp.pedir(11, 13488, 13000, 211);
+select is((pg_temp.pedido(211)).automatico, false, 'a de cancelamento não é automática');
+select pg_temp.sem_turno(12);
+select privado.processar_devolucao_sem_turno();
+update privado.pagamento_pedido_estorno set estado = 'recusado', proxima_em = null
+ where id = (pg_temp.linha(12)).pedido_id;
+select ok((pg_temp.pedido_da_linha(12)).automatico and (pg_temp.pedido_da_linha(12)).envio_iniciado_em is null,
+  'recusado sem nunca ter sido enviado');
+select pg_temp.sem_turno(13);
+select privado.processar_devolucao_sem_turno();
+select pg_temp.sem_turno(14);
+select privado.processar_devolucao_sem_turno();
+select is((pg_temp.linha(13)).situacao || '/' || (pg_temp.linha(14)).situacao, 'processada/processada',
+  'nada disso gasta o nosso teto: cabem as duas');
+select pg_temp.sem_turno(15);
+select privado.processar_devolucao_sem_turno();
+select is((pg_temp.linha(15)).motivo, 'acima_do_teto', 'a terceira não');
 
 select * from finish();
 rollback;

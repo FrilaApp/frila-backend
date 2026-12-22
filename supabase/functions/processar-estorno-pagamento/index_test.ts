@@ -473,3 +473,10 @@ Deno.test("automático: só envia cobrança paga, sem disputa, com valor e divis
   await c.rodar(env());
   assertEquals(c.posts().length, 1);
 });
+
+Deno.test("o provedor devolve outra cobrança: não envia", async () => {
+  const c = cenario([pedido()], () => [200, { ...cobranca(), id: "pay_999999" }]);
+  await c.rodar();
+  assertEquals(c.conclusoes.map((x) => x.resultado), ["revisao_sem_envio"]);
+  assertEquals(c.posts().length, 0);
+});
