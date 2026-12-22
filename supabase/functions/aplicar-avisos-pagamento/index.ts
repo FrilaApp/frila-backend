@@ -131,6 +131,7 @@ export interface ParametrosAplicacao {
   recebimentoProvedorEm?: string | null;
   recebimentoProvedorData?: string | null;
   credencialRecusada?: boolean;
+  falhaProvedor?: boolean;
 }
 
 export interface SqlClient {
@@ -166,21 +167,21 @@ export function classificarCobrancaAsaas(c: Cobranca): {
   splitValorCentavos: number | null;
   motivo: string | null;
 } {
-  if (c.removida) {
-    return { status: "REMOVIDA", splitCarteiraId: null, splitValorCentavos: null, motivo: "removida" };
-  }
-  if (ESTADOS_ESTORNO_OU_DISPUTA.has(c.estado)) {
-    return {
-      status: "ESTORNO_OU_DISPUTA",
-      splitCarteiraId: null,
-      splitValorCentavos: null,
-      motivo: c.estado.toLowerCase(),
-    };
-  }
+  // Cobrança paga (RECEIVED) NUNCA perde o status RECEIVED no TS (nem com 0/2+ splits nem removida):
+  // manda split vazio quando não há exatamente 1 split ou quando removida; o SQL trata como divergente
+  // (revisao_manual) e SEMPRE grava o recebimento se identidade e valor baterem.
   if (c.estado === "RECEIVED") {
+    if (c.removida) {
+      return {
+        status: "RECEIVED",
+        splitCarteiraId: null,
+        splitValorCentavos: null,
+        motivo: "recebida_removida",
+      };
+    }
     if (c.splits.length !== 1) {
       return {
-        status: "DIVERGENTE",
+        status: "RECEIVED",
         splitCarteiraId: null,
         splitValorCentavos: null,
         motivo: "splits_divergentes",
@@ -192,6 +193,17 @@ export function classificarCobrancaAsaas(c: Cobranca): {
       splitCarteiraId: split.carteiraId,
       splitValorCentavos: split.valorCentavos,
       motivo: "received",
+    };
+  }
+  if (c.removida) {
+    return { status: "REMOVIDA", splitCarteiraId: null, splitValorCentavos: null, motivo: "removida" };
+  }
+  if (ESTADOS_ESTORNO_OU_DISPUTA.has(c.estado)) {
+    return {
+      status: "ESTORNO_OU_DISPUTA",
+      splitCarteiraId: null,
+      splitValorCentavos: null,
+      motivo: c.estado.toLowerCase(),
     };
   }
   if (c.estado === "CONFIRMED") {
@@ -284,7 +296,8 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${params.recebimentoProvedorPrecisao ?? null},
             ${params.recebimentoProvedorEm ?? null}::timestamptz,
             ${params.recebimentoProvedorData ?? null}::date,
-            ${params.credencialRecusada ?? false}::boolean
+            ${params.credencialRecusada ?? false}::boolean,
+            ${params.falhaProvedor ?? false}::boolean
           ) as resultado
         `;
         return String(rows[0]?.resultado ?? "");
@@ -372,6 +385,7 @@ export async function processarUmAviso(
       statusProvedor: "CONSULTA_FALHOU",
       motivo: consulta.motivo,
       credencialRecusada: consulta.credencialRecusada,
+      falhaProvedor: consulta.falhaProvedor,
     });
     return {
       resultado,
@@ -447,6 +461,7 @@ export async function reconciliarUmaCobranca(
       motivo: consulta.motivo,
       etapaEsperada: cob.etapa,
       credencialRecusada: consulta.credencialRecusada,
+      falhaProvedor: consulta.falhaProvedor,
     });
     return {
       resultado,

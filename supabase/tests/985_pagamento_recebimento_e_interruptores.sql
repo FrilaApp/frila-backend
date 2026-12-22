@@ -7,7 +7,7 @@
 -- validação de parâmetros, privilégios e cobertura de mutação das constraints novas.
 
 begin;
-select plan(64);
+select plan(74);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -37,35 +37,35 @@ values (pg_temp.chave(4), 'Casa 1 985', 'TESTE985000001', 'outro', 'Local 1', 'P
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
 values (pg_temp.chave(1), pg_temp.chave(4), 'operador');
 
--- 10 vagas em dias distintos para testar todos os cenários sem conflito de agenda
+-- 12 vagas em dias distintos para testar todos os cenários sem conflito de agenda
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Local 1', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 10) i;
+from generate_series(1, 12) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 10) i
+  from generate_series(1, 12) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 -- ── 1. Privilégios da nova assinatura de aplicar_consulta_cobranca_pagamento ──
 select ok(
   not has_function_privilege(
     'anon',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean)',
     'execute'
   )
   and not has_function_privilege(
     'authenticated',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean)',
     'execute'
   )
   and has_function_privilege(
     'service_role',
-    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean)',
+    'privado.aplicar_consulta_cobranca_pagamento(bigint,uuid,text,text,text,text,text,bigint,text,bigint,text,integer,text,timestamptz,date,boolean,boolean)',
     'execute'
   ),
   'nova assinatura de aplicar_consulta_cobranca_pagamento restrita a service_role'
@@ -96,17 +96,17 @@ select throws_ok(
   'geração desligada impede criar cotação'
 );
 
--- Liga ambos para criar cobranças de teste (41..50, cotacoes 31..40)
+-- Liga ambos para criar cobranças de teste (41..52, cotacoes 31..42)
 update privado.pagamento_configuracao set ativo = true, processamento_ativo = true where id;
 
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
 select pg_temp.chave(30 + i), pg_temp.chave(20 + i), pg_temp.chave(1), pg_temp.chave(3)
-from generate_series(1, 10) i;
+from generate_series(1, 12) i;
 
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
 select pg_temp.chave(40 + i), pg_temp.chave(30 + i), 'asaas', 'wal_emissora', 'wal_prof_a',
        'pay_985_' || i, timestamptz '2026-12-22 10:10:00+00'
-from generate_series(1, 10) i;
+from generate_series(1, 12) i;
 
 -- ── 3. Desligar geração (ativo=false) NÃO para leitura de avisos nem conferência ──
 select privado.registrar_aviso_pagamento('asaas', 'evt_985_1', 'PAYMENT_RECEIVED', 'pay_985_1', pg_temp.chave(41)::text, 'RECEIVED', 13488);
@@ -217,17 +217,17 @@ select ok(
   '401/403 emite alerta operacional credencial_provedor_recusada'
 );
 
--- Também desliga ativo=false e reagenda aviso mesmo quando sem par local (v_cob_id is null)
+-- Também desliga ativo=false e reagenda aviso sem gastar tentativas mesmo quando sem par local (v_cob_id is null)
 update privado.pagamento_configuracao set ativo = true where id;
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_cred_sem_par'),
     null, 'pay_desconhecido_401', null, 'wal_emissora', null,
     'CONSULTA_FALHOU', null, null, null, 'credencial_recusada', null,
-    null, null, null, true
+    null, null, null, true, true
   ),
-  'reagendado_sem_par',
-  '401/403 em aviso sem par local reagenda o aviso sem perdê-lo'
+  'reagendado_falha_provedor',
+  '401/403 em aviso sem par local reagenda por falha de provedor sem gastar tentativa'
 );
 
 select is(
@@ -735,6 +735,131 @@ select is(
   'CONFIRMED com p_etapa_esperada nula após conferência encerrada não gera alerta novo (mantém apenas o 1 anterior)'
 );
 
--- ── 14. Contagem exata de asserts (ajuste se adicionar novos) ─────────────────
+-- ── 14. Correção 1 (Lupa): RECEIVED com split vazio (0 ou 2+ splits no TS) grava recebimento e vai a revisao_manual ──
+select set_config('frila.agora', '2026-12-22 10:08:00+00', true);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(51), 'pay_985_11', pg_temp.chave(51)::text, 'wal_emissora', 'fat_11',
+    'RECEIVED', 13488, null, null, 'splits_divergentes', null,
+    'so_data', null, date '2026-12-22', false, false
+  ),
+  'revisao_manual_divergente',
+  'RECEIVED com split nulo (0 ou 2+ splits) vai para revisao_manual_divergente'
+);
+
+select results_eq(
+  $$select cobranca_estado, recebimento_gravado, recebimento_valor_centavos,
+           recebimento_provedor_precisao, recebimento_provedor_data
+      from privado.pagamento_cobranca where id = pg_temp.chave(51)$$,
+  $$values ('revisao_manual'::text, true, 13488::bigint, 'so_data'::text, date '2026-12-22')$$,
+  'RECEIVED com split estranho (0 ou 2+ splits) SEMPRE grava o recebimento para permitir estorno'
+);
+
+-- ── 15. Correção 2 (Lupa): 10 falhas seguidas do provedor NÃO gastam tentativas e depois sucesso aplica o aviso ──
+-- Zera o estado global de episódio para medir exatamente 1 alerta neste episódio
+update privado.pagamento_reconciliacao_estado set falhas_provedor = 0, alerta_episodio_emitido = false where id;
+delete from privado.falha_execucao where origem = 'aplicar_avisos' and codigo = 'provedor_reconciliacao_indisponivel';
+
+select privado.registrar_aviso_pagamento('asaas', 'evt_985_10falhas', 'PAYMENT_RECEIVED', 'pay_985_12', pg_temp.chave(52)::text, 'RECEIVED', 13488);
+
+do $$
+declare
+  v_aviso_id bigint;
+  v_i integer;
+  v_res text;
+  v_t timestamptz := timestamptz '2026-12-22 10:01:00+00';
+begin
+  select id into strict v_aviso_id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_10falhas';
+  for v_i in 1..10 loop
+    perform set_config('frila.agora', v_t::text, true);
+    v_res := privado.aplicar_consulta_cobranca_pagamento(
+      v_aviso_id, pg_temp.chave(52), 'pay_985_12', pg_temp.chave(52)::text, 'wal_emissora', null,
+      'CONSULTA_FALHOU', null, null, null, 'http_503', null,
+      null, null, null, false, true
+    );
+    if v_res <> 'reagendado_falha_provedor' then
+      raise exception 'esperava reagendado_falha_provedor na iteracao %, veio %', v_i, v_res;
+    end if;
+    -- Avança o relógio além da espera (até 1 h)
+    v_t := v_t + interval '1 hour';
+  end loop;
+end $$;
+
+select results_eq(
+  $$select estado, tentativas, falhas_provedor
+      from privado.pagamento_aviso_processamento
+     where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_10falhas')$$,
+  $$values ('pendente'::text, 0::int, 10::int)$$,
+  'após 10 falhas seguidas do provedor, aviso segue pendente com tentativas=0 e falhas_provedor=10'
+);
+
+-- Confere teto de espera de 1 h na 10ª falha (t_10 = 10:01 + 9h = 19:01; próxima = 20:01)
+select is(
+  (select proxima_tentativa_em from privado.pagamento_aviso_processamento
+    where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_10falhas')),
+  timestamptz '2026-12-22 20:01:00+00',
+  'espera por falha do provedor no aviso cresce até o teto de 1 h'
+);
+
+-- Exatamente 1 alerta por episódio durante as 10 falhas seguidas
+select is(
+  (select count(*)::int from privado.falha_execucao
+    where origem = 'aplicar_avisos' and codigo = 'provedor_reconciliacao_indisponivel'),
+  1,
+  '10 falhas seguidas do provedor emitem exatamente 1 alerta para o episódio'
+);
+
+-- Agora na 11ª chamada, o provedor volta com RECEIVED (dentro do prazo 10:09:00) -> aplica normalmente e zera episódio!
+select set_config('frila.agora', '2026-12-22 10:09:00+00', true);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_10falhas'),
+    pg_temp.chave(52), 'pay_985_12', pg_temp.chave(52)::text, 'wal_emissora', 'fat_12',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', null,
+    'instante', timestamptz '2026-12-22 10:05:00+00', null, false, false
+  ),
+  'recebida',
+  'após 10 falhas do provedor, sucesso na 11ª chamada aplica o aviso e conclui como recebida'
+);
+
+select is(
+  (select estado from privado.pagamento_aviso_processamento
+    where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_10falhas')),
+  'aplicado',
+  'aviso fica aplicado após sucesso depois das 10 falhas do provedor'
+);
+
+select is(
+  (select recebimento_gravado from privado.pagamento_cobranca where id = pg_temp.chave(52)),
+  true,
+  'cobrança 52 grava o recebimento após sucesso depois das 10 falhas do provedor'
+);
+
+select results_eq(
+  $$select falhas_provedor, alerta_episodio_emitido from privado.pagamento_reconciliacao_estado where id$$,
+  $$values (0::int, false)$$,
+  'sucesso após episódio de falhas zera contador e alerta de episódio'
+);
+
+-- ── 16. Cobertura de mutação da nova constraint pagamento_aviso_proc_falhas_provedor_validas ──
+do $$
+declare
+  v_constraint text;
+begin
+  begin
+    update privado.pagamento_aviso_processamento
+       set falhas_provedor = -1
+     where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_10falhas');
+    raise exception 'esperava violação de pagamento_aviso_proc_falhas_provedor_validas';
+  exception when check_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint <> 'pagamento_aviso_proc_falhas_provedor_validas' then
+      raise exception 'constraint inesperada: %', v_constraint;
+    end if;
+  end;
+end $$;
+select pass('constraint pagamento_aviso_proc_falhas_provedor_validas impede falhas_provedor negativo');
+
+-- ── 17. Contagem exata de asserts (ajuste se adicionar novos) ─────────────────
 select * from finish();
 rollback;

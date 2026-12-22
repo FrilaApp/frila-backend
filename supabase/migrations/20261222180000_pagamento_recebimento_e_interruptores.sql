@@ -35,7 +35,17 @@ comment on column privado.pagamento_configuracao.ativo is
 comment on column privado.pagamento_configuracao.processamento_ativo is
   'Interruptor 2 (leitura/aplicação de avisos e conferência/reconciliação). Nasce desligado (false). Desligar não impede o webhook de guardar avisos recebidos.';
 
--- ── 2. Campos de recebimento em `privado.pagamento_cobranca` ──────────────────
+-- ── 2. Contador de falhas do provedor em `privado.pagamento_aviso_processamento` ──
+--    401/403, 429, 5xx e falha de rede NÃO gastam `tentativas` do aviso; crescem espera até 1 h
+--    com 1 alerta por episódio em `pagamento_reconciliacao_estado`.
+alter table privado.pagamento_aviso_processamento
+  add column falhas_provedor integer not null default 0,
+  add constraint pagamento_aviso_proc_falhas_provedor_validas check (falhas_provedor >= 0);
+
+comment on column privado.pagamento_aviso_processamento.falhas_provedor is
+  'Falhas do provedor (401/403, 429, 5xx, rede/tempo) ao consultar este aviso. Não gasta `tentativas` do aviso; aplica espera crescente até 1 h.';
+
+-- ── 3. Campos de recebimento em `privado.pagamento_cobranca` ──────────────────
 alter table privado.pagamento_cobranca
   add column recebimento_gravado boolean not null default false,
   add column recebimento_valor_centavos bigint,
@@ -413,7 +423,8 @@ create function privado.aplicar_consulta_cobranca_pagamento(
   p_recebimento_provedor_precisao text default null,
   p_recebimento_provedor_em timestamptz default null,
   p_recebimento_provedor_data date default null,
-  p_credencial_recusada boolean default false
+  p_credencial_recusada boolean default false,
+  p_falha_provedor boolean default false
 )
 returns text
 language plpgsql
@@ -446,6 +457,7 @@ declare
   v_rec_precisao text;
   v_rec_em timestamptz;
   v_rec_data date;
+  v_eh_falha_provedor boolean := coalesce(p_falha_provedor, false) or coalesce(p_credencial_recusada, false);
 begin
   if p_status_provedor is null or p_status_provedor not in (
     'RECEIVED', 'CONFIRMED', 'PENDING', 'OVERDUE', 'DESCONHECIDO',
@@ -536,6 +548,55 @@ begin
         'motivo', coalesce(v_motivo, 'credencial_recusada')
       )
     );
+  end if;
+
+  -- Falha do provedor em aviso (401/403, 429, 5xx, rede/tempo): NÃO gasta `tentativas` do aviso,
+  -- mesmo que `v_cob_id` ainda seja nulo. Aplica espera crescente até 1 h e alerta 1x por episódio.
+  if p_status_provedor = 'CONSULTA_FALHOU' and p_aviso_id is not null and v_eh_falha_provedor then
+    select * into v_proc from privado.pagamento_aviso_processamento where aviso_id = p_aviso_id for update;
+    if found and v_proc.estado not in ('aplicado', 'ignorado', 'falhou') then
+      v_novas_falhas := v_proc.falhas_provedor + 1;
+      v_espera := case v_novas_falhas
+        when 1 then interval '2 minutes'
+        when 2 then interval '10 minutes'
+        when 3 then interval '30 minutes'
+        else interval '1 hour'
+      end;
+
+      update privado.pagamento_aviso_processamento
+         set estado = 'pendente',
+             falhas_provedor = v_novas_falhas,
+             proxima_tentativa_em = v_agora + v_espera,
+             cobranca_id = coalesce(cobranca_id, v_cob_id),
+             ultimo_motivo = coalesce(v_motivo, 'consulta_falhou'),
+             atualizado_em = v_agora
+       where aviso_id = p_aviso_id;
+
+      select * into v_rec_estado
+        from privado.pagamento_reconciliacao_estado
+       where id
+         for update;
+
+      update privado.pagamento_reconciliacao_estado
+         set falhas_provedor = falhas_provedor + 1,
+             alerta_episodio_emitido = case
+               when falhas_provedor + 1 >= 3 then true
+               else alerta_episodio_emitido
+             end,
+             atualizado_em = v_agora
+       where id;
+
+      if v_rec_estado.falhas_provedor + 1 >= 3 and not v_rec_estado.alerta_episodio_emitido then
+        perform privado.registrar_falha_execucao(
+          'aplicar_avisos',
+          'provedor_reconciliacao_indisponivel',
+          jsonb_build_object('falhas_seguidas', v_rec_estado.falhas_provedor + 1)
+        );
+      end if;
+
+      return 'reagendado_falha_provedor';
+    end if;
+    return 'consulta_falhou';
   end if;
 
   -- Sem par local: nunca cria cobrança a partir de aviso; tenta de novo com espera crescente e alerta no fim.
@@ -1186,13 +1247,13 @@ end $$;
 revoke all on function
   privado.aplicar_consulta_cobranca_pagamento(
     bigint, uuid, text, text, text, text, text, bigint, text, bigint, text, integer,
-    text, timestamptz, date, boolean
+    text, timestamptz, date, boolean, boolean
   )
 from public, anon, authenticated;
 
 grant execute on function
   privado.aplicar_consulta_cobranca_pagamento(
     bigint, uuid, text, text, text, text, text, bigint, text, bigint, text, integer,
-    text, timestamptz, date, boolean
+    text, timestamptz, date, boolean, boolean
   )
 to service_role;
