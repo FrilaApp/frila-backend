@@ -7,15 +7,17 @@
 // O ciclo, por mensagem `{ midia_id, reanalise? }`:
 // 1. Lê a linha de `privado.midia`. Se não está mais `em_analise` (removida, já analisada),
 //    a mensagem sai da fila sem efeito: é o que torna a função idempotente.
-// 2. Baixa o objeto do bucket privado `midia-perfil`.
-// 3. Valida os magic bytes JPEG (FF D8 FF) e lê largura e altura nos marcadores SOF0/SOF2.
-//    Fora do permitido, a mídia é `recusada` e a mensagem sai da fila.
-// 4. Remove do arquivo os segmentos de metadados (APP1: EXIF, GPS, XMP; APP13: IPTC; COM) e
-//    os bytes soltos depois do EOI, e grava o resultado de volta em `storage_path` (RN15).
-// 5. Gera a miniatura no servidor e grava em `perfil/<midia_id>_thumb.jpg`.
-// 6. Chama o provedor de moderação e só então marca `aprovada` ou `recusada`. Se o provedor FALHA, a
-//    foto volta à fila com espera crescente; esgotados os envios (`privado.foto_tem_envio_disponivel`),
-//    vira `nao_publicada` com motivo `nao_analisada`.
+// 2. Com provedor externo, confere se a foto pode ser enviada e se ele respondeu bem há menos de 15
+//    minutos. Se não respondeu, testa com imagem sintética ANTES de baixar. Teste falho não toca em foto.
+// 3. Baixa o objeto do bucket privado `midia-perfil`. Valida os magic bytes JPEG (FF D8 FF) e lê largura
+//    e altura nos marcadores SOF0/SOF2. Fora do permitido, a mídia é `recusada` e sai da fila.
+// 4. Tira os segmentos de metadados (APP1: EXIF, GPS, XMP; APP13: IPTC; COM) e os bytes soltos depois do
+//    EOI, sem recodificar. Só se algo mudou, grava o resultado em `storage_path` (RN15): uma vez por foto.
+// 5. Recodifica o original e gera a miniatura, em memória, e chama o provedor. Se ele FALHA, a foto volta
+//    à fila com espera crescente e nada é regravado; esgotados os envios
+//    (`privado.foto_tem_envio_disponivel`), vira `nao_publicada` com motivo `nao_analisada`.
+// 6. Com o veredito guardado no banco, grava a miniatura (`perfil/<midia_id>_thumb.jpg`), depois o original,
+//    e só então marca `aprovada`. Se o Storage falhar aqui, a próxima rodada refaz só a gravação.
 //
 // FALHA FECHADA. Qualquer dúvida mantém `em_analise`: nada é publicado e a mensagem NÃO sai
 // da fila, voltando quando a visibilidade expira. Vale para erro de rede, de Storage, de
@@ -580,22 +582,35 @@ export interface MensagemModeracao {
   reanalise: boolean;
 }
 
+/** Resposta do provedor que ainda não foi aplicada à foto. Vale só para os bytes destes hashes. */
+export interface VereditoGuardado {
+  aprovada: boolean;
+  /** SHA-256 do arquivo sem metadados. */
+  hashEntrada: string;
+  /** SHA-256 do arquivo recodificado. */
+  hashSaida: string;
+}
+
 export interface MidiaModeracao {
   id: string;
   storage_path: string;
   estado: string;
+  veredito: VereditoGuardado | null;
 }
 
 export type ReservaChamada = "ok" | "teto_mensal" | "limite_foto" | "parada" | "em_andamento" | "esgotada";
+/** Resposta de `privado.liberar_analise_da_foto`, dada antes do download. */
+export type Liberacao = Exclude<ReservaChamada, "ok"> | "seguir" | "testar" | "em_espera";
 export type TipoDeFalha = "provedor" | "imagem" | "configuracao";
+export type ResultadoSonda = "sucesso" | "falha" | "configuracao";
 
 /**
  * Resultado de `reservarChamada`. `consumoMes` é o total do mês DEPOIS da reserva. `avisarCota` diz se
  * ESTA reserva deve emitir o aviso de cota: o banco decide, na mesma transação e sob a mesma trava,
  * pelo consumo no limiar ou acima dele e pela marca (provedor, mês, limiar) ainda não gravada.
  */
-export interface ResultadoReserva {
-  resultado: ReservaChamada;
+export interface ResultadoReserva<R = ReservaChamada> {
+  resultado: R;
   consumoMes: number;
   avisarCota: boolean;
 }
@@ -627,6 +642,29 @@ export async function reservarViaFuncao(
   if (!linha) throw new Error("reservar_envio_da_foto não devolveu linha");
   return {
     resultado: String(linha.resultado) as ReservaChamada,
+    consumoMes: Number(linha.consumo_mes),
+    avisarCota: linha.avisar_cota === true,
+  };
+}
+
+/** Chama `privado.liberar_analise_da_foto`. Em `testar`, a chamada do teste já está contada no teto do mês. */
+export async function liberarViaFuncao(
+  sql: SqlTag,
+  msg: Pick<MensagemModeracao, "midia_id" | "reanalise">,
+  provedor: string,
+  mes: string,
+  tetoMensal: number,
+): Promise<ResultadoReserva<Liberacao>> {
+  const linhas = await sql`
+    select resultado, consumo_mes, avisar_cota
+      from privado.liberar_analise_da_foto(
+             ${msg.midia_id}::uuid, ${msg.reanalise}::boolean, ${provedor}::text, ${mes}::text,
+             ${tetoMensal}::integer, ${PERCENTUAL_AVISO_COTA}::integer)
+  `;
+  const linha = linhas[0];
+  if (!linha) throw new Error("liberar_analise_da_foto não devolveu linha");
+  return {
+    resultado: String(linha.resultado) as Liberacao,
     consumoMes: Number(linha.consumo_mes),
     avisarCota: linha.avisar_cota === true,
   };
@@ -682,7 +720,21 @@ export interface SqlClient {
   /** Para por configuração inválida; devolve se esta execução deve avisar. */
   pararPorConfiguracao: () => Promise<boolean>;
   registrarFalha: (msg: MensagemModeracao, tipo: TipoDeFalha) => Promise<ResultadoFalha>;
-  registrarVeredito: (midiaId: string) => Promise<void>;
+  /** Guarda o veredito até a foto ser gravada. */
+  registrarVeredito: (midiaId: string, veredito: VereditoGuardado) => Promise<void>;
+  /** O arquivo guardado não é o que foi analisado: a foto volta a poder ser enviada, dentro do teto. */
+  descartarVeredito: (midiaId: string) => Promise<void>;
+  /** Antes do download: diz se a foto segue, espera, ou se esta execução deve testar o provedor. */
+  liberarAnalise: (
+    msg: MensagemModeracao,
+    provedor: string,
+    mes: string,
+    tetoMensal: number,
+  ) => Promise<ResultadoReserva<Liberacao>>;
+  /** Resultado do teste automático. Não vale para religar. */
+  registrarSonda: (resultado: ResultadoSonda) => Promise<Omit<ResultadoFalha, "encerrada">>;
+  /** Devolve a foto à fila com espera, quando o problema não é do provedor. */
+  adiarFoto: (msgId: number, motivo: MotivoDeAdiamento) => Promise<void>;
   /** Reserva a chamada do teste no teto do mês; false com o teto esgotado. */
   reservarTeste: (provedor: string, mes: string, tetoMensal: number) => Promise<boolean>;
   registrarTeste: (provedor: string, sucesso: boolean) => Promise<void>;
@@ -708,6 +760,8 @@ export interface SqlClient {
   confirmarAvisoCota: (provedor: string, mes: string, limiarPercentual: number) => Promise<void>;
   encerrar?: () => Promise<void>;
 }
+
+export type MotivoDeAdiamento = "storage" | "memoria";
 
 export interface HandlerDeps {
   fetchFn?: typeof fetch;
@@ -744,8 +798,25 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
       return linha?.avisar === true;
     },
     registrarFalha: (msg, tipo) => registrarFalhaNoBanco(sql as unknown as SqlTag, msg, tipo),
-    async registrarVeredito(midiaId) {
-      await sql`select privado.registrar_veredito_da_foto(${midiaId}::uuid)`;
+    async registrarVeredito(midiaId, v) {
+      await sql`
+        select privado.registrar_veredito_da_foto(
+                 ${midiaId}::uuid, ${v.aprovada}::boolean, ${v.hashEntrada}::text, ${v.hashSaida}::text)
+      `;
+    },
+    async descartarVeredito(midiaId) {
+      await sql`select privado.descartar_veredito_da_foto(${midiaId}::uuid)`;
+    },
+    liberarAnalise: (msg, provedor, mes, teto) =>
+      liberarViaFuncao(sql as unknown as SqlTag, msg, provedor, mes, teto),
+    async registrarSonda(resultado) {
+      const [linha] = await sql`
+        select parada, avisar from privado.registrar_sonda_moderacao(${resultado}::text)
+      `;
+      return { parada: linha?.parada !== false, avisar: linha?.avisar === true };
+    },
+    async adiarFoto(msgId, motivo) {
+      await sql`select privado.adiar_foto(${msgId}::bigint, ${motivo}::text)`;
     },
     async reservarTeste(provedor, mes, tetoMensal) {
       const [linha] = await sql`
@@ -773,15 +844,21 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
     },
     async obterMidia(id) {
       const res = await sql`
-        select id::text as id, storage_path, estado
-          from privado.midia
-         where id = ${id}::uuid
+        select m.id::text as id, m.storage_path, m.estado, v.aprovada, v.hash_entrada, v.hash_saida
+          from privado.midia m
+          left join privado.moderacao_veredito v on v.midia_id = m.id
+         where m.id = ${id}::uuid
       `;
       if (res.length === 0) return null;
       return {
         id: String(res[0].id),
         storage_path: String(res[0].storage_path),
         estado: String(res[0].estado),
+        veredito: res[0].hash_entrada === null ? null : {
+          aprovada: res[0].aprovada === true,
+          hashEntrada: String(res[0].hash_entrada),
+          hashSaida: String(res[0].hash_saida),
+        },
       };
     },
     async marcarAprovada(id) {
@@ -887,13 +964,17 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
 
 /** Falha transitória: a mídia continua `em_analise` e a mensagem volta à fila. */
 class FalhaTransitoria extends Error {
-  constructor(public motivo: string, public status = 0) {
+  constructor(public motivo: string, public status = 0, public adiar?: MotivoDeAdiamento) {
     super(motivo);
   }
 }
 
-/** A chave virou durante o lote: a foto não foi enviada nem gastou reserva, e o lote para. */
-class ModeracaoParada extends Error {}
+/** Nenhuma foto deve seguir agora: moderação parada, ou provedor sem responder ao teste. O lote para aqui. */
+class LoteInterrompido extends Error {
+  constructor(public parada: boolean) {
+    super("lote_interrompido");
+  }
+}
 
 interface ContextoStorage {
   fetchFn: typeof fetch;
@@ -920,16 +1001,16 @@ async function baixarObjeto(ctx: ContextoStorage, caminho: string): Promise<Uint
       signal: AbortSignal.timeout(TIMEOUT_REDE_MS),
     });
   } catch (_err) {
-    throw new FalhaTransitoria("storage_indisponivel", 0);
+    throw new FalhaTransitoria("storage_indisponivel", 0, "storage");
   }
   if (!resp.ok) {
     await resp.body?.cancel().catch(() => {});
-    throw new FalhaTransitoria("storage_download", resp.status);
+    throw new FalhaTransitoria("storage_download", resp.status, "storage");
   }
   try {
     return new Uint8Array(await resp.arrayBuffer());
   } catch (_err) {
-    throw new FalhaTransitoria("storage_download", 0);
+    throw new FalhaTransitoria("storage_download", 0, "storage");
   }
 }
 
@@ -943,11 +1024,11 @@ async function gravarObjeto(ctx: ContextoStorage, caminho: string, bytes: Uint8A
       signal: AbortSignal.timeout(TIMEOUT_REDE_MS),
     });
   } catch (_err) {
-    throw new FalhaTransitoria("storage_indisponivel", 0);
+    throw new FalhaTransitoria("storage_indisponivel", 0, "storage");
   }
   if (!resp.ok) {
     await resp.body?.cancel().catch(() => {});
-    throw new FalhaTransitoria("storage_upload", resp.status);
+    throw new FalhaTransitoria("storage_upload", resp.status, "storage");
   }
   await resp.body?.cancel().catch(() => {});
 }
@@ -995,6 +1076,21 @@ export function imagemDeTeste(): Uint8Array {
   return new Uint8Array(jpeg.encode({ data, width: lado, height: lado }, QUALIDADE_MINIATURA).data);
 }
 
+/** Manda a imagem de teste. Reprovar um degradê também é falha: o provedor respondeu, mas o veredito não serve. */
+async function sondar(provedor: ProvedorModeracao): Promise<{ sucesso: boolean; status: number }> {
+  try {
+    const imagem = imagemDeTeste();
+    return { sucesso: (await provedor.analisar({ original: imagem, miniatura: imagem })).aprovada, status: 200 };
+  } catch (err) {
+    return { sucesso: false, status: err instanceof ErroProvedor ? err.status : 0 };
+  }
+}
+
+async function sha256(bytes: Uint8Array): Promise<string> {
+  const resumo = await crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
+  return Array.from(new Uint8Array(resumo), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Teste pedido por gente, com a moderação parada ou não, no mesmo provedor que vai moderar e depois da
  * mesma guarda (`exigirProvedorReal`): `local` só chega aqui onde é permitido, nunca em HOST_PROD. Provedor
@@ -1014,16 +1110,7 @@ async function testarProvedor(
     return erro(500, "erro_interno");
   }
 
-  let sucesso = false;
-  let status = 0;
-  try {
-    const imagem = imagemDeTeste();
-    // Reprovar um degradê também é falha: o provedor respondeu, mas o veredito não serve.
-    sucesso = (await provedor.analisar({ original: imagem, miniatura: imagem })).aprovada;
-    status = 200;
-  } catch (err) {
-    status = err instanceof ErroProvedor ? err.status : 0;
-  }
+  const { sucesso, status } = await sondar(provedor);
   try {
     await sqlClient.registrarTeste(provedor.nome, sucesso);
   } catch (_err) {
@@ -1089,6 +1176,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         return resposta(200, {
           ok: true,
           parada: true,
+          em_espera: false,
           mensagens_lidas: 0,
           aprovadas: 0,
           recusadas: 0,
@@ -1144,6 +1232,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
 
     const contagem = { aprovadas: 0, recusadas: 0, nao_publicadas: 0, ignoradas: 0 };
     let parada = false;
+    let emEspera = false;
     let naoProcessadas = 0;
     const pendentes: Pendente[] = [];
     const alertas: Array<{ midia_id: string; msg_id: number; read_ct: number }> = [];
@@ -1176,6 +1265,14 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return "nao_publicada";
     };
 
+    const avisarParada = (configuracao: boolean, status: number): void =>
+      alerta({
+        evento: "moderacao_parada_automatica",
+        motivo: configuracao ? "configuracao_invalida" : "falhas_do_provedor",
+        provedor: provedor.nome,
+        status,
+      });
+
     /** Registra a falha e para o lote se a moderação parou, ou se não deu para registrar. Devolve se a foto encerrou. */
     const registrarFalha = async (msg: MensagemModeracao, status: number): Promise<boolean> => {
       const tipo: TipoDeFalha = STATUS_DE_CONFIGURACAO.has(status)
@@ -1186,14 +1283,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       try {
         const r = await sqlClient.registrarFalha(msg, tipo);
         parada = r.parada;
-        if (r.avisar) {
-          alerta({
-            evento: "moderacao_parada_automatica",
-            motivo: tipo === "configuracao" ? "configuracao_invalida" : "falhas_do_provedor",
-            provedor: provedor.nome,
-            status,
-          });
-        }
+        if (r.avisar) avisarParada(tipo === "configuracao", status);
         return r.encerrada;
       } catch (_err) {
         // Sem registrar a falha, seguir gastaria o envio das outras fotos às cegas.
@@ -1201,6 +1291,71 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         alerta({ evento: "moderacao_falha_nao_registrada", provedor: provedor.nome, status });
         return false;
       }
+    };
+
+    /** Aviso de cota e tudo o que impede a foto de seguir. Nulo: pode seguir. */
+    const impedimento = async (
+      msg: MensagemModeracao,
+      mes: string,
+      { resultado: reserva, consumoMes, avisarCota }: ResultadoReserva<ReservaChamada | Liberacao>,
+    ): Promise<Desfecho | null> => {
+      if (reserva === "parada") throw new LoteInterrompido(true);
+      // O banco decide, sob a mesma trava da conta: consumo no limiar ou acima E marca (provedor, mês,
+      // limiar) ainda não gravada (ou pendente com lease vencido). Um aviso por mês e por limiar, mesmo
+      // que a reserva falhe por teto mensal ou limite por foto (B-080 ajuste 2).
+      if (avisarCota) {
+        alerta({
+          evento: "moderacao_cota_mensal_80",
+          provedor: provedor.nome,
+          mes,
+          teto: tetoMensal,
+          consumo: consumoMes,
+          limiar_percentual: PERCENTUAL_AVISO_COTA,
+        });
+        try {
+          await sqlClient.confirmarAvisoCota(provedor.nome, mes, PERCENTUAL_AVISO_COTA);
+        } catch (_err) {
+          alerta({
+            evento: "moderacao_cota_aviso_nao_confirmado",
+            provedor: provedor.nome,
+            mes,
+          });
+        }
+      }
+      if (reserva === "em_espera") throw new LoteInterrompido(false);
+      if (reserva === "esgotada") return avisarEsgotada(msg.midia_id);
+      // Outra execução espera a resposta do provedor para esta mesma foto.
+      if (reserva === "em_andamento") throw new FalhaTransitoria("envio_em_andamento", 0);
+      if (reserva === "teto_mensal") {
+        alerta({ evento: "moderacao_teto_mensal_estourado", provedor: provedor.nome, mes, teto: tetoMensal });
+        throw new FalhaTransitoria("teto_mensal", 0);
+      }
+      // Regra antiga: foto presa desde antes da migração 20261223110000. Só gente a encerra.
+      if (reserva === "limite_foto") {
+        alerta({ evento: "moderacao_limite_por_foto", provedor: provedor.nome, midia_id: msg.midia_id });
+        throw new FalhaTransitoria("limite_por_foto", 0);
+      }
+      return null;
+    };
+
+    /** Antes do download: se o provedor não respondeu bem há pouco, testa. Teste falho interrompe o lote. */
+    const liberar = async (msg: MensagemModeracao): Promise<Desfecho | null> => {
+      const mes = mesDe(agora());
+      const liberacao = await sqlClient.liberarAnalise(msg, provedor.nome, mes, tetoMensal);
+      const fim = await impedimento(msg, mes, liberacao);
+      if (fim || liberacao.resultado !== "testar") return fim;
+
+      const { sucesso, status } = await sondar(provedor);
+      const configuracao = !sucesso && STATUS_DE_CONFIGURACAO.has(status);
+      if (!sucesso) alerta({ evento: "moderacao_teste_automatico_falhou", provedor: provedor.nome, status });
+      const r = await sqlClient.registrarSonda(sucesso ? "sucesso" : configuracao ? "configuracao" : "falha").catch(() => {
+        // Sem registrar, outra execução testaria de novo sem espera: para o lote, como numa falha não contada.
+        alerta({ evento: "moderacao_falha_nao_registrada", provedor: provedor.nome, status });
+        return { parada: true, avisar: false };
+      });
+      if (r.avisar) avisarParada(configuracao, status);
+      if (!sucesso || r.parada) throw new LoteInterrompido(r.parada);
+      return null;
     };
 
     const processar = async (msg: MensagemModeracao): Promise<Desfecho> => {
@@ -1215,6 +1370,12 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         return "ignorada";
       }
 
+      let veredito = midia.veredito;
+      if (provedor.externo && !veredito) {
+        const fim = await liberar(msg);
+        if (fim) return fim;
+      }
+
       const original = await baixarObjeto(ctx, midia.storage_path);
 
       if (original.length > TAMANHO_MAXIMO_BYTES) return await recusar(msg, "formato_invalido", []);
@@ -1223,6 +1384,32 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       if (!dimensoesValidas(analise.largura, analise.altura)) {
         return await recusar(msg, "dimensoes_invalidas", []);
       }
+
+      // Veredito guardado: o arquivo ainda é o que foi analisado (falta gravar), já é o publicado (falta só
+      // aprovar) ou é outro (não vale). A entrada vem primeiro: se os dois hashes coincidem, regravar é seguro.
+      const hashEntrada = await sha256(analise.sanitizado);
+      let jaGravada = false;
+      if (veredito && veredito.hashEntrada !== hashEntrada) {
+        if (veredito.hashSaida === await sha256(original)) {
+          jaGravada = true;
+        } else {
+          await sqlClient.descartarVeredito(midia.id);
+          veredito = null;
+          const fim = provedor.externo ? await liberar(msg) : null;
+          if (fim) return fim;
+        }
+      }
+
+      const caminhoThumb = caminhoMiniatura(midia.id);
+      const gravados: string[] = jaGravada ? [caminhoThumb, midia.storage_path] : [];
+      const gravar = async (caminho: string, bytes: Uint8Array): Promise<void> => {
+        gravados.push(caminho); // antes: gravação com resposta perdida também precisa de limpeza
+        await gravarObjeto(ctx, caminho, bytes);
+      };
+
+      // RN15: metadado não fica guardado enquanto a foto espera. Tirar não perde qualidade, e na próxima
+      // rodada o arquivo já está igual.
+      if (!jaGravada && hashEntrada !== await sha256(original)) await gravar(midia.storage_path, analise.sanitizado);
 
       let originalRecodificado: Uint8Array;
       let miniatura: Uint8Array;
@@ -1234,61 +1421,19 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         // Grande demais para a memória: falha fechada, sem culpar a foto.
         if (err instanceof ErroMiniaturaExcedeMemoria) {
           alerta({ evento: "moderacao_miniatura_excede_memoria", midia_id: midia.id });
-          throw new FalhaTransitoria("miniatura_excede_memoria", 0);
+          throw new FalhaTransitoria("miniatura_excede_memoria", 0, "memoria");
         }
         // O decodificador não leu um JPEG com cabeçalho válido: reler não muda o resultado.
-        return await recusar(msg, "formato_invalido", []);
+        return await recusar(msg, "formato_invalido", gravados);
       }
 
-      const caminhoThumb = caminhoMiniatura(midia.id);
-      await gravarObjeto(ctx, midia.storage_path, originalRecodificado);
-      await gravarObjeto(ctx, caminhoThumb, miniatura);
-      const gravados = [midia.storage_path, caminhoThumb];
-
-      let aprovada = true;
-      if (provedor.externo) {
+      let aprovada: boolean;
+      if (veredito) {
+        aprovada = veredito.aprovada;
+      } else if (provedor.externo) {
         const mes = mesDe(agora());
-        const { resultado: reserva, consumoMes, avisarCota } = await sqlClient.reservarChamada(
-          msg,
-          provedor.nome,
-          mes,
-          tetoMensal,
-        );
-        if (reserva === "parada") throw new ModeracaoParada();
-        // O banco decide, sob a mesma trava da conta: consumo no limiar ou acima E marca (provedor, mês,
-        // limiar) ainda não gravada (ou pendente com lease vencido). Um aviso por mês e por limiar, mesmo
-        // que a reserva falhe por teto mensal ou limite por foto (B-080 ajuste 2).
-        if (avisarCota) {
-          alerta({
-            evento: "moderacao_cota_mensal_80",
-            provedor: provedor.nome,
-            mes,
-            teto: tetoMensal,
-            consumo: consumoMes,
-            limiar_percentual: PERCENTUAL_AVISO_COTA,
-          });
-          try {
-            await sqlClient.confirmarAvisoCota(provedor.nome, mes, PERCENTUAL_AVISO_COTA);
-          } catch (_err) {
-            alerta({
-              evento: "moderacao_cota_aviso_nao_confirmado",
-              provedor: provedor.nome,
-              mes,
-            });
-          }
-        }
-        if (reserva === "esgotada") return avisarEsgotada(midia.id);
-        // Outra execução espera a resposta do provedor para esta mesma foto.
-        if (reserva === "em_andamento") throw new FalhaTransitoria("envio_em_andamento", 0);
-        if (reserva === "teto_mensal") {
-          alerta({ evento: "moderacao_teto_mensal_estourado", provedor: provedor.nome, mes, teto: tetoMensal });
-          throw new FalhaTransitoria("teto_mensal", 0);
-        }
-        // Regra antiga: foto presa desde antes da migração 20261223110000. Só gente a encerra.
-        if (reserva === "limite_foto") {
-          alerta({ evento: "moderacao_limite_por_foto", provedor: provedor.nome, midia_id: midia.id });
-          throw new FalhaTransitoria("limite_por_foto", 0);
-        }
+        const fim = await impedimento(msg, mes, await sqlClient.reservarChamada(msg, provedor.nome, mes, tetoMensal));
+        if (fim) return fim;
         try {
           aprovada = (await provedor.analisar({ original: originalRecodificado, miniatura })).aprovada;
         } catch (err) {
@@ -1297,13 +1442,21 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
           if (await registrarFalha(msg, status)) return avisarEsgotada(midia.id);
           throw new FalhaTransitoria("provedor_indisponivel", status);
         }
-        // Se não registrar, o pior que acontece é parar cedo demais; o veredito desta foto continua valendo.
-        await sqlClient.registrarVeredito(midia.id).catch(() => {});
+        // Se não registrar, o veredito vale nesta rodada; só se perde se o Storage também falhar agora.
+        const hashSaida = await sha256(originalRecodificado);
+        await sqlClient.registrarVeredito(midia.id, { aprovada, hashEntrada, hashSaida }).catch(() => {});
       } else {
         aprovada = (await provedor.analisar({ original: originalRecodificado, miniatura })).aprovada;
       }
 
       if (!aprovada) return await recusar(msg, "conteudo_improprio", gravados);
+
+      // Só com aprovação, e antes de marcar. A miniatura vai primeiro: se algo falhar no meio, o original
+      // continua sendo o que foi analisado.
+      if (!jaGravada) {
+        await gravar(caminhoThumb, miniatura);
+        await gravar(midia.storage_path, originalRecodificado);
+      }
 
       const mudou = await sqlClient.marcarAprovada(midia.id);
       if (!mudou) {
@@ -1334,8 +1487,9 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         else if (desfecho === "nao_publicada") contagem.nao_publicadas += 1;
         else contagem.ignoradas += 1;
       } catch (err) {
-        if (err instanceof ModeracaoParada) {
-          parada = true;
+        if (err instanceof LoteInterrompido) {
+          parada = err.parada;
+          emEspera = !err.parada;
           naoProcessadas = mensagens.length - i;
           break;
         }
@@ -1343,6 +1497,13 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         const falha = err instanceof FalhaTransitoria
           ? err
           : new FalhaTransitoria("erro_interno", 0);
+        if (falha.adiar) {
+          if (falha.adiar === "storage") {
+            alerta({ evento: "moderacao_storage_indisponivel", midia_id: msg.midia_id, status: falha.status, read_ct: msg.read_ct });
+          }
+          // Sem gravar a espera, vale a da visibilidade da fila.
+          await sqlClient.adiarFoto(msg.msg_id, falha.adiar).catch(() => {});
+        }
         pendentes.push({
           midia_id: msg.midia_id,
           msg_id: msg.msg_id,
@@ -1366,6 +1527,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
     return resposta(200, {
       ok: true,
       parada,
+      em_espera: emEspera,
       mensagens_lidas: mensagens.length,
       aprovadas: contagem.aprovadas,
       recusadas: contagem.recusadas,

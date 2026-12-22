@@ -2,11 +2,12 @@
 --
 -- Envios da foto ao provedor de moderação (20261223110000): até 3 quando ele falha, com espera de 2 e 10 minutos; depois,
 -- nao_publicada/nao_analisada. Nova análise dá um envio extra, 4 no total. Teto mensal e parada não gastam nem encerram.
--- A parada conta fotos diferentes. Foto anterior à migração não muda sozinha: só por lista explícita, tudo ou nada.
+-- A parada conta fotos diferentes. Sem resposta boa recente do provedor, uma execução testa antes de a foto ser baixada, e
+-- teste falho põe todas em espera. O veredito fica guardado até a foto ser gravada. Foto anterior à migração não muda sozinha: só por lista explícita, tudo ou nada.
 -- Massa sintética; o arquivo desfaz tudo no rollback.
 
 begin;
-select plan(54);
+select plan(101);
 
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local "frila.agora" = '2026-12-23 12:00:00+00';
@@ -32,6 +33,14 @@ create function pg_temp.msg(n integer) returns bigint language sql as $$
   select max(msg_id) from pgmq.q_moderacao_midia where message->>'midia_id' = pg_temp.f(n)::text $$;
 create function pg_temp.reservar(n integer, extra boolean default false, teto integer default 5000) returns text language sql as $$
   select resultado from privado.reservar_envio_da_foto(pg_temp.f(n), extra, 'azure', '2099-08', teto, 80) $$;
+create function pg_temp.liberar(n integer, extra boolean default false, teto integer default 5000) returns text language sql as $$
+  select resultado from privado.liberar_analise_da_foto(pg_temp.f(n), extra, 'azure', '2099-08', teto, 80) $$;
+create function pg_temp.sonda(r text) returns text language sql as $$
+  select parada || '/' || avisar from privado.registrar_sonda_moderacao(r) $$;
+create function pg_temp.veredito(n integer) returns void language sql as $$
+  select privado.registrar_veredito_da_foto(pg_temp.f(n), true, repeat('a', 64), repeat('b', 64)) $$;
+create function pg_temp.guardado(n integer) returns boolean language sql as $$
+  select exists (select 1 from privado.moderacao_veredito where midia_id = pg_temp.f(n)) $$;
 create function pg_temp.falhar(n integer, extra boolean default false, tipo text default 'provedor') returns text language sql as $$
   select parada || '/' || avisar || '/' || encerrada
     from privado.registrar_falha_da_foto(pg_temp.f(n), coalesce(pg_temp.msg(n), 0), extra, tipo) $$;
@@ -48,11 +57,16 @@ create function pg_temp.espera(n integer) returns integer language sql volatile 
 select ok(has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute')
           and not has_function_privilege('anon', f, 'execute'), 'só o service_role executa ' || f)
   from unnest(array['privado.reservar_envio_da_foto(uuid,boolean,text,text,integer,integer)',
-    'privado.registrar_falha_da_foto(uuid,bigint,boolean,text)', 'privado.registrar_veredito_da_foto(uuid)',
+    'privado.registrar_falha_da_foto(uuid,bigint,boolean,text)', 'privado.registrar_veredito_da_foto(uuid,boolean,text,text)',
+    'privado.descartar_veredito_da_foto(uuid)', 'privado.registrar_sonda_moderacao(text)', 'privado.adiar_foto(bigint,text)',
+    'privado.liberar_analise_da_foto(uuid,boolean,text,text,integer,integer)',
     'privado.conferir_fotos_presas(uuid[])', 'privado.encerrar_fotos_presas(uuid[])']) f;
 select ok(not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'),
   'o app não executa ' || f)
-  from unnest(array['privado.foto_tem_envio_disponivel(uuid,boolean)', 'privado.encerrar_foto_sem_analise(uuid)']) f;
+  from unnest(array['privado.foto_tem_envio_disponivel(uuid,boolean)', 'privado.encerrar_foto_sem_analise(uuid)',
+    'privado.impedimento_de_envio(uuid,boolean)', 'privado.apagar_veredito_da_foto()']) f;
+select ok(not has_table_privilege('authenticated', 'privado.moderacao_veredito', 'select')
+          and not has_table_privilege('anon', 'privado.moderacao_veredito', 'select'), 'o app não lê os vereditos');
 
 -- ── 2. Três envios, com espera, e o fim ───────────────────────────────────────
 select pg_temp.enfileirar(1);
@@ -85,8 +99,13 @@ select is(pg_temp.envios(1), 4, 'quatro envios no total');
 
 -- ── 4. Só se repete o que falhou ──────────────────────────────────────────────
 select pg_temp.reservar(2);
-select privado.registrar_veredito_da_foto(pg_temp.f(2));
+select pg_temp.veredito(2);
 select is((select falhas_seguidas from privado.moderacao_controle), 0, 'veredito zera as falhas');
+select is(pg_temp.reservar(2) || '/' || pg_temp.foto(2), 'em_andamento/em_analise/-',
+  'com veredito guardado, outra execução não envia nem encerra a foto');
+update privado.midia set estado = 'recusada', motivo_recusa = 'foto_inadequada' where id = pg_temp.f(2);
+select is(pg_temp.guardado(2), false, 'midia_apaga_veredito: o veredito some quando a foto sai de em_analise');
+update privado.midia set estado = 'em_analise', motivo_recusa = null where id = pg_temp.f(2);
 select is(pg_temp.reservar(2), 'esgotada', 'envio com veredito não se repete');
 select pg_temp.reservar(3);
 set local "frila.agora" = '2026-12-23 12:03:00+00';
@@ -148,6 +167,90 @@ select is(pg_temp.foto(11), 'em_analise/-', 'e nenhuma muda');
 select is(privado.encerrar_fotos_presas(array[pg_temp.f(11), pg_temp.f(11)]), 1, 'encerra a lista conferida');
 select is(pg_temp.foto(11) || '/' || (pg_temp.msg(11) is null), 'nao_publicada/nao_analisada/true', 'com o estado final, fora da fila');
 select is(pg_temp.foto(12), 'em_analise/-', 'e a presa que não estava na lista não muda');
+
+-- ── 8. Testar o provedor antes de baixar ──────────────────────────────────────
+set local "frila.agora" = '2026-12-23 13:00:00+00';
+set local frila.agendador_secret = 'segredo-971';
+update privado.moderacao_controle
+   set parada = false, falhas_seguidas = 0, testes_falhos = 0, espera_ate = null, sonda_em = null, servico_ok_em = null;
+delete from privado.alerta_emitido where codigo like 'moderacao_parada_%';
+create temp table antes as select count(*) as n from privado.moderacao_chamada;
+select pg_temp.enfileirar(14);
+
+select is(pg_temp.liberar(12), 'limite_foto', 'foto presa não provoca teste');
+select is(pg_temp.liberar(14, false, 0), 'teto_mensal', 'teto do mês também não');
+select is((select count(*) from privado.moderacao_chamada), (select n from antes), 'e nenhum dos dois gasta cota');
+select is(pg_temp.liberar(14), 'testar', 'sem resposta boa recente, a primeira execução testa');
+select is(pg_temp.liberar(15), 'em_espera', 'a segunda espera o teste da primeira');
+select is((select count(*) from privado.moderacao_chamada), (select n + 1 from antes), 'um teste só, contado no teto do mês');
+select is(pg_temp.envios(14), 0, 'e não no envio da foto');
+set local "frila.agora" = '2026-12-23 13:02:01+00';
+select is(pg_temp.liberar(14), 'testar', 'teste de execução que morreu vence em 2 minutos');
+
+select is(pg_temp.sonda('falha'), 'false/false', 'o primeiro teste falho não para');
+select is(pg_temp.liberar(14), 'em_espera', 'mas põe todas as fotos em espera');
+select is((select espera_ate - privado.agora() from privado.moderacao_controle), interval '2 minutes', 'de 2 minutos');
+select is(privado.disparar_moderar_midia(), null, 'na espera, nem cron nem gatilho chamam a função');
+set local "frila.agora" = '2026-12-23 13:04:02+00';
+select isnt(privado.disparar_moderar_midia(), null, 'passada a espera, chamam');
+select is(pg_temp.liberar(14), 'testar', 'e a foto provoca novo teste');
+select pg_temp.sonda('falha');
+select is((select espera_ate - privado.agora() from privado.moderacao_controle), interval '10 minutes', 'a segunda espera é de 10 minutos');
+select is(pg_temp.sonda('falha'), 'true/true', 'o terceiro teste falho para, com um aviso');
+select is((select parada_motivo || '/' || falhas_seguidas from privado.moderacao_controle), 'falhas_do_provedor/0',
+  'teste falho não entra na conta das fotos');
+select is(pg_temp.sonda('falha'), 'true/false', 'parada, não avisa de novo');
+
+update privado.moderacao_controle set teste_ok_em = privado.agora();
+select lives_ok($$ select privado.religar_moderacao('Teste 971') $$, 'o teste manual vale mesmo durante a espera');
+select ok((select testes_falhos = 0 and espera_ate is null and sonda_em is null and servico_ok_em is null
+             from privado.moderacao_controle), 'religar zera a espera e os testes falhos');
+select is(pg_temp.sonda('configuracao'), 'true/true', 'credencial recusada no teste para na hora');
+select throws_ok($$ select pg_temp.sonda('outro') $$, '22023', 'resultado_invalido', 'resultado desconhecido é recusado');
+
+update privado.moderacao_controle set parada = false, falhas_seguidas = 1, fotos_com_falha = array[pg_temp.f(20)], testes_falhos = 2;
+select pg_temp.sonda('sucesso');
+select ok((select testes_falhos = 0 and falhas_seguidas = 1 and teste_ok_em is null from privado.moderacao_controle),
+  'teste bom zera só os testes falhos e não vale para religar');
+select is(pg_temp.liberar(14), 'seguir', 'e libera as fotos');
+select pg_temp.reservar(15);
+select pg_temp.falhar(15, false, 'imagem');
+select is(pg_temp.liberar(14), 'seguir', 'recusa do arquivo não exige novo teste');
+select pg_temp.reservar(16);
+select pg_temp.falhar(16);
+select is(pg_temp.liberar(14), 'testar', 'queda do provedor numa foto exige');
+select pg_temp.sonda('sucesso');
+set local "frila.agora" = '2026-12-23 13:19:02+00';
+select is(pg_temp.liberar(14), 'testar', 'a resposta boa vale por 15 minutos');
+select pg_temp.sonda('sucesso');
+
+-- ── 9. Veredito guardado e adiamento ──────────────────────────────────────────
+select pg_temp.reservar(18);
+select pg_temp.veredito(18);
+select is(pg_temp.guardado(18), true, 'o veredito fica guardado');
+select is((select situacao from privado.conferir_fotos_presas(array[pg_temp.f(18)])), 'recusada: já tem veredito, falta gravar',
+  'e a foto não pode ser encerrada à mão');
+select throws_ok($$ update privado.moderacao_veredito set hash_entrada = 'x' $$, '23514', null, 'moderacao_veredito_hash_entrada');
+select throws_ok($$ update privado.moderacao_veredito set hash_saida = 'x' $$, '23514', null, 'moderacao_veredito_hash_saida');
+select privado.descartar_veredito_da_foto(pg_temp.f(18));
+select is(pg_temp.guardado(18) || '/' || pg_temp.reservar(18) || '/' || pg_temp.envios(18), 'false/ok/2',
+  'descartado, a foto é analisada de novo, e o envio conta');
+update privado.midia set estado = 'removida' where id = pg_temp.f(18);
+select pg_temp.veredito(18);
+select is(pg_temp.guardado(18), false, 'foto que saiu da análise não ganha veredito');
+
+select pg_temp.enfileirar(19);
+select privado.adiar_foto(pg_temp.msg(19), 'storage');
+select is(pg_temp.espera(19), 120, 'Storage fora: 2 minutos na primeira');
+update pgmq.q_moderacao_midia set read_ct = 3 where msg_id = pg_temp.msg(19);
+select privado.adiar_foto(pg_temp.msg(19), 'storage');
+select is(pg_temp.espera(19), 1800, '30 na terceira');
+update pgmq.q_moderacao_midia set read_ct = 40 where msg_id = pg_temp.msg(19);
+select privado.adiar_foto(pg_temp.msg(19), 'storage');
+select is(pg_temp.espera(19), 3600, 'e no máximo 60');
+select privado.adiar_foto(pg_temp.msg(19), 'memoria');
+select is(pg_temp.espera(19), 21600, 'foto que não cabe na memória espera 6 horas');
+select throws_ok($$ select privado.adiar_foto(1, 'outro') $$, '22023', 'motivo_invalido', 'motivo desconhecido é recusado');
 
 select * from finish();
 rollback;
