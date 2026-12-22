@@ -2,7 +2,7 @@
 -- PR-08b: fila do estorno. Só `concluido` devolve; só o total libera posição e agenda; nunca reenvia às cegas.
 
 begin;
-select plan(137);
+select plan(161);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -41,7 +41,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 9) i;
+from generate_series(1, 8) i;
 
 -- A vaga 16 tem o mesmo horário da 11: serve para provar a agenda.
 update public.vaga set (inicio_em, fim_em) = (select inicio_em, fim_em from public.vaga where id = pg_temp.chave(11))
@@ -49,7 +49,7 @@ update public.vaga set (inicio_em, fim_em) = (select inicio_em, fim_em from publ
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 9) i
+  from generate_series(1, 8) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (ativo, processamento_ativo, estorno_ativo, taxa_bps, pagador_taxa)
@@ -369,9 +369,18 @@ select is(pg_temp.provedor_diz(1, 'refunded'), 'estorno_nosso', 'total devolvido
 select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int, 'nenhum alerta');
 select is(pg_temp.provedor_diz(1, 'chargeback_requested'), 'revisao_manual', 'disputa alerta sempre');
 select is(pg_temp.provedor_diz(2, 'refunded'), 'revisao_manual', 'devolvido mais do que pedimos alerta');
-select pg_temp.cobrar(9);
-select pg_temp.receber(9, 'recebida', 13488, true);
-select is(pg_temp.provedor_diz(9, 'refunded'), 'revisao_manual', 'devolução sem pedido nosso alerta');
+-- Cobrança dedicada (n=500) para testar estorno externo sem poluir a cobrança 8 usada na seção 15.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+values (pg_temp.chave(510), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + interval '500 days', now() + interval '501 days', 'Teste', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(510), pg_temp.chave(1));
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(520), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(510);
+select pg_temp.cobrar(500);
+select pg_temp.receber(500, 'recebida', 13488, true);
+select is(pg_temp.provedor_diz(500, 'refunded'), 'revisao_manual', 'devolução sem pedido nosso alerta');
 select is(pg_temp.revisoes(), current_setting('teste.revisoes')::int + 3, 'três alertas');
 
 -- ── 14. Conta não conferida fica gravada, uma vez por episódio ───────────────
@@ -473,6 +482,109 @@ select pg_temp.passar('2 minutes');
 select is((select count(*)::int from privado.reivindicar_pedido_estorno()), 0, 'sem processamento não acompanha');
 update privado.pagamento_configuracao set processamento_ativo = true;
 select is((select acao from privado.reivindicar_pedido_estorno()), 'consultar', 'ligado, acompanha');
+
+-- Vaga e posição `n` em dia próprio, além das oito do preparo.
+create function pg_temp.nova(n int) returns void language sql as $$
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+    valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+    responsavel_local, modo, chave_cliente, publicado_por)
+  values (pg_temp.chave(10 + n), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+    now() + (n || ' days')::interval, now() + ((n + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
+    13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + n), pg_temp.chave(1));
+  insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+  select pg_temp.chave(20 + n), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(10 + n);
+$$;
+
+-- O código de recusa que o contrato traduz.
+create function pg_temp.codigo(comando text) returns text language plpgsql as $$
+declare v_msg text;
+begin
+  execute comando;
+  return 'sem_erro';
+exception when sqlstate 'PGRST' then
+  get stacked diagnostics v_msg = message_text;
+  return v_msg::jsonb ->> 'code';
+end $$;
+update privado.pagamento_configuracao set ativo = true, processamento_ativo = true, estorno_ativo = true,
+  estorno_margem_centavos = 0, estorno_reserva_minima_centavos = 0;
+update privado.pagamento_pedido_estorno set ocupa_lugar = false where ocupa_lugar;
+update privado.pagamento_pedido_estorno set estado = 'recusado', proxima_em = null
+ where estado not in ('concluido', 'recusado', 'revisao_manual');
+select pg_temp.nova(n) from generate_series(9, 15) n;
+
+-- ── 17. Em revisão: sem recebimento recusa; com recebimento e sem turno é enviado (DEV-B04) ──
+select pg_temp.cobrar(9);
+update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual', conta_emissora_id = 'emissora',
+  provedor_cobranca_id = 'pay_9' where id = pg_temp.chave(49);
+select is(pg_temp.codigo('select pg_temp.pedir(9, 100, 0, 201)'), 'cobranca_sem_recebimento',
+  'em revisão sem recebimento');
+select pg_temp.cobrar(10);
+select pg_temp.receber(10, 'revisao_manual');
+select pg_temp.pedir(10, 13488, 13000, 202);
+select is((pg_temp.pedido(202)).estado, 'pendente', 'em revisão com recebimento: aceito');
+select is(pg_temp.enviar(), 'enviar', 'sem turno não é pulado no envio');
+select is((pg_temp.pedido(202)).estado, 'enviando', 'e fica reivindicado');
+select pg_temp.concluir(202, 'concluido');
+
+-- ── 18. Valores e devolução em duas parciais (DEV-B05) ───────────────────────
+select pg_temp.cobrar(11);
+select pg_temp.receber(11);
+select is(pg_temp.codigo('select pg_temp.pedir(11, 0, 0, 203)'), 'valor_invalido', 'valor zero');
+select is(pg_temp.codigo('select pg_temp.pedir(11, 100, -1, 203)'), 'repasse_invalido', 'repasse negativo');
+select pg_temp.pedir(11, 5000, 4000, 203);
+select pg_temp.concluir(203, 'concluido');
+select ok((select devolvida_em is null from privado.pagamento_cobranca where id = pg_temp.chave(51)),
+  'a primeira parcial não marca a devolução');
+select throws_ok(
+  $$ update privado.pagamento_cobranca set devolvida_em = privado.agora() where id = pg_temp.chave(51) $$,
+  '23514', 'devolução incompleta', 'nem à mão');
+select throws_ok(pg_temp.confirmar(31, 6), '23P01', null, 'e a posição segue presa');
+select pg_temp.pedir(11, 8488, 8000, 204);
+select pg_temp.concluir(204, 'concluido');
+select ok((select devolvida_em is not null from privado.pagamento_cobranca where id = pg_temp.chave(51)),
+  'a segunda fecha o total e marca');
+select is(pg_temp.codigo('select pg_temp.pedir(11, 1, 0, 205)'), 'valor_invalido', 'depois do total, nem 1 centavo');
+select lives_ok(pg_temp.confirmar(31, 6), 'posição solta');
+
+-- ── 19. Divergência antes do POST solta o lugar da emissora (DEV-B18) ────────
+select pg_temp.cobrar(14);
+select pg_temp.receber(14);
+select pg_temp.pedir(14, 13488, 13000, 208);
+select is(pg_temp.enviar(), 'enviar', 'reivindicado');
+select ok((pg_temp.pedido(208)).ocupa_lugar, 'ocupa o lugar');
+select set_config('teste.divergentes', pg_temp.alertas('estorno_divergente')::text, true);
+select is(pg_temp.concluir(208, 'revisao_sem_envio'), 'revisao_manual', 'vai para uma pessoa');
+select ok(not (pg_temp.pedido(208)).ocupa_lugar, 'e solta o lugar');
+select is(pg_temp.alertas('estorno_divergente'), current_setting('teste.divergentes')::int + 1, 'com alerta');
+select pg_temp.cobrar(15);
+select pg_temp.receber(15);
+select pg_temp.pedir(15, 13488, 13000, 209);
+select is(pg_temp.enviar(), 'enviar', 'o seguinte é enviado');
+select pg_temp.concluir(209, 'concluido');
+
+-- ── 20. Turno fechado sem check-in pela rotina real (DEV-B07) ────────────────
+select pg_temp.cobrar(n), pg_temp.receber(n, 'recebida', 13488, true) from unnest(array[12, 13]) n;
+update public.posicao set estado = 'confirmada', profissional_id = pg_temp.chave(3),
+  confirmado_em = privado.agora() where id = pg_temp.chave(32);
+-- Aceite tardio em cima do fim: sem tempo hábil, não conta falta.
+update public.posicao set estado = 'confirmada', profissional_id = pg_temp.chave(3),
+  confirmado_em = fim_em - interval '1 minute' where id = pg_temp.chave(33);
+select set_config('frila.agora', (select (fim_em + interval '1 minute')::text from public.posicao
+  where id = pg_temp.chave(33)), true);
+select privado.fechar_turnos_passados();
+select is((select string_agg(estado || '/' || falta, ',' order by id) from public.posicao
+            where id in (pg_temp.chave(32), pg_temp.chave(33))), 'cancelada/true,cancelada/false',
+  'a rotina fecha com e sem falta');
+select set_config('teste.recusadas', pg_temp.alertas('devolucao_recusada')::text, true);
+select pg_temp.pedir(12, 13488, 13000, 206);
+select pg_temp.pedir(13, 13488, 13000, 207);
+select is((pg_temp.pedido(206)).estado || '/' || (pg_temp.pedido(206)).ultimo_motivo, 'recusado/sem_checkin',
+  'no-show com falta: recusa');
+select is((pg_temp.pedido(207)).estado || '/' || (pg_temp.pedido(207)).ultimo_motivo, 'recusado/sem_checkin',
+  'aceite tardio sem falta: recusa igual');
+select is(pg_temp.intencao(206) || '/' || pg_temp.intencao(207), 'recusada/recusada', 'intenções recusadas');
+select is(pg_temp.alertas('devolucao_recusada'), current_setting('teste.recusadas')::int + 2, 'um alerta cada');
+select is(pg_temp.enviar(), null, 'nada vai ao provedor');
 
 select * from finish();
 rollback;
