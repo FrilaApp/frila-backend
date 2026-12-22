@@ -234,7 +234,29 @@ try:
             'o fechamento não tocou o turno')
         exigir(obs.sql(enviar(prefixo))=='0', 'enviou depois do fechamento')
         exigir(obs.sql(motivo)=='com_checkin', 'não recusou por check-in')
-    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação, confirmação do turno, check-in e fechamento dos turnos, 10 rodadas cada, 0 deadlocks', flush=True)
+    # 7. A rotina segurando um turno pago de uma vaga enquanto outro é cancelado: sem travamento.
+    for rodada in range(10):
+        prefixo = f'67{rodada}'
+        preparar(prefixo)
+        segundo_pedido(prefixo)
+        # Libera a primeira cobrança: assim a rotina registra de fato e segura as travas.
+        obs.sql(enviar(prefixo))
+        obs.sql(concluir.replace("'concluido'", "'recusado'"))
+        obs.sql('''delete from privado.pagamento_devolucao_pendente where cobranca_id in (pg_temp.chave(41),pg_temp.chave(42));
+          insert into privado.pagamento_devolucao_pendente(cobranca_id,posicao_id,ocorrencia_id,origem,situacao,proxima_em)
+            select c.id,c.posicao_id,o.id,'cancelamento','a_processar',privado.agora()
+              from privado.pagamento_cobranca c join public.ocorrencia o on o.posicao_id=c.posicao_id
+             where c.id=pg_temp.chave(41);''')
+        a.sql('begin;'); b.sql('begin;')
+        a.sql('select privado.processar_devolucao_pendente();')
+        b.enviar('''select id from public.posicao where id=pg_temp.chave(22) for update;
+          insert into public.ocorrencia(tipo,posicao_id,autor_id,motivo)
+            values('cancelamento',pg_temp.chave(22),pg_temp.chave(1),'vaga_cancelada');''')
+        b.ler()
+        b.sql('commit;'); a.sql('commit;')
+        exigir(obs.sql('select count(*) from privado.pagamento_devolucao_pendente where cobranca_id=pg_temp.chave(42);')=='1',
+            'cancelamento não registrou')
+    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação, confirmação do turno, check-in, fechamento dos turnos e rotina de devolução, 10 rodadas cada, 0 deadlocks', flush=True)
     obs.sql('delete from privado.pagamento_configuracao;')
 finally:
     for sessao in (a,b,obs):

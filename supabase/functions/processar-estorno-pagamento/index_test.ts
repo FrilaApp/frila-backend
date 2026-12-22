@@ -59,10 +59,15 @@ function cenario(
   const saldosLidos: number[] = [];
   const credenciais: number[] = [];
   const anotacoes: (string | null)[] = [];
+  const devolucoes = { pendentes: 0, chamadas: 0 };
   let leiturasDeSaldo = 0;
   let leiturasDeCarteira = 0;
   const tirar = (acao: string) => fila[0]?.acao === acao ? fila.shift()! : null;
   const sql: SqlClient = {
+    processarDevolucao: () => {
+      devolucoes.chamadas++;
+      return Promise.resolve(devolucoes.pendentes-- > 0);
+    },
     reivindicar: () => Promise.resolve(tirar("consultar")),
     situacaoEnvio: () => Promise.resolve(fila.some((p) => p.acao === "enviar") ? "ler_saldo" : "sem_envio"),
     reivindicarEnvio: (_, centavos) => {
@@ -112,6 +117,7 @@ function cenario(
     saldosLidos,
     credenciais,
     anotacoes,
+    devolucoes,
     leiturasDeSaldo: () => leiturasDeSaldo,
     leiturasDeCarteira: () => leiturasDeCarteira,
     posts: () => chamadas.filter((c) => c.metodo === "POST"),
@@ -426,4 +432,19 @@ Deno.test("envio de estorno desligado: não lê saldo nem envia, mas acompanha o
     assertEquals(c.conclusoes.length, 1);
     assertEquals([c.leiturasDeSaldo(), c.leiturasDeCarteira(), c.posts().length], [0, 0, 0]);
   }
+});
+
+Deno.test("devoluções registradas viram pedido antes das reivindicações, até acabar", async () => {
+  const c = cenario([], () => [200, cobranca()]);
+  c.devolucoes.pendentes = 3;
+  await c.rodar(env({ ASAAS_ESTORNO_LIGADO: "nao" }));
+  assertEquals(c.devolucoes.chamadas, 4);
+  assertEquals(c.chamadas.length, 0);
+});
+
+Deno.test("desligado: nenhuma devolução vira pedido", async () => {
+  const c = cenario([], () => [200, cobranca()]);
+  c.devolucoes.pendentes = 3;
+  await c.rodar(env({ ASAAS_LIGADO: "nao" }));
+  assertEquals(c.devolucoes.chamadas, 0);
 });
