@@ -1,10 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1.0.19";
-import {
-  type Conclusao,
-  handler,
-  type PedidoEstorno,
-  type SqlClient,
-} from "./index.ts";
+import { type Conclusao, handler, type PedidoEstorno, type SqlClient } from "./index.ts";
 
 const SEGREDO = "segredo-agendador-teste-08b";
 const env = (extra: Record<string, string> = {}) => (nome: string) =>
@@ -14,6 +9,7 @@ const env = (extra: Record<string, string> = {}) => (nome: string) =>
     ASAAS_AMBIENTE: "sandbox",
     ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
     ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
+    ASAAS_CONTA_EMISSORA_ID: "emissora",
     ...extra,
   } as Record<string, string>)[nome];
 
@@ -48,37 +44,51 @@ const cobranca = (refunds: unknown[] = []) => ({
 });
 
 type Resposta = [number, unknown] | "rede";
+/** `saldo` responde a `finance/balance`; `responder` cobre as demais chamadas. */
 function cenario(
   pedidos: PedidoEstorno[],
-  responder: (metodo: string, n: number) => Resposta,
+  responder: (metodo: string, n: number, id: string) => Resposta,
+  saldo: () => Resposta = () => [200, { balance: 1000 }],
 ) {
   const fila = [...pedidos];
   const conclusoes: Conclusao[] = [];
   const chamadas: { metodo: string; corpo: string | null }[] = [];
+  const saldosLidos: number[] = [];
+  const credenciais: number[] = [];
+  let leiturasDeSaldo = 0;
+  const tirar = (acao: string) => fila[0]?.acao === acao ? fila.shift()! : null;
   const sql: SqlClient = {
-    reivindicar: () => Promise.resolve(fila.shift() ?? null),
+    reivindicar: () => Promise.resolve(tirar("consultar")),
+    situacaoEnvio: () => Promise.resolve(fila.some((p) => p.acao === "enviar") ? "ler_saldo" : "sem_envio"),
+    reivindicarEnvio: (_, centavos) => {
+      saldosLidos.push(centavos);
+      return Promise.resolve(tirar("enviar"));
+    },
+    recusarCredencial: (http) => {
+      credenciais.push(http);
+      return Promise.resolve();
+    },
     concluir: (_, c) => {
       conclusoes.push(c);
       return Promise.resolve();
     },
   };
-  const falso = ((_: string, init: RequestInit) => {
+  const responderCom = (r: Resposta) =>
+    r === "rede"
+      ? Promise.reject(new TypeError("sem rede"))
+      : Promise.resolve(new Response(JSON.stringify(r[1]), { status: r[0] }));
+  const falso = ((url: string, init: RequestInit) => {
+    if (url.endsWith("/finance/balance")) {
+      leiturasDeSaldo++;
+      return responderCom(saldo());
+    }
     const metodo = init.method!;
     chamadas.push({ metodo, corpo: (init.body as string) ?? null });
-    const r = responder(
-      metodo,
-      chamadas.filter((c) => c.metodo === metodo).length,
-    );
-    if (r === "rede") return Promise.reject(new TypeError("sem rede"));
-    return Promise.resolve(
-      new Response(JSON.stringify(r[1]), { status: r[0] }),
-    );
+    const id = /payments\/(pay_[0-9]+)/.exec(url)?.[1] ?? "";
+    return responderCom(responder(metodo, chamadas.filter((c) => c.metodo === metodo).length, id));
   }) as typeof fetch;
   const rodar = async (lerEnv = env()) => {
-    const req = new Request("http://localhost/x", {
-      method: "POST",
-      headers: { "x-agendador-secret": SEGREDO },
-    });
+    const req = new Request("http://localhost/x", { method: "POST", headers: { "x-agendador-secret": SEGREDO } });
     const res = await handler(req, { lerEnv, sqlClient: sql, fetch: falso });
     return { status: res.status, corpo: await res.json() };
   };
@@ -86,6 +96,9 @@ function cenario(
     rodar,
     conclusoes,
     chamadas,
+    saldosLidos,
+    credenciais,
+    leiturasDeSaldo: () => leiturasDeSaldo,
     posts: () => chamadas.filter((c) => c.metodo === "POST"),
     fila,
   };
@@ -207,7 +220,7 @@ Deno.test("estorno feito por fora ou split que não bate: não envia", async () 
   ) {
     const c = cenario([pedido()], () => [200, corpo]);
     await c.rodar();
-    assertEquals(c.conclusoes.map((x) => x.resultado), ["revisao_manual"]);
+    assertEquals(c.conclusoes.map((x) => x.resultado), ["revisao_sem_envio"]);
     assertEquals(c.posts().length, 0);
   }
 });
@@ -235,8 +248,7 @@ Deno.test("recusa: saldo espera; outra só vale com prova de que nada foi criado
 
   const d = cenario(
     [pedido()],
-    (m, n) =>
-      m === "POST" ? [400, outra] : n > 2 ? [503, {}] : [200, cobranca()],
+    (m, n) => m === "POST" ? [400, outra] : n > 2 ? [503, {}] : [200, cobranca()],
   );
   await d.rodar();
   assertEquals(d.conclusoes.map((x) => x.resultado), ["incerto"]);
@@ -252,8 +264,7 @@ Deno.test("401 ou 403 para a rodada na primeira resposta", async () => {
 });
 
 Deno.test("três falhas seguidas param a rodada; resposta boa zera a conta", async () => {
-  const cinco = () =>
-    Array.from({ length: 5 }, () => pedido({ acao: "consultar" }));
+  const cinco = () => Array.from({ length: 5 }, () => pedido({ acao: "consultar" }));
   const a = cenario(cinco(), () => [503, {}]);
   await a.rodar();
   assertEquals([a.chamadas.length, a.fila.length], [3, 2]);
@@ -269,11 +280,73 @@ Deno.test("recusa em que o estorno aparece na consulta seguinte não vira recusa
   };
   const c = cenario(
     [pedido()],
-    (m, n) =>
-      m === "POST"
-        ? [400, outra]
-        : [200, n > 2 ? cobranca([estorno("PENDING")]) : cobranca()],
+    (m, n) => m === "POST" ? [400, outra] : [200, n > 2 ? cobranca([estorno("PENDING")]) : cobranca()],
   );
   await c.rodar();
   assertEquals(c.conclusoes.map((x) => x.resultado), ["em_processamento"]);
+});
+
+// Uma cobrança por pedido: o cliente guarda o resultado de cada intenção durante a rodada.
+const varios = (n: number) => Array.from({ length: n }, (_, i) => pedido({ provedor_cobranca_id: `pay_${i + 1}` }));
+
+Deno.test("lê o saldo antes de cada envio e entrega o valor ao banco em centavos", async () => {
+  let n = 0;
+  const c = cenario(
+    varios(2),
+    (m, _, id) => [200, { ...cobranca(m === "POST" ? [estorno("DONE")] : []), id }],
+    () => [200, { balance: n++ === 0 ? 300.5 : 157.5 }],
+  );
+  await c.rodar();
+  assertEquals(c.saldosLidos, [30050, 15750]);
+  assertEquals(c.posts().length, 2);
+});
+
+Deno.test("saldo fora do ar, inválido ou recusado: não envia; 401 para a geração", async () => {
+  for (
+    const [r, credenciais] of [
+      ["rede", []],
+      [[503, {}], []],
+      [[200, { balance: "100" }], []],
+      [[200, {}], []],
+      [[401, {}], [401]],
+    ] as [Resposta, number[]][]
+  ) {
+    const c = cenario([pedido()], () => [200, cobranca()], () => r);
+    const res = await c.rodar();
+    assertEquals(res.corpo.semEnvio, "saldo_nao_lido");
+    assertEquals([c.chamadas.length, c.saldosLidos.length, c.fila.length], [0, 0, 1]);
+    assertEquals(c.credenciais, credenciais);
+  }
+});
+
+Deno.test("sem conta emissora configurada não lê saldo nem envia", async () => {
+  const c = cenario([pedido()], () => [200, cobranca()]);
+  const res = await c.rodar(env({ ASAAS_CONTA_EMISSORA_ID: "" }));
+  assertEquals(res.corpo.semEnvio, "sem_conta_emissora");
+  assertEquals([c.leiturasDeSaldo(), c.chamadas.length], [0, 0]);
+});
+
+Deno.test("401 ou 403 na consulta depois da recusa: para na hora e o pedido segue incerto", async () => {
+  const outra = { errors: [{ code: "invalid_value", description: "Valor inválido." }] };
+  for (const http of [401, 403]) {
+    const c = cenario(
+      varios(2),
+      (m, n, id) => m === "POST" ? [400, outra] : n > 2 ? [http, {}] : [200, { ...cobranca(), id }],
+    );
+    await c.rodar();
+    assertEquals(c.conclusoes.map((x) => x.resultado), ["credencial_na_conferencia"]);
+    assertEquals([c.posts().length, c.fila.length], [1, 1]);
+  }
+});
+
+Deno.test("consulta depois da recusa fora do ar conta como falha do provedor", async () => {
+  const outra = { errors: [{ code: "invalid_value", description: "Valor inválido." }] };
+  // Cada pedido faz duas consultas boas, o POST recusado e a conferência que falha.
+  const c = cenario(
+    varios(5),
+    (m, n, id) => m === "POST" ? [400, outra] : n % 3 === 0 ? [503, {}] : [200, { ...cobranca(), id }],
+  );
+  await c.rodar();
+  assertEquals(c.conclusoes.map((x) => x.falhaProvedor), [true, true, true]);
+  assertEquals(c.fila.length, 2);
 });

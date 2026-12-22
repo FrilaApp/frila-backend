@@ -7,16 +7,12 @@
 // 2. `enviar` faz no máximo um POST. `consultar` nunca faz POST.
 // 3. Aceito não é concluído: só o estado que o Asaas informar do estorno conclui.
 // 4. 401/403 para a rodada na primeira resposta; três falhas seguidas do provedor também.
-// 5. Protegida por x-agendador-secret; nada de dado pessoal em log ou resposta (RN15).
+// 5. Antes de cada envio lê o saldo livre da emissora; sem leitura boa, não envia.
+// 6. Protegida por x-agendador-secret; nada de dado pessoal em log ou resposta (RN15).
 
 import postgres from "npm:postgres@3.4.4";
 import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
-import {
-  type ClienteAsaas,
-  type Cobranca,
-  criarClienteAsaas,
-  ErroAsaasDesligado,
-} from "../_compartilhado/asaas.ts";
+import { type ClienteAsaas, type Cobranca, criarClienteAsaas, ErroAsaasDesligado } from "../_compartilhado/asaas.ts";
 
 export const LIMITE_PEDIDOS = 10;
 export const FALHAS_QUE_PARAM = 3;
@@ -33,6 +29,8 @@ export type ResultadoEstorno =
   | "saldo_insuficiente"
   | "recusado"
   | "credencial_recusada"
+  | "credencial_na_conferencia"
+  | "revisao_sem_envio"
   | "revisao_manual";
 
 export interface PedidoEstorno {
@@ -55,8 +53,14 @@ export interface Conclusao {
   falhaProvedor?: boolean;
 }
 
+export type SituacaoEnvio = "ler_saldo" | "sem_envio" | "sem_limite_configurado" | "outra_conta" | "lugar_ocupado";
+
 export interface SqlClient {
+  /** Só consultas. */
   reivindicar: () => Promise<PedidoEstorno | null>;
+  situacaoEnvio: (conta: string) => Promise<SituacaoEnvio>;
+  reivindicarEnvio: (conta: string, saldoCentavos: number) => Promise<PedidoEstorno | null>;
+  recusarCredencial: (http: number) => Promise<void>;
   concluir: (pedidoId: string, conclusao: Conclusao) => Promise<void>;
 }
 
@@ -94,9 +98,7 @@ export function julgarEstornos(c: Cobranca, p: PedidoEstorno): Conclusao {
   if (cancelados === p.cancelados_mesmo_valor + 1) {
     return { resultado: "cancelado", http: 200 };
   }
-  const aberto = iguais.find((e) =>
-    e.estado !== "concluido" && e.estado !== "cancelado"
-  );
+  const aberto = iguais.find((e) => e.estado !== "concluido" && e.estado !== "cancelado");
   if (
     !aberto || concluidos !== p.concluidos_mesmo_valor ||
     cancelados !== p.cancelados_mesmo_valor
@@ -114,21 +116,20 @@ export function julgarEstornos(c: Cobranca, p: PedidoEstorno): Conclusao {
     return { resultado: "aguardando_autorizacao", http: 200 };
   }
   return {
-    resultado: aberto.estado === "em_processamento"
-      ? "em_processamento"
-      : "estado_desconhecido",
+    resultado: aberto.estado === "em_processamento" ? "em_processamento" : "estado_desconhecido",
     http: 200,
   };
 }
 
 const credencial = (http: number | null) => http === 401 || http === 403;
-const falhaDoProvedor = (http: number | null) =>
-  http === null || http === 429 || http >= 500;
+const falhaDoProvedor = (http: number | null) => http === null || http === 429 || http >= 500;
 
 export async function processarUmEstorno(
   p: PedidoEstorno,
   asaas: ClienteAsaas,
 ): Promise<Conclusao> {
+  // Divergência antes do POST não pode segurar o lugar da emissora.
+  const semEnvio = p.acao === "enviar" ? "revisao_sem_envio" : "revisao_manual";
   const leitura = await asaas.consultarCobranca(p.provedor_cobranca_id);
   if (leitura.tipo !== "ok") {
     if (credencial(leitura.http)) {
@@ -136,7 +137,7 @@ export async function processarUmEstorno(
     }
     if (leitura.tipo === "recusado") {
       return {
-        resultado: "revisao_manual",
+        resultado: semEnvio,
         http: leitura.http,
         motivo: `consulta_${leitura.motivo}`,
       };
@@ -152,24 +153,22 @@ export async function processarUmEstorno(
   }
   const cobranca = leitura.valor;
   if (cobranca.id !== p.provedor_cobranca_id) {
-    return { resultado: "revisao_manual", motivo: "divergente" };
+    return { resultado: semEnvio, motivo: "divergente" };
   }
 
   if (p.acao === "consultar") return julgarEstornos(cobranca, p);
 
   if (cobranca.estornos.length !== p.estornos_conhecidos) {
     return {
-      resultado: "revisao_manual",
+      resultado: semEnvio,
       http: 200,
       motivo: "estornos_mudaram",
     };
   }
-  const split = cobranca.splits.filter((s) =>
-    s.carteiraId === p.carteira_destino_id
-  );
+  const split = cobranca.splits.filter((s) => s.carteiraId === p.carteira_destino_id);
   if (p.repasse_centavos > 0 && split.length !== 1) {
     return {
-      resultado: "revisao_manual",
+      resultado: semEnvio,
       http: 200,
       motivo: "split_divergente",
     };
@@ -178,9 +177,7 @@ export async function processarUmEstorno(
   const escrita = await asaas.solicitarEstorno({
     cobrancaId: p.provedor_cobranca_id,
     valorCentavos: p.valor_centavos,
-    splits: p.repasse_centavos > 0
-      ? [{ splitId: split[0].id, valorCentavos: p.repasse_centavos }]
-      : [],
+    splits: p.repasse_centavos > 0 ? [{ splitId: split[0].id, valorCentavos: p.repasse_centavos }] : [],
     estornosConhecidos: p.estornos_conhecidos,
   });
 
@@ -211,11 +208,11 @@ export async function processarUmEstorno(
       // Antes de dar por recusado, provar que nada foi criado.
       const depois = await asaas.consultarCobranca(p.provedor_cobranca_id);
       if (depois.tipo !== "ok") {
-        return {
-          resultado: "incerto",
-          http,
-          motivo: "consulta_pos_recusa_falhou",
-        };
+        // O pedido segue incerto; credencial e falha do provedor contam como em qualquer chamada.
+        const falhou = { http: depois.http, motivo: "consulta_pos_recusa_falhou" };
+        return credencial(depois.http)
+          ? { resultado: "credencial_na_conferencia", ...falhou }
+          : { resultado: "incerto", ...falhou, falhaProvedor: depois.tipo === "indisponivel" };
       }
       return depois.valor.estornos.length === p.estornos_conhecidos
         ? {
@@ -228,10 +225,24 @@ export async function processarUmEstorno(
   }
 }
 
+function lerPedido(linhas: readonly Record<string, unknown>[]): PedidoEstorno | null {
+  const [r] = linhas;
+  if (!r) return null;
+  return {
+    pedido_id: String(r.pedido_id),
+    acao: r.acao === "enviar" ? "enviar" : "consultar",
+    provedor_cobranca_id: String(r.provedor_cobranca_id),
+    carteira_destino_id: String(r.carteira_destino_id),
+    valor_centavos: Number(r.valor_centavos),
+    repasse_centavos: Number(r.repasse_centavos),
+    estornos_conhecidos: Number(r.estornos_conhecidos),
+    concluidos_mesmo_valor: Number(r.concluidos_mesmo_valor),
+    cancelados_mesmo_valor: Number(r.cancelados_mesmo_valor),
+  };
+}
+
 export function criarSqlClient(url: string): SqlClient {
-  const com = async <T>(
-    fn: (sql: ReturnType<typeof postgres>) => Promise<T>,
-  ): Promise<T> => {
+  const com = async <T>(fn: (sql: ReturnType<typeof postgres>) => Promise<T>): Promise<T> => {
     const sql = postgres(url, { max: 1, connect_timeout: 5 });
     try {
       return await fn(sql);
@@ -240,30 +251,25 @@ export function criarSqlClient(url: string): SqlClient {
     }
   };
   return {
-    reivindicar: () =>
+    reivindicar: () => com(async (sql) => lerPedido(await sql`select * from privado.reivindicar_pedido_estorno()`)),
+    situacaoEnvio: (conta) =>
       com(async (sql) => {
-        const [r] =
-          await sql`select * from privado.reivindicar_pedido_estorno()`;
-        if (!r) return null;
-        return {
-          pedido_id: String(r.pedido_id),
-          acao: r.acao === "enviar" ? "enviar" : "consultar",
-          provedor_cobranca_id: String(r.provedor_cobranca_id),
-          carteira_destino_id: String(r.carteira_destino_id),
-          valor_centavos: Number(r.valor_centavos),
-          repasse_centavos: Number(r.repasse_centavos),
-          estornos_conhecidos: Number(r.estornos_conhecidos),
-          concluidos_mesmo_valor: Number(r.concluidos_mesmo_valor),
-          cancelados_mesmo_valor: Number(r.cancelados_mesmo_valor),
-        };
+        const [r] = await sql`select privado.situacao_envio_estorno(${conta}) as s`;
+        return r.s as SituacaoEnvio;
+      }),
+    reivindicarEnvio: (conta, saldo) =>
+      com(async (sql) =>
+        lerPedido(await sql`select * from privado.reivindicar_envio_estorno(${conta}, ${saldo}::bigint)`)
+      ),
+    recusarCredencial: (http) =>
+      com(async (sql) => {
+        await sql`select privado.recusar_credencial_estorno(${http}::integer)`;
       }),
     concluir: (pedidoId, c) =>
       com(async (sql) => {
         await sql`
           select privado.concluir_pedido_estorno(
-            ${pedidoId}::uuid, ${c.resultado}, ${c.http ?? null}::integer, ${
-          c.motivo ?? null
-        }
+            ${pedidoId}::uuid, ${c.resultado}, ${c.http ?? null}::integer, ${c.motivo ?? null}
           )
         `;
       }),
@@ -292,8 +298,7 @@ export async function handler(
     return json(401, { ok: false, erro: "nao_autorizado" });
   }
 
-  const desligado = () =>
-    json(200, { ok: true, desligado: true, processados: 0 });
+  const desligado = () => json(200, { ok: true, desligado: true, processados: 0 });
   let asaas: ClienteAsaas;
   try {
     // O próprio cliente recusa sem ASAAS_LIGADO="sim" e configuração coerente.
@@ -313,19 +318,45 @@ export async function handler(
   const resumo: Partial<Record<ResultadoEstorno, number>> = {};
   let processados = 0;
   let falhasSeguidas = 0;
-  // Um pedido por vez: reivindica imediatamente antes de cada chamada externa.
-  while (processados < LIMITE_PEDIDOS && falhasSeguidas < FALHAS_QUE_PARAM) {
-    const pedido = await sql.reivindicar();
-    if (!pedido) break;
+  let parar = false;
+  const podeSeguir = () => !parar && processados < LIMITE_PEDIDOS && falhasSeguidas < FALHAS_QUE_PARAM;
+  const processar = async (pedido: PedidoEstorno) => {
     const conclusao = await processarUmEstorno(pedido, asaas);
     await sql.concluir(pedido.pedido_id, conclusao);
     resumo[conclusao.resultado] = (resumo[conclusao.resultado] ?? 0) + 1;
     processados++;
-    if (conclusao.resultado === "credencial_recusada") break;
+    parar = conclusao.resultado === "credencial_recusada" || conclusao.resultado === "credencial_na_conferencia";
     falhasSeguidas = conclusao.falhaProvedor ? falhasSeguidas + 1 : 0;
+  };
+
+  // Um pedido por vez: reivindica imediatamente antes de cada chamada externa. Consultas primeiro.
+  while (podeSeguir()) {
+    const pedido = await sql.reivindicar();
+    if (!pedido) break;
+    await processar(pedido);
   }
 
-  return json(200, { ok: true, desligado: false, processados, resumo });
+  const conta = ler("ASAAS_CONTA_EMISSORA_ID")?.trim();
+  let semEnvio: string | null = conta ? null : "sem_conta_emissora";
+  while (conta && podeSeguir()) {
+    const situacao = await sql.situacaoEnvio(conta);
+    if (situacao !== "ler_saldo") {
+      semEnvio = situacao === "sem_envio" ? null : situacao;
+      break;
+    }
+    // O saldo é o da conta da chave da emissora, a mesma que estorna.
+    const saldo = await asaas.consultarSaldo();
+    if (saldo.tipo !== "ok") {
+      if (saldo.http !== null && credencial(saldo.http)) await sql.recusarCredencial(saldo.http);
+      semEnvio = "saldo_nao_lido";
+      break;
+    }
+    const pedido = await sql.reivindicarEnvio(conta, saldo.valor);
+    if (!pedido) break;
+    await processar(pedido);
+  }
+
+  return json(200, { ok: true, desligado: false, processados, resumo, ...(semEnvio ? { semEnvio } : {}) });
 }
 
 if (import.meta.main) {

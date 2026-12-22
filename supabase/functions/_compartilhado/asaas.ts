@@ -494,6 +494,9 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     return { tipo: "indisponivel", motivo: "resposta", http: 200 };
   }
 
+  /** Saldo livre da conta emissora. Pode ser negativo; resposta sem número é indisponível. */
+  const consultarSaldo = () => consultar("emissora", "finance/balance", (c) => dinheiro(obj(c).balance));
+
   function criarCobrancaPix(n: NovaCobranca): Promise<Escrita<Cobranca>> {
     const referencia = exigirId(n.referencia, "referencia");
     const corpo = {
@@ -625,6 +628,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     consultarPorReferencia,
     consultarGarantia,
     consultarExtrato,
+    consultarSaldo,
     criarCobrancaPix,
     solicitarEstorno,
     encerrarGarantia,

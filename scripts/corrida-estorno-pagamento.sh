@@ -60,6 +60,9 @@ def bloqueada(quem, por):
         exigir(time.monotonic()<prazo, 'sem disputa observável')
         time.sleep(.01)
 
+def conta(prefixo):
+    return f'emissora_{prefixo}'
+
 def preparar(prefixo):
     for s in (a,b,obs):
         s.sql(funcoes.replace('944',prefixo).replace('create function','create or replace function'))
@@ -77,13 +80,27 @@ def preparar(prefixo):
         values(pg_temp.chave(31),pg_temp.chave(21),pg_temp.chave(1),pg_temp.chave(3));
       insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
         values(pg_temp.chave(41),pg_temp.chave(31),'teste','recebedora',privado.agora()+interval '10 minutes');
-      update privado.pagamento_cobranca set cobranca_estado='recebida',conta_emissora_id='emissora',
+      update privado.pagamento_cobranca set cobranca_estado='recebida',conta_emissora_id='''' + conta(prefixo) + '''',
         provedor_cobranca_id='pay_''' + prefixo + '''' where id=pg_temp.chave(41);
       select privado.registrar_pedido_estorno(pg_temp.chave(41),q.valor_total_centavos,q.repasse_centavos,pg_temp.chave(51))
         from privado.pagamento_cotacao q where q.id=pg_temp.chave(31);
       commit;''')
 
-reivindicar = 'select count(*) from privado.reivindicar_pedido_estorno();'
+def enviar(prefixo, saldo=1000000):
+    return f"select count(*) from privado.reivindicar_envio_estorno('{conta(prefixo)}',{saldo});"
+
+# Segunda cobrança da mesma emissora, de outro profissional, com o seu pedido.
+def segundo_pedido(prefixo):
+    obs.sql('''begin;
+      insert into privado.pagamento_cotacao(id,posicao_id,contratante_id,favorecido_profissional_id)
+        values(pg_temp.chave(32),pg_temp.chave(22),pg_temp.chave(1),pg_temp.chave(6));
+      insert into privado.pagamento_cobranca(id,cotacao_id,provedor,conta_recebedora_id,pix_expira_em)
+        values(pg_temp.chave(42),pg_temp.chave(32),'teste','recebedora',privado.agora()+interval '10 minutes');
+      update privado.pagamento_cobranca set cobranca_estado='recebida',conta_emissora_id='''' + conta(prefixo) + '''',
+        provedor_cobranca_id='pay2_''' + prefixo + '''' where id=pg_temp.chave(42);
+      select privado.registrar_pedido_estorno(pg_temp.chave(42),q.valor_total_centavos,q.repasse_centavos,pg_temp.chave(52))
+        from privado.pagamento_cotacao q where q.id=pg_temp.chave(32);
+      commit;''')
 concluir = '''select (privado.concluir_pedido_estorno(id,'concluido')).estado
   from privado.pagamento_pedido_estorno where chave=pg_temp.chave(51);'''
 confirmar = '''update public.posicao set estado='confirmada',profissional_id=pg_temp.chave(3),
@@ -101,19 +118,27 @@ try:
     exigir(obs.sql('select count(*) from privado.pagamento_cobranca;')=='0','exige banco novo')
     obs.sql('''begin;
       insert into privado.ambiente(id,eh_teste) values(true,true) on conflict do nothing;
-      insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa) values(true,375,'casa');
+      insert into privado.pagamento_configuracao(ativo,taxa_bps,pagador_taxa,
+        estorno_margem_centavos,estorno_reserva_minima_centavos) values(true,375,'casa',0,0);
       commit;''')
     for rodada in range(10):
-        # 1. Dois envios da mesma intenção: só um reivindica.
-        preparar(f'61{rodada}')
-        a.sql('begin;'); b.sql('begin;')
-        primeiro, segundo = (b,a) if rodada%2 else (a,b)
-        exigir(primeiro.sql(reivindicar)=='1','primeiro não reivindicou')
-        exigir(segundo.sql(reivindicar)=='0','envio em dobro')
-        primeiro.sql('commit;'); segundo.sql('commit;')
-        exigir(obs.sql(reivindicar)=='0','reivindicou de novo depois do commit')
+        # 1. Dois envios ao mesmo tempo, da mesma intenção e de duas, com saldo para um só.
+        for dois in (False, True):
+            prefixo = f'6{int(dois)}{rodada}'
+            preparar(prefixo)
+            if dois:
+                segundo_pedido(prefixo)
+            total = int(obs.sql('select valor_centavos from privado.pagamento_pedido_estorno where chave=pg_temp.chave(51);'))
+            a.sql('begin;'); b.sql('begin;')
+            primeiro, segundo = (b,a) if rodada%2 else (a,b)
+            exigir(primeiro.sql(enviar(prefixo,total))=='1','primeiro não reivindicou')
+            exigir(segundo.sql(enviar(prefixo,total))=='0','envio em dobro')
+            primeiro.sql('commit;'); segundo.sql('commit;')
+            exigir(obs.sql(enviar(prefixo))=='0','o lugar da emissora não segurou depois do commit')
 
         # 2. Conclusão contra candidatura nova no mesmo horário.
+        preparar(f'63{rodada}')
+        obs.sql(enviar(f'63{rodada}'))
         a.sql('begin;'); b.sql('begin;')
         if rodada%2:
             b.enviar(confirmar); b.ler(('23P01',)); b.sql('rollback;')
@@ -127,13 +152,13 @@ try:
 
         # 3. Estorno contra reconciliação, nas duas ordens.
         preparar(f'62{rodada}')
-        obs.sql(reivindicar)
+        obs.sql(enviar(f'62{rodada}'))
         x, y = (reconciliar, concluir) if rodada%2 else (concluir, reconciliar)
         a.sql('begin;'); b.sql('begin;')
         a.sql(x); b.enviar(y); bloqueada(b,a)
         a.sql('commit;'); b.ler(); b.sql('commit;')
         devolvida()
-    print('estorno: envio em dobro, candidatura nova e reconciliação, 10 rodadas cada, 0 deadlocks', flush=True)
+    print('estorno: envio em dobro e um por emissora, candidatura nova e reconciliação, 10 rodadas cada, 0 deadlocks', flush=True)
     obs.sql('delete from privado.pagamento_configuracao;')
 finally:
     for sessao in (a,b,obs):

@@ -2,7 +2,7 @@
 -- PR-08b: fila do estorno. Só `concluido` devolve; só o total libera posição e agenda; nunca reenvia às cegas.
 
 begin;
-select plan(48);
+select plan(83);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -89,11 +89,24 @@ create function pg_temp.confirmar(posicao int, prof int) returns text language s
     pg_temp.chave(prof), pg_temp.chave(posicao))
 $$;
 
+update privado.pagamento_configuracao set estorno_margem_centavos = 0, estorno_reserva_minima_centavos = 0;
+-- Reivindica o envio com o saldo lido; null quando nada é reivindicado.
+create function pg_temp.enviar(saldo bigint default 1000000) returns text language sql as $$
+  select acao from privado.reivindicar_envio_estorno('emissora', saldo)
+$$;
+create function pg_temp.alertas(c text) returns int language sql as $$
+  select count(*)::int from privado.falha_execucao where origem = 'pedido_estorno' and codigo = c
+$$;
+
 -- ── 1. Acesso ────────────────────────────────────────────────────────────────
 select ok(not has_function_privilege(r, f, 'execute'), r || ' não executa ' || f)
   from unnest(array['anon', 'authenticated']) r,
        unnest(array['privado.registrar_pedido_estorno(uuid, bigint, bigint, uuid)',
                     'privado.reivindicar_pedido_estorno()',
+                    'privado.situacao_envio_estorno(text)',
+                    'privado.reivindicar_envio_estorno(text, bigint)',
+                    'privado.recusar_credencial_estorno(integer)',
+                    'privado.liberar_lugar_estorno(uuid)',
                     'privado.concluir_pedido_estorno(uuid, text, integer, text)']) f;
 select ok(not has_table_privilege('service_role', 'privado.pagamento_pedido_estorno', 'insert'),
   'ninguém grava na fila por fora das funções');
@@ -109,11 +122,23 @@ select is(pg_temp.pedir(1, 13488, 13000, 101), (pg_temp.pedido(101)).id, 'mesma 
 select throws_ok('select pg_temp.pedir(1, 100, 0, 101)', 'PGRST', null, 'mesma chave com outro valor é recusada');
 select throws_ok('select pg_temp.pedir(1, 100, 0, 102)', 'PGRST', null, 'um estorno aberto por cobrança');
 
+-- Cada erro com o seu código: o contrato traduz 23505 como cobrança já aberta e 23P01 como horário ocupado.
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(61), pg_temp.chave(21), pg_temp.chave(1), pg_temp.chave(3)),
+       (pg_temp.chave(66), pg_temp.chave(26), pg_temp.chave(1), pg_temp.chave(3));
+create function pg_temp.outra_cobranca(n int) returns text language sql as $$
+  select format('insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+                 values (%L, %L, ''asaas'', ''wal_prof_a'', privado.agora() + interval ''10 minutes'')',
+                pg_temp.chave(70 + n), pg_temp.chave(60 + n))
+$$;
+select throws_ok(pg_temp.outra_cobranca(1), '23505', null, 'mesma posição: cobrança já aberta');
+select throws_ok(pg_temp.outra_cobranca(6), '23P01', null, 'outra posição no mesmo horário: horário ocupado');
+
 -- ── 3. Envio com geração desligada e conta suspensa ──────────────────────────
 update privado.pagamento_configuracao set ativo = false;
 update public.usuario set estado = 'suspensa' where id = pg_temp.chave(1);
-select is((select acao from privado.reivindicar_pedido_estorno()), 'enviar', 'devolve mesmo desligado e suspenso');
-select is((select count(*)::int from privado.reivindicar_pedido_estorno()), 0, 'não reivindica duas vezes');
+select is(pg_temp.enviar(), 'enviar', 'devolve mesmo desligado e suspenso');
+select is(pg_temp.enviar(), null, 'não reivindica duas vezes');
 update public.usuario set estado = 'ativa' where id = pg_temp.chave(1);
 
 -- ── 4. Aceito não é devolvido ────────────────────────────────────────────────
@@ -139,6 +164,11 @@ select throws_ok(
   $$ update privado.pagamento_cobranca set devolvida_em = null where id = pg_temp.chave(41) $$,
   '23514', 'mudança de cobrança inválida', 'a marca não volta');
 select is(pg_temp.concluir(101, 'cancelado'), 'concluido', 'resultado atrasado não regride');
+update privado.pagamento_configuracao set ativo = true;
+select lives_ok(pg_temp.outra_cobranca(6), 'a agenda solta para uma cobrança nova no mesmo horário');
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(76);
+select pg_temp.concluir(101, 'credencial_recusada');
+select ok((select ativo from privado.pagamento_configuracao), 'pedido terminado não desliga a geração');
 select lives_ok(pg_temp.confirmar(26, 3), 'agenda livre');
 select lives_ok(pg_temp.confirmar(21, 6), 'posição livre para outra pessoa');
 
@@ -147,21 +177,21 @@ update privado.pagamento_configuracao set ativo = true;
 select pg_temp.cobrar(2);
 select pg_temp.receber(2);
 select pg_temp.pedir(2, 5000, 4000, 103);
-select privado.reivindicar_pedido_estorno();
+select pg_temp.enviar();
 select pg_temp.concluir(103, 'concluido');
 select ok((select devolvida_em is null from privado.pagamento_cobranca where id = pg_temp.chave(42)),
   'parcial não libera');
 
 -- ── 7. Sem saldo: espera com teto ────────────────────────────────────────────
 select pg_temp.pedir(2, 8488, 8000, 104);
-select privado.reivindicar_pedido_estorno();
+select pg_temp.enviar();
 select is(pg_temp.concluir(104, 'saldo_insuficiente'), 'aguardando_saldo', 'fica na fila, visível');
 select is(pg_temp.intencao(104), 'registrada', 'não vira devolvido nem some');
 do $$
 begin
   for i in 2..8 loop
     perform pg_temp.passar('25 hours');
-    perform privado.reivindicar_pedido_estorno();
+    perform pg_temp.enviar();
     perform pg_temp.concluir(104, 'saldo_insuficiente');
   end loop;
 end $$;
@@ -171,7 +201,7 @@ select is((pg_temp.pedido(104)).estado, 'revisao_manual', 'no teto vai para uma 
 select pg_temp.cobrar(3);
 select pg_temp.receber(3);
 select pg_temp.pedir(3, 13488, 13000, 105);
-select privado.reivindicar_pedido_estorno();
+select pg_temp.enviar();
 select pg_temp.passar('61 seconds');
 select is((select acao from privado.reivindicar_pedido_estorno()), 'consultar', 'enviando velho só consulta');
 do $$
@@ -188,21 +218,86 @@ update privado.pagamento_configuracao set ativo = true;
 select pg_temp.cobrar(4);
 select pg_temp.receber(4);
 select pg_temp.pedir(4, 13488, 13000, 106);
+select is(privado.situacao_envio_estorno('emissora'), 'lugar_ocupado', 'o que ficou sem prova segura o lugar');
+select is(pg_temp.enviar(), null, 'e nada é enviado');
+select pg_temp.passar('2 hours');
 select privado.reivindicar_pedido_estorno();
+select is(pg_temp.alertas('estorno_segurando_fila'), 1, 'não para os outros em silêncio');
+select privado.liberar_lugar_estorno((pg_temp.pedido(105)).id);
+select throws_ok(format('select privado.liberar_lugar_estorno(%L)', (pg_temp.pedido(105)).id), 'PGRST', null,
+  'só há o que liberar uma vez');
+select pg_temp.enviar();
 select is(pg_temp.concluir(106, 'credencial_recusada'), 'pendente', 'volta para a fila');
 select ok(not (select ativo from privado.pagamento_configuracao), 'e a geração para');
 select pg_temp.passar('1 hour');
-select privado.reivindicar_pedido_estorno();
+select pg_temp.enviar();
 select pg_temp.concluir(106, 'cancelado');
 select is(pg_temp.intencao(106), 'recusada', 'cancelado no provedor não vira devolvido');
 
--- ── 10. Regras da tabela ─────────────────────────────────────────────────────
+-- ── 10. Saldo lido por nós e um por vez ─────────────────────────────────────
+update privado.pagamento_configuracao
+   set ativo = true, estorno_margem_centavos = null, estorno_reserva_minima_centavos = null;
+select pg_temp.cobrar(5);
+select pg_temp.receber(5);
+select pg_temp.pedir(5, 13488, 13000, 107);
+select pg_temp.passar('1 second');
+select pg_temp.pedir(4, 1000, 0, 108);
+select is(privado.situacao_envio_estorno('emissora'), 'sem_limite_configurado', 'sem limite não envia e diz por quê');
+select is(pg_temp.enviar(), null, 'e o banco também não entrega o envio');
+update privado.pagamento_configuracao set estorno_margem_centavos = 500, estorno_reserva_minima_centavos = 20000;
+select is(privado.situacao_envio_estorno('outra'), 'outra_conta', 'saldo de outra conta não serve');
+select is(privado.situacao_envio_estorno('emissora'), 'ler_saldo', 'há envio: ler o saldo');
+select is((select valor_centavos from privado.reivindicar_envio_estorno('emissora', 10000)), 1000::bigint,
+  'o grande sem saldo não impede o menor');
+select ok((pg_temp.pedido(107)).estado = 'aguardando_saldo' and (pg_temp.pedido(107)).faltas_saldo = 1
+  and (pg_temp.pedido(107)).recusas_saldo = 0, 'falta lida por nós não conta como recusa');
+select is(pg_temp.intencao(107), 'registrada', 'nem vira devolvido');
+select ok(pg_temp.alertas('reserva_emissora_baixa') = 1 and pg_temp.alertas('estorno_aguardando_saldo') = 1,
+  'alerta a reserva baixa e o pedido sem saldo');
+select is(pg_temp.enviar(), null, 'um por vez, mesmo com saldo de sobra');
+select pg_temp.concluir(108, 'aguardando_autorizacao');
+select is(pg_temp.enviar(13987), null, 'valor mais margem não cabe por um centavo');
+select is(pg_temp.enviar(13988), 'enviar', 'cabe: vai antes da hora, por esperar só a nossa leitura');
+
+-- Sexta consulta: os dois alertas ficam.
+select set_config('teste.antes', pg_temp.alertas('estorno_estado_desconhecido')::text, true);
+do $$
+begin
+  for i in 1..5 loop
+    perform pg_temp.concluir(108, 'aguardando_autorizacao');
+  end loop;
+end $$;
+update privado.pagamento_pedido_estorno set consultas = 5 where chave = pg_temp.chave(108);
+select pg_temp.concluir(108, 'estado_desconhecido');
+select ok(pg_temp.alertas('estorno_parado_no_provedor') >= 1
+  and pg_temp.alertas('estorno_estado_desconhecido') = current_setting('teste.antes')::int + 1,
+  'um alerta não apaga o outro');
+
+select pg_temp.concluir(107, 'credencial_na_conferencia');
+select ok((pg_temp.pedido(107)).estado = 'incerto' and (pg_temp.pedido(107)).ocupa_lugar
+  and not (select ativo from privado.pagamento_configuracao), 'segue incerto, com o lugar, e a geração para');
+select throws_ok(format('select privado.liberar_lugar_estorno(%L)', (pg_temp.pedido(107)).id), 'PGRST', null,
+  'incerto não se libera à mão');
+select throws_ok(format('update privado.pagamento_pedido_estorno set ocupa_lugar = true, estado = ''aguardando'' where chave = %L',
+    pg_temp.chave(108)),
+  '23505', 'duplicate key value violates unique constraint "pagamento_estorno_um_por_emissora"', 'um por emissora no banco');
+
+select throws_ok(format('update privado.pagamento_configuracao set %s = -1', c.coluna), '23514',
+  'new row for relation "pagamento_configuracao" violates check constraint "' || c.regra || '"', c.regra)
+  from (values
+    ('estorno_margem_centavos', 'pagamento_estorno_margem_valida'),
+    ('estorno_reserva_minima_centavos', 'pagamento_estorno_reserva_valida')
+  ) c(coluna, regra);
+
+-- ── 11. Regras da tabela ─────────────────────────────────────────────────────
 select throws_ok(format('update privado.pagamento_pedido_estorno set %s where chave = %L', c.mudanca, pg_temp.chave(106)),
   '23514', 'new row for relation "pagamento_pedido_estorno" violates check constraint "' || c.regra || '"', c.regra)
   from (values
     ('repasse_centavos = valor_centavos + 1', 'pagamento_estorno_pedido_valores_validos'),
     ('estado = ''outro''', 'pagamento_estorno_pedido_estado_valido'),
     ('consultas = -1', 'pagamento_estorno_pedido_contadores_validos'),
+    ('faltas_saldo = -1', 'pagamento_estorno_pedido_contadores_validos'),
+    ('ocupa_lugar = true', 'pagamento_estorno_pedido_lugar_valido'),
     ('ultimo_motivo = ''Nome Sobrenome''', 'pagamento_estorno_pedido_motivo_sanitizado')
   ) c(mudanca, regra);
 select throws_ok(format('update privado.pagamento_pedido_estorno set chave = %L where chave = %L', pg_temp.chave(101), pg_temp.chave(106)),
