@@ -1548,9 +1548,12 @@ begin
     perform public.erro(422, 'campo_invalido');
   end if;
 
-  -- Ordem das travas: posição antes de cobrança.
+  -- Ordem das travas: posição, turno, cobrança. O check-in trava só o turno.
   perform 1 from public.posicao p
     where p.id = (select c.posicao_id from privado.pagamento_cobranca c where c.id = p_cobranca_id)
+      for share;
+  perform 1 from public.turno t
+    where t.id = (select c.turno_id from privado.pagamento_cobranca c where c.id = p_cobranca_id)
       for share;
   select * into v_c from privado.pagamento_cobranca where id = p_cobranca_id for no key update;
   if not found then perform public.erro(404, 'nao_encontrado'); end if;
@@ -1828,11 +1831,15 @@ begin
        and privado.estorno_concorre(p)
      order by p.criado_em, p.id
   loop
-    -- Posição antes de cobrança.
+    -- Posição, turno, cobrança.
     perform 1 from public.posicao x
       where x.id = (select c.posicao_id from privado.pagamento_cobranca c where c.id = v_cand.cobranca_id)
         for share skip locked;
     if not found then continue; end if;
+    -- Aqui se espera: um check-in em andamento termina antes de o motivo ser perguntado.
+    perform 1 from public.turno t
+      where t.id = (select c.turno_id from privado.pagamento_cobranca c where c.id = v_cand.cobranca_id)
+        for share;
     perform 1 from privado.pagamento_cobranca where id = v_cand.cobranca_id for no key update skip locked;
     if not found then continue; end if;
 

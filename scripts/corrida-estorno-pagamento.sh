@@ -202,7 +202,21 @@ try:
         a.sql('commit;')
         exigir(b.ler()[0].strip()=='turno_de_pe', 'devolveu tudo com o turno de pé')
         b.sql('commit;')
-    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação e confirmação do turno, 10 rodadas cada, 0 deadlocks', flush=True)
+    # 5. Check-in em andamento segura o turno: o envio espera e recusa.
+    for rodada in range(10):
+        prefixo = f'65{rodada}'
+        preparar(prefixo)
+        a.sql('begin;'); b.sql('begin;')
+        a.sql('''select id from public.turno where id=pg_temp.chave(81) for update;
+          update public.turno set checkin_em=privado.agora(),checkin_tipo='manual' where id=pg_temp.chave(81);''')
+        b.enviar(enviar(prefixo))
+        bloqueada(b,a)
+        a.sql('commit;')
+        exigir(b.ler()[0].strip()=='0', 'enviou com check-in em andamento')
+        b.sql('commit;')
+        exigir(obs.sql('select ultimo_motivo from privado.pagamento_pedido_estorno where chave=pg_temp.chave(51);')
+            =='com_checkin', 'não recusou por check-in')
+    print('estorno: envio em dobro e um por emissora, candidatura nova, reconciliação, confirmação do turno e check-in, 10 rodadas cada, 0 deadlocks', flush=True)
     obs.sql('delete from privado.pagamento_configuracao;')
 finally:
     for sessao in (a,b,obs):
