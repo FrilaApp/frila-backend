@@ -1,7 +1,7 @@
 -- PR-08c: o cancelamento de turno pago registra a devolução; pagamento sem turno é só listado.
 
 begin;
-select plan(54);
+select plan(56);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -261,6 +261,8 @@ select is(privado.codigo_do_erro('{"message":"x"}', 'PGRST'), 'erro_pgrst', 'JSO
 select is(privado.codigo_do_erro('{"code":" "}', 'PGRST'), 'erro_pgrst', 'code vazio');
 select is(privado.codigo_do_erro('texto solto', 'PGRST'), 'erro_pgrst', 'texto solto');
 select is(privado.codigo_do_erro(null, 'PGRST'), 'erro_pgrst', 'nulo');
+select is(privado.codigo_do_erro('{"code":"Nome Sobrenome nao pagou"}', 'PGRST'), 'erro_pgrst', 'code com texto livre');
+select is(privado.codigo_do_erro('{"code":"' || repeat('a', 61) || '"}', 'PGRST'), 'erro_pgrst', 'code longo demais');
 select is(privado.codigo_do_erro('deadlock detected', '40P01'), 'erro_40p01', 'outro erro leva o SQLSTATE');
 
 select * from finish();
