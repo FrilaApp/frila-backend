@@ -21,8 +21,19 @@ create table privado.pagamento_contestacao_provedor (
     check (tipo in ('estorno_externo', 'disputa')),
   constraint pagamento_contestacao_detectada_em_finita
     check (isfinite(detectada_em)),
-  constraint pagamento_contestacao_motivo_provedor_sanitizado
-    check (motivo_provedor ~ '^[a-z0-9_.:-]{1,120}$'),
+  constraint pagamento_contestacao_motivo_provedor_valido
+    check (motivo_provedor in (
+      'refunded',
+      'refund_requested',
+      'refund_in_progress',
+      'chargeback_requested',
+      'chargeback_dispute',
+      'awaiting_chargeback_reversal',
+      'dunning_requested',
+      'dunning_received',
+      'estorno_parcial_em_recebida',
+      'outro_estorno_ou_disputa'
+    )),
   constraint pagamento_contestacao_fechamento_coerente check (
     (encerrada_em is null and desfecho is null and encerrada_por is null and motivo_fechamento is null)
     or (
@@ -31,9 +42,14 @@ create table privado.pagamento_contestacao_provedor (
       and encerrada_em >= detectada_em
       and desfecho in ('a_nosso_favor', 'contra_nos')
       and encerrada_por is not null
-      and encerrada_por ~ '^[a-z0-9_.:-]{1,80}$'
-      and motivo_fechamento is not null
-      and motivo_fechamento ~ '^[a-z0-9_.:-]{1,120}$'
+      and encerrada_por ~ '^[a-z0-9][a-z0-9_.:-]{1,63}$'
+      and motivo_fechamento in (
+        'disputa_ganha',
+        'disputa_perdida',
+        'estorno_confirmado_operacao',
+        'estorno_cancelado_provedor',
+        'falso_positivo_provedor'
+      )
     )
   )
 );
@@ -98,8 +114,6 @@ set search_path = ''
 as $$
 declare
   v_agora timestamptz := privado.agora();
-  v_encerrada_por text;
-  v_motivo text;
   v_row privado.pagamento_contestacao_provedor;
 begin
   if p_cobranca_id is null then
@@ -109,14 +123,18 @@ begin
     perform public.erro(422, 'desfecho_contestacao_invalido');
   end if;
 
-  v_encerrada_por := left(regexp_replace(lower(btrim(coalesce(p_encerrada_por, ''))), '[^a-z0-9_.:-]', '_', 'g'), 80);
-  if v_encerrada_por = '' then
-    perform public.erro(422, 'encerrada_por_obrigatorio');
+  if p_encerrada_por is null or p_encerrada_por !~ '^[a-z0-9][a-z0-9_.:-]{1,63}$' then
+    perform public.erro(422, 'encerrada_por_invalido');
   end if;
 
-  v_motivo := left(regexp_replace(lower(btrim(coalesce(p_motivo_fechamento, ''))), '[^a-z0-9_.:-]', '_', 'g'), 120);
-  if v_motivo = '' then
-    perform public.erro(422, 'motivo_fechamento_obrigatorio');
+  if p_motivo_fechamento is null or p_motivo_fechamento not in (
+    'disputa_ganha',
+    'disputa_perdida',
+    'estorno_confirmado_operacao',
+    'estorno_cancelado_provedor',
+    'falso_positivo_provedor'
+  ) then
+    perform public.erro(422, 'motivo_fechamento_invalido');
   end if;
 
   -- Ordem canônica: pagamento_cobranca -> pagamento_contestacao_provedor.
@@ -138,8 +156,8 @@ begin
   update privado.pagamento_contestacao_provedor
      set encerrada_em = v_agora,
          desfecho = p_desfecho,
-         encerrada_por = v_encerrada_por,
-         motivo_fechamento = v_motivo
+         encerrada_por = p_encerrada_por,
+         motivo_fechamento = p_motivo_fechamento
    where cobranca_id = p_cobranca_id
    returning * into v_row;
   perform set_config('frila.encerrando_contestacao_provedor', '', true);
@@ -1147,7 +1165,14 @@ begin
             then 'estorno_externo'
           else 'disputa'
         end;
-        v_motivo_contestacao := coalesce(v_motivo, 'estorno_ou_disputa');
+        v_motivo_contestacao := case
+          when v_motivo in (
+            'refunded', 'refund_requested', 'refund_in_progress',
+            'chargeback_requested', 'chargeback_dispute', 'awaiting_chargeback_reversal',
+            'dunning_requested', 'dunning_received'
+          ) then v_motivo
+          else 'outro_estorno_ou_disputa'
+        end;
 
         insert into privado.pagamento_contestacao_provedor (
           cobranca_id, tipo, detectada_em, motivo_provedor
@@ -1337,50 +1362,6 @@ begin
              recebimento_provedor_data = case when not recebimento_gravado then v_rec_data else recebimento_provedor_data end,
              recebimento_conhecido_em = case when not recebimento_gravado then v_agora else recebimento_conhecido_em end
        where id = v_c.id;
-
-      -- Se a cobrança já estava recebida e o provedor trouxe estorno(s) em `refunds`
-      -- que não batem com nossos pedidos (ou sem pedido nosso), registra contestação.
-      if p_valor_estornado_centavos is not null and p_valor_estornado_centavos > 0 then
-        select
-          count(*) filter (where e.estado in ('enviando', 'incerto', 'aguardando', 'concluido')),
-          count(*) filter (where e.estado in ('enviando', 'incerto', 'aguardando')),
-          coalesce(sum(e.valor_centavos) filter (where e.estado in ('enviando', 'incerto', 'aguardando', 'concluido')), 0),
-          coalesce(sum(e.valor_centavos) filter (where e.estado = 'concluido'), 0)
-          into v_pedidos_estorno_qtd,
-               v_pedidos_estorno_em_curso,
-               v_pedidos_estorno_total,
-               v_pedidos_estorno_concluido
-          from privado.pagamento_pedido_estorno e
-         where e.cobranca_id = v_c.id;
-
-        v_estorno_nosso := v_pedidos_estorno_qtd > 0 and (
-          (v_pedidos_estorno_em_curso = 0 and p_valor_estornado_centavos = v_pedidos_estorno_concluido)
-          or (v_pedidos_estorno_em_curso > 0 and p_valor_estornado_centavos in (v_pedidos_estorno_concluido, v_pedidos_estorno_total))
-        );
-
-        if not v_estorno_nosso then
-          insert into privado.pagamento_contestacao_provedor (
-            cobranca_id, tipo, detectada_em, motivo_provedor
-          ) values (
-            v_c.id, 'estorno_externo', v_agora, 'estorno_parcial_em_recebida'
-          )
-          on conflict (cobranca_id) do nothing
-          returning cobranca_id into v_contestacao_inserida;
-
-          if v_contestacao_inserida is not null then
-            perform privado.registrar_falha_execucao(
-              'aplicar_avisos',
-              'contestacao_provedor_sem_pedido',
-              jsonb_build_object(
-                'cobranca_id', v_c.id,
-                'tipo', 'estorno_externo',
-                'motivo', 'estorno_parcial_em_recebida',
-                'valor_estornado_centavos', p_valor_estornado_centavos
-              )
-            );
-          end if;
-        end if;
-      end if;
 
       if p_aviso_id is not null then
         update privado.pagamento_aviso_processamento
@@ -1732,6 +1713,51 @@ begin
           end if;
 
           v_resultado := 'revisao_falha_confirmacao';
+        end if;
+      end if;
+    end if;
+
+    -- Ponto único para RECEIVED em qualquer estado (`recebida`, `revisao_manual`, `expirada`,
+    -- `aguardando_pix`, `falha_fechada_conciliacao` ou divergente): se o provedor informou valor
+    -- estornado > 0 não explicado pelos nossos pedidos, grava contestação aberta.
+    if p_valor_estornado_centavos is not null and p_valor_estornado_centavos > 0 then
+      select
+        count(*) filter (where e.estado in ('enviando', 'incerto', 'aguardando', 'concluido')),
+        count(*) filter (where e.estado in ('enviando', 'incerto', 'aguardando')),
+        coalesce(sum(e.valor_centavos) filter (where e.estado in ('enviando', 'incerto', 'aguardando', 'concluido')), 0),
+        coalesce(sum(e.valor_centavos) filter (where e.estado = 'concluido'), 0)
+        into v_pedidos_estorno_qtd,
+             v_pedidos_estorno_em_curso,
+             v_pedidos_estorno_total,
+             v_pedidos_estorno_concluido
+        from privado.pagamento_pedido_estorno e
+       where e.cobranca_id = v_c.id;
+
+      v_estorno_nosso := v_pedidos_estorno_qtd > 0 and (
+        (v_pedidos_estorno_em_curso = 0 and p_valor_estornado_centavos = v_pedidos_estorno_concluido)
+        or (v_pedidos_estorno_em_curso > 0 and p_valor_estornado_centavos in (v_pedidos_estorno_concluido, v_pedidos_estorno_total))
+      );
+
+      if not v_estorno_nosso then
+        insert into privado.pagamento_contestacao_provedor (
+          cobranca_id, tipo, detectada_em, motivo_provedor
+        ) values (
+          v_c.id, 'estorno_externo', v_agora, 'estorno_parcial_em_recebida'
+        )
+        on conflict (cobranca_id) do nothing
+        returning cobranca_id into v_contestacao_inserida;
+
+        if v_contestacao_inserida is not null then
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'contestacao_provedor_sem_pedido',
+            jsonb_build_object(
+              'cobranca_id', v_c.id,
+              'tipo', 'estorno_externo',
+              'motivo', 'estorno_parcial_em_recebida',
+              'valor_estornado_centavos', p_valor_estornado_centavos
+            )
+          );
         end if;
       end if;
     end if;

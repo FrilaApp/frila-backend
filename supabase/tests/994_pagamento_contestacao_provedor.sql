@@ -1,7 +1,7 @@
 -- PR-13: marca própria e imutável de contestação/estorno externo vindo do provedor.
 
 begin;
-select plan(32);
+select plan(38);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -32,11 +32,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 9) i;
+from generate_series(1, 13) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 9) i
+  from generate_series(1, 13) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (
@@ -218,6 +218,90 @@ select is(
   'estorno parcial em cobrança RECEIVED sem pedido nosso nasce como contestação'
 );
 
+-- RECEIVED com valor estornado > 0 em `revisao_manual` bloqueia devolução automática (PR-08d).
+select pg_temp.cobrar(10);
+select pg_temp.receber(10, 'revisao_manual', 13488, false);
+select privado.aplicar_consulta_cobranca_pagamento(
+  p_cobranca_id => pg_temp.chave(50),
+  p_recurso_id => 'pay_994_10',
+  p_referencia_externa => pg_temp.chave(50)::text,
+  p_conta_emissora_id => 'emissora',
+  p_status_provedor => 'RECEIVED',
+  p_valor_centavos => 13488,
+  p_split_carteira_id => 'wal_prof_a',
+  p_split_valor_centavos => 13000,
+  p_valor_estornado_centavos => 4000
+);
+select privado.processar_devolucao_sem_turno();
+select is(
+  (select k.tipo || '/' || k.motivo_provedor || '/' || d.situacao || '/' || coalesce(d.motivo, '-') || '/' || (d.pedido_id is null)
+     from privado.pagamento_contestacao_provedor k
+     join privado.pagamento_devolucao_pendente d on d.cobranca_id = k.cobranca_id
+    where k.cobranca_id = pg_temp.chave(50)),
+  'estorno_externo/estorno_parcial_em_recebida/aguarda_operacao/contestacao_provedor_aberta/true',
+  'RECEIVED com estorno externo em revisao_manual grava marca e bloqueia PR-08d'
+);
+
+-- RECEIVED com valor estornado > 0 em `expirada` (vira revisao_manual) também grava marca e bloqueia PR-08d.
+select pg_temp.cobrar(11);
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(51);
+select privado.aplicar_consulta_cobranca_pagamento(
+  p_cobranca_id => pg_temp.chave(51),
+  p_recurso_id => 'pay_994_11',
+  p_referencia_externa => pg_temp.chave(51)::text,
+  p_conta_emissora_id => 'emissora',
+  p_status_provedor => 'RECEIVED',
+  p_valor_centavos => 13488,
+  p_split_carteira_id => 'wal_prof_a',
+  p_split_valor_centavos => 13000,
+  p_valor_estornado_centavos => 4000
+);
+select privado.processar_devolucao_sem_turno();
+select is(
+  (select k.tipo || '/' || k.motivo_provedor || '/' || d.situacao || '/' || coalesce(d.motivo, '-') || '/' || (d.pedido_id is null)
+     from privado.pagamento_contestacao_provedor k
+     join privado.pagamento_devolucao_pendente d on d.cobranca_id = k.cobranca_id
+    where k.cobranca_id = pg_temp.chave(51)),
+  'estorno_externo/estorno_parcial_em_recebida/aguarda_operacao/contestacao_provedor_aberta/true',
+  'RECEIVED com estorno externo em expirada grava marca e bloqueia PR-08d'
+);
+
+-- RECEIVED com valor estornado igual ao nosso pedido concluído em `revisao_manual` NÃO marca contestação.
+select pg_temp.cobrar(12);
+select pg_temp.receber(12, 'revisao_manual', 13488, false);
+select (privado.registrar_pedido_estorno(pg_temp.chave(52), 4000, 0, pg_temp.chave(212))).id;
+select (privado.concluir_pedido_estorno(
+  (select id from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(52)), 'concluido')).estado;
+select privado.aplicar_consulta_cobranca_pagamento(
+  p_cobranca_id => pg_temp.chave(52),
+  p_recurso_id => 'pay_994_12',
+  p_referencia_externa => pg_temp.chave(52)::text,
+  p_conta_emissora_id => 'emissora',
+  p_status_provedor => 'RECEIVED',
+  p_valor_centavos => 13488,
+  p_split_carteira_id => 'wal_prof_a',
+  p_split_valor_centavos => 13000,
+  p_valor_estornado_centavos => 4000
+);
+select is(
+  exists (select 1 from privado.pagamento_contestacao_provedor where cobranca_id = pg_temp.chave(52)),
+  false,
+  'RECEIVED com valor estornado igual ao nosso pedido concluído não marca contestação'
+);
+-- Drena a pendência da cobrança 12 (`ja_ha_estorno`) para não interferir na fila da seção 6.
+select privado.processar_devolucao_sem_turno();
+
+-- Motivo fora do enum em ESTORNO_OU_DISPUTA cai em código fixo (nunca grava texto livre/nome).
+select pg_temp.cobrar(13);
+select pg_temp.receber(13, 'recebida', 13488, true);
+select pg_temp.provedor_diz(13, 'Chargeback de Maria Souza', null);
+select is(
+  (select tipo || '/' || motivo_provedor
+     from privado.pagamento_contestacao_provedor where cobranca_id = pg_temp.chave(53)),
+  'disputa/outro_estorno_ou_disputa',
+  'motivo do provedor fora do enum cai em outro_estorno_ou_disputa'
+);
+
 -- ── 5. Imutabilidade garantida por trigger ───────────────────────────────────
 select throws_ok(
   $$delete from privado.pagamento_contestacao_provedor where cobranca_id = pg_temp.chave(41)$$,
@@ -275,12 +359,20 @@ select is(
 
 -- ── 7. Fechamento explícito pela operação (uso único) ────────────────────────
 select throws_ok(
-  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(41), 'invalido', 'op1', 'ok')$$,
+  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(41), 'invalido', 'op_s3', 'disputa_ganha')$$,
   'PGRST', null, 'desfecho inválido é rejeitado'
+);
+select throws_ok(
+  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(41), 'a_nosso_favor', 'op_s3', 'Joao Silva aprovou')$$,
+  'PGRST', null, 'motivo de fechamento fora da lista fixa é rejeitado com 422'
+);
+select throws_ok(
+  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(41), 'a_nosso_favor', 'João Silva', 'disputa_ganha')$$,
+  'PGRST', null, 'encerrada_por fora do padrão é rejeitado com 422 sem reescrita'
 );
 select pg_temp.cobrar(9);
 select throws_ok(
-  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(49), 'a_nosso_favor', 'op1', 'ok')$$,
+  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(49), 'a_nosso_favor', 'op_s3', 'disputa_ganha')$$,
   'PGRST', null, 'cobrança sem contestação retorna erro'
 );
 
@@ -296,7 +388,7 @@ select is(
 );
 
 select throws_ok(
-  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(41), 'contra_nos', 'op_s3', 'mudou_de_ideia')$$,
+  $$select privado.encerrar_contestacao_provedor(pg_temp.chave(41), 'contra_nos', 'op_s3', 'disputa_perdida')$$,
   'PGRST', null, 'fechamento é de uso único'
 );
 
@@ -307,7 +399,7 @@ select throws_ok(
   '23514', null, 'não é possível reabrir contestação encerrada'
 );
 
-select privado.encerrar_contestacao_provedor(pg_temp.chave(42), 'contra_nos', 'op_s3', 'chargeback_perdido');
+select privado.encerrar_contestacao_provedor(pg_temp.chave(42), 'contra_nos', 'op_s3', 'disputa_perdida');
 select is(
   privado.cobranca_em_contestacao_aberta(pg_temp.chave(42))::text || '/' ||
   privado.cobranca_contestacao_bloqueia_repasse(pg_temp.chave(42))::text || '/' ||

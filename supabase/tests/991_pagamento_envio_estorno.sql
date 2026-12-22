@@ -383,7 +383,7 @@ select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 2, 'episódio novo 
 
 -- ── 15. Devolver qualquer valor: só com cancelamento de pessoa antes do início ────────
 -- A cobrança 8 recebeu estorno externo na seção 13 (PR-13); encerra a nosso favor para testar as regras de turno abaixo.
-select privado.encerrar_contestacao_provedor(pg_temp.chave(48), 'a_nosso_favor', 'teste_991', 'preparo_secao_15');
+select privado.encerrar_contestacao_provedor(pg_temp.chave(48), 'a_nosso_favor', 'teste_991', 'falso_positivo_provedor');
 -- Só no teste: a ocorrência é imutável.
 alter table public.ocorrencia disable trigger ocorrencia_imutavel;
 -- E o check-in gravado em posição cancelada é o da corrida antiga com o cancelamento.
