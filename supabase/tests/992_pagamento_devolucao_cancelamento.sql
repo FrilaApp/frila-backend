@@ -1,7 +1,7 @@
 -- PR-08c: o cancelamento de turno pago registra a devolução; pagamento sem turno é só listado.
 
 begin;
-select plan(48);
+select plan(54);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -254,6 +254,14 @@ drop trigger teste_disputa on privado.pagamento_pedido_estorno;
 select pg_temp.passar('1 minute');
 select privado.processar_devolucao_pendente();
 select is((pg_temp.linha(6)).situacao, 'processada', 'passada a disputa, registra');
+
+-- ── 7. O código do erro nunca levanta outro erro ─────────────────────────────
+select is(privado.codigo_do_erro('{"code":"estorno_em_andamento"}', 'PGRST'), 'estorno_em_andamento', 'JSON válido');
+select is(privado.codigo_do_erro('{"message":"x"}', 'PGRST'), 'erro_pgrst', 'JSON sem code');
+select is(privado.codigo_do_erro('{"code":" "}', 'PGRST'), 'erro_pgrst', 'code vazio');
+select is(privado.codigo_do_erro('texto solto', 'PGRST'), 'erro_pgrst', 'texto solto');
+select is(privado.codigo_do_erro(null, 'PGRST'), 'erro_pgrst', 'nulo');
+select is(privado.codigo_do_erro('deadlock detected', '40P01'), 'erro_40p01', 'outro erro leva o SQLSTATE');
 
 select * from finish();
 rollback;

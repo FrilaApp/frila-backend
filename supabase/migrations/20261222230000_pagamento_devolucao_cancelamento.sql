@@ -132,6 +132,24 @@ create trigger pagamento_cobranca_sem_turno after update on privado.pagamento_co
     and (not old.recebimento_gravado or old.cobranca_estado is distinct from new.cobranca_estado))
   execute function privado.registrar_pagamento_sem_turno();
 
+-- Código de um erro para guardar. Roda dentro do tratamento de erro de uma fila: nunca pode levantar outro.
+-- `public.erro` leva o código no JSON da mensagem.
+create function privado.codigo_do_erro(p_mensagem text, p_sqlstate text)
+returns text language plpgsql immutable set search_path = '' as $$
+declare
+  v text;
+begin
+  if p_sqlstate is distinct from 'PGRST' then
+    return 'erro_' || coalesce(lower(p_sqlstate), 'desconhecido');
+  end if;
+  begin
+    v := p_mensagem::jsonb ->> 'code';
+  exception when others then
+    v := null;
+  end;
+  return coalesce(nullif(btrim(v), ''), 'erro_pgrst');
+end $$;
+
 -- ── 4. A rotina: uma linha por transação ─────────────────────────────────────
 -- Uma só, para não segurar a posição de um turno enquanto pede a de outro da mesma vaga.
 create function privado.processar_devolucao_pendente()
@@ -181,9 +199,8 @@ begin
     end if;
   exception when others then
     -- Fica na fila, com espera; uma linha com erro não para as outras. Só o código do erro é guardado.
-    -- `public.erro` leva o código dentro do JSON da mensagem.
     get stacked diagnostics v_erro = message_text;
-    v_erro := case when sqlstate = 'PGRST' then v_erro::jsonb ->> 'code' else 'erro_' || lower(sqlstate) end;
+    v_erro := privado.codigo_do_erro(v_erro, sqlstate);
     -- Disputa de travas passa sozinha: volta logo e só alerta se repetir.
     v_passageiro := sqlstate in ('40P01', '40001', '55P03');
     update privado.pagamento_devolucao_pendente
@@ -216,7 +233,8 @@ language sql security definer set search_path = '' as $$
 $$;
 
 revoke all on function privado.registrar_devolucao_de_cancelamento(), privado.registrar_pagamento_sem_turno(),
-  privado.processar_devolucao_pendente(), privado.listar_devolucoes_pendentes()
+  privado.processar_devolucao_pendente(), privado.listar_devolucoes_pendentes(),
+  privado.codigo_do_erro(text, text)
   from public, anon, authenticated;
 grant execute on function privado.processar_devolucao_pendente(), privado.listar_devolucoes_pendentes()
   to service_role;
