@@ -1,7 +1,7 @@
 -- PR-08c: o cancelamento de turno pago registra a devolução; pagamento sem turno é só listado.
 
 begin;
-select plan(38);
+select plan(48);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -129,6 +129,45 @@ create function pg_temp.fila() returns int language sql as $$
   select count(*)::int from privado.pagamento_devolucao_pendente
 $$;
 
+-- ── 1b. Divergência pelo caminho real ────────────────────────────────────────
+create function pg_temp.recebido(n int, valor bigint, divisao bigint) returns text language sql as $$
+  select privado.aplicar_consulta_cobranca_pagamento(
+    p_cobranca_id => pg_temp.chave(40 + n), p_status_provedor => 'RECEIVED',
+    p_recurso_id => 'pay_div_' || n, p_referencia_externa => pg_temp.chave(40 + n)::text,
+    p_conta_emissora_id => 'emissora', p_valor_centavos => valor,
+    p_split_carteira_id => 'wal_prof_a', p_split_valor_centavos => divisao)
+$$;
+create function pg_temp.como_ficou(n int) returns text language sql as $$
+  select cobranca_estado || '/' || recebimento_divergente || '/' || recebimento_gravado || '/'
+         || coalesce(recebimento_valor_centavos::text, '-')
+    from privado.pagamento_cobranca where id = pg_temp.chave(40 + n)
+$$;
+select pg_temp.cobrar(5);
+select pg_temp.cobrar(7);
+select pg_temp.cobrar(8);
+
+select lives_ok('select pg_temp.recebido(5, 13487, 13000)', 'valor diferente é aplicado');
+select is(pg_temp.como_ficou(5), 'revisao_manual/true/true/13487', 'marcado, gravado e em revisão');
+select lives_ok('select pg_temp.recebido(7, 13488, 12999)', 'divisão diferente é aplicada');
+select is(pg_temp.como_ficou(7), 'revisao_manual/true/true/13488', 'marcado, gravado e em revisão');
+select is((select count(*)::int from privado.falha_execucao
+            where origem = 'aplicar_avisos' and codigo = 'cobranca_recebida_divergente'), 2, 'um alerta cada');
+select lives_ok($$ select privado.aplicar_consulta_cobranca_pagamento(
+    p_cobranca_id => pg_temp.chave(48), p_status_provedor => 'DIVERGENTE') $$, 'DIVERGENTE é aplicado');
+-- Esta situação não traz valor: não há recebimento a gravar.
+select is(pg_temp.como_ficou(8), 'revisao_manual/true/false/-', 'marcado e em revisão');
+select is((select count(*)::int from privado.falha_execucao
+            where origem = 'aplicar_avisos' and codigo = 'cobranca_revisao_manual'), 1, 'com alerta');
+select is((select count(*)::int from privado.pagamento_devolucao_pendente), 0,
+  'nenhuma divergente entra na lista como sem turno');
+select throws_ok(
+  $$ update privado.pagamento_cobranca set recebimento_divergente = false where id = pg_temp.chave(45) $$,
+  '23514', 'mudança de cobrança inválida', 'a marca não volta');
+select throws_ok(
+  $$ update privado.pagamento_cobranca set recebimento_divergente = true, recebimento_valor_centavos = 1
+      where id = pg_temp.chave(45) $$,
+  '23514', 'mudança de cobrança inválida', 'nem acompanha mudança proibida');
+
 -- ── 2. Cancelar um turno pago registra a devolução ───────────────────────────
 select pg_temp.cobrar(1);
 select pg_temp.receber(1, 'recebida', 13488, true);
@@ -190,11 +229,6 @@ select pg_temp.receber(4, 'revisao_manual', 13488);
 select is((pg_temp.linha(4)).origem || '/' || (pg_temp.linha(4)).situacao, 'pagamento_sem_turno/aguarda_operacao',
   'sem turno: listado para a operação');
 select is(privado.processar_devolucao_pendente(), false, 'e nunca vira pedido sozinho');
-
-select pg_temp.cobrar(5);
-update privado.pagamento_cobranca set recebimento_divergente = true where id = pg_temp.chave(45);
-select pg_temp.receber(5, 'revisao_manual', 13488);
-select is((pg_temp.linha(5)).id, null, 'divergente não entra na lista');
 
 -- ── 6. Erro passageiro volta em 1 minuto e só alerta se repetir ──────────────
 select pg_temp.cobrar(6);

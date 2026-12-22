@@ -5,6 +5,78 @@
 -- ── 1. Marca de divergência ───────────────────────────────────────────────────
 alter table privado.pagamento_cobranca add column recebimento_divergente boolean not null default false;
 
+-- A regra de mudança da cobrança, igual à anterior, aceitando a marca só de falso para verdadeiro. Sem isto,
+-- marcar a divergência desfaria a aplicação inteira, inclusive a gravação do recebimento.
+create or replace function privado.validar_mudanca_cobranca()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then raise exception 'cobrança permanente' using errcode = '23514'; end if;
+  -- Só completar referências externas, gravar o recebimento e turno_id uma única vez e avançar o estado.
+  if (to_jsonb(new) - array[
+       'cobranca_estado',
+       'conta_emissora_id',
+       'provedor_cobranca_id',
+       'numero_fatura_provedor',
+       'recebimento_gravado',
+       'recebimento_valor_centavos',
+       'recebimento_provedor_precisao',
+       'recebimento_provedor_em',
+       'recebimento_provedor_data',
+       'recebimento_conhecido_em',
+       'turno_id',
+       'devolvida_em',
+       'recebimento_divergente'
+     ])
+     is distinct from (to_jsonb(old) - array[
+       'cobranca_estado',
+       'conta_emissora_id',
+       'provedor_cobranca_id',
+       'numero_fatura_provedor',
+       'recebimento_gravado',
+       'recebimento_valor_centavos',
+       'recebimento_provedor_precisao',
+       'recebimento_provedor_em',
+       'recebimento_provedor_data',
+       'recebimento_conhecido_em',
+       'turno_id',
+       'devolvida_em',
+       'recebimento_divergente'
+     ])
+     or (old.conta_emissora_id is not null and old.conta_emissora_id is distinct from new.conta_emissora_id)
+     or (old.provedor_cobranca_id is not null and old.provedor_cobranca_id is distinct from new.provedor_cobranca_id)
+     or (old.numero_fatura_provedor is not null and old.numero_fatura_provedor is distinct from new.numero_fatura_provedor)
+     or (old.turno_id is not null and old.turno_id is distinct from new.turno_id)
+     or (old.devolvida_em is not null and old.devolvida_em is distinct from new.devolvida_em)
+     or (old.recebimento_divergente and not new.recebimento_divergente)
+     or (old.recebimento_gravado and (
+       new.recebimento_gravado is distinct from old.recebimento_gravado
+       or new.recebimento_valor_centavos is distinct from old.recebimento_valor_centavos
+       or new.recebimento_provedor_precisao is distinct from old.recebimento_provedor_precisao
+       or new.recebimento_provedor_em is distinct from old.recebimento_provedor_em
+       or new.recebimento_provedor_data is distinct from old.recebimento_provedor_data
+       or new.recebimento_conhecido_em is distinct from old.recebimento_conhecido_em
+     ))
+     or not (new.cobranca_estado = old.cobranca_estado
+       or (old.cobranca_estado = 'aguardando_pix' and new.cobranca_estado in
+           ('recebida','expirada','falha_fechada_conciliacao','revisao_manual'))
+       or (old.cobranca_estado in ('expirada','falha_fechada_conciliacao') and new.cobranca_estado = 'revisao_manual')
+       or (old.cobranca_estado = 'falha_fechada_conciliacao' and new.cobranca_estado = 'recebida')) then
+    raise exception 'mudança de cobrança inválida' using errcode = '23514';
+  end if;
+  -- Devolvida só com o total devolvido: o cotado ou, se chegou menos, o que o recebimento gravou.
+  if old.devolvida_em is null and new.devolvida_em is not null and
+     (select coalesce(sum(i.valor_centavos), 0) from privado.pagamento_intencao_estorno i
+       where i.cobranca_id = new.id and i.estado = 'concluida')
+     < (select least(q.valor_total_centavos, new.recebimento_valor_centavos)
+          from privado.pagamento_cotacao q where q.id = new.cotacao_id) then
+    raise exception 'devolução incompleta' using errcode = '23514';
+  end if;
+  if old.cobranca_estado = 'expirada' and new.cobranca_estado = 'revisao_manual' then
+    new.revisao_tardia := true;
+  end if;
+  return new;
+end $$;
+
 -- ── 2. A fila, que é também a lista da operação ──────────────────────────────
 create table privado.pagamento_devolucao_pendente (
   id uuid primary key default gen_random_uuid(),
