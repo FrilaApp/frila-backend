@@ -4,7 +4,7 @@
 -- suspensão com cobrança recebida (só alerta), queda entre GET e gravação, desligado/religado.
 
 begin;
-select plan(55);
+select plan(56);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -450,6 +450,9 @@ select is(
   1,
   'com disjuntor ativo (3+ falhas do provedor), próxima rodada reserva apenas 1 cobrança (sonda)'
 );
+-- Desarma disjuntor para testar reserva/queda de 60 s diretamente em 55 (sem competir com 53 pelo limite 1)
+update privado.pagamento_reconciliacao_estado set falhas_provedor = 0, alerta_episodio_emitido = false where id;
+do $$ begin perform 1 from privado.listar_cobrancas_para_reconciliacao(10); end $$;
 -- Queda após reservar: antes de 60 s não lista de novo; após 60 s (12:18:01) libera!
 select is(
   (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(10) where cobranca_id = pg_temp.chave(55)),
@@ -463,12 +466,19 @@ select is(
   'queda após reservar libera a cobrança após 60 s'
 );
 
--- Duas conclusões com a mesma etapa_esperada = 0: apenas a 1ª avança (0->1); a 2ª não pula etapa!
+-- Duas conclusões com a mesma etapa_esperada = 0: apenas a 1ª avança (0->1); a 2ª não pula etapa
+-- e mesmo assim zera falhas_provedor (provedor respondeu com sucesso).
 select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 0);
+update privado.pagamento_reconciliacao_estado set falhas_provedor = 2, alerta_episodio_emitido = true where id;
 select is(
   privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE', null, null, null, null, 0),
   'etapa_ja_avancada',
   'segunda execução na mesma etapa_esperada não pula etapa'
+);
+select is(
+  (select falhas_provedor from privado.pagamento_reconciliacao_estado where id),
+  0,
+  'mesmo quando etapa_ja_avancada, sucesso de consulta zera falhas_provedor'
 );
 
 -- Passa pelas etapas 30m (1->2) e 2h (2->3) sem pagamento; paga 3h depois -> achada na etapa de 24h!

@@ -245,18 +245,18 @@ begin
 
   -- Defesa extra: aviso com motivo_revisao nunca é aplicado.
   if v_aviso.motivo_revisao is not null then
-    update privado.pagamento_aviso_processamento
+    update privado.pagamento_aviso_processamento p
        set estado = 'ignorado',
            ultimo_motivo = 'aviso_com_motivo_revisao',
            atualizado_em = v_agora
-     where aviso_id = v_proc.aviso_id;
+     where p.aviso_id = v_proc.aviso_id;
     return;
   end if;
 
-  update privado.pagamento_aviso_processamento
+  update privado.pagamento_aviso_processamento p
      set estado = 'processando',
          atualizado_em = v_agora
-   where aviso_id = v_proc.aviso_id;
+   where p.aviso_id = v_proc.aviso_id;
 
   -- Resolve par local sem segurar trava durante o GET (reconferido sob travas na volta).
   if v_aviso.recurso_id is not null then
@@ -375,13 +375,16 @@ declare
   v_retornados integer := 0;
   v_cand record;
   v_rec privado.pagamento_reconciliacao;
+  v_cob_estado_atual text;
+  v_cob_prov_atual text;
+  v_cob_emissora_atual text;
 begin
   perform 1 from privado.pagamento_configuracao where id and ativo for share;
   if not found then
     return;
   end if;
 
-  -- Se o provedor teve 3+ falhas seguidas, a próxima rodada tenta apenas 1 cobrança antes de seguir.
+  -- Leitura sem trava de linha: se o provedor teve 3+ falhas seguidas, a próxima rodada tenta apenas 1 cobrança.
   select coalesce(e.falhas_provedor, 0) into v_falhas_prov
     from privado.pagamento_reconciliacao_estado e
    where e.id;
@@ -434,36 +437,47 @@ begin
     values (
       v_cand.cob_id,
       0,
-      case when v_cand.cob_expira <= v_agora then v_cand.cob_expira + interval '5 minutes' else v_cand.cob_expira end,
+      case when v_cand.cob_expira <= v_agora then v_cand.cob_expira + interval '5 minutes' else v_agora end,
       v_agora
     )
-    on conflict (cobranca_id) do nothing;
+    on conflict on constraint pagamento_reconciliacao_pkey do nothing;
 
-    select * into v_rec
-      from privado.pagamento_reconciliacao
-     where cobranca_id = v_cand.cob_id
+    select r.* into v_rec
+      from privado.pagamento_reconciliacao r
+     where r.cobranca_id = v_cand.cob_id
        for update skip locked;
     if not found then continue; end if;
 
-    -- Reconferência sob trava: não entrega se já foi encerrada ou reservada por outra execução.
+    -- Reconferência sob trava usando apenas valores relidos (e leitura MVCC sem trava da cobrança):
+    -- não entrega se já foi encerrada, reservada, reagendada para depois de v_agora,
+    -- consultada há < 1 min antes do prazo, ou se a cobrança já não precisa de consulta.
+    select c.cobranca_estado, c.provedor_cobranca_id, c.conta_emissora_id
+      into v_cob_estado_atual, v_cob_prov_atual, v_cob_emissora_atual
+      from privado.pagamento_cobranca c
+     where c.id = v_cand.cob_id;
+
     if v_rec.encerrada_em is not null
-       or (v_rec.reservada_ate is not null and v_rec.reservada_ate > v_agora) then
+       or (v_rec.reservada_ate is not null and v_rec.reservada_ate > v_agora)
+       or (v_rec.proxima_consulta_em is not null and v_rec.proxima_consulta_em > v_agora)
+       or (v_cand.cob_expira > v_agora and v_rec.ultima_consulta_em is not null and v_rec.ultima_consulta_em > v_agora - interval '1 minute')
+       or v_cob_estado_atual is null
+       or v_cob_estado_atual not in ('aguardando_pix', 'expirada') then
       continue;
     end if;
 
-    update privado.pagamento_reconciliacao
+    update privado.pagamento_reconciliacao r
        set reservada_ate = v_agora + interval '60 seconds',
            atualizado_em = v_agora
-     where cobranca_id = v_cand.cob_id;
+     where r.cobranca_id = v_cand.cob_id;
 
     cobranca_id := v_cand.cob_id;
-    provedor_cobranca_id := v_cand.cob_prov_id;
+    provedor_cobranca_id := v_cob_prov_atual;
     referencia_externa := v_cand.cob_ref;
     pix_expira_em := v_cand.cob_expira;
     valor_total_centavos := v_cand.cob_valor;
     repasse_centavos := v_cand.cob_repasse;
     carteira_destino_id := v_cand.cob_carteira;
-    conta_emissora_id := v_cand.cob_emissora;
+    conta_emissora_id := v_cob_emissora_atual;
     etapa := v_rec.etapa;
     v_retornados := v_retornados + 1;
     return next;
@@ -472,7 +486,8 @@ end $$;
 
 -- ── 5. Aplicar resultado da consulta ao Asaas na cobrança e no aviso ──────────
 --    Ordem de travas: agenda -> usuario (order by id) -> pagamento_cobranca ->
---    pagamento_pedido_cobranca -> pagamento_aviso_processamento.
+--    pagamento_pedido_cobranca -> pagamento_aviso_processamento ->
+--    pagamento_reconciliacao -> pagamento_reconciliacao_estado (sempre por último).
 create or replace function privado.aplicar_consulta_cobranca_pagamento(
   p_aviso_id bigint default null,
   p_cobranca_id uuid default null,
@@ -513,6 +528,7 @@ declare
   v_novas_falhas integer;
   v_proxima_rec timestamptz;
   v_ref_esperada text;
+  v_resultado text;
 begin
   if p_status_provedor is null or p_status_provedor not in (
     'RECEIVED', 'CONFIRMED', 'PENDING', 'OVERDUE', 'DESCONHECIDO',
@@ -685,7 +701,8 @@ begin
   end if;
 
   -- Lê chaves imutáveis para adquirir travas na ordem canônica:
-  -- agenda -> usuario (order by id) -> pagamento_cobranca -> pagamento_pedido_cobranca -> aviso_processamento.
+  -- agenda -> usuario (order by id) -> pagamento_cobranca -> pagamento_pedido_cobranca ->
+  -- aviso_processamento -> pagamento_reconciliacao -> pagamento_reconciliacao_estado.
   select c.favorecido_profissional_id, q.contratante_id, pr.usuario_id
     into strict v_prof_id, v_contratante_id, v_prof_uid
     from privado.pagamento_cobranca c
@@ -730,13 +747,6 @@ begin
     end if;
   end if;
 
-  -- Provedor respondeu: zera contador de falhas do provedor (encerra episódio se havia).
-  update privado.pagamento_reconciliacao_estado
-     set falhas_provedor = 0,
-         alerta_episodio_emitido = false,
-         atualizado_em = v_agora
-   where id and (falhas_provedor > 0 or alerta_episodio_emitido);
-
   -- Aviso falso / ainda pendente ou não encontrado no provedor: não avança dinheiro.
   -- Se já passou do prazo, avança a etapa de reconciliação (5m, 30m, 2h, 24h, 72h -> encerra sem alerta)
   -- SOMENTE se a etapa atual ainda for a reservada (`p_etapa_esperada`).
@@ -748,9 +758,8 @@ begin
              ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
              atualizado_em = v_agora
        where aviso_id = p_aviso_id;
-    end if;
-
-    if p_aviso_id is null then
+      v_resultado := 'nao_pago';
+    else
       insert into privado.pagamento_reconciliacao (cobranca_id, etapa, falhas_seguidas, ultima_consulta_em, proxima_consulta_em, reservada_ate, atualizado_em)
       values (v_c.id, 0, 0, v_agora, v_c.pix_expira_em + interval '5 minutes', null, v_agora)
       on conflict (cobranca_id) do nothing;
@@ -762,10 +771,8 @@ begin
 
       -- Proteção contra duas execuções na mesma etapa: só avança se a etapa ainda for a reservada.
       if p_etapa_esperada is not null and v_rec.etapa is distinct from p_etapa_esperada then
-        return 'etapa_ja_avancada';
-      end if;
-
-      if v_agora < v_c.pix_expira_em then
+        v_resultado := 'etapa_ja_avancada';
+      elsif v_agora < v_c.pix_expira_em then
         update privado.pagamento_reconciliacao
            set falhas_seguidas = 0,
                ultima_consulta_em = v_agora,
@@ -773,6 +780,7 @@ begin
                reservada_ate = null,
                atualizado_em = v_agora
          where cobranca_id = v_c.id;
+        v_resultado := 'nao_pago';
       else
         v_nova_etapa := v_rec.etapa + 1;
         if v_nova_etapa >= 5 then
@@ -785,7 +793,7 @@ begin
                  encerrada_em = v_agora,
                  atualizado_em = v_agora
            where cobranca_id = v_c.id;
-          return 'reconciliacao_encerrada';
+          v_resultado := 'reconciliacao_encerrada';
         else
           v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, v_nova_etapa));
           update privado.pagamento_reconciliacao
@@ -796,14 +804,13 @@ begin
                  reservada_ate = null,
                  atualizado_em = v_agora
            where cobranca_id = v_c.id;
+          v_resultado := 'nao_pago';
         end if;
       end if;
     end if;
-    return 'nao_pago';
-  end if;
 
   -- CONFIRMED ou DESCONHECIDO: não é dinheiro recebido; não avança, consulta de novo e alerta se passar do prazo.
-  if p_status_provedor in ('CONFIRMED', 'DESCONHECIDO') then
+  elsif p_status_provedor in ('CONFIRMED', 'DESCONHECIDO') then
     if v_agora > v_c.pix_expira_em then
       perform privado.registrar_falha_execucao(
         'aplicar_avisos',
@@ -818,10 +825,8 @@ begin
                atualizado_em = v_agora
          where aviso_id = p_aviso_id;
       end if;
-      return 'alerta_apos_prazo';
-    end if;
-
-    if p_aviso_id is not null then
+      v_resultado := 'alerta_apos_prazo';
+    elsif p_aviso_id is not null then
       v_novas_tentativas := coalesce(v_proc.tentativas, 0) + 1;
       if v_novas_tentativas >= 5 then
         update privado.pagamento_aviso_processamento
@@ -836,7 +841,7 @@ begin
           'status_nao_recebido_esgotado',
           jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor))
         );
-        return 'falhou_nao_recebido';
+        v_resultado := 'falhou_nao_recebido';
       else
         v_espera := case v_novas_tentativas
           when 1 then interval '15 seconds'
@@ -852,13 +857,14 @@ begin
                ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
                atualizado_em = v_agora
          where aviso_id = p_aviso_id;
+        v_resultado := 'aguardando_received';
       end if;
+    else
+      v_resultado := 'aguardando_received';
     end if;
-    return 'aguardando_received';
-  end if;
 
   -- Estornado, em disputa, removido, divergente ou duplicado -> revisao_manual com alerta.
-  if p_status_provedor in ('ESTORNO_OU_DISPUTA', 'REMOVIDA', 'DIVERGENTE', 'DUPLICADA') then
+  elsif p_status_provedor in ('ESTORNO_OU_DISPUTA', 'REMOVIDA', 'DIVERGENTE', 'DUPLICADA') then
     if v_c.cobranca_estado in ('aguardando_pix', 'expirada', 'falha_fechada_conciliacao') then
       update privado.pagamento_cobranca
          set cobranca_estado = 'revisao_manual',
@@ -883,195 +889,202 @@ begin
              atualizado_em = v_agora
        where aviso_id = p_aviso_id;
     end if;
-    return 'revisao_manual';
-  end if;
+    v_resultado := 'revisao_manual';
 
-  -- p_status_provedor = 'RECEIVED': conferir valor, emissora, referência e split com a cotação!
-  v_carteira_esperada := coalesce(v_ped.carteira_destino_id, v_c.conta_recebedora_id);
-  v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
+  else
+    -- p_status_provedor = 'RECEIVED': conferir valor, emissora, referência e split com a cotação!
+    v_carteira_esperada := coalesce(v_ped.carteira_destino_id, v_c.conta_recebedora_id);
+    v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
 
-  if p_valor_centavos is distinct from v_q.valor_total_centavos
-     or (v_c.conta_emissora_id is not null and p_conta_emissora_id is distinct from v_c.conta_emissora_id)
-     or (p_conta_emissora_id is null or btrim(p_conta_emissora_id) = '')
-     or (p_recurso_id is null or btrim(p_recurso_id) = '')
-     or (v_c.provedor_cobranca_id is not null and p_recurso_id is distinct from v_c.provedor_cobranca_id)
-     or (p_referencia_externa is distinct from v_ref_esperada)
-     or (p_split_carteira_id is distinct from v_carteira_esperada)
-     or (p_split_valor_centavos is distinct from v_q.repasse_centavos) then
-    v_divergente := true;
-  end if;
+    if p_valor_centavos is distinct from v_q.valor_total_centavos
+       or (v_c.conta_emissora_id is not null and p_conta_emissora_id is distinct from v_c.conta_emissora_id)
+       or (p_conta_emissora_id is null or btrim(p_conta_emissora_id) = '')
+       or (p_recurso_id is null or btrim(p_recurso_id) = '')
+       or (v_c.provedor_cobranca_id is not null and p_recurso_id is distinct from v_c.provedor_cobranca_id)
+       or (p_referencia_externa is distinct from v_ref_esperada)
+       or (p_split_carteira_id is distinct from v_carteira_esperada)
+       or (p_split_valor_centavos is distinct from v_q.repasse_centavos) then
+      v_divergente := true;
+    end if;
 
-  if v_divergente then
-    if v_c.cobranca_estado in ('aguardando_pix', 'expirada', 'falha_fechada_conciliacao') then
+    if v_divergente then
+      if v_c.cobranca_estado in ('aguardando_pix', 'expirada', 'falha_fechada_conciliacao') then
+        update privado.pagamento_cobranca
+           set cobranca_estado = 'revisao_manual',
+               -- Grava emissora/referência do provedor se achada pela NOSSA referência externa e campo vazio; nunca sobrescreve.
+               conta_emissora_id = case
+                 when p_referencia_externa = v_ref_esperada
+                   then coalesce(conta_emissora_id, nullif(btrim(p_conta_emissora_id), ''))
+                 else conta_emissora_id
+               end,
+               provedor_cobranca_id = case
+                 when p_referencia_externa = v_ref_esperada
+                   and coalesce(conta_emissora_id, nullif(btrim(p_conta_emissora_id), '')) is not null
+                   then coalesce(provedor_cobranca_id, nullif(btrim(p_recurso_id), ''))
+                 else provedor_cobranca_id
+               end,
+               numero_fatura_provedor = case
+                 when p_referencia_externa = v_ref_esperada
+                   then coalesce(numero_fatura_provedor, nullif(btrim(p_numero_fatura_provedor), ''))
+                 else numero_fatura_provedor
+               end
+         where id = v_c.id;
+      end if;
+      insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+      values (v_c.id, 5, v_agora, null, v_agora, v_agora)
+      on conflict (cobranca_id) do update
+        set ultima_consulta_em = v_agora, proxima_consulta_em = null, encerrada_em = v_agora, atualizado_em = v_agora;
+      perform privado.registrar_falha_execucao(
+        'aplicar_avisos',
+        'cobranca_recebida_divergente',
+        jsonb_build_object('cobranca_id', v_c.id)
+      );
+      if p_aviso_id is not null then
+        update privado.pagamento_aviso_processamento
+           set estado = 'aplicado',
+               cobranca_id = v_c.id,
+               ultimo_motivo = 'divergente_cotacao',
+               aplicado_em = v_agora,
+               atualizado_em = v_agora
+         where aviso_id = p_aviso_id;
+      end if;
+      v_resultado := 'revisao_manual_divergente';
+
+    -- Já recebida (aviso repetido ou reconciliação após aviso): idempotente.
+    elsif v_c.cobranca_estado = 'recebida' then
+      update privado.pagamento_cobranca
+         set conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
+             provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
+             numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
+       where id = v_c.id;
+      if p_aviso_id is not null then
+        update privado.pagamento_aviso_processamento
+           set estado = 'aplicado',
+               cobranca_id = v_c.id,
+               ultimo_motivo = 'ja_recebida',
+               aplicado_em = v_agora,
+               atualizado_em = v_agora
+         where aviso_id = p_aviso_id;
+      end if;
+      v_resultado := 'ja_recebida';
+
+    -- Já em revisao_manual: registra o fato e alerta, sem avançar.
+    elsif v_c.cobranca_estado = 'revisao_manual' then
+      update privado.pagamento_cobranca
+         set conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
+             provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
+             numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
+       where id = v_c.id;
+      perform privado.registrar_falha_execucao(
+        'aplicar_avisos',
+        'pagamento_recebido_em_revisao_manual',
+        jsonb_build_object('cobranca_id', v_c.id)
+      );
+      if p_aviso_id is not null then
+        update privado.pagamento_aviso_processamento
+           set estado = 'aplicado',
+               cobranca_id = v_c.id,
+               ultimo_motivo = 'pago_em_revisao_manual',
+               aplicado_em = v_agora,
+               atualizado_em = v_agora
+         where aviso_id = p_aviso_id;
+      end if;
+      v_resultado := 'recebido_em_revisao_manual';
+
+    -- Pago depois de `expirada`: revisao_manual (revisao_tardia = true via validar_mudanca_cobranca),
+    -- sem derrubar cobrança nova na mesma posição.
+    elsif v_c.cobranca_estado = 'expirada' then
       update privado.pagamento_cobranca
          set cobranca_estado = 'revisao_manual',
-             -- Grava emissora/referência do provedor se achada pela NOSSA referência externa e campo vazio; nunca sobrescreve.
-             conta_emissora_id = case
-               when p_referencia_externa = v_ref_esperada
-                 then coalesce(conta_emissora_id, nullif(btrim(p_conta_emissora_id), ''))
-               else conta_emissora_id
-             end,
-             provedor_cobranca_id = case
-               when p_referencia_externa = v_ref_esperada
-                 and coalesce(conta_emissora_id, nullif(btrim(p_conta_emissora_id), '')) is not null
-                 then coalesce(provedor_cobranca_id, nullif(btrim(p_recurso_id), ''))
-               else provedor_cobranca_id
-             end,
-             numero_fatura_provedor = case
-               when p_referencia_externa = v_ref_esperada
-                 then coalesce(numero_fatura_provedor, nullif(btrim(p_numero_fatura_provedor), ''))
-               else numero_fatura_provedor
-             end
+             conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
+             provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
+             numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
        where id = v_c.id;
+      insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+      values (v_c.id, 5, v_agora, null, v_agora, v_agora)
+      on conflict (cobranca_id) do update
+        set ultima_consulta_em = v_agora, proxima_consulta_em = null, encerrada_em = v_agora, atualizado_em = v_agora;
+      perform privado.registrar_falha_execucao(
+        'aplicar_avisos',
+        'pagamento_recebido_tardio',
+        jsonb_build_object('cobranca_id', v_c.id)
+      );
+      if p_aviso_id is not null then
+        update privado.pagamento_aviso_processamento
+           set estado = 'aplicado',
+               cobranca_id = v_c.id,
+               ultimo_motivo = 'pago_apos_expirada',
+               aplicado_em = v_agora,
+               atualizado_em = v_agora
+         where aviso_id = p_aviso_id;
+      end if;
+      v_resultado := 'revisao_tardia';
+
+    -- Ainda em `aguardando_pix` (ou `falha_fechada_conciliacao`):
+    -- Regra de prazo (CTO): gravação DEPOIS de pix_expira_em -> revisao_manual com alerta (nunca recebida).
+    elsif v_agora > v_c.pix_expira_em then
+      update privado.pagamento_cobranca
+         set cobranca_estado = 'revisao_manual',
+             conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
+             provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
+             numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
+       where id = v_c.id;
+      perform privado.registrar_falha_execucao(
+        'aplicar_avisos',
+        'pagamento_recebido_apos_prazo',
+        jsonb_build_object('cobranca_id', v_c.id)
+      );
+      if p_aviso_id is not null then
+        update privado.pagamento_aviso_processamento
+           set estado = 'aplicado',
+               cobranca_id = v_c.id,
+               ultimo_motivo = 'pago_apos_prazo',
+               aplicado_em = v_agora,
+               atualizado_em = v_agora
+         where aviso_id = p_aviso_id;
+      end if;
+      v_resultado := 'revisao_apos_prazo';
+
+    else
+      -- Gravação até pix_expira_em com tudo conferido -> `recebida` (ainda não confirma turno).
+      update privado.pagamento_cobranca
+         set cobranca_estado = 'recebida',
+             conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
+             provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
+             numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
+       where id = v_c.id;
+
+      if v_ped.id is not null and v_ped.estado in ('pendente', 'enviando', 'incerto') then
+        update privado.pagamento_pedido_cobranca
+           set estado = 'confirmado',
+               proxima_consulta_em = null,
+               ultimo_motivo = 'confirmado_por_recebimento',
+               atualizado_em = v_agora
+         where id = v_ped.id;
+      end if;
+
+      if p_aviso_id is not null then
+        update privado.pagamento_aviso_processamento
+           set estado = 'aplicado',
+               cobranca_id = v_c.id,
+               ultimo_motivo = 'recebida',
+               aplicado_em = v_agora,
+               atualizado_em = v_agora
+         where aviso_id = p_aviso_id;
+      end if;
+
+      v_resultado := 'recebida';
     end if;
-    insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
-    values (v_c.id, 5, v_agora, null, v_agora, v_agora)
-    on conflict (cobranca_id) do update
-      set ultima_consulta_em = v_agora, proxima_consulta_em = null, encerrada_em = v_agora, atualizado_em = v_agora;
-    perform privado.registrar_falha_execucao(
-      'aplicar_avisos',
-      'cobranca_recebida_divergente',
-      jsonb_build_object('cobranca_id', v_c.id)
-    );
-    if p_aviso_id is not null then
-      update privado.pagamento_aviso_processamento
-         set estado = 'aplicado',
-             cobranca_id = v_c.id,
-             ultimo_motivo = 'divergente_cotacao',
-             aplicado_em = v_agora,
-             atualizado_em = v_agora
-       where aviso_id = p_aviso_id;
-    end if;
-    return 'revisao_manual_divergente';
   end if;
 
-  -- Já recebida (aviso repetido ou reconciliação após aviso): idempotente.
-  if v_c.cobranca_estado = 'recebida' then
-    update privado.pagamento_cobranca
-       set conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
-           provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
-           numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
-     where id = v_c.id;
-    if p_aviso_id is not null then
-      update privado.pagamento_aviso_processamento
-         set estado = 'aplicado',
-             cobranca_id = v_c.id,
-             ultimo_motivo = 'ja_recebida',
-             aplicado_em = v_agora,
-             atualizado_em = v_agora
-       where aviso_id = p_aviso_id;
-    end if;
-    return 'ja_recebida';
-  end if;
+  -- Provedor respondeu: zera contador de falhas do provedor (SEMPRE última trava, após pagamento_reconciliacao).
+  update privado.pagamento_reconciliacao_estado
+     set falhas_provedor = 0,
+         alerta_episodio_emitido = false,
+         atualizado_em = v_agora
+   where id and (falhas_provedor > 0 or alerta_episodio_emitido);
 
-  -- Já em revisao_manual: registra o fato e alerta, sem avançar.
-  if v_c.cobranca_estado = 'revisao_manual' then
-    update privado.pagamento_cobranca
-       set conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
-           provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
-           numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
-     where id = v_c.id;
-    perform privado.registrar_falha_execucao(
-      'aplicar_avisos',
-      'pagamento_recebido_em_revisao_manual',
-      jsonb_build_object('cobranca_id', v_c.id)
-    );
-    if p_aviso_id is not null then
-      update privado.pagamento_aviso_processamento
-         set estado = 'aplicado',
-             cobranca_id = v_c.id,
-             ultimo_motivo = 'pago_em_revisao_manual',
-             aplicado_em = v_agora,
-             atualizado_em = v_agora
-       where aviso_id = p_aviso_id;
-    end if;
-    return 'recebido_em_revisao_manual';
-  end if;
-
-  -- Pago depois de `expirada`: revisao_manual (revisao_tardia = true via validar_mudanca_cobranca),
-  -- sem derrubar cobrança nova na mesma posição.
-  if v_c.cobranca_estado = 'expirada' then
-    update privado.pagamento_cobranca
-       set cobranca_estado = 'revisao_manual',
-           conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
-           provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
-           numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
-     where id = v_c.id;
-    insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
-    values (v_c.id, 5, v_agora, null, v_agora, v_agora)
-    on conflict (cobranca_id) do update
-      set ultima_consulta_em = v_agora, proxima_consulta_em = null, encerrada_em = v_agora, atualizado_em = v_agora;
-    perform privado.registrar_falha_execucao(
-      'aplicar_avisos',
-      'pagamento_recebido_tardio',
-      jsonb_build_object('cobranca_id', v_c.id)
-    );
-    if p_aviso_id is not null then
-      update privado.pagamento_aviso_processamento
-         set estado = 'aplicado',
-             cobranca_id = v_c.id,
-             ultimo_motivo = 'pago_apos_expirada',
-             aplicado_em = v_agora,
-             atualizado_em = v_agora
-       where aviso_id = p_aviso_id;
-    end if;
-    return 'revisao_tardia';
-  end if;
-
-  -- Ainda em `aguardando_pix` (ou `falha_fechada_conciliacao`):
-  -- Regra de prazo (CTO): gravação DEPOIS de pix_expira_em -> revisao_manual com alerta (nunca recebida).
-  if v_agora > v_c.pix_expira_em then
-    update privado.pagamento_cobranca
-       set cobranca_estado = 'revisao_manual',
-           conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
-           provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
-           numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
-     where id = v_c.id;
-    perform privado.registrar_falha_execucao(
-      'aplicar_avisos',
-      'pagamento_recebido_apos_prazo',
-      jsonb_build_object('cobranca_id', v_c.id)
-    );
-    if p_aviso_id is not null then
-      update privado.pagamento_aviso_processamento
-         set estado = 'aplicado',
-             cobranca_id = v_c.id,
-             ultimo_motivo = 'pago_apos_prazo',
-             aplicado_em = v_agora,
-             atualizado_em = v_agora
-       where aviso_id = p_aviso_id;
-    end if;
-    return 'revisao_apos_prazo';
-  end if;
-
-  -- Gravação até pix_expira_em com tudo conferido -> `recebida` (ainda não confirma turno).
-  update privado.pagamento_cobranca
-     set cobranca_estado = 'recebida',
-         conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
-         provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
-         numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
-   where id = v_c.id;
-
-  if v_ped.id is not null and v_ped.estado in ('pendente', 'enviando', 'incerto') then
-    update privado.pagamento_pedido_cobranca
-       set estado = 'confirmado',
-           proxima_consulta_em = null,
-           ultimo_motivo = 'confirmado_por_recebimento',
-           atualizado_em = v_agora
-     where id = v_ped.id;
-  end if;
-
-  if p_aviso_id is not null then
-    update privado.pagamento_aviso_processamento
-       set estado = 'aplicado',
-           cobranca_id = v_c.id,
-           ultimo_motivo = 'recebida',
-           aplicado_em = v_agora,
-           atualizado_em = v_agora
-     where aviso_id = p_aviso_id;
-  end if;
-
-  return 'recebida';
+  return v_resultado;
 end $$;
 
 revoke all on function

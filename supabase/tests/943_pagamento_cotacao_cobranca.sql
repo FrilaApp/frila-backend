@@ -1,5 +1,5 @@
 begin;
-select plan(49);
+select plan(50);
 -- Dados sintéticos compartilhados com a prova em várias conexões.
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
   select ('94300000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid
@@ -21,7 +21,7 @@ insert into public.vaga(id, estabelecimento_id, funcao_id, inicio_em, fim_em, lo
   valor_centavos,posicoes,inclui_refeicao,inclui_transporte,exige_material_proprio,
   responsavel_local,modo,chave_cliente,publicado_por)
 select pg_temp.chave(10+i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-  now()+interval '1 day', now()+interval '2 days', 'Teste', 'POINT(-47 -15)',
+  now() + (i * interval '2 days'), now() + (i * interval '2 days') + interval '1 day', 'Teste', 'POINT(-47 -15)',
   13000,1,false,false,false,'Teste','urgencia',pg_temp.chave(10+i),pg_temp.chave(1)
 from generate_series(1,2) i;
 insert into public.posicao(id,vaga_id,inicio_em,fim_em)
@@ -107,6 +107,20 @@ select is((select count(*) from pg_class c where relnamespace='privado'::regname
 select throws_ok('select pg_temp.estornar(489)','23514',null,'soma não ultrapassa o total');
 select lives_ok('select pg_temp.estornar(488)','nova intenção só até o saldo restante');
 -- Pix antigo chega após reemissão. O substituto continua ocupando a posição.
+-- Antes, prova que cobrança `recebida` (posição 21) bloqueia nova cobrança do mesmo profissional no mesmo horário.
+insert into public.vaga(id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos,posicoes,inclui_refeicao,inclui_transporte,exige_material_proprio,
+  responsavel_local,modo,chave_cliente,publicado_por)
+select pg_temp.chave(13), estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, pg_temp.chave(13), publicado_por
+from public.vaga where id = pg_temp.chave(11);
+insert into public.posicao(id,vaga_id,inicio_em,fim_em)
+select pg_temp.chave(23), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(13);
+select pg_temp.cotar(3);
+select throws_ok($$select pg_temp.cobrar(3,'conflito-horario')$$,'23P01',null,
+  'cobrança recebida bloqueia nova cobrança do mesmo profissional no mesmo horário');
+
 select throws_ok($$insert into privado.pagamento_cobranca(cotacao_id,provedor,conta_recebedora_id,pix_expira_em,revisao_tardia)
   values(pg_temp.chave(32),'teste','recebedora',privado.agora()+interval '10 minutes',true)$$,
   '23514',null,'4. não se pode criar uma reserva fora do índice');
