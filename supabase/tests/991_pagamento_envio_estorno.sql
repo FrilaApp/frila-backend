@@ -67,12 +67,12 @@ begin
 end $$;
 -- `recebida` só existe com turno e recebimento gravado; `revisao_manual` leva só o recebimento.
 -- Cancelamento com a ocorrência datada de propósito (`criada_em` usa now()).
-create function pg_temp.cancelar(posicao int, motivo text default 'vaga_cancelada', antes interval default '1 hour')
+create function pg_temp.cancelar(n_pos int, motivo text default 'vaga_cancelada', antes interval default '1 hour')
 returns void language sql as $$
-  update public.posicao set estado = 'cancelada' where id = pg_temp.chave(posicao);
+  update public.posicao set estado = 'cancelada' where id = pg_temp.chave(n_pos);
   insert into public.ocorrencia (tipo, posicao_id, autor_id, motivo, criada_em)
   select 'cancelamento', p.id, pg_temp.chave(1), motivo, p.inicio_em - antes
-    from public.posicao p where p.id = pg_temp.chave(posicao);
+    from public.posicao p where p.id = pg_temp.chave(n_pos);
 $$;
 -- Recebida, o turno é cancelado antes do início, salvo pedido.
 create function pg_temp.receber(n int, estado text default 'recebida', valor bigint default 13488, de_pe boolean default false)
@@ -133,14 +133,6 @@ select ok(not has_table_privilege('service_role', 'privado.pagamento_pedido_esto
 -- ── 2. Registro ──────────────────────────────────────────────────────────────
 select pg_temp.cobrar(1);
 select throws_ok('select pg_temp.pedir(1, 13488, 13000, 101)', 'PGRST', null, 'sem recebimento não há estorno');
-select pg_temp.receber(1);
-select throws_ok('select pg_temp.pedir(1, 13489, 13000, 101)', 'PGRST', null, 'não devolve mais que o total');
-select throws_ok('select pg_temp.pedir(1, 100, 101, 101)', 'PGRST', null, 'repasse não passa do valor');
-select lives_ok('select pg_temp.pedir(1, 13488, 13000, 101)', 'registra o estorno total');
-select is(pg_temp.pedir(1, 13488, 13000, 101), (pg_temp.pedido(101)).id, 'mesma chave devolve o mesmo pedido');
-select throws_ok('select pg_temp.pedir(1, 100, 0, 101)', 'PGRST', null, 'mesma chave com outro valor é recusada');
-select throws_ok('select pg_temp.pedir(1, 100, 0, 102)', 'PGRST', null, 'um estorno aberto por cobrança');
-
 -- Cada erro com o seu código: o contrato traduz 23505 como cobrança já aberta e 23P01 como horário ocupado.
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
 values (pg_temp.chave(61), pg_temp.chave(21), pg_temp.chave(1), pg_temp.chave(3)),
@@ -152,6 +144,16 @@ create function pg_temp.outra_cobranca(n int) returns text language sql as $$
 $$;
 select throws_ok(pg_temp.outra_cobranca(1), '23505', null, 'mesma posição: cobrança já aberta');
 select throws_ok(pg_temp.outra_cobranca(6), '23P01', null, 'outra posição no mesmo horário: horário ocupado');
+-- Turno ainda de pé: cobrança nova não nasce em posição cancelada.
+select pg_temp.receber(1, 'recebida', 13488, true);
+select throws_ok('select pg_temp.pedir(1, 13489, 13000, 101)', 'PGRST', null, 'não devolve mais que o total');
+select pg_temp.cancelar(21);
+select throws_ok('select pg_temp.pedir(1, 100, 101, 101)', 'PGRST', null, 'repasse não passa do valor');
+select lives_ok('select pg_temp.pedir(1, 13488, 13000, 101)', 'registra o estorno total');
+select is(pg_temp.pedir(1, 13488, 13000, 101), (pg_temp.pedido(101)).id, 'mesma chave devolve o mesmo pedido');
+select throws_ok('select pg_temp.pedir(1, 100, 0, 101)', 'PGRST', null, 'mesma chave com outro valor é recusada');
+select throws_ok('select pg_temp.pedir(1, 100, 0, 102)', 'PGRST', null, 'um estorno aberto por cobrança');
+
 
 -- ── 3. Envio com geração desligada e conta suspensa ──────────────────────────
 update privado.pagamento_configuracao set ativo = false;
@@ -382,6 +384,8 @@ select is(pg_temp.alertas('conta_do_estorno_nao_conferida'), 2, 'episódio novo 
 -- ── 15. Devolver qualquer valor: só com cancelamento de pessoa antes do início ────────
 -- Só no teste: a ocorrência é imutável.
 alter table public.ocorrencia disable trigger ocorrencia_imutavel;
+-- E o check-in gravado em posição cancelada é o da corrida antiga com o cancelamento.
+alter table public.turno disable trigger turno_checkin_nunca_em_posicao_cancelada;
 create temporary table recusada as select (privado.registrar_pedido_estorno(
   pg_temp.chave(48), 13488, 13000, pg_temp.chave(120))).*;
 select is((select estado || '/' || ultimo_motivo from recusada), 'recusado/turno_de_pe',

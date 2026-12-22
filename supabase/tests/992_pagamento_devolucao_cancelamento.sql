@@ -66,12 +66,12 @@ begin
 end $$;
 -- `recebida` só existe com turno e recebimento gravado; `revisao_manual` leva só o recebimento.
 -- Cancelamento com a ocorrência datada de propósito (`criada_em` usa now()).
-create function pg_temp.cancelar(posicao int, motivo text default 'vaga_cancelada', antes interval default '1 hour')
+create function pg_temp.cancelar(n_pos int, motivo text default 'vaga_cancelada', antes interval default '1 hour')
 returns void language sql as $$
-  update public.posicao set estado = 'cancelada' where id = pg_temp.chave(posicao);
+  update public.posicao set estado = 'cancelada' where id = pg_temp.chave(n_pos);
   insert into public.ocorrencia (tipo, posicao_id, autor_id, motivo, criada_em)
   select 'cancelamento', p.id, pg_temp.chave(1), motivo, p.inicio_em - antes
-    from public.posicao p where p.id = pg_temp.chave(posicao);
+    from public.posicao p where p.id = pg_temp.chave(n_pos);
 $$;
 -- Recebida, o turno é cancelado antes do início, salvo pedido.
 create function pg_temp.receber(n int, estado text default 'recebida', valor bigint default 13488, de_pe boolean default false)
