@@ -4,7 +4,7 @@
 -- suspensão com cobrança recebida (só alerta), queda entre GET e gravação, desligado/religado.
 
 begin;
-select plan(35);
+select plan(47);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -342,12 +342,137 @@ select is(
   'cobrança nova na mesma posição não é derrubada'
 );
 
--- ── 8. Varredura de aviso perdido (listar_cobrancas_para_reconciliacao) ───────
+-- ── 8. Varredura de aviso perdido: expirada enviada, etapas 5m/30m/2h/24h/72h, falha não gasta etapa, limite e exclusões ──
 select set_config('frila.agora', '2026-12-22 10:18:00+00', true); -- 2 min antes de 10:20 (dentro dos 3 min)
 select is(
   (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(10) where cobranca_id = pg_temp.chave(46)),
   pg_temp.chave(46),
-  'varredura de aviso perdido encontra cobrança aguardando_pix perto de vencer'
+  'varredura de aviso perdido encontra cobrança aguardando_pix enviada perto de vencer'
+);
+
+-- 8a) Cobrança 46 vence e é varrida para expirada; nova cobrança 53 entra na mesma pos 25;
+--     na etapa de +5 min (10:25), 46 (expirada mas enviada!) ainda aparece na reconciliação;
+--     paga com aviso perdido -> revisao_manual tardia com alerta, mantendo 53 intacta!
+select set_config('frila.agora', '2026-12-22 10:25:00+00', true);
+select privado.varrer_reservas_pagamento_vencidas();
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(53), pg_temp.chave(35), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_53_nova', timestamptz '2026-12-22 10:40:00+00');
+
+select is(
+  (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(10) where cobranca_id = pg_temp.chave(46)),
+  pg_temp.chave(46),
+  'cobrança expirada e varrida (que chegou a ser enviada) entra na reconciliação em +5 min'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(46), 'pay_5_nova', pg_temp.chave(46)::text, 'wal_emissora', '556', 'RECEIVED', 13488, 'wal_prof_a', 13000),
+  'revisao_tardia',
+  'cobrança vencida e varrida paga com aviso perdido vira revisao_manual tardia'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(53)),
+  'aguardando_pix',
+  'cobrança nova 53 na mesma posição permanece intacta após revisão tardia da 46'
+);
+
+-- 8b) Recusada (sem provedor_cobranca_id) e nunca enviada -> ZERO consultas na reconciliação!
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+values
+  (pg_temp.chave(17), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+   now() + interval '7 days', now() + interval '8 days', 'Local 1', 'POINT(-47 -15)',
+   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(17), pg_temp.chave(1)),
+  (pg_temp.chave(18), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+   now() + interval '9 days', now() + interval '10 days', 'Local 1', 'POINT(-47 -15)',
+   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(18), pg_temp.chave(1));
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(27), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(17)
+union all
+select pg_temp.chave(28), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(18);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values
+  (pg_temp.chave(37), pg_temp.chave(27), pg_temp.chave(1), pg_temp.chave(3)),
+  (pg_temp.chave(38), pg_temp.chave(28), pg_temp.chave(1), pg_temp.chave(6));
+
+-- 54: nunca enviada (sem provedor_cobranca_id, sem pedido); 55: enviada e expirada para testar etapas 5m/30m/2h/24h/72h
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(54), pg_temp.chave(37), 'asaas', 'wal_prof_a', timestamptz '2026-12-22 10:30:00+00');
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(55), pg_temp.chave(38), 'asaas', 'wal_emissora', 'wal_prof_b', 'pay_55', timestamptz '2026-12-22 10:30:00+00');
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id in (pg_temp.chave(54), pg_temp.chave(55));
+
+select set_config('frila.agora', '2026-12-22 10:35:00+00', true); -- +5m de 10:30
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(54)),
+  0,
+  'cobrança nunca enviada (ou recusada vazia) gera zero consultas na reconciliação'
+);
+
+-- Consulta falha NÃO gasta a etapa 0 (+5m) de 55
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'CONSULTA_FALHOU');
+select is(
+  (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(55)),
+  pg_temp.chave(55),
+  'consulta falha não gasta a etapa de reconciliação'
+);
+
+-- Passa pelas etapas 5m (etapa 0->1), 30m (1->2), 2h (2->3) sem pagamento; paga 3h depois -> achada na etapa de 24h!
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE');
+select set_config('frila.agora', '2026-12-22 11:00:00+00', true); -- +30m
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE');
+select set_config('frila.agora', '2026-12-22 12:30:00+00', true); -- +2h
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', null, 'OVERDUE');
+select is(
+  (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(55)),
+  timestamptz '2026-12-23 10:30:00+00',
+  'após 2h sem pagamento, próxima etapa é 24h após pix_expira_em'
+);
+
+-- Em +24h, acha o pagamento feito 3h depois -> revisao_tardia!
+select set_config('frila.agora', '2026-12-23 10:30:00+00', true);
+select is(
+  (select cobranca_id from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(55)),
+  pg_temp.chave(55),
+  'cobrança paga 3h depois é listada na etapa de 24h'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(55), 'pay_55', pg_temp.chave(55)::text, 'wal_emissora', '5555', 'RECEIVED', 13488, 'wal_prof_b', 13000),
+  'revisao_tardia',
+  'pagamento feito 3h depois é encontrado na etapa de 24h e vira revisao_tardia'
+);
+
+-- 8c) Limite da rodada (1 por vez): 53 (venceu 10:40, +5m = 10:45) é listada e após 5 etapas (72h) encerra sem alerta
+update privado.pagamento_cobranca set cobranca_estado = 'expirada' where id = pg_temp.chave(53);
+select set_config('frila.agora', '2026-12-25 11:00:00+00', true); -- >72h depois
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(1)),
+  1,
+  'limite da rodada devolve 1 cobrança mais atrasada por vez sem esquecer as demais'
+);
+-- Consome as 5 etapas de 53 sem pagamento -> encerra sem alerta
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE');
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(53), 'pay_53_nova', pg_temp.chave(53)::text, 'wal_emissora', null, 'OVERDUE'),
+  'reconciliacao_encerrada',
+  'após 72h sem pagamento, reconciliação encerra sem alerta'
+);
+
+-- 8d) RECEIVED divergente achado pela NOSSA referência externa grava emissora/provedor_cobranca_id quando vazio (nunca sobrescreve)
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(56), pg_temp.chave(37), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
+select privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(56), 'pay_56_div', pg_temp.chave(56)::text, 'wal_emissora', '5656', 'RECEIVED', 77777, 'wal_prof_a', 13000);
+select is(
+  (select provedor_cobranca_id from privado.pagamento_cobranca where id = pg_temp.chave(56)),
+  'pay_56_div',
+  'RECEIVED divergente achado pela nossa referência grava provedor_cobranca_id quando estava vazio'
+);
+select is(
+  (select conta_emissora_id from privado.pagamento_cobranca where id = pg_temp.chave(56)),
+  'wal_emissora',
+  'RECEIVED divergente achado pela nossa referência grava conta_emissora_id quando estava vazia'
 );
 
 -- ── 9. Aviso sem par local: nunca cria cobrança; 5 tentativas -> falhou + alerta ──

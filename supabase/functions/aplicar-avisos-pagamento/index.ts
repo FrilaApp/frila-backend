@@ -345,7 +345,12 @@ export async function reconciliarUmaCobranca(
   }
 
   if (consulta.tipo === "nao_encontrada") {
-    return "nao_encontrada";
+    return await sqlClient.aplicarConsulta({
+      cobrancaId: cob.cobranca_id,
+      contaEmissoraId: emissora,
+      statusProvedor: "NAO_ENCONTRADA",
+      motivo: "nao_encontrada_reconciliacao",
+    });
   }
 
   if (consulta.tipo === "duplicada") {

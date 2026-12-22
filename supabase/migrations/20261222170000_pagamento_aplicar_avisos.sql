@@ -290,11 +290,52 @@ begin
   return next;
 end $$;
 
--- ── 4. Varredura de aviso perdido: lista cobranças aguardando_pix perto de vencer ou vencidas há pouco ──
+-- ── 4. Varredura de aviso perdido: etapas em 5m, 30m, 2h, 24h e 72h após pix_expira_em ──
+--    Inclui também `expirada` que chegou a ser enviada (provedor_cobranca_id preenchido, ou
+--    pedido enviando/incerto/revisao_manual). Fica fora o que nunca saiu ou foi recusado com consulta vazia.
+create table privado.pagamento_reconciliacao (
+  cobranca_id uuid primary key references privado.pagamento_cobranca(id),
+  etapa integer not null default 0,
+  ultima_consulta_em timestamptz,
+  proxima_consulta_em timestamptz,
+  encerrada_em timestamptz,
+  atualizado_em timestamptz not null default privado.agora(),
+  constraint pagamento_reconciliacao_etapa_valida check (etapa between 0 and 5)
+);
+
+comment on table privado.pagamento_reconciliacao is
+  'Agenda de consultas pós-prazo (5m, 30m, 2h, 24h, 72h) para cobranças enviadas com aviso perdido (PR-09b). Consulta falha não gasta etapa; após 72h sem pagamento, encerra sem alerta.';
+
+create index pagamento_reconciliacao_pendente_idx
+  on privado.pagamento_reconciliacao (proxima_consulta_em, cobranca_id)
+  where encerrada_em is null;
+
+alter table privado.pagamento_reconciliacao enable row level security;
+revoke all on privado.pagamento_reconciliacao from public, anon, authenticated, service_role;
+
+create or replace function privado.proxima_etapa_reconciliacao(
+  p_pix_expira_em timestamptz,
+  p_etapa integer
+)
+returns timestamptz
+language sql
+immutable
+set search_path = ''
+as $$
+  select case p_etapa
+    when 0 then p_pix_expira_em + interval '5 minutes'
+    when 1 then p_pix_expira_em + interval '30 minutes'
+    when 2 then p_pix_expira_em + interval '2 hours'
+    when 3 then p_pix_expira_em + interval '24 hours'
+    when 4 then p_pix_expira_em + interval '72 hours'
+    else null
+  end
+$$;
+
 create or replace function privado.listar_cobrancas_para_reconciliacao(
   p_limite integer default 10,
   p_janela_antes interval default interval '3 minutes',
-  p_janela_depois interval default interval '30 minutes'
+  p_janela_depois interval default interval '72 hours'
 )
 returns table (
   cobranca_id uuid,
@@ -330,10 +371,30 @@ begin
     from privado.pagamento_cobranca c
     join privado.pagamento_cotacao q on q.id = c.cotacao_id
     left join privado.pagamento_pedido_cobranca p on p.cobranca_id = c.id
-   where c.cobranca_estado = 'aguardando_pix'
-     and c.pix_expira_em <= v_agora + p_janela_antes
-     and c.pix_expira_em >= v_agora - p_janela_depois
-   order by c.pix_expira_em, c.id
+    left join privado.pagamento_reconciliacao r on r.cobranca_id = c.id
+   where r.encerrada_em is null
+     and c.cobranca_estado in ('aguardando_pix', 'expirada')
+     -- Apenas cobranças que chegaram a ser enviadas (ou podem ter sido):
+     -- exclui as nunca enviadas e as recusadas definitivamente com consulta vazia.
+     and (
+       c.provedor_cobranca_id is not null
+       or p.estado in ('enviando', 'incerto', 'revisao_manual')
+     )
+     and (
+       -- Perto de vencer ainda em aguardando_pix (antes do prazo)
+       (
+         c.cobranca_estado = 'aguardando_pix'
+         and c.pix_expira_em > v_agora
+         and c.pix_expira_em <= v_agora + p_janela_antes
+         and (r.ultima_consulta_em is null or r.ultima_consulta_em <= v_agora - interval '1 minute')
+       )
+       -- Pós-prazo (aguardando_pix ou expirada): etapas em 5m, 30m, 2h, 24h e 72h
+       or (
+         c.pix_expira_em <= v_agora
+         and coalesce(r.proxima_consulta_em, c.pix_expira_em + interval '5 minutes') <= v_agora
+       )
+     )
+   order by coalesce(r.proxima_consulta_em, case when c.pix_expira_em <= v_agora then c.pix_expira_em + interval '5 minutes' else c.pix_expira_em end) asc, c.id asc
    limit v_lim;
 end $$;
 
@@ -373,6 +434,10 @@ declare
   v_espera interval;
   v_carteira_esperada text;
   v_divergente boolean := false;
+  v_rec privado.pagamento_reconciliacao;
+  v_nova_etapa integer;
+  v_proxima_rec timestamptz;
+  v_ref_esperada text;
 begin
   if p_status_provedor is null or p_status_provedor not in (
     'RECEIVED', 'CONFIRMED', 'PENDING', 'OVERDUE', 'DESCONHECIDO',
@@ -542,6 +607,7 @@ begin
   end if;
 
   -- Aviso falso / ainda pendente ou não encontrado no provedor: não avança dinheiro.
+  -- Se já passou do prazo, avança a etapa de reconciliação (5m, 30m, 2h, 24h, 72h -> encerra sem alerta).
   if p_status_provedor in ('PENDING', 'OVERDUE', 'NAO_ENCONTRADA') then
     if p_aviso_id is not null then
       update privado.pagamento_aviso_processamento
@@ -550,6 +616,43 @@ begin
              ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
              atualizado_em = v_agora
        where aviso_id = p_aviso_id;
+    end if;
+
+    if p_aviso_id is null then
+      select * into v_rec
+        from privado.pagamento_reconciliacao
+       where cobranca_id = v_c.id
+         for update;
+
+      if v_agora < v_c.pix_expira_em then
+        insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, atualizado_em)
+        values (v_c.id, 0, v_agora, v_c.pix_expira_em + interval '5 minutes', v_agora)
+        on conflict (cobranca_id) do update
+          set ultima_consulta_em = v_agora,
+              atualizado_em = v_agora;
+      else
+        v_nova_etapa := coalesce(v_rec.etapa, 0) + 1;
+        if v_nova_etapa >= 5 then
+          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+          values (v_c.id, 5, v_agora, null, v_agora, v_agora)
+          on conflict (cobranca_id) do update
+            set etapa = 5,
+                ultima_consulta_em = v_agora,
+                proxima_consulta_em = null,
+                encerrada_em = v_agora,
+                atualizado_em = v_agora;
+          return 'reconciliacao_encerrada';
+        else
+          v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, v_nova_etapa));
+          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, atualizado_em)
+          values (v_c.id, v_nova_etapa, v_agora, v_proxima_rec, v_agora)
+          on conflict (cobranca_id) do update
+            set etapa = v_nova_etapa,
+                ultima_consulta_em = v_agora,
+                proxima_consulta_em = v_proxima_rec,
+                atualizado_em = v_agora;
+        end if;
+      end if;
     end if;
     return 'nao_pago';
   end if;
@@ -640,13 +743,14 @@ begin
 
   -- p_status_provedor = 'RECEIVED': conferir valor, emissora, referência e split com a cotação!
   v_carteira_esperada := coalesce(v_ped.carteira_destino_id, v_c.conta_recebedora_id);
+  v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
 
   if p_valor_centavos is distinct from v_q.valor_total_centavos
      or (v_c.conta_emissora_id is not null and p_conta_emissora_id is distinct from v_c.conta_emissora_id)
      or (p_conta_emissora_id is null or btrim(p_conta_emissora_id) = '')
      or (p_recurso_id is null or btrim(p_recurso_id) = '')
      or (v_c.provedor_cobranca_id is not null and p_recurso_id is distinct from v_c.provedor_cobranca_id)
-     or (p_referencia_externa is distinct from coalesce(v_ped.referencia_externa, v_c.id::text))
+     or (p_referencia_externa is distinct from v_ref_esperada)
      or (p_split_carteira_id is distinct from v_carteira_esperada)
      or (p_split_valor_centavos is distinct from v_q.repasse_centavos) then
     v_divergente := true;
@@ -655,9 +759,30 @@ begin
   if v_divergente then
     if v_c.cobranca_estado in ('aguardando_pix', 'expirada', 'falha_fechada_conciliacao') then
       update privado.pagamento_cobranca
-         set cobranca_estado = 'revisao_manual'
+         set cobranca_estado = 'revisao_manual',
+             -- Grava emissora/referência do provedor se achada pela NOSSA referência externa e campo vazio; nunca sobrescreve.
+             conta_emissora_id = case
+               when p_referencia_externa = v_ref_esperada
+                 then coalesce(conta_emissora_id, nullif(btrim(p_conta_emissora_id), ''))
+               else conta_emissora_id
+             end,
+             provedor_cobranca_id = case
+               when p_referencia_externa = v_ref_esperada
+                 and coalesce(conta_emissora_id, nullif(btrim(p_conta_emissora_id), '')) is not null
+                 then coalesce(provedor_cobranca_id, nullif(btrim(p_recurso_id), ''))
+               else provedor_cobranca_id
+             end,
+             numero_fatura_provedor = case
+               when p_referencia_externa = v_ref_esperada
+                 then coalesce(numero_fatura_provedor, nullif(btrim(p_numero_fatura_provedor), ''))
+               else numero_fatura_provedor
+             end
        where id = v_c.id;
     end if;
+    insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+    values (v_c.id, 5, v_agora, null, v_agora, v_agora)
+    on conflict (cobranca_id) do update
+      set ultima_consulta_em = v_agora, proxima_consulta_em = null, encerrada_em = v_agora, atualizado_em = v_agora;
     perform privado.registrar_falha_execucao(
       'aplicar_avisos',
       'cobranca_recebida_divergente',
@@ -727,6 +852,10 @@ begin
            provedor_cobranca_id = coalesce(provedor_cobranca_id, p_recurso_id),
            numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor)
      where id = v_c.id;
+    insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+    values (v_c.id, 5, v_agora, null, v_agora, v_agora)
+    on conflict (cobranca_id) do update
+      set ultima_consulta_em = v_agora, proxima_consulta_em = null, encerrada_em = v_agora, atualizado_em = v_agora;
     perform privado.registrar_falha_execucao(
       'aplicar_avisos',
       'pagamento_recebido_tardio',
@@ -802,6 +931,7 @@ end $$;
 
 revoke all on function
   privado.enfileirar_aviso_pagamento(),
+  privado.proxima_etapa_reconciliacao(timestamptz, integer),
   privado.reivindicar_aviso_pagamento(),
   privado.listar_cobrancas_para_reconciliacao(integer, interval, interval),
   privado.aplicar_consulta_cobranca_pagamento(bigint, uuid, text, text, text, text, text, bigint, text, bigint, text)

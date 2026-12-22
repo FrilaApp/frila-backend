@@ -277,3 +277,25 @@ Deno.test("varredura de aviso perdido (reconciliar=true): consulta via GET e apl
   assertEquals(mock.aplicacoes[0].cobrancaId, cob.cobranca_id);
   assertEquals(mock.aplicacoes[0].statusProvedor, "RECEIVED");
 });
+
+Deno.test("reconciliação com cobrança não encontrada no provedor registra NAO_ENCONTRADA para avançar etapa", async () => {
+  const cob: CobrancaParaReconciliacao = {
+    cobranca_id: "98000000-0000-4000-8000-000000000042",
+    provedor_cobranca_id: null,
+    referencia_externa: "98000000-0000-4000-8000-000000000042",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+  };
+  const mock = mockSql([], [cob]);
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, { hasMore: false, data: [] })),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes.length, 1);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "NAO_ENCONTRADA");
+});
