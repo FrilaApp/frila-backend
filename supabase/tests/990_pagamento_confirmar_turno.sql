@@ -140,7 +140,7 @@ select results_eq(
      where c.id = pg_temp.chave(401)$$,
   $$values ('recebida'::text, true, true,
             'confirmada'::public.estado_posicao, pg_temp.chave(3), 'aberta'::public.estado_posicao,
-            pg_temp.chave(202), 13000,
+            pg_temp.chave(202), 13000::bigint,
             'aceita'::public.estado_candidatura, pg_temp.chave(202), 'publicada'::public.estado_vaga)$$,
   'confirma a posição EXATA da cobrança (202), cria turno com diaria_centavos, aceita candidatura e mantém vaga publicada'
 );
@@ -438,18 +438,18 @@ select is(
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
-  responsavel_local, modo, chave_cliente, publicado_por)
+  responsavel_local, modo, origem, chave_cliente, publicado_por)
 values
   (pg_temp.chave(108), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
    greatest(now(), privado.agora()) + interval '18 days',
    greatest(now(), privado.agora()) + interval '18 days 8 hours',
    'Local Urg', 'POINT(-47 -15)', 13000, 1, false, false, false,
-   'Casa 1', 'urgencia', pg_temp.chave(108), pg_temp.chave(1)),
+   'Casa 1', 'urgencia', 'publicacao', pg_temp.chave(108), pg_temp.chave(1)),
   (pg_temp.chave(109), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
    greatest(now(), privado.agora()) + interval '19 days',
    greatest(now(), privado.agora()) + interval '19 days 8 hours',
    'Local CD', 'POINT(-47 -15)', 13000, 1, false, false, false,
-   'Casa 1', 'chamada_direta', pg_temp.chave(109), pg_temp.chave(1));
+   'Casa 1', 'urgencia', 'chamada_direta', pg_temp.chave(109), pg_temp.chave(1));
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(228), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(108)
@@ -605,15 +605,15 @@ select results_eq(
 );
 rollback to savepoint sp_bloqueio;
 
--- 6d) Vaga cancelada depois de criar cobrança (434)
+-- 6d) Vaga cancelada depois de criar cobrança (434): gatilho já moveu para revisao_manual; RECEIVED grava recebimento sem confirmar
 update public.vaga set estado = 'cancelada' where id = pg_temp.chave(114);
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     null, pg_temp.chave(434), 'pay_989_f4', pg_temp.chave(434)::text, 'wal_emissora', 'fat_f4',
     'RECEIVED', 13488, 'wal_prof_a', 13000, 'received'
   ),
-  'revisao_falha_confirmacao',
-  'vaga cancelada -> revisao_falha_confirmacao'
+  'recebido_em_revisao_manual',
+  'vaga cancelada antes do RECEIVED já estava em revisao_manual e grava recebimento sem confirmar'
 );
 select results_eq(
   $$select c.cobranca_estado, c.recebimento_gravado, c.turno_id
@@ -624,8 +624,10 @@ select results_eq(
 );
 
 -- 6e) Vaga oculta (moderação) depois de criar cobrança (435)
-insert into public.ocorrencia (autor_id, alvo_tipo, alvo_id, motivo, chave_cliente, oculta_vaga)
-values (pg_temp.chave(9), 'vaga', pg_temp.chave(115), 'vaga_falsa', pg_temp.chave(901), true);
+insert into public.ocorrencia (id, tipo, autor_id, motivo, chave_cliente)
+values (pg_temp.chave(902), 'denuncia', pg_temp.chave(9), 'vaga_falsa', pg_temp.chave(901));
+insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em)
+values (pg_temp.chave(115), pg_temp.chave(902), privado.agora());
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
     null, pg_temp.chave(435), 'pay_989_f5', pg_temp.chave(435)::text, 'wal_emissora', 'fat_f5',
@@ -699,7 +701,7 @@ select is(
   (select count(*)::int
      from privado.pagamento_evento e
     where e.cobranca_id in (pg_temp.chave(431), pg_temp.chave(434), pg_temp.chave(435), pg_temp.chave(438))
-      and e.para_estado = 'recebida'),
+      and e.estado_novo = 'recebida'),
   0,
   'falhas ao confirmar escrevem revisao_manual diretamente (ZERO evento recebida em pagamento_evento)'
 );
@@ -738,6 +740,11 @@ select ok(
 );
 
 -- ── 7. Cobertura de mutação dos 2 novos alvos (conferindo nome exato) ────────
+-- Cria cobrança 439 ativa (aguardando_pix) na pos 236 para testar os dois sentidos da constraint e o índice único
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(439), pg_temp.chave(336), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_989_mut', timestamptz '2026-12-22 10:10:00+00');
+
 -- 7a) restrição pagamento_cobranca_turno_valido: ambos os sentidos da equivalência
 do $$
 declare
@@ -771,7 +778,7 @@ begin
            recebimento_valor_centavos = 13488,
            recebimento_provedor_precisao = 'ausente',
            recebimento_conhecido_em = timestamptz '2026-12-22 10:05:00+00'
-     where id = pg_temp.chave(436);
+     where id = pg_temp.chave(439);
     raise exception 'esperava violação de pagamento_cobranca_turno_valido';
   exception when check_violation then
     get stacked diagnostics v_constraint = constraint_name;
@@ -789,7 +796,6 @@ declare
   v_turno uuid;
 begin
   select turno_id into strict v_turno from privado.pagamento_cobranca where id = pg_temp.chave(401);
-  -- Coloca 436 em recebida sem turno_id primeiro? Não, 436 ainda está aguardando_pix -> passa para recebida + mesmo turno_id
   begin
     update privado.pagamento_cobranca
        set cobranca_estado = 'recebida',
@@ -798,7 +804,7 @@ begin
            recebimento_valor_centavos = 13488,
            recebimento_provedor_precisao = 'ausente',
            recebimento_conhecido_em = timestamptz '2026-12-22 10:05:00+00'
-     where id = pg_temp.chave(436);
+     where id = pg_temp.chave(439);
     raise exception 'esperava violação de pagamento_cobranca_turno_unico';
   exception when unique_violation then
     get stacked diagnostics v_constraint = constraint_name;

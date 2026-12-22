@@ -410,6 +410,7 @@ begin
 end $$;
 
 -- Reimplementa `public.escolher_candidato` chamando o núcleo compartilhado (zero mudança de comportamento).
+-- contrato: corpo-sem-mudanca-de-superficie public.escolher_candidato 0.2.126
 create or replace function public.escolher_candidato(candidatura_id uuid)
 returns jsonb
 language plpgsql

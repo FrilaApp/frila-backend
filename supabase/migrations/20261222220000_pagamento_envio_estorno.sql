@@ -1965,7 +1965,7 @@ declare
   v_proxima timestamptz; -- null encerra a fila
   v_consultas integer;
   v_saldo integer;
-  v_alertas text[] := '{}';
+  v_alertas text[] := array[]::text[];
   v_alerta text;
   v_ocupa boolean;
   v_credencial boolean := p_resultado in ('credencial_recusada', 'credencial_na_conferencia');
