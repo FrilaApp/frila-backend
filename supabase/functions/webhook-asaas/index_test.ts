@@ -193,6 +193,35 @@ Deno.test("falha ao gravar no banco retorna 500 para o Asaas reenviar sem vazar 
   assertEquals(texto.includes("senha_secreta"), false);
 });
 
+Deno.test("falha na leitura do corpo no meio da conexão retorna 500 sem gravar", async () => {
+  let gravou = 0;
+  const streamComErro = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.error(new Error("conexao_interrompida_no_meio"));
+    },
+  });
+  const reqQuebrada = new Request("https://local.invalid/functions/v1/webhook-asaas", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "asaas-access-token": TOKEN_SINTETICO,
+    },
+    body: streamComErro,
+  });
+
+  const resp = await handler(reqQuebrada, {
+    env: criarEnv(),
+    registrarAviso: () => {
+      gravou++;
+      return Promise.resolve(true);
+    },
+  });
+  const texto = await resp.text();
+  assertEquals(resp.status, 500);
+  assertEquals(gravou, 0);
+  assertEquals(texto.includes("conexao_interrompida"), false);
+});
+
 Deno.test("aviso autêntico nunca recebe 400: cada um dos 7 motivos grava 1 linha com 200 e deduplica na repetição", async () => {
   const casos: Array<{ nome: string; corpo: unknown; motivoEsperado: MotivoRevisaoAviso; exigeSemId?: boolean }> = [
     {

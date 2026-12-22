@@ -98,7 +98,7 @@ function textoNaoVazio(valor: unknown, tamanhoMaximo = 160): string | null {
   return limpo;
 }
 
-export async function chaveSemIdDoCorpo(bytes: Uint8Array): Promise<string> {
+export async function chaveSemIdDoCorpo(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const hashBuffer = await crypto.subtle.digest("SHA-256", bytes);
   const hex = Array.from(new Uint8Array(hashBuffer))
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -253,11 +253,13 @@ export async function handler(
     return respostaJson(401, { code: "nao_autorizado", message: "nao_autorizado" });
   }
 
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = new Uint8Array(await req.arrayBuffer());
   } catch {
-    bytes = new Uint8Array(0);
+    // Falha ao ler o corpo (ex.: conexão interrompida no meio): responde 500 sem gravar,
+    // para que o Asaas reenvie o aviso íntegro.
+    return respostaJson(500, { code: "erro_leitura_corpo", message: "erro_leitura_corpo" });
   }
   const chaveFallback = await chaveSemIdDoCorpo(bytes);
 
