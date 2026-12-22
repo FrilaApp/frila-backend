@@ -332,3 +332,105 @@ Deno.test("três falhas seguidas do provedor param a rodada imediatamente (não 
   assertEquals(gets, 3);
   assertEquals(mock.aplicacoes.length, 3);
 });
+
+Deno.test("5 avisos + 5 conferências com 401 param na 1ª chamada sem reivindicar próximo nem listar", async () => {
+  const avisos = [1, 2, 3, 4, 5].map((n) => avisoBase({ aviso_id: 200 + n, recurso_id: `pay_401_${n}`, cobranca_provedor_id: `pay_401_${n}` }));
+  const cobs: CobrancaParaReconciliacao[] = [1, 2, 3, 4, 5].map((n) => ({
+    cobranca_id: `98000000-0000-4000-8000-00000000005${n}`,
+    provedor_cobranca_id: `pay_rec_401_${n}`,
+    referencia_externa: `98000000-0000-4000-8000-00000000005${n}`,
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+  }));
+  const mock = mockSql(avisos, cobs);
+  let gets = 0;
+  const res = await handler(reqPost({ limite: 5, reconciliar: true, limite_reconciliacao: 5 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      gets++;
+      return Promise.resolve(respostaJson(401, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(gets, 1);
+  assertEquals(body.avisos_processados, 1);
+  assertEquals(body.reconciliadas, 0);
+  assertEquals(mock.getReivindicacoes(), 1);
+  assertEquals(mock.getListagens(), 0);
+  assertEquals(mock.aplicacoes.length, 1);
+  assertEquals(mock.aplicacoes[0].avisoId, 201);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(mock.aplicacoes[0].motivo, "credencial_recusada");
+});
+
+Deno.test("5 avisos + 5 conferências com 503 param na 3ª chamada sem reivindicar 4º nem listar", async () => {
+  const avisos = [1, 2, 3, 4, 5].map((n) => avisoBase({ aviso_id: 300 + n, recurso_id: `pay_503_${n}`, cobranca_provedor_id: `pay_503_${n}` }));
+  const cobs: CobrancaParaReconciliacao[] = [1, 2, 3, 4, 5].map((n) => ({
+    cobranca_id: `98000000-0000-4000-8000-00000000006${n}`,
+    provedor_cobranca_id: `pay_rec_503_${n}`,
+    referencia_externa: `98000000-0000-4000-8000-00000000006${n}`,
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+  }));
+  const mock = mockSql(avisos, cobs);
+  let gets = 0;
+  const res = await handler(reqPost({ limite: 5, reconciliar: true, limite_reconciliacao: 5 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      gets++;
+      return Promise.resolve(respostaJson(503, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(gets, 3);
+  assertEquals(body.avisos_processados, 3);
+  assertEquals(body.reconciliadas, 0);
+  assertEquals(mock.getReivindicacoes(), 3);
+  assertEquals(mock.getListagens(), 0);
+  assertEquals(mock.aplicacoes.length, 3);
+  assertEquals(mock.aplicacoes.every((a) => a.statusProvedor === "CONSULTA_FALHOU"), true);
+});
+
+Deno.test("falha, falha, sucesso, falha não para a rodada (resposta boa zera a conta)", async () => {
+  const avisos = [1, 2, 3, 4].map((n) => avisoBase({ aviso_id: 400 + n, recurso_id: `pay_mix_${n}`, cobranca_provedor_id: `pay_mix_${n}` }));
+  const cobs: CobrancaParaReconciliacao[] = [{
+    cobranca_id: "98000000-0000-4000-8000-000000000071",
+    provedor_cobranca_id: "pay_mix_rec_1",
+    referencia_externa: "98000000-0000-4000-8000-000000000071",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+  }];
+  const mock = mockSql(avisos, cobs);
+  const sequencia = [503, 503, 200, 503, 200];
+  let idx = 0;
+  const res = await handler(reqPost({ limite: 4, reconciliar: true, limite_reconciliacao: 1 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      const st = sequencia[idx++];
+      return Promise.resolve(st === 200 ? respostaJson(200, cobrancaAsaasJson()) : respostaJson(st, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(idx, 5);
+  assertEquals(body.avisos_processados, 4);
+  assertEquals(body.reconciliadas, 1);
+  assertEquals(mock.getListagens(), 1);
+});

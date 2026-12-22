@@ -4,7 +4,7 @@
 -- suspensão com cobrança recebida (só alerta), queda entre GET e gravação, desligado/religado.
 
 begin;
-select plan(56);
+select plan(70);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -564,6 +564,107 @@ select is(
   (select count(*)::int from privado.pagamento_cobranca where provedor_cobranca_id = 'pay_inexistente'),
   0,
   'aviso sem par nunca cria cobrança'
+);
+
+-- ── 10. CONFIRMED na conferência (p_aviso_id nulo): antes do prazo reagenda +5m; depois avança 5 etapas com 1 alerta/etapa e encerra ──
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(57), pg_temp.chave(35), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_57_conf', timestamptz '2026-12-25 12:00:00+00');
+
+-- Antes do prazo (11:58): reagenda para pix_expira_em + 5 min (12:05) sem alerta
+select set_config('frila.agora', '2026-12-25 11:58:00+00', true);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 0),
+  'aguardando_received',
+  'CONFIRMED na conferência antes do prazo devolve aguardando_received'
+);
+select is(
+  (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(57)),
+  timestamptz '2026-12-25 12:05:00+00',
+  'CONFIRMED na conferência antes do prazo reagenda para pix_expira_em + 5 min'
+);
+
+-- Depois do prazo: passa pelas 5 etapas (0->5), com 2 execuções na etapa 0 avançando só uma vez (1 alerta por etapa = 5 alertas no total)
+select set_config('frila.agora', '2026-12-25 12:05:00+00', true);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 0),
+  'alerta_apos_prazo',
+  'CONFIRMED após prazo na etapa 0 alerta e avança etapa'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 0),
+  'etapa_ja_avancada',
+  'segunda execução de CONFIRMED na mesma etapa 0 não pula etapa nem duplica alerta'
+);
+do $$
+begin
+  perform privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 1);
+  perform privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 2);
+  perform privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 3);
+end $$;
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(null, pg_temp.chave(57), 'pay_57_conf', pg_temp.chave(57)::text, 'wal_emissora', null, 'CONFIRMED', null, null, null, null, 4),
+  'reconciliacao_encerrada_alerta',
+  'CONFIRMED na última etapa (72h) encerra a reconciliação com alerta'
+);
+select is(
+  (select count(*)::int from privado.falha_execucao
+    where origem = 'aplicar_avisos'
+      and codigo = 'status_nao_recebido_apos_prazo'
+      and detalhes->>'cobranca_id' = pg_temp.chave(57)::text),
+  5,
+  'CONFIRMED por todas as 5 etapas emite exatamente 1 alerta por etapa (5 no total)'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(57)),
+  'aguardando_pix',
+  'CONFIRMED nunca promove cobrança para recebida'
+);
+
+-- ── 11. Defesa contra mutação das restrições de 20261222170000 ────────────────
+select throws_ok(
+  $$ update privado.pagamento_aviso_processamento set estado = 'invalido'
+      where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_sem_par') $$,
+  '23514',
+  'new row for relation "pagamento_aviso_processamento" violates check constraint "pagamento_aviso_proc_estado_valido"',
+  'check pagamento_aviso_proc_estado_valido recusa estado inválido'
+);
+select throws_ok(
+  $$ update privado.pagamento_aviso_processamento set tentativas = 6
+      where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_sem_par') $$,
+  '23514',
+  'new row for relation "pagamento_aviso_processamento" violates check constraint "pagamento_aviso_proc_tentativas_validas"',
+  'check pagamento_aviso_proc_tentativas_validas recusa tentativas fora de 0..5'
+);
+select throws_ok(
+  $$ update privado.pagamento_aviso_processamento set ultimo_motivo = 'Motivo Inválido!'
+      where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_sem_par') $$,
+  '23514',
+  'new row for relation "pagamento_aviso_processamento" violates check constraint "pagamento_aviso_proc_motivo_valido"',
+  'check pagamento_aviso_proc_motivo_valido recusa motivo não sanitizado'
+);
+select throws_ok(
+  $$ update privado.pagamento_reconciliacao set etapa = 6 where cobranca_id = pg_temp.chave(57) $$,
+  '23514',
+  'new row for relation "pagamento_reconciliacao" violates check constraint "pagamento_reconciliacao_etapa_valida"',
+  'check pagamento_reconciliacao_etapa_valida recusa etapa fora de 0..5'
+);
+select throws_ok(
+  $$ update privado.pagamento_reconciliacao set falhas_seguidas = -1 where cobranca_id = pg_temp.chave(57) $$,
+  '23514',
+  'new row for relation "pagamento_reconciliacao" violates check constraint "pagamento_reconciliacao_falhas_validas"',
+  'check pagamento_reconciliacao_falhas_validas recusa falhas_seguidas negativa'
+);
+select throws_ok(
+  $$ insert into privado.pagamento_reconciliacao_estado (id) values (false) $$,
+  '23514',
+  'new row for relation "pagamento_reconciliacao_estado" violates check constraint "pagamento_rec_estado_unico"',
+  'check pagamento_rec_estado_unico garante linha única (id = true)'
+);
+select throws_ok(
+  $$ update privado.pagamento_reconciliacao_estado set falhas_provedor = -1 where id $$,
+  '23514',
+  'new row for relation "pagamento_reconciliacao_estado" violates check constraint "pagamento_reconciliacao_estado_falhas_provedor_check"',
+  'check pagamento_reconciliacao_estado_falhas_provedor_check recusa falhas_provedor negativa'
 );
 
 select * from finish();

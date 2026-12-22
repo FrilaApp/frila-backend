@@ -235,18 +235,30 @@ async function consultarNoAsaas(
   | { tipo: "encontrada"; cobranca: Cobranca }
   | { tipo: "nao_encontrada" }
   | { tipo: "duplicada" }
-  | { tipo: "falhou"; motivo: string }
+  | { tipo: "falhou"; motivo: string; credencialRecusada: boolean; falhaProvedor: boolean }
 > {
   if (recursoId) {
     const r = await asaas.consultarCobranca(recursoId);
     if (r.tipo === "ok") return { tipo: "encontrada", cobranca: r.valor };
     if (r.tipo === "recusado" && r.http === 404) return { tipo: "nao_encontrada" };
-    return { tipo: "falhou", motivo: r.tipo === "recusado" ? r.motivo : r.motivo };
+    if (r.tipo === "recusado" && (r.http === 401 || r.http === 403)) {
+      return { tipo: "falhou", motivo: "credencial_recusada", credencialRecusada: true, falhaProvedor: true };
+    }
+    if (r.tipo === "indisponivel") {
+      return { tipo: "falhou", motivo: r.motivo, credencialRecusada: false, falhaProvedor: true };
+    }
+    return { tipo: "falhou", motivo: r.motivo, credencialRecusada: false, falhaProvedor: false };
   }
   if (referencia) {
     const r = await asaas.consultarPorReferencia(referencia);
     if (r.tipo !== "ok") {
-      return { tipo: "falhou", motivo: r.tipo === "recusado" ? r.motivo : r.motivo };
+      if (r.tipo === "recusado" && (r.http === 401 || r.http === 403)) {
+        return { tipo: "falhou", motivo: "credencial_recusada", credencialRecusada: true, falhaProvedor: true };
+      }
+      if (r.tipo === "indisponivel") {
+        return { tipo: "falhou", motivo: r.motivo, credencialRecusada: false, falhaProvedor: true };
+      }
+      return { tipo: "falhou", motivo: r.motivo, credencialRecusada: false, falhaProvedor: false };
     }
     if (r.valor.length === 0) return { tipo: "nao_encontrada" };
     if (r.valor.length > 1) return { tipo: "duplicada" };
@@ -255,19 +267,27 @@ async function consultarNoAsaas(
   return { tipo: "nao_encontrada" };
 }
 
+export interface ResultadoProcessamento {
+  resultado: string;
+  consultouProvedor: boolean;
+  credencialRecusada: boolean;
+  falhaProvedor: boolean;
+}
+
 export async function processarUmAviso(
   aviso: AvisoReivindicado,
   asaas: ClienteAsaas,
   sqlClient: SqlClient,
   contaEmissoraId: string,
-): Promise<string> {
+): Promise<ResultadoProcessamento> {
   // Sem par local conhecido ainda: deixa o SQL reagendar ou alertar (nunca cria cobrança de aviso).
   if (!aviso.cobranca_id && !aviso.recurso_id && !aviso.referencia_externa) {
-    return await sqlClient.aplicarConsulta({
+    const resultado = await sqlClient.aplicarConsulta({
       avisoId: aviso.aviso_id,
       statusProvedor: "NAO_ENCONTRADA",
       motivo: "aviso_sem_identificador",
     });
+    return { resultado, consultouProvedor: false, credencialRecusada: false, falhaProvedor: false };
   }
 
   const consulta = await consultarNoAsaas(
@@ -277,7 +297,7 @@ export async function processarUmAviso(
   );
 
   if (consulta.tipo === "falhou") {
-    return await sqlClient.aplicarConsulta({
+    const resultado = await sqlClient.aplicarConsulta({
       avisoId: aviso.aviso_id,
       cobrancaId: aviso.cobranca_id,
       recursoId: aviso.recurso_id,
@@ -286,10 +306,16 @@ export async function processarUmAviso(
       statusProvedor: "CONSULTA_FALHOU",
       motivo: consulta.motivo,
     });
+    return {
+      resultado,
+      consultouProvedor: true,
+      credencialRecusada: consulta.credencialRecusada,
+      falhaProvedor: consulta.falhaProvedor,
+    };
   }
 
   if (consulta.tipo === "nao_encontrada") {
-    return await sqlClient.aplicarConsulta({
+    const resultado = await sqlClient.aplicarConsulta({
       avisoId: aviso.aviso_id,
       cobrancaId: aviso.cobranca_id,
       recursoId: aviso.recurso_id,
@@ -298,10 +324,11 @@ export async function processarUmAviso(
       statusProvedor: "NAO_ENCONTRADA",
       motivo: "nao_encontrada_no_provedor",
     });
+    return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
 
   if (consulta.tipo === "duplicada") {
-    return await sqlClient.aplicarConsulta({
+    const resultado = await sqlClient.aplicarConsulta({
       avisoId: aviso.aviso_id,
       cobrancaId: aviso.cobranca_id,
       recursoId: aviso.recurso_id,
@@ -310,11 +337,12 @@ export async function processarUmAviso(
       statusProvedor: "DUPLICADA",
       motivo: "duplicada_no_provedor",
     });
+    return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
 
   const c = consulta.cobranca;
   const classif = classificarCobrancaAsaas(c);
-  return await sqlClient.aplicarConsulta({
+  const resultado = await sqlClient.aplicarConsulta({
     avisoId: aviso.aviso_id,
     cobrancaId: aviso.cobranca_id,
     recursoId: c.id,
@@ -327,6 +355,7 @@ export async function processarUmAviso(
     splitValorCentavos: classif.splitValorCentavos,
     motivo: classif.motivo,
   });
+  return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
 
 export async function reconciliarUmaCobranca(
@@ -334,7 +363,7 @@ export async function reconciliarUmaCobranca(
   asaas: ClienteAsaas,
   sqlClient: SqlClient,
   contaEmissoraId: string,
-): Promise<{ resultado: string; falhaProvedor: boolean }> {
+): Promise<ResultadoProcessamento> {
   const consulta = await consultarNoAsaas(asaas, cob.provedor_cobranca_id, cob.referencia_externa);
   const emissora = cob.conta_emissora_id ?? contaEmissoraId;
 
@@ -347,7 +376,12 @@ export async function reconciliarUmaCobranca(
       motivo: consulta.motivo,
       etapaEsperada: cob.etapa,
     });
-    return { resultado, falhaProvedor: true };
+    return {
+      resultado,
+      consultouProvedor: true,
+      credencialRecusada: consulta.credencialRecusada,
+      falhaProvedor: consulta.falhaProvedor,
+    };
   }
 
   if (consulta.tipo === "nao_encontrada") {
@@ -358,7 +392,7 @@ export async function reconciliarUmaCobranca(
       motivo: "nao_encontrada_reconciliacao",
       etapaEsperada: cob.etapa,
     });
-    return { resultado, falhaProvedor: false };
+    return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
 
   if (consulta.tipo === "duplicada") {
@@ -369,7 +403,7 @@ export async function reconciliarUmaCobranca(
       motivo: "duplicada_reconciliacao",
       etapaEsperada: cob.etapa,
     });
-    return { resultado, falhaProvedor: false };
+    return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
 
   const c = consulta.cobranca;
@@ -387,7 +421,7 @@ export async function reconciliarUmaCobranca(
     motivo: classif.motivo,
     etapaEsperada: cob.etapa,
   });
-  return { resultado, falhaProvedor: false };
+  return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
 
 function json(status: number, corpo: Record<string, unknown>): Response {
@@ -459,27 +493,55 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   const resultadosAvisos: Record<string, number> = {};
   let avisosProcessados = 0;
 
+  // Regra única para a rodada inteira (avisos + conferência):
+  // - 401/403 para tudo na primeira resposta;
+  // - 3 falhas seguidas do provedor (5xx, 429, tempo esgotado/rede) param tudo;
+  // - resposta boa zera a contagem.
+  let falhasSeguidasProvedor = 0;
+  let pararRodada = false;
+
   for (let i = 0; i < limiteAvisos; i++) {
+    if (pararRodada) break;
     const aviso = await sqlClient.reivindicarAviso();
     if (!aviso) break;
-    const res = await processarUmAviso(aviso, asaas, sqlClient, contaEmissoraId);
-    resultadosAvisos[res] = (resultadosAvisos[res] ?? 0) + 1;
+    const r = await processarUmAviso(aviso, asaas, sqlClient, contaEmissoraId);
+    resultadosAvisos[r.resultado] = (resultadosAvisos[r.resultado] ?? 0) + 1;
     avisosProcessados++;
+    if (r.credencialRecusada) {
+      pararRodada = true;
+      break;
+    }
+    if (r.consultouProvedor) {
+      if (r.falhaProvedor) {
+        falhasSeguidasProvedor++;
+        if (falhasSeguidasProvedor >= 3) {
+          pararRodada = true;
+          break;
+        }
+      } else {
+        falhasSeguidasProvedor = 0;
+      }
+    }
   }
 
   const resultadosReconciliacao: Record<string, number> = {};
   let reconciliadas = 0;
-  let falhasSeguidasProvedor = 0;
-  if (reconciliar) {
+  if (reconciliar && !pararRodada) {
     const candidatas = await sqlClient.listarCobrancasParaReconciliacao(limiteReconciliacao);
     for (const cob of candidatas) {
       const r = await reconciliarUmaCobranca(cob, asaas, sqlClient, contaEmissoraId);
       resultadosReconciliacao[r.resultado] = (resultadosReconciliacao[r.resultado] ?? 0) + 1;
       reconciliadas++;
+      if (r.credencialRecusada) {
+        pararRodada = true;
+        break;
+      }
       if (r.falhaProvedor) {
         falhasSeguidasProvedor++;
-        // Três falhas seguidas do PROVEDOR param a rodada imediatamente.
-        if (falhasSeguidasProvedor >= 3) break;
+        if (falhasSeguidasProvedor >= 3) {
+          pararRodada = true;
+          break;
+        }
       } else {
         falhasSeguidasProvedor = 0;
       }

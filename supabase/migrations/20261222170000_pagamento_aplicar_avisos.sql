@@ -809,58 +809,113 @@ begin
       end if;
     end if;
 
-  -- CONFIRMED ou DESCONHECIDO: não é dinheiro recebido; não avança, consulta de novo e alerta se passar do prazo.
+  -- CONFIRMED ou DESCONHECIDO: não é dinheiro recebido; nunca vira `recebida`.
   elsif p_status_provedor in ('CONFIRMED', 'DESCONHECIDO') then
-    if v_agora > v_c.pix_expira_em then
-      perform privado.registrar_falha_execucao(
-        'aplicar_avisos',
-        'status_nao_recebido_apos_prazo',
-        jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor))
-      );
-      if p_aviso_id is not null then
+    if p_aviso_id is not null then
+      -- Caminho com aviso (inalterado): alerta após o prazo; antes do prazo tenta até 5x com espera crescente.
+      if v_agora > v_c.pix_expira_em then
+        perform privado.registrar_falha_execucao(
+          'aplicar_avisos',
+          'status_nao_recebido_apos_prazo',
+          jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor))
+        );
         update privado.pagamento_aviso_processamento
            set estado = 'falhou',
                cobranca_id = v_c.id,
                ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor) || '_apos_prazo'),
                atualizado_em = v_agora
          where aviso_id = p_aviso_id;
-      end if;
-      v_resultado := 'alerta_apos_prazo';
-    elsif p_aviso_id is not null then
-      v_novas_tentativas := coalesce(v_proc.tentativas, 0) + 1;
-      if v_novas_tentativas >= 5 then
-        update privado.pagamento_aviso_processamento
-           set estado = 'falhou',
-               tentativas = 5,
-               cobranca_id = v_c.id,
-               ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
-               atualizado_em = v_agora
-         where aviso_id = p_aviso_id;
-        perform privado.registrar_falha_execucao(
-          'aplicar_avisos',
-          'status_nao_recebido_esgotado',
-          jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor))
-        );
-        v_resultado := 'falhou_nao_recebido';
+        v_resultado := 'alerta_apos_prazo';
       else
-        v_espera := case v_novas_tentativas
-          when 1 then interval '15 seconds'
-          when 2 then interval '45 seconds'
-          when 3 then interval '120 seconds'
-          else interval '300 seconds'
-        end;
-        update privado.pagamento_aviso_processamento
-           set estado = 'pendente',
-               tentativas = v_novas_tentativas,
-               proxima_tentativa_em = v_agora + v_espera,
-               cobranca_id = v_c.id,
-               ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
-               atualizado_em = v_agora
-         where aviso_id = p_aviso_id;
-        v_resultado := 'aguardando_received';
+        v_novas_tentativas := coalesce(v_proc.tentativas, 0) + 1;
+        if v_novas_tentativas >= 5 then
+          update privado.pagamento_aviso_processamento
+             set estado = 'falhou',
+                 tentativas = 5,
+                 cobranca_id = v_c.id,
+                 ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
+                 atualizado_em = v_agora
+           where aviso_id = p_aviso_id;
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'status_nao_recebido_esgotado',
+            jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor))
+          );
+          v_resultado := 'falhou_nao_recebido';
+        else
+          v_espera := case v_novas_tentativas
+            when 1 then interval '15 seconds'
+            when 2 then interval '45 seconds'
+            when 3 then interval '120 seconds'
+            else interval '300 seconds'
+          end;
+          update privado.pagamento_aviso_processamento
+             set estado = 'pendente',
+                 tentativas = v_novas_tentativas,
+                 proxima_tentativa_em = v_agora + v_espera,
+                 cobranca_id = v_c.id,
+                 ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
+                 atualizado_em = v_agora
+           where aviso_id = p_aviso_id;
+          v_resultado := 'aguardando_received';
+        end if;
       end if;
     else
-      v_resultado := 'aguardando_received';
+      -- Caminho da conferência (p_aviso_id nulo): reagenda em pagamento_reconciliacao.
+      -- Antes do prazo: próxima consulta em pix_expira_em + 5 min (sem alerta).
+      -- Depois do prazo: avança etapa como PENDING respeitando p_etapa_esperada,
+      -- com no máximo 1 alerta por etapa; na última (72h), encerra com alerta.
+      insert into privado.pagamento_reconciliacao (cobranca_id, etapa, falhas_seguidas, ultima_consulta_em, proxima_consulta_em, reservada_ate, atualizado_em)
+      values (v_c.id, 0, 0, v_agora, v_c.pix_expira_em + interval '5 minutes', null, v_agora)
+      on conflict (cobranca_id) do nothing;
+
+      select * into strict v_rec
+        from privado.pagamento_reconciliacao
+       where cobranca_id = v_c.id
+         for update;
+
+      if p_etapa_esperada is not null and v_rec.etapa is distinct from p_etapa_esperada then
+        v_resultado := 'etapa_ja_avancada';
+      elsif v_agora <= v_c.pix_expira_em then
+        update privado.pagamento_reconciliacao
+           set falhas_seguidas = 0,
+               ultima_consulta_em = v_agora,
+               proxima_consulta_em = v_c.pix_expira_em + interval '5 minutes',
+               reservada_ate = null,
+               atualizado_em = v_agora
+         where cobranca_id = v_c.id;
+        v_resultado := 'aguardando_received';
+      else
+        perform privado.registrar_falha_execucao(
+          'aplicar_avisos',
+          'status_nao_recebido_apos_prazo',
+          jsonb_build_object('cobranca_id', v_c.id, 'status', lower(p_status_provedor), 'etapa', v_rec.etapa)
+        );
+        v_nova_etapa := v_rec.etapa + 1;
+        if v_nova_etapa >= 5 then
+          update privado.pagamento_reconciliacao
+             set etapa = 5,
+                 falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = null,
+                 reservada_ate = null,
+                 encerrada_em = v_agora,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          v_resultado := 'reconciliacao_encerrada_alerta';
+        else
+          v_proxima_rec := greatest(v_agora, privado.proxima_etapa_reconciliacao(v_c.pix_expira_em, v_nova_etapa));
+          update privado.pagamento_reconciliacao
+             set etapa = v_nova_etapa,
+                 falhas_seguidas = 0,
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = v_proxima_rec,
+                 reservada_ate = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          v_resultado := 'alerta_apos_prazo';
+        end if;
+      end if;
     end if;
 
   -- Estornado, em disputa, removido, divergente ou duplicado -> revisao_manual com alerta.
