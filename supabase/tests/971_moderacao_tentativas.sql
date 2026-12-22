@@ -98,7 +98,7 @@ select is(pg_temp.foto(1), 'nao_publicada/nao_analisada', 'e a foto é encerrada
 select is(pg_temp.envios(1), 4, 'quatro envios no total');
 
 -- ── 4. Só se repete o que falhou ──────────────────────────────────────────────
-select pg_temp.reservar(2);
+select 'preparo: ' || pg_temp.reservar(2);
 select pg_temp.veredito(2);
 select is((select falhas_seguidas from privado.moderacao_controle), 0, 'veredito zera as falhas');
 select is(pg_temp.reservar(2) || '/' || pg_temp.foto(2), 'em_andamento/em_analise/-',
@@ -107,7 +107,7 @@ update privado.midia set estado = 'recusada', motivo_recusa = 'foto_inadequada' 
 select is(pg_temp.guardado(2), false, 'midia_apaga_veredito: o veredito some quando a foto sai de em_analise');
 update privado.midia set estado = 'em_analise', motivo_recusa = null where id = pg_temp.f(2);
 select is(pg_temp.reservar(2), 'esgotada', 'envio com veredito não se repete');
-select pg_temp.reservar(3);
+select 'preparo: ' || pg_temp.reservar(3);
 set local "frila.agora" = '2026-12-23 12:03:00+00';
 select is(pg_temp.reservar(3), 'esgotada', 'envio sem desfecho conhecido também não');
 select is(pg_temp.envios(3), 1, 'e nada mais é gasto');
@@ -115,17 +115,17 @@ select is(pg_temp.envios(3), 1, 'e nada mais é gasto');
 -- ── 5. Teto mensal e parada não gastam nem encerram ───────────────────────────
 select is(pg_temp.reservar(4, false, 0), 'teto_mensal', 'teto do mês');
 select is(pg_temp.foto(4) || '/' || pg_temp.envios(4), 'em_analise/-/0', 'não encerra nem gasta');
-select pg_temp.reservar(10);
+select 'preparo: ' || pg_temp.reservar(10);
 select is(pg_temp.falhar(10, false, 'imagem'), 'false/false/false', 'arquivo recusado não para');
 select is((select falhas_seguidas from privado.moderacao_controle), 0, 'nem conta para a parada');
 
-select pg_temp.reservar(5);
+select 'preparo: ' || pg_temp.reservar(5);
 select pg_temp.falhar(5);
-select pg_temp.reservar(5);
+select 'preparo: ' || pg_temp.reservar(5);
 select pg_temp.falhar(5);
-select pg_temp.reservar(5);
-select pg_temp.reservar(6);
-select pg_temp.reservar(7);
+select 'preparo: ' || pg_temp.reservar(5);
+select 'preparo: ' || pg_temp.reservar(6);
+select 'preparo: ' || pg_temp.reservar(7);
 select pg_temp.falhar(6);
 select is(pg_temp.falhar(7), 'true/true/false', 'a terceira foto diferente para a moderação, com um aviso');
 select is(pg_temp.falhar(5), 'true/false/false', 'falha que chega com a moderação parada não avisa nem encerra');
@@ -133,9 +133,9 @@ select is(pg_temp.foto(5), 'em_analise/-', 'mesmo sendo o terceiro envio da foto
 select is(pg_temp.reservar(4), 'parada', 'parada não reserva');
 update privado.moderacao_controle set parada = false, falhas_seguidas = 0;
 select is(pg_temp.reservar(5), 'esgotada', 'religada, a foto sem envio disponível é encerrada');
-select pg_temp.reservar(8);
+select 'preparo: ' || pg_temp.reservar(8);
 select is(pg_temp.falhar(8), 'false/false/false', 'religar recomeça a conta das fotos');
-select pg_temp.reservar(9);
+select 'preparo: ' || pg_temp.reservar(9);
 select is(pg_temp.falhar(9, false, 'configuracao'), 'true/true/false', 'credencial recusada para na hora');
 select is((select parada_motivo from privado.moderacao_controle), 'configuracao_invalida', 'com o motivo certo');
 select throws_ok($$ select pg_temp.falhar(9, false, 'outro') $$, '22023', 'tipo_invalido', 'tipo desconhecido é recusado');
@@ -221,10 +221,10 @@ select pg_temp.sonda('sucesso');
 select ok((select testes_falhos = 0 and falhas_seguidas = 1 and teste_ok_em is null from privado.moderacao_controle),
   'teste bom zera só os testes falhos e não vale para religar');
 select is(pg_temp.liberar(14), 'seguir', 'e libera as fotos');
-select pg_temp.reservar(15);
+select 'preparo: ' || pg_temp.reservar(15);
 select pg_temp.falhar(15, false, 'imagem');
 select is(pg_temp.liberar(14), 'seguir', 'recusa do arquivo não exige novo teste');
-select pg_temp.reservar(16);
+select 'preparo: ' || pg_temp.reservar(16);
 select pg_temp.falhar(16);
 select is(pg_temp.liberar(14), 'testar', 'queda do provedor numa foto exige');
 select pg_temp.sonda('sucesso');
@@ -233,7 +233,7 @@ select is(pg_temp.liberar(14), 'testar', 'a resposta boa vale por 15 minutos');
 select pg_temp.sonda('sucesso');
 
 -- ── 9. Veredito guardado e adiamento ──────────────────────────────────────────
-select pg_temp.reservar(18);
+select 'preparo: ' || pg_temp.reservar(18);
 select pg_temp.veredito(18);
 select is(pg_temp.guardado(18), true, 'o veredito fica guardado');
 select is((select situacao from privado.conferir_fotos_presas(array[pg_temp.f(18)])), 'recusada: já tem veredito, falta gravar',
