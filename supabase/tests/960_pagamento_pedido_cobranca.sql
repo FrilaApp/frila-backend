@@ -4,7 +4,7 @@
 -- varredura periódica (1 agenda por transação) e barreira anti-demo.
 
 begin;
-select plan(27);
+select plan(40);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -278,11 +278,25 @@ select is(
   '2ª varredura expira a 2ª agenda vencida em chamada separada'
 );
 
--- ── 7. 401/403 pausa novos envios (pagamento_configuracao.ativo = false) ──────
+-- ── 7. 401/403 no 1º de 3 pedidos: desliga pagamento e os outros 2 seguem pendente ──
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(36), pg_temp.chave(23), pg_temp.chave(1), pg_temp.chave(3));
+
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
-values (pg_temp.chave(46), pg_temp.chave(34), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
+values
+  (pg_temp.chave(46), pg_temp.chave(34), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes'),
+  (pg_temp.chave(47), pg_temp.chave(35), 'asaas', 'wal_prof_b', privado.agora() + interval '10 minutes'),
+  (pg_temp.chave(48), pg_temp.chave(36), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
 select privado.registrar_pedido_cobranca(pg_temp.chave(46), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
-select * from privado.reivindicar_pedidos_cobranca(10);
+select privado.registrar_pedido_cobranca(pg_temp.chave(47), 'cus_casa_1', 'wal_prof_b', date '2026-12-25');
+select privado.registrar_pedido_cobranca(pg_temp.chave(48), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
+
+-- Reivindica apenas 1 por vez (o 1º)
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10)),
+  1,
+  'reivindicar_pedidos_cobranca reivindica no máximo 1 pedido por chamada'
+);
 
 select privado.concluir_pedido_cobranca(
   (select id from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(46)),
@@ -295,8 +309,105 @@ select is(
   '401/403 desliga pagamento_configuracao.ativo para parar novos envios'
 );
 
--- ── 8. Conta de demonstração nunca registra pedido (nem cotação/cobrança) ─────
+select is(
+  (select count(*)::int from privado.pagamento_pedido_cobranca
+    where cobranca_id in (pg_temp.chave(47), pg_temp.chave(48)) and estado = 'pendente'),
+  2,
+  'após 401 no 1º pedido, os outros 2 seguem pendente (nunca viram enviando/incerto)'
+);
+
+-- ── 8. Reconferência antes do POST: <3 min, vencida, suspensa e demo -> zero POST ──
 update privado.pagamento_configuracao set ativo = true where id;
+
+-- 8a) Menos de 3 min até pix_expira_em no momento de reivindicar (47 tem 10m; avançamos +8m -> restam 2m)
+select set_config('frila.agora', '2026-12-22 10:48:00+00', true);
+-- 47 e 48 ambos com apenas 2 min restantes -> reivindicar encerra ambos sem POST e libera cobrança para expirada
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  0,
+  'cobranças com menos de 3 min até pix_expira_em não disparam POST'
+);
+select is(
+  (select ultimo_motivo from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(47)),
+  'prazo_pix_insuficiente_antes_envio',
+  'pedido com menos de 3 min encerra com motivo próprio'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(47)),
+  'expirada',
+  'cobrança com menos de 3 min vai para expirada sem POST'
+);
+
+-- 8b) Cobrança vencida entre registrar e reivindicar -> zero POST
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(49), pg_temp.chave(34), 'asaas', 'wal_prof_a', privado.agora() + interval '5 minutes');
+select privado.registrar_pedido_cobranca(pg_temp.chave(49), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
+select set_config('frila.agora', '2026-12-22 10:55:00+00', true);
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  0,
+  'cobrança vencida entre registrar e reivindicar não dispara POST'
+);
+select is(
+  (select ultimo_motivo from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(49)),
+  'cobranca_vencida_antes_envio',
+  'pedido vencido encerra com motivo próprio'
+);
+
+-- 8c) Conta suspensa / virada demo entre registrar e reivindicar -> zero POST
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(50), pg_temp.chave(35), 'asaas', 'wal_prof_b', privado.agora() + interval '10 minutes');
+select privado.registrar_pedido_cobranca(pg_temp.chave(50), 'cus_casa_1', 'wal_prof_b', date '2026-12-25');
+update public.usuario set demonstracao = true where id = pg_temp.chave(5);
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  0,
+  'conta virada demo entre registrar e reivindicar não dispara POST'
+);
+select is(
+  (select estado from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(50)),
+  'recusado',
+  'pedido de conta virada demo encerra sem POST'
+);
+update public.usuario set demonstracao = false where id = pg_temp.chave(5);
+
+-- ── 9. Mudança durante o envio (suspensão com POST em curso): grava ref, revisao_manual + alerta ──
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(51), pg_temp.chave(34), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
+select privado.registrar_pedido_cobranca(pg_temp.chave(51), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
+select * from privado.reivindicar_pedidos_cobranca(1);
+-- Suspensão ocorre enquanto o POST está em curso (move cobrança para revisao_manual)
+update public.usuario set estado = 'suspensa' where id = pg_temp.chave(2);
+select is(
+  (privado.concluir_pedido_cobranca(
+    (select id from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(51)),
+    'confirmado', 'wal_emissora', 'pay_durante_susp', '998877', 200, 'criada'
+  )).estado,
+  'revisao_manual',
+  'POST confirmado após suspensão durante o envio deixa pedido em revisao_manual (não entrega Pix)'
+);
+select is(
+  (select provedor_cobranca_id from privado.pagamento_cobranca where id = pg_temp.chave(51)),
+  'pay_durante_susp',
+  'referência do provedor é gravada na cobrança mesmo após mudança durante o envio'
+);
+select is(
+  (select cobranca_estado from privado.pagamento_cobranca where id = pg_temp.chave(51)),
+  'revisao_manual',
+  'cobrança não volta para aguardando_pix após mudança durante o envio'
+);
+select ok(
+  exists (
+    select 1 from privado.falha_execucao
+     where origem = 'pedido_cobranca'
+       and codigo = 'cobranca_criada_apos_mudanca'
+       and detalhes->>'cobranca_id' = pg_temp.chave(51)::text
+  ),
+  'mudança durante o envio grava alerta interno sem dado pessoal'
+);
+update public.usuario set estado = 'ativa' where id = pg_temp.chave(2);
+
+-- ── 10. Conta de demonstração nunca registra pedido (nem cotação/cobrança) ────
 select throws_ok(
   $$ insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
      values (pg_temp.chave(39), pg_temp.chave(25), pg_temp.chave(7), pg_temp.chave(3)) $$,

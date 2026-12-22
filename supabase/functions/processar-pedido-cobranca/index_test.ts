@@ -76,6 +76,7 @@ function cobrancaAsaasJson(p: PedidoReivindicado, overrides: Record<string, unkn
 }
 
 function mockSql(pedidos: PedidoReivindicado[]) {
+  const fila = [...pedidos];
   const conclusoes: Array<{
     pedidoId: string;
     resultado: ResultadoConclusao;
@@ -84,16 +85,21 @@ function mockSql(pedidos: PedidoReivindicado[]) {
   let reivindicacoes = 0;
 
   const client: SqlClient = {
-    reivindicarPedidos: () => {
+    reivindicarProximoPedido: () => {
       reivindicacoes++;
-      return Promise.resolve(pedidos);
+      return Promise.resolve(fila.shift() ?? null);
     },
     concluirPedido: (pedidoId, resultado, dados = {}) => {
       conclusoes.push({ pedidoId, resultado, dados });
       return Promise.resolve();
     },
   };
-  return { client, conclusoes, getReivindicacoes: () => reivindicacoes };
+  return {
+    client,
+    conclusoes,
+    getReivindicacoes: () => reivindicacoes,
+    restantesPendentes: () => fila.length,
+  };
 }
 
 function respostaJson(status: number, corpo: unknown): Response {
@@ -364,14 +370,19 @@ Deno.test("recusa 400 cuja consulta pós-recusa falha: NÃO libera, vira incerto
   assertEquals(mock.conclusoes[0].dados.motivo, "consulta_pos_recusa_falhou");
 });
 
-Deno.test("401/403 para a fila imediatamente (pausarEnvios=true) e não envia o 2º pedido do lote", async () => {
+Deno.test("401/403 no 1º de 3 pedidos para a fila imediatamente e os outros 2 seguem pendentes sem reivindicação", async () => {
   const p1 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000001" });
   const p2 = pedidoBase({
     pedido_id: "96000000-0000-4000-8000-000000000002",
     cobranca_id: "96000000-0000-4000-8000-000000000012",
     referencia_externa: "96000000-0000-4000-8000-000000000012",
   });
-  const mock = mockSql([p1, p2]);
+  const p3 = pedidoBase({
+    pedido_id: "96000000-0000-4000-8000-000000000003",
+    cobranca_id: "96000000-0000-4000-8000-000000000013",
+    referencia_externa: "96000000-0000-4000-8000-000000000013",
+  });
+  const mock = mockSql([p1, p2, p3]);
   let posts = 0;
   let gets = 0;
   const res = await handler(reqPost(), {
@@ -389,7 +400,9 @@ Deno.test("401/403 para a fila imediatamente (pausarEnvios=true) e não envia o 
   });
   assertEquals(res.status, 200);
   const body = await res.json();
-  assertEquals(body.processados, 1); // Interrompeu o lote antes do p2!
+  assertEquals(body.processados, 1);
+  assertEquals(mock.getReivindicacoes(), 1); // Só reivindicou o 1º!
+  assertEquals(mock.restantesPendentes(), 2); // Os outros 2 seguem pendentes!
   assertEquals(posts, 1);
   assertEquals(gets, 2);
   assertEquals(mock.conclusoes.length, 1);

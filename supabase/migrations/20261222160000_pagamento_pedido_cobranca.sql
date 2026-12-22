@@ -1,19 +1,27 @@
 -- PR-08a: pedido de cobrança pela fila de saída (outbox), desligado por padrão.
 --
+-- Ordem única de travas (compatível com #750):
+--   pagamento_configuracao -> agenda (só quem já a toma) -> usuario (order by id)
+--   -> pagamento_cobranca (order by id) -> pagamento_pedido_cobranca
+--
 -- Garantias:
 -- 1. Intenção e parâmetros gravados e confirmados ANTES de qualquer chamada externa.
 -- 2. Repetição com os mesmos parâmetros devolve o mesmo pedido; parâmetros divergentes são recusados.
--- 3. No máximo UM envio de criação (pendente -> enviando é confirmado antes do POST).
+-- 3. No máximo UM envio de criação (pendente -> enviando é confirmado imediatamente antes do POST,
+--    um pedido por vez, reconferindo estado, contas ativas/reais, pagamento ligado e >= 3 min de prazo).
 --    Resultado incerto só consulta em +15 s, +45 s e +120 s; sem resposta, revisao_manual.
 -- 4. Recusa definitiva (400/422, ou 401/403 com pausa global) só libera a cobrança para
 --    `expirada` após confirmação por consulta de que nada foi criado no provedor, e nunca
 --    sobrescreve uma cobrança cujo estado já foi alterado por outra transação.
--- 5. Varredura periódica de reservas vencidas toma no máximo UMA agenda por transação, na
+-- 5. Mudança durante o envio (suspensão ou vencimento com POST em curso): grava referência do
+--    provedor, não devolve para aguardando_pix, não entrega Pix e mantém/move para revisao_manual
+--    com alerta (cancelamento no provedor fica para outro PR).
+-- 6. Varredura periódica de reservas vencidas toma no máximo UMA agenda por transação, na
 --    ordem de travas do #750, e nunca expira cobrança com envio em andamento ou incerto.
--- 6. Valores sempre da cotação gravada (taxa configurável, nunca fixa); conta demo nunca cobra.
+-- 7. Valores sempre da cotação gravada (taxa configurável, nunca fixa); conta demo nunca cobra.
 
 comment on column privado.pagamento_cobranca.cobranca_estado is
-  'Estado da cobrança. Aqui `expirada` significa reserva encerrada sem pagamento (por vencimento do prazo ou recusa definitiva do provedor antes da criação); o motivo real fica registrado em privado.pagamento_pedido_cobranca.';
+  'Estado da cobrança. Aqui `expirada` significa reserva encerrada sem pagamento (por vencimento do prazo, recusa definitiva do provedor antes da criação ou desistência antes do envio); o motivo real fica registrado em privado.pagamento_pedido_cobranca.';
 
 create table privado.pagamento_pedido_cobranca (
   id uuid primary key default gen_random_uuid(),
@@ -104,7 +112,7 @@ begin
 end $$;
 
 -- 1. Registrar intenção de criação de cobrança (antes de qualquer chamada externa).
---    Repetição com mesmos parâmetros devolve o mesmo pedido; parâmetros divergentes recusam.
+--    Ordem de travas: pagamento_configuracao -> usuario (order by id) -> pagamento_cobranca -> pagamento_pedido_cobranca.
 create or replace function privado.registrar_pedido_cobranca(
   p_cobranca_id uuid,
   p_cliente_externo_id text,
@@ -117,6 +125,8 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_contratante_id uuid;
+  v_profissional_id uuid;
   v_c privado.pagamento_cobranca;
   v_q privado.pagamento_cotacao;
   v_existente privado.pagamento_pedido_cobranca;
@@ -130,22 +140,30 @@ begin
     perform public.erro(422, 'campo_invalido');
   end if;
 
-  select * into v_c
-    from privado.pagamento_cobranca
-   where id = p_cobranca_id
-     for update;
+  -- Lê as partes sem trava (imutáveis na cotação e na cobrança).
+  select q.contratante_id, q.favorecido_profissional_id
+    into v_contratante_id, v_profissional_id
+    from privado.pagamento_cobranca c
+    join privado.pagamento_cotacao q on q.id = c.cotacao_id
+   where c.id = p_cobranca_id;
   if not found then
     perform public.erro(404, 'nao_encontrado');
   end if;
+
+  -- 1º: trava pagamento_configuracao (for share) e contas (usuario order by id for share).
+  perform privado.validar_partes_pagamento(v_contratante_id, v_profissional_id);
+
+  -- 2º: trava pagamento_cobranca.
+  select * into strict v_c
+    from privado.pagamento_cobranca
+   where id = p_cobranca_id
+     for update;
 
   select * into strict v_q
     from privado.pagamento_cotacao
    where id = v_c.cotacao_id;
 
-  -- Exige pagamento ativo, contas reais (nunca demo) e ativas.
-  perform privado.validar_partes_pagamento(v_q.contratante_id, v_q.favorecido_profissional_id);
-
-  -- Idempotência por cobrança: mesmos parâmetros devolvem o mesmo pedido; divergentes recusam.
+  -- 3º: trava pagamento_pedido_cobranca e reconferência com todas as travas na mão.
   select * into v_existente
     from privado.pagamento_pedido_cobranca
    where cobranca_id = p_cobranca_id
@@ -196,11 +214,13 @@ begin
   return v_novo;
 end $$;
 
--- 2. Reivindicar lote de pedidos para o worker (confirma pendente -> enviando ANTES do HTTP).
---    Se pagamento estiver desligado, não reivindica nada.
---    Pedidos presos em `enviando` há mais de 60 s viram `incerto` (nunca reenviam POST).
+-- 2. Reivindicar UM pedido por vez imediatamente antes da chamada externa.
+--    Ordem de travas: pagamento_configuracao -> usuario (order by id) -> pagamento_cobranca (SKIP LOCKED)
+--    -> pagamento_pedido_cobranca (SKIP LOCKED).
+--    Para `pendente`, reconferência obrigatória antes de `enviando`: aguardando_pix, contas ativas
+--    e não demo, pagamento ligado e pelo menos 3 min até pix_expira_em. Fora disso, encerra sem POST.
 create or replace function privado.reivindicar_pedidos_cobranca(
-  p_limite integer default 10
+  p_limite integer default 1
 )
 returns table (
   pedido_id uuid,
@@ -220,73 +240,191 @@ set search_path = ''
 as $$
 declare
   v_agora timestamptz := privado.agora();
-  v_lim integer := least(greatest(coalesce(p_limite, 10), 1), 50);
-  v_rec privado.pagamento_pedido_cobranca;
+  v_lim integer := least(greatest(coalesce(p_limite, 1), 1), 1);
+  v_retornados integer := 0;
+  v_cand record;
+  v_c privado.pagamento_cobranca;
+  v_p privado.pagamento_pedido_cobranca;
+  v_prof_uid uuid;
+  v_contas_ok integer;
+  v_motivo text;
 begin
-  if not exists (select 1 from privado.pagamento_configuracao where id and ativo) then
+  perform 1 from privado.pagamento_configuracao where id and ativo for share;
+  if not found then
     return;
   end if;
 
-  -- Recupera envios interrompidos (crash durante HTTP): nunca voltam a pendente; só consultam.
-  update privado.pagamento_pedido_cobranca
-     set estado = 'incerto',
-         proxima_consulta_em = greatest(v_agora, coalesce(envio_iniciado_em, v_agora) + interval '15 seconds'),
-         ultimo_motivo = coalesce(ultimo_motivo, 'envio_interrompido'),
-         atualizado_em = v_agora
-   where estado = 'enviando'
-     and envio_iniciado_em <= v_agora - interval '60 seconds';
-
-  for v_rec in
-    select p.*
+  -- Recupera envios interrompidos (crash durante HTTP) na ordem cobranca -> pedido (SKIP LOCKED).
+  -- Nunca voltam a pendente; só consultam.
+  for v_cand in
+    select p.id as ped_id, p.cobranca_id as cob_id
       from privado.pagamento_pedido_cobranca p
+     where p.estado = 'enviando'
+       and p.envio_iniciado_em <= v_agora - interval '60 seconds'
+     order by p.cobranca_id
+  loop
+    select * into v_c
+      from privado.pagamento_cobranca
+     where id = v_cand.cob_id
+       for update skip locked;
+    if not found then continue; end if;
+
+    select * into v_p
+      from privado.pagamento_pedido_cobranca
+     where id = v_cand.ped_id
+       and estado = 'enviando'
+       and envio_iniciado_em <= v_agora - interval '60 seconds'
+       for update skip locked;
+    if not found then continue; end if;
+
+    update privado.pagamento_pedido_cobranca
+       set estado = 'incerto',
+           proxima_consulta_em = greatest(v_agora, coalesce(envio_iniciado_em, v_agora) + interval '15 seconds'),
+           ultimo_motivo = coalesce(ultimo_motivo, 'envio_interrompido'),
+           atualizado_em = v_agora
+     where id = v_p.id;
+  end loop;
+
+  for v_cand in
+    select p.id as ped_id,
+           p.cobranca_id as cob_id,
+           p.estado as ped_estado,
+           q.contratante_id,
+           q.favorecido_profissional_id
+      from privado.pagamento_pedido_cobranca p
+      join privado.pagamento_cobranca c on c.id = p.cobranca_id
+      join privado.pagamento_cotacao q on q.id = c.cotacao_id
      where (p.estado = 'pendente')
         or (p.estado = 'incerto' and p.proxima_consulta_em <= v_agora)
      order by p.criado_em, p.id
-     limit v_lim
-       for update of p skip locked
   loop
-    if v_rec.estado = 'pendente' then
+    exit when v_retornados >= v_lim;
+
+    if v_cand.ped_estado = 'pendente' then
+      -- 1º: trava usuarios em ordem estável (compatível com suspensão e registrar_pedido_cobranca).
+      select pr.usuario_id into v_prof_uid
+        from public.profissional pr
+       where pr.id = v_cand.favorecido_profissional_id
+         for key share;
+
+      if v_prof_uid is not null then
+        perform 1
+          from public.usuario u
+         where u.id in (v_cand.contratante_id, v_prof_uid)
+         order by u.id
+           for share;
+      end if;
+
+      -- 2º: trava pagamento_cobranca (SKIP LOCKED).
+      select * into v_c
+        from privado.pagamento_cobranca
+       where id = v_cand.cob_id
+         for update skip locked;
+      if not found then continue; end if;
+
+      -- 3º: trava pagamento_pedido_cobranca (SKIP LOCKED) e reconferência.
+      select * into v_p
+        from privado.pagamento_pedido_cobranca
+       where id = v_cand.ped_id
+         and estado = 'pendente'
+         for update skip locked;
+      if not found then continue; end if;
+
+      -- Reconferência completa antes de liberar POST.
+      select count(*) into v_contas_ok
+        from public.usuario u
+       where u.id in (v_cand.contratante_id, v_prof_uid)
+         and u.estado = 'ativa'
+         and u.demonstracao is false;
+
+      v_motivo := null;
+      if v_c.cobranca_estado <> 'aguardando_pix' or v_c.provedor_cobranca_id is not null then
+        v_motivo := 'cobranca_nao_disponivel_antes_envio';
+      elsif v_prof_uid is null or v_contas_ok <> 2 then
+        v_motivo := 'conta_inelegivel_antes_envio';
+      elsif v_c.pix_expira_em <= v_agora then
+        v_motivo := 'cobranca_vencida_antes_envio';
+      elsif v_c.pix_expira_em < v_agora + interval '3 minutes' then
+        v_motivo := 'prazo_pix_insuficiente_antes_envio';
+      end if;
+
+      if v_motivo is not null then
+        -- Nunca enviado: dispensa consulta, encerra pedido sem POST e libera cobrança se ainda aguardando_pix.
+        if v_c.cobranca_estado = 'aguardando_pix' then
+          update privado.pagamento_cobranca
+             set cobranca_estado = 'expirada'
+           where id = v_c.id;
+        end if;
+
+        update privado.pagamento_pedido_cobranca
+           set estado = 'recusado',
+               proxima_consulta_em = null,
+               ultimo_motivo = v_motivo,
+               atualizado_em = v_agora
+         where id = v_p.id;
+        continue;
+      end if;
+
       update privado.pagamento_pedido_cobranca
          set estado = 'enviando',
              envio_iniciado_em = v_agora,
              atualizado_em = v_agora
-       where id = v_rec.id;
+       where id = v_p.id;
 
-      pedido_id := v_rec.id;
-      cobranca_id := v_rec.cobranca_id;
+      pedido_id := v_p.id;
+      cobranca_id := v_p.cobranca_id;
       acao := 'criar';
-      referencia_externa := v_rec.referencia_externa;
-      cliente_externo_id := v_rec.cliente_externo_id;
-      carteira_destino_id := v_rec.carteira_destino_id;
-      vencimento := to_char(v_rec.vencimento, 'YYYY-MM-DD');
-      valor_total_centavos := v_rec.valor_total_centavos;
-      repasse_centavos := v_rec.repasse_centavos;
-      tentativas_consulta := v_rec.tentativas_consulta;
+      referencia_externa := v_p.referencia_externa;
+      cliente_externo_id := v_p.cliente_externo_id;
+      carteira_destino_id := v_p.carteira_destino_id;
+      vencimento := to_char(v_p.vencimento, 'YYYY-MM-DD');
+      valor_total_centavos := v_p.valor_total_centavos;
+      repasse_centavos := v_p.repasse_centavos;
+      tentativas_consulta := v_p.tentativas_consulta;
+      v_retornados := v_retornados + 1;
       return next;
     else
-      -- Lease de 60 s para impedir consulta paralela do mesmo pedido enquanto o HTTP está em curso.
+      -- Consulta de pedido `incerto`: trava cobrança -> pedido (SKIP LOCKED nos dois).
+      select * into v_c
+        from privado.pagamento_cobranca
+       where id = v_cand.cob_id
+         for update skip locked;
+      if not found then continue; end if;
+
+      select * into v_p
+        from privado.pagamento_pedido_cobranca
+       where id = v_cand.ped_id
+         and estado = 'incerto'
+         and proxima_consulta_em <= v_agora
+         for update skip locked;
+      if not found then continue; end if;
+
       update privado.pagamento_pedido_cobranca
          set proxima_consulta_em = v_agora + interval '60 seconds',
              atualizado_em = v_agora
-       where id = v_rec.id;
+       where id = v_p.id;
 
-      pedido_id := v_rec.id;
-      cobranca_id := v_rec.cobranca_id;
+      pedido_id := v_p.id;
+      cobranca_id := v_p.cobranca_id;
       acao := 'consultar';
-      referencia_externa := v_rec.referencia_externa;
-      cliente_externo_id := v_rec.cliente_externo_id;
-      carteira_destino_id := v_rec.carteira_destino_id;
-      vencimento := to_char(v_rec.vencimento, 'YYYY-MM-DD');
-      valor_total_centavos := v_rec.valor_total_centavos;
-      repasse_centavos := v_rec.repasse_centavos;
-      tentativas_consulta := v_rec.tentativas_consulta;
+      referencia_externa := v_p.referencia_externa;
+      cliente_externo_id := v_p.cliente_externo_id;
+      carteira_destino_id := v_p.carteira_destino_id;
+      vencimento := to_char(v_p.vencimento, 'YYYY-MM-DD');
+      valor_total_centavos := v_p.valor_total_centavos;
+      repasse_centavos := v_p.repasse_centavos;
+      tentativas_consulta := v_p.tentativas_consulta;
+      v_retornados := v_retornados + 1;
       return next;
     end if;
   end loop;
 end $$;
 
--- 3. Aplicar resultado do provedor de forma atômica sobre pedido e cobrança.
---    Nunca sobrescreve cobrança cujo estado já foi alterado por outra transação.
+-- 3. Aplicar resultado do provedor de forma atômica sobre cobrança e pedido.
+--    Ordem de travas: pagamento_configuracao (se pausar) -> pagamento_cobranca -> pagamento_pedido_cobranca.
+--    Nunca sobrescreve cobrança cujo estado já foi alterado por outra transação; se a cobrança mudou
+--    ou venceu durante o envio e o POST criou no provedor, grava a referência externa e mantém em
+--    `revisao_manual` com alerta, sem entregar Pix.
 create or replace function privado.concluir_pedido_cobranca(
   p_pedido_id uuid,
   p_resultado text,
@@ -303,6 +441,7 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_cobranca_id uuid;
   v_p privado.pagamento_pedido_cobranca;
   v_c privado.pagamento_cobranca;
   v_agora timestamptz := privado.agora();
@@ -321,28 +460,39 @@ begin
     if v_motivo = '' then v_motivo := null; end if;
   end if;
 
-  select * into v_p
+  -- Lê o cobranca_id sem trava (imutável).
+  select cobranca_id into v_cobranca_id
     from privado.pagamento_pedido_cobranca
-   where id = p_pedido_id
-     for update;
+   where id = p_pedido_id;
   if not found then
     perform public.erro(404, 'nao_encontrado');
   end if;
+
+  -- 1º: se houver pausa global (401/403), trava pagamento_configuracao ANTES de cobrança/pedido.
+  if p_resultado = 'credencial_recusada' or coalesce(p_pausar_envios, false) then
+    update privado.pagamento_configuracao
+       set ativo = false
+     where id;
+  end if;
+
+  -- 2º: trava pagamento_cobranca.
+  select * into strict v_c
+    from privado.pagamento_cobranca
+   where id = v_cobranca_id
+     for update;
+
+  -- 3º: trava pagamento_pedido_cobranca e reconferência de estado.
+  select * into strict v_p
+    from privado.pagamento_pedido_cobranca
+   where id = p_pedido_id
+     for update;
 
   -- Estados terminais são idempotentes: não regride nem sobrescreve.
   if v_p.estado in ('confirmado', 'recusado', 'revisao_manual') then
     return v_p;
   end if;
 
-  select * into strict v_c
-    from privado.pagamento_cobranca
-   where id = v_p.cobranca_id
-     for update;
-
   if p_resultado = 'credencial_recusada' or coalesce(p_pausar_envios, false) then
-    update privado.pagamento_configuracao
-       set ativo = false
-     where id;
     perform privado.registrar_falha_execucao(
       'pedido_cobranca',
       'credencial_provedor_recusada',
@@ -356,7 +506,43 @@ begin
       perform public.erro(422, 'identidade_externa_obrigatoria');
     end if;
 
-    -- Completa referências externas sem sobrescrever estado alterado por outra transação.
+    -- Mudança durante o envio (suspensão, exclusão ou vencimento com POST em curso):
+    -- grava a referência do provedor, nunca volta para aguardando_pix, não entrega Pix
+    -- e deixa em revisao_manual com alerta (cancelar no provedor fica para outro PR).
+    if v_c.cobranca_estado <> 'aguardando_pix' or v_c.pix_expira_em <= v_agora then
+      update privado.pagamento_cobranca
+         set conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
+             provedor_cobranca_id = coalesce(provedor_cobranca_id, p_provedor_cobranca_id),
+             numero_fatura_provedor = coalesce(numero_fatura_provedor, p_numero_fatura_provedor),
+             cobranca_estado = case
+               when cobranca_estado in ('aguardando_pix', 'expirada', 'falha_fechada_conciliacao')
+                 then 'revisao_manual'
+               else cobranca_estado
+             end
+       where id = v_c.id;
+
+      perform privado.registrar_falha_execucao(
+        'pedido_cobranca',
+        'cobranca_criada_apos_mudanca',
+        jsonb_build_object(
+          'cobranca_id', v_c.id,
+          'estado_anterior', v_c.cobranca_estado,
+          'http', p_http
+        )
+      );
+
+      update privado.pagamento_pedido_cobranca
+         set estado = 'revisao_manual',
+             proxima_consulta_em = null,
+             ultimo_http = p_http,
+             ultimo_motivo = 'mudanca_durante_envio',
+             atualizado_em = v_agora
+       where id = v_p.id
+       returning * into v_atualizado;
+
+      return v_atualizado;
+    end if;
+
     update privado.pagamento_cobranca
        set conta_emissora_id = coalesce(conta_emissora_id, p_conta_emissora_id),
            provedor_cobranca_id = coalesce(provedor_cobranca_id, p_provedor_cobranca_id),
@@ -409,8 +595,6 @@ begin
 
   if p_resultado = 'incerto' then
     v_inicio := coalesce(v_p.envio_iniciado_em, v_agora);
-    -- Se veio do envio inicial (`enviando`), agenda a 1ª consulta em +15 s (tentativas = 0).
-    -- Se veio de uma consulta (`incerto`), incrementa tentativas: 1 -> +45 s, 2 -> +120 s, 3 -> revisao_manual.
     if v_p.estado = 'enviando' then
       v_novas_tentativas := 0;
       v_proxima := greatest(v_agora, v_inicio + interval '15 seconds');
@@ -421,7 +605,6 @@ begin
       elsif v_novas_tentativas = 2 then
         v_proxima := greatest(v_agora, v_inicio + interval '120 seconds');
       else
-        -- Esgotou +15 s, +45 s e +120 s sem resposta conclusiva -> revisao_manual.
         if v_c.cobranca_estado = 'aguardando_pix' then
           update privado.pagamento_cobranca
              set cobranca_estado = 'revisao_manual'

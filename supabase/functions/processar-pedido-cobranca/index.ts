@@ -56,7 +56,8 @@ export interface DadosConclusao {
 }
 
 export interface SqlClient {
-  reivindicarPedidos: (limite: number) => Promise<PedidoReivindicado[]>;
+  /** Reivindica NO MÁXIMO UM pedido por chamada, imediatamente antes de cada HTTP. */
+  reivindicarProximoPedido: () => Promise<PedidoReivindicado | null>;
   concluirPedido: (
     pedidoId: string,
     resultado: ResultadoConclusao,
@@ -112,15 +113,17 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
   };
 
   return {
-    async reivindicarPedidos(limite: number): Promise<PedidoReivindicado[]> {
+    async reivindicarProximoPedido(): Promise<PedidoReivindicado | null> {
       return await com(async (sql) => {
         const rows = await sql`
           select pedido_id, cobranca_id, acao, referencia_externa, cliente_externo_id,
                  carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos,
                  tentativas_consulta
-            from privado.reivindicar_pedidos_cobranca(${limite})
+            from privado.reivindicar_pedidos_cobranca(1)
         `;
-        return rows.map((r) => ({
+        const r = rows[0];
+        if (!r) return null;
+        return {
           pedido_id: String(r.pedido_id),
           cobranca_id: String(r.cobranca_id),
           acao: r.acao === "consultar" ? "consultar" : "criar",
@@ -131,7 +134,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           valor_total_centavos: Number(r.valor_total_centavos),
           repasse_centavos: Number(r.repasse_centavos),
           tentativas_consulta: Number(r.tentativas_consulta),
-        }));
+        };
       });
     },
     async concluirPedido(
@@ -378,7 +381,6 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   }
 
   const sqlClient = criarSqlClient(deps);
-  const pedidos = await sqlClient.reivindicarPedidos(limite);
   const resumo: Record<ResultadoConclusao, number> = {
     confirmado: 0,
     incerto: 0,
@@ -387,12 +389,15 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     revisao_manual: 0,
   };
 
+  // Um pedido por vez: reivindica imediatamente antes de cada chamada externa,
+  // para que 401/403 nunca deixe outros pedidos já reivindicados em `enviando`/`incerto`.
   let processados = 0;
-  for (const pedido of pedidos) {
+  for (let i = 0; i < limite; i++) {
+    const pedido = await sqlClient.reivindicarProximoPedido();
+    if (!pedido) break;
     const r = await processarUmPedido(pedido, asaas, sqlClient, contaEmissoraId);
     resumo[r.resultado]++;
     processados++;
-    // Se 401/403 pausou novos envios, interrompe o lote imediatamente.
     if (r.pausouEnvios) break;
   }
 
