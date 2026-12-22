@@ -485,7 +485,7 @@ create or replace function privado.calcular_proxima_consulta_reconciliacao(
 )
 returns timestamptz
 language plpgsql
-immutable
+stable
 set search_path = ''
 as $$
 declare
@@ -750,7 +750,6 @@ declare
   v_rec_em timestamptz;
   v_rec_data date;
   v_eh_falha_provedor boolean := coalesce(p_falha_provedor, false) or coalesce(p_credencial_recusada, false);
-  v_em_consulta_final boolean := false;
   v_marca_valida boolean := false;
   v_pode_soltar_nao_paga boolean := false;
   v_cob_estado_mvcc text;
@@ -978,12 +977,6 @@ begin
         into v_cob_estado_mvcc, v_cob_res_ate_mvcc, v_cob_res_lim_mvcc
         from privado.pagamento_cobranca c
        where c.id = v_cob_id;
-
-      v_em_consulta_final := (
-        v_cob_estado_mvcc = 'aguardando_pix'
-        and v_cob_res_ate_mvcc <= v_agora
-        and v_agora < v_cob_res_lim_mvcc
-      );
 
       insert into privado.pagamento_reconciliacao (cobranca_id, etapa, falhas_seguidas, ultima_consulta_em, proxima_consulta_em, reservada_ate, atualizado_em)
       values (v_cob_id, 0, 0, v_agora, v_agora, null, v_agora)
