@@ -200,8 +200,8 @@ select privado.concluir_pedido_estorno(
   (select id from privado.pagamento_pedido_estorno where chave = pg_temp.chave(104)),
   'revisao_manual', 500, 'sem_prova'
 );
-insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo_sinal, estado)
-values (pg_temp.chave(43), 'chargeback', 'aberta');
+insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo, motivo_provedor)
+values (pg_temp.chave(43), 'disputa', 'chargeback_requested');
 -- vistos = 0 (outros) falha para 'saiu' (exige outros + 1 = 1).
 select throws_ok(
   $$select privado.encerrar_estorno_revisao_manual(
@@ -281,8 +281,8 @@ select privado.concluir_pedido_estorno(
 
 -- Contestação ABERTA barra em registrar_pedido_estorno_operacao E em reivindicar_envio_estorno!
 select pg_temp.criar_cobranca(6, 'emissora', false);
-insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo_sinal, estado)
-values (pg_temp.chave(46), 'chargeback', 'aberta');
+insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo, motivo_provedor)
+values (pg_temp.chave(46), 'disputa', 'chargeback_requested');
 select throws_ok(
   $$select privado.registrar_pedido_estorno_operacao(
       pg_temp.chave(46), 13488, 13000, pg_temp.chave(108),
@@ -295,8 +295,8 @@ select privado.registrar_pedido_estorno_operacao(
   pg_temp.chave(47), 13488, 13000, pg_temp.chave(109),
   'op_1', 'chamado-777', 'acordo_operacao'
 );
-insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo_sinal, estado)
-values (pg_temp.chave(47), 'chargeback', 'aberta');
+insert into privado.pagamento_contestacao_provedor (cobranca_id, tipo, motivo_provedor)
+values (pg_temp.chave(47), 'disputa', 'chargeback_requested');
 select is(
   (select count(*)::int from privado.reivindicar_envio_estorno('emissora', 50000)),
   0,
