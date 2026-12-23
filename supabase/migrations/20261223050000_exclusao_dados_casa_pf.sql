@@ -113,6 +113,7 @@ declare
   v_uid            uuid := (select auth.uid());
   v_perfil         public.perfil_conta;
   v_token_hash     text;
+  v_estab_id       uuid;
   v_convite        privado.convite_membro%rowtype;
   v_membro         public.membro_estabelecimento%rowtype;
   v_email          text;
@@ -134,6 +135,29 @@ begin
   end if;
 
   v_token_hash := encode(sha256(convert_to(btrim(aceitar_convite_membro.token), 'UTF8')), 'hex');
+
+  -- Leitura sem trava apenas para localizar o estabelecimento e manter a ordem canônica
+  -- estabelecimento (FOR NO KEY UPDATE) -> convite_membro, evitando deadlock 40P01 com excluir_conta.
+  select c.estabelecimento_id
+    into v_estab_id
+    from privado.convite_membro c
+   where c.token_hash = v_token_hash
+     and c.usado_em is null
+     and c.expira_em > privado.agora();
+
+  if not found then
+    perform public.erro(422, 'convite_invalido');
+  end if;
+
+  -- Serializa com remover_membro, excluir_conta e outro aceite no mesmo estabelecimento ANTES de tocar o convite.
+  select e.sem_membros_em into v_sem_membros_em
+    from public.estabelecimento e
+   where e.id = v_estab_id
+     for no key update;
+
+  if not found or v_sem_membros_em is not null then
+    perform public.erro(422, 'convite_invalido');
+  end if;
 
   update privado.convite_membro
      set usado_em = privado.agora()
@@ -157,16 +181,6 @@ begin
      or v_email is null
      or lower(btrim(v_email)) <> lower(btrim(v_convite.email)) then
     perform public.erro(403, 'convite_de_outro_email');
-  end if;
-
-  -- Serializa com remover_membro, excluir_conta e outro aceite no mesmo estabelecimento.
-  select e.sem_membros_em into v_sem_membros_em
-    from public.estabelecimento e
-   where e.id = v_convite.estabelecimento_id
-     for no key update;
-
-  if not found or v_sem_membros_em is not null then
-    perform public.erro(422, 'convite_invalido');
   end if;
 
   -- Quem já é membro e aceita convite de outro papel troca de papel (ON CONFLICT abaixo). Se for
@@ -230,7 +244,18 @@ begin
     perform public.erro(401, 'nao_autenticado');
   end if;
 
-  -- ── Ordem de aquisição: vaga -> chamada -> usuario, a do aceite (#522) ────────
+  -- ── Ordem canônica de travas: estabelecimento (id) -> vaga (id) -> chamada (id) -> usuario ─
+  -- Trava antes as casas onde o usuário é membro para serializar com aceitar_convite_membro e
+  -- remover_membro antes de qualquer checagem de administrador_unico ou de último membro.
+  perform 1 from public.estabelecimento e
+   where e.id in (
+     select m.estabelecimento_id
+       from public.membro_estabelecimento m
+      where m.usuario_id = v_uid
+   )
+   order by e.id
+     for no key update;
+
   perform 1 from public.vaga g
    where (g.estado in ('publicada', 'preenchida')
           and g.estabelecimento_id in (

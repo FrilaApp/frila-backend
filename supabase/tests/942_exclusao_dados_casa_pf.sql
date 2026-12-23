@@ -1,6 +1,6 @@
 -- Testes pgTAP da anonimização de dados da casa PF sem membros após 15 dias (migração 20261223050000).
 begin;
-select plan(25);
+select plan(26);
 
 -- ── 1. Privilégios da função auxiliar ─────────────────────────────────────────
 select ok(
@@ -305,6 +305,31 @@ select ok(
     )
   ),
   '25. turno antigo da casa PF anonimizada continua legível em public.meus_turnos (função, data, valor, local, avaliação, reputação e nome Conta encerrada)'
+);
+
+-- 26. Ordem canônica de travas (evita deadlock 40P01 entre excluir_conta e aceitar_convite_membro)
+select ok(
+  (
+    select strpos(s, 'from public.estabelecimento e') > 0
+       and strpos(s, 'order by e.id for no key update') > 0
+       and strpos(s, 'order by e.id for no key update') < strpos(s, 'order by g.id for update')
+      from (
+        select regexp_replace(lower(prosrc), '\s+', ' ', 'g') as s
+          from pg_proc
+         where oid = 'privado.excluir_conta(uuid)'::regprocedure
+      ) f
+  )
+  and (
+    select strpos(s, 'from public.estabelecimento e where e.id = v_estab_id for no key update') > 0
+       and strpos(s, 'from public.estabelecimento e where e.id = v_estab_id for no key update')
+           < strpos(s, 'update privado.convite_membro set usado_em')
+      from (
+        select regexp_replace(lower(prosrc), '\s+', ' ', 'g') as s
+          from pg_proc
+         where oid = 'public.aceitar_convite_membro(text)'::regprocedure
+      ) f
+  ),
+  '26. excluir_conta e aceitar_convite_membro travam public.estabelecimento FOR NO KEY UPDATE antes de vaga/convite_membro'
 );
 
 select * from finish();
