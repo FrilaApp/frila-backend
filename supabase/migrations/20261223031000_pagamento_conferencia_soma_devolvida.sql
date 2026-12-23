@@ -6,12 +6,19 @@
 -- Mudam só três pontos dos corpos do #764: o ramo de devolução, a conferência da soma depois do laço e a
 -- retenção, que deixa de apagar linhas de devolução (sem elas a soma ficaria menor que a real; não têm
 -- dado pessoal). `create or replace` mantém as permissões. Continua sem mudar cobrança nem mover dinheiro.
+--
+-- Nomes dos lançamentos: o #764 esperava tipos que o Asaas não envia (PAYMENT_SPLIT, PAYMENT_REFUNDED,
+-- PAYMENT_CUSTODY_UNBLOCK e afins). Valem os da lista de https://docs.asaas.com/reference/recuperar-extrato,
+-- conferidos no extrato do sandbox de 21/12/2026: PAYMENT_REVERSAL, INTERNAL_TRANSFER_DEBIT/CREDIT e
+-- PAYMENT_CUSTODY_BLOCK_REVERSAL. CHARGEBACK e os cancelamentos de estorno vêm só da documentação.
+-- Tipo desconhecido passa a gerar um alerta por tipo por dia.
 
 -- 1 = dinheiro que saiu da cobrança; -1 = saída desfeita; nulo = não é devolução.
 create function privado.sinal_devolucao_extrato(p_tipo text)
 returns integer language sql immutable security definer set search_path = '' as $$
   select case
-    when p_tipo in ('PAYMENT_REFUNDED', 'PAYMENT_REVERSED', 'CHARGEBACK', 'PAYMENT_CHARGEBACK') then 1
+    when p_tipo in ('PAYMENT_REVERSAL', 'CHARGEBACK') then 1
+    when p_tipo in ('PAYMENT_REFUND_CANCELLED', 'REFUND_REQUEST_CANCELLED', 'CHARGEBACK_REVERSAL') then -1
   end
 $$;
 
@@ -129,26 +136,6 @@ begin
         end if;
       end if;
 
-    elsif v_tipo = 'PAYMENT_SPLIT' then
-      if v_prov_cob_id is not null then
-        select * into v_c
-          from privado.pagamento_cobranca c
-         where c.conta_emissora_id = p_conta_emissora_id
-           and c.provedor_cobranca_id = v_prov_cob_id
-         limit 1;
-        if found then
-          select * into v_q from privado.pagamento_cotacao q where q.id = v_c.cotacao_id;
-          if abs(v_valor) is distinct from v_q.repasse_centavos then
-            if privado.registrar_diferenca_conferencia(
-              p_conta_emissora_id, p_dia, 'split_divergente',
-              v_c.id, v_lanc_id, v_q.repasse_centavos, abs(v_valor)
-            ) then
-              v_difs_novas := v_difs_novas + 1;
-            end if;
-          end if;
-        end if;
-      end if;
-
     elsif privado.sinal_devolucao_extrato(v_tipo) is not null then
       -- Aqui só a cobrança que não é nossa. A soma da cobrança conhecida é conferida depois do laço,
       -- com todas as linhas do dia já gravadas.
@@ -189,7 +176,7 @@ begin
       -- Bloqueio normal de garantia: apenas gravado em `pagamento_extrato_linha` (casa por fatura).
       null;
 
-    elsif v_tipo in ('PAYMENT_CUSTODY_UNBLOCK', 'PAYMENT_ESCROW_FINISH', 'ESCROW_RELEASE') then
+    elsif v_tipo in ('PAYMENT_CUSTODY_BLOCK_REVERSAL') then
       -- Ajuste 2: desfazimento de bloqueio no vencimento é normal; só alerta antes do vencimento ou sem cobrança.
       v_c := null;
       v_r := null;
@@ -230,7 +217,12 @@ begin
         end if;
       end if;
 
-    elsif v_tipo = 'TRANSFER' then
+    elsif v_tipo = 'INTERNAL_TRANSFER_CREDIT' then
+      -- Volta do split num estorno, ou comissão recebida: apenas gravada.
+      null;
+
+    elsif v_tipo in ('INTERNAL_TRANSFER_DEBIT', 'TRANSFER') then
+      -- O split da nossa cobrança sai como INTERNAL_TRANSFER_DEBIT. Saída sem cobrança nossa vira alerta.
       v_c := null;
       if v_prov_cob_id is not null then
         select * into v_c
@@ -253,20 +245,32 @@ begin
         );
         v_alertas_novos := v_alertas_novos + 1;
       end if;
+      if v_c.id is not null and v_tipo = 'INTERNAL_TRANSFER_DEBIT' then
+        select * into v_q from privado.pagamento_cotacao q where q.id = v_c.cotacao_id;
+        if abs(v_valor) is distinct from v_q.repasse_centavos then
+          if privado.registrar_diferenca_conferencia(
+            p_conta_emissora_id, p_dia, 'split_divergente',
+            v_c.id, v_lanc_id, v_q.repasse_centavos, abs(v_valor)
+          ) then
+            v_difs_novas := v_difs_novas + 1;
+          end if;
+        end if;
+      end if;
 
     else
-      -- Tipo desconhecido: só alerta (uma vez por lançamento).
+      -- Tipo desconhecido: um alerta por tipo por dia, com o primeiro lançamento visto.
       if not exists (
         select 1
           from privado.falha_execucao f
          where f.origem = 'conferir_extrato'
            and f.codigo = 'extrato_tipo_desconhecido'
-           and f.detalhes ->> 'lancamento_id' = v_lanc_id
+           and f.detalhes ->> 'tipo' = v_tipo
+           and f.detalhes ->> 'dia' = p_dia::text
       ) then
         perform privado.registrar_falha_execucao(
           'conferir_extrato',
           'extrato_tipo_desconhecido',
-          jsonb_build_object('lancamento_id', v_lanc_id, 'tipo', v_tipo)
+          jsonb_build_object('lancamento_id', v_lanc_id, 'tipo', v_tipo, 'dia', p_dia)
         );
         v_alertas_novos := v_alertas_novos + 1;
       end if;

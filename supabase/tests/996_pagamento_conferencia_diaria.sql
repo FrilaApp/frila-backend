@@ -1,7 +1,7 @@
 -- PR-11b: conferência diária do extrato da emissora, diferenças, alertas, fechamento e retenção.
 
 begin;
-select plan(67);
+select plan(70);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -50,7 +50,8 @@ create function pg_temp.criar_cobranca(
   n int,
   gravada boolean default true,
   conhecida_em timestamptz default '2026-12-20 15:00:00+00'::timestamptz,
-  fatura text default null
+  fatura text default null,
+  valor bigint default 13488
 ) returns void language plpgsql as $$
 begin
   insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
@@ -67,7 +68,7 @@ begin
            numero_fatura_provedor = coalesce(fatura, '9960' || n),
            turno_id = pg_temp.chave(80 + n),
            recebimento_gravado = true,
-           recebimento_valor_centavos = 13488,
+           recebimento_valor_centavos = valor,
            recebimento_provedor_precisao = 'ausente',
            recebimento_conhecido_em = conhecida_em
      where id = pg_temp.chave(40 + n);
@@ -230,10 +231,10 @@ select is(
     '2026-12-20',
     jsonb_build_array(
       jsonb_build_object('id', 'ftn_ok_1', 'tipo', 'PAYMENT_RECEIVED', 'valor_centavos', 13488, 'data', '2026-12-20', 'cobranca_id', 'pay_996_1'),
-      jsonb_build_object('id', 'ftn_ok_2', 'tipo', 'PAYMENT_SPLIT', 'valor_centavos', -13000, 'data', '2026-12-20', 'cobranca_id', 'pay_996_1'),
+      jsonb_build_object('id', 'ftn_ok_2', 'tipo', 'INTERNAL_TRANSFER_DEBIT', 'valor_centavos', -13000, 'data', '2026-12-20', 'cobranca_id', 'pay_996_1'),
       jsonb_build_object('id', 'ftn_ok_3', 'tipo', 'PAYMENT_FEE', 'valor_centavos', -199, 'data', '2026-12-20', 'cobranca_id', 'pay_996_1'),
       jsonb_build_object('id', 'ftn_ok_4', 'tipo', 'PAYMENT_CUSTODY_BLOCK', 'valor_centavos', -1201, 'data', '2026-12-20', 'fatura', '99601'),
-      jsonb_build_object('id', 'ftn_ok_5', 'tipo', 'PAYMENT_CUSTODY_UNBLOCK', 'valor_centavos', 1201, 'data', '2026-12-20', 'fatura', '99601')
+      jsonb_build_object('id', 'ftn_ok_5', 'tipo', 'PAYMENT_CUSTODY_BLOCK_REVERSAL', 'valor_centavos', 1201, 'data', '2026-12-20', 'fatura', '99601')
     )
   ) ->> 'diferencas_novas') || '/' ||
   (select count(*)::int from privado.falha_execucao where origem = 'conferir_extrato'),
@@ -350,8 +351,8 @@ select privado.registrar_extrato_e_conferir_dia(
     jsonb_build_object('id', 'ftn_desc', 'tipo', 'PAYMENT_RECEIVED', 'valor_centavos', 13488, 'data', '2026-12-20', 'cobranca_id', 'pay_inexistente'),
     jsonb_build_object('id', 'ftn_sem_reg', 'tipo', 'PAYMENT_RECEIVED', 'valor_centavos', 13488, 'data', '2026-12-20', 'cobranca_id', 'pay_996_5'),
     jsonb_build_object('id', 'ftn_val_div', 'tipo', 'PAYMENT_RECEIVED', 'valor_centavos', 13400, 'data', '2026-12-20', 'cobranca_id', 'pay_996_6'),
-    jsonb_build_object('id', 'ftn_spl_div', 'tipo', 'PAYMENT_SPLIT', 'valor_centavos', -12500, 'data', '2026-12-20', 'cobranca_id', 'pay_996_6'),
-    jsonb_build_object('id', 'ftn_dev_sem', 'tipo', 'PAYMENT_REFUNDED', 'valor_centavos', -13488, 'data', '2026-12-20', 'cobranca_id', 'pay_996_6'),
+    jsonb_build_object('id', 'ftn_spl_div', 'tipo', 'INTERNAL_TRANSFER_DEBIT', 'valor_centavos', -12500, 'data', '2026-12-20', 'cobranca_id', 'pay_996_6'),
+    jsonb_build_object('id', 'ftn_dev_sem', 'tipo', 'PAYMENT_REVERSAL', 'valor_centavos', -13488, 'data', '2026-12-20', 'cobranca_id', 'pay_996_6'),
     jsonb_build_object('id', 'ftn_tar_div', 'tipo', 'PAYMENT_FEE', 'valor_centavos', -299, 'data', '2026-12-20', 'cobranca_id', 'pay_996_6')
   )
 );
@@ -386,7 +387,7 @@ select privado.registrar_extrato_e_conferir_dia(
   jsonb_build_array(
     jsonb_build_object('id', 'ftn_transf', 'tipo', 'TRANSFER', 'valor_centavos', -5000, 'data', '2026-12-20'),
     jsonb_build_object('id', 'ftn_unk', 'tipo', 'TIPO_NOVO_ASAAS', 'valor_centavos', 100, 'data', '2026-12-20'),
-    jsonb_build_object('id', 'ftn_unblock_cedo', 'tipo', 'PAYMENT_CUSTODY_UNBLOCK', 'valor_centavos', 1201, 'data', '2026-12-20', 'fatura', '99607')
+    jsonb_build_object('id', 'ftn_unblock_cedo', 'tipo', 'PAYMENT_CUSTODY_BLOCK_REVERSAL', 'valor_centavos', 1201, 'data', '2026-12-20', 'fatura', '99607')
   )
 );
 select is(
@@ -475,9 +476,9 @@ select pg_temp.pedido_estorno(11, 13488, 'recusado');
 select pg_temp.criar_cobranca(12);
 select pg_temp.pedido_estorno(12, 13488, 'concluido');
 select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
-  pg_temp.devolucao(11, 'ftn_rec', 'PAYMENT_REFUNDED', -13488),
-  pg_temp.devolucao(12, 'ftn_nosso', 'PAYMENT_REFUNDED', -13488),
-  pg_temp.devolucao(99, 'ftn_alheio', 'PAYMENT_REFUNDED', -500)
+  pg_temp.devolucao(11, 'ftn_rec', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.devolucao(12, 'ftn_nosso', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.devolucao(99, 'ftn_alheio', 'PAYMENT_REVERSAL', -500)
 ));
 select is(
   (select count(*)::int from privado.pagamento_conferencia_diferenca
@@ -486,7 +487,8 @@ select is(
   'pedido recusado não cala a devolução que apareceu no extrato'
 );
 select is(
-  (select count(*)::int from privado.pagamento_conferencia_diferenca where cobranca_id = pg_temp.chave(52)),
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(52) and tipo = 'devolucao_sem_intencao'),
   0,
   'devolução coberta por pedido concluído não acusa'
 );
@@ -497,11 +499,12 @@ select is(
 );
 
 select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
-  pg_temp.devolucao(12, 'ftn_nosso_2', 'PAYMENT_REFUNDED', -13488)
+  pg_temp.devolucao(12, 'ftn_nosso_2', 'PAYMENT_REVERSAL', -13488)
 ));
 select is(
   (select valor_esperado_centavos || '/' || valor_encontrado_centavos
-     from privado.pagamento_conferencia_diferenca where cobranca_id = pg_temp.chave(52)),
+     from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(52) and tipo = 'devolucao_sem_intencao'),
   '13488/26976',
   'segunda devolução além do pedido é acusada pela soma'
 );
@@ -509,12 +512,68 @@ select is(
 select pg_temp.criar_cobranca(13);
 select pg_temp.pedido_estorno(13, 13488, 'enviando');
 select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
-  pg_temp.devolucao(13, 'ftn_em_curso', 'PAYMENT_REFUNDED', -13488)
+  pg_temp.devolucao(13, 'ftn_em_curso', 'PAYMENT_REVERSAL', -13488)
 ));
 select is(
-  (select count(*)::int from privado.pagamento_conferencia_diferenca where cobranca_id = pg_temp.chave(53)),
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(53) and tipo = 'devolucao_sem_intencao'),
   0,
   'estorno enviado e ainda em curso não é acusado'
+);
+
+-- ── 8c. Sequência real do extrato da emissora (sandbox, 21/12/2026) ──────────
+-- Tipos, sinais, valores e presença de cobrança/fatura como o Asaas devolveu; identificadores inventados.
+-- Recebimento 143,00, tarifa 0,99, split 130,00, bloqueio e desbloqueio 12,01, estorno total.
+update privado.pagamento_configuracao set extrato_tarifa_esperada_centavos = 99, taxa_bps = 1000 where id;
+select pg_temp.criar_cobranca(14, true, '2026-12-22 12:00:00+00', '99614', 14300);
+update privado.pagamento_configuracao set taxa_bps = 375 where id;
+select privado.aplicar_consulta_garantia_repasse(
+  pg_temp.chave(54), 'active', 'esc_996_14', '2026-12-22 12:00:00+00'::timestamptz, null, null
+);
+select pg_temp.pedido_estorno(14, 14300, 'concluido');
+
+select is(
+  (select (r ->> 'diferencas_novas') || '/' || (r ->> 'alertas_novos')
+     from privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-22', (
+       select jsonb_agg(jsonb_build_object('id', l.id, 'tipo', l.tipo, 'valor_centavos', l.centavos,
+                'data', '2026-12-22', 'cobranca_id', l.cobranca, 'fatura', '99614'))
+         from (values
+           ('ftn_s1', 'PAYMENT_RECEIVED', 14300, 'pay_996_14'),
+           ('ftn_s2', 'PAYMENT_FEE', -99, 'pay_996_14'),
+           ('ftn_s3', 'INTERNAL_TRANSFER_DEBIT', -13000, 'pay_996_14'),
+           ('ftn_s4', 'PAYMENT_CUSTODY_BLOCK', -1201, null),
+           ('ftn_s5', 'PAYMENT_CUSTODY_BLOCK_REVERSAL', 1201, null),
+           ('ftn_s6', 'INTERNAL_TRANSFER_CREDIT', 13000, null),
+           ('ftn_s7', 'PAYMENT_REVERSAL', -14300, 'pay_996_14')
+         ) l(id, tipo, centavos, cobranca)
+     )) r),
+  '0/0',
+  'ciclo completo do sandbox não gera diferença nem alerta'
+);
+
+-- PAYMENT_REFUND_CANCELLED: só documentação, não visto no sandbox.
+select pg_temp.criar_cobranca(15);
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
+  pg_temp.devolucao(15, 'ftn_c1', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.devolucao(15, 'ftn_c2', 'PAYMENT_REFUND_CANCELLED', 13488)
+));
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(55) and tipo = 'devolucao_sem_intencao'),
+  0,
+  'estorno cancelado anula a saída na soma'
+);
+
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
+  jsonb_build_object('id', 'ftn_n1', 'tipo', 'TIPO_OUTRO', 'valor_centavos', 1, 'data', '2026-12-20'),
+  jsonb_build_object('id', 'ftn_n2', 'tipo', 'TIPO_OUTRO', 'valor_centavos', 2, 'data', '2026-12-20')
+));
+select is(
+  (select count(*)::int from privado.falha_execucao
+    where origem = 'conferir_extrato' and codigo = 'extrato_tipo_desconhecido'
+      and detalhes ->> 'tipo' = 'TIPO_OUTRO'),
+  1,
+  'tipo desconhecido alerta uma vez por tipo por dia'
 );
 
 -- ── 9. Retenção configurável de linhas do extrato (piso 7 dias) ──────────────
