@@ -250,7 +250,6 @@ alter table privado.pagamento_configuracao
 create function privado.verificar_antecedencia_pagamento(p_inicio_em timestamptz)
 returns void
 language plpgsql
-stable
 security definer
 set search_path = ''
 as $$
