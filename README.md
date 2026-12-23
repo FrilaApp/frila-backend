@@ -31,8 +31,9 @@ deno test --allow-all --lock=deno.lock --frozen supabase/functions/ supabase/tem
 - O `ciclo-completo.sh` precisa do `AGENDADOR_SECRET`, que ele grava no banco local.
 - `supabase stop` desliga tudo.
 - No macOS sem Docker Desktop, o [Colima](https://github.com/abiosoft/colima) funciona
-  (`colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta`). Deixe o repositório dentro
-  do seu `$HOME`: fora dele o `supabase test db` não enxerga os testes e responde `NOTESTS`.
+  (`brew install colima docker` e
+  `colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta`). Deixe o repositório dentro do
+  seu `$HOME`: fora dele o `supabase test db` não enxerga os testes e responde `NOTESTS`.
 
 Os usuários e cenários de teste estão em [`supabase/README.md`](supabase/README.md).
 
@@ -94,6 +95,9 @@ Migração e função não são aplicadas à mão. O workflow
 
 As migrações vão pelo `scripts/aplicar-remoto.sh`, e não por `supabase db push`. Os segredos
 de cada projeto são configurados à parte, uma vez (veja o começo do workflow).
+
+Cada conta faz até 60 escritas por minuto. Num projeto novo, confira que o papel
+`authenticator` tem `pgrst.db_pre_request=requisicao.conferir_limite`.
 
 **Desvio.** O `scripts/desvio.sh` compara o banco remoto com o que as migrações constroem e
 acusa o que foi mudado por fora. Roda depois de cada publicação e uma vez por dia no
