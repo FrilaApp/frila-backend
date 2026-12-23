@@ -68,13 +68,14 @@ export type SituacaoEnvio =
   | "lugar_ocupado";
 
 export interface SqlClient {
-  /** Só consultas. */
   /** Transforma uma devolução registrada pelo cancelamento em pedido; falso quando não há o que fazer. */
   processarDevolucao: () => Promise<boolean>;
-  reivindicar: () => Promise<PedidoEstorno | null>;
+  /** Só consultas da emissora informada (A10). */
+  reivindicar: (conta: string) => Promise<PedidoEstorno | null>;
   situacaoEnvio: (conta: string) => Promise<SituacaoEnvio>;
   reivindicarEnvio: (conta: string, saldoCentavos: number) => Promise<PedidoEstorno | null>;
-  recusarCredencial: (http: number) => Promise<void>;
+  /** Episódio de credencial por emissora: `http` liga e alerta 1x; `null` encerra o episódio. */
+  recusarCredencial: (conta: string, http: number | null) => Promise<void>;
   /** Alerta gravado quando a conta não confere; `null` encerra o episódio. */
   anotarCarteira: (conta: string, motivo: string | null) => Promise<void>;
   concluir: (pedidoId: string, conclusao: Conclusao) => Promise<void>;
@@ -286,7 +287,8 @@ export function criarSqlClient(url: string): SqlClient {
           else privado.processar_devolucao_sem_turno() end as feito`;
         return r.feito === true;
       }),
-    reivindicar: () => com(async (sql) => lerPedido(await sql`select * from privado.reivindicar_pedido_estorno()`)),
+    reivindicar: (conta) =>
+      com(async (sql) => lerPedido(await sql`select * from privado.reivindicar_pedido_estorno(${conta})`)),
     situacaoEnvio: (conta) =>
       com(async (sql) => {
         const [r] = await sql`select privado.situacao_envio_estorno(${conta}) as s`;
@@ -299,9 +301,9 @@ export function criarSqlClient(url: string): SqlClient {
             join privado.pagamento_pedido_estorno p on p.id = r.pedido_id`,
         )
       ),
-    recusarCredencial: (http) =>
+    recusarCredencial: (conta, http) =>
       com(async (sql) => {
-        await sql`select privado.recusar_credencial_estorno(${http}::integer)`;
+        await sql`select privado.anotar_credencial_estorno(${conta}, ${http}::integer)`;
       }),
     anotarCarteira: (conta, motivo) =>
       com(async (sql) => {
@@ -322,12 +324,18 @@ export function criarSqlClient(url: string): SqlClient {
  * `null` quando a chave é da emissora. Exige uma carteira só e igual: a documentação não diz qual seria a da
  * própria conta se viessem várias, e o formato não foi medido por nós.
  */
-async function conferirCarteira(asaas: ClienteAsaas, sql: SqlClient, esperada: string): Promise<string | null> {
+async function conferirCarteira(
+  asaas: ClienteAsaas,
+  sql: SqlClient,
+  conta: string,
+  esperada: string,
+): Promise<string | null> {
   const r = await asaas.consultarCarteiras();
   if (r.tipo !== "ok") {
-    if (r.http !== null && credencial(r.http)) await sql.recusarCredencial(r.http);
+    if (r.http !== null && credencial(r.http)) await sql.recusarCredencial(conta, r.http);
     return "carteira_nao_conferida";
   }
+  await sql.recusarCredencial(conta, null);
   return r.valor.length === 1 && r.valor[0] === esperada ? null : "chave_de_outra_conta";
 }
 
@@ -388,44 +396,55 @@ export async function handler(
   // Devoluções registradas pelo cancelamento viram pedido aqui, uma por transação.
   for (let i = 0; i < LIMITE_PEDIDOS && await sql.processarDevolucao(); i++);
 
-  // Um pedido por vez: reivindica imediatamente antes de cada chamada externa. Consultas primeiro.
-  while (podeSeguir()) {
-    const pedido = await sql.reivindicar();
-    if (!pedido) break;
-    await processar(pedido);
-  }
-
   const conta = ler("ASAAS_CONTA_EMISSORA_ID")?.trim();
   const carteira = ler("ASAAS_CARTEIRA_EMISSORA_ID")?.trim();
-  // Enviar estorno novo tem chave própria; as consultas do que já saiu, acima, não dependem dela.
   const envioLigado = ler("ASAAS_ESTORNO_LIGADO") === "sim";
-  let semEnvio: string | null = !envioLigado
-    ? "estorno_desligado"
-    : !conta
+  let semEnvio: string | null = !conta
     ? "sem_conta_emissora"
     : !carteira
     ? "sem_carteira_configurada"
+    : !envioLigado
+    ? "estorno_desligado"
     : null;
+
+  // A10: confere a carteira da emissora UMA vez antes de qualquer consulta ou envio.
   let carteiraConferida = false;
+  let carteiraErro: string | null = null;
+  const garantirCarteira = async (): Promise<boolean> => {
+    if (!conta || !carteira) return false;
+    if (!carteiraConferida) {
+      carteiraErro = await conferirCarteira(asaas, sql, conta, carteira);
+      await sql.anotarCarteira(conta, carteiraErro);
+      carteiraConferida = true;
+      if (carteiraErro) semEnvio = carteiraErro;
+    }
+    return carteiraErro === null;
+  };
+
+  // Um pedido por vez: reivindica imediatamente antes de cada chamada externa. Consultas primeiro.
+  if (conta && carteira && await garantirCarteira()) {
+    while (podeSeguir()) {
+      const pedido = await sql.reivindicar(conta);
+      if (!pedido) break;
+      await processar(pedido);
+    }
+  }
+
   while (envioLigado && conta && carteira && podeSeguir()) {
     const situacao = await sql.situacaoEnvio(conta);
     if (situacao !== "ler_saldo") {
       semEnvio = situacao === "sem_envio" ? null : situacao;
       break;
     }
-    if (!carteiraConferida) {
-      semEnvio = await conferirCarteira(asaas, sql, carteira);
-      await sql.anotarCarteira(conta, semEnvio);
-      if (semEnvio) break;
-      carteiraConferida = true;
-    }
+    if (!await garantirCarteira()) break;
     // O saldo é o da conta da chave da emissora, a mesma que estorna.
     const saldo = await asaas.consultarSaldo();
     if (saldo.tipo !== "ok") {
-      if (saldo.http !== null && credencial(saldo.http)) await sql.recusarCredencial(saldo.http);
+      if (saldo.http !== null && credencial(saldo.http)) await sql.recusarCredencial(conta, saldo.http);
       semEnvio = "saldo_nao_lido";
       break;
     }
+    await sql.recusarCredencial(conta, null);
     const pedido = await sql.reivindicarEnvio(conta, saldo.valor);
     if (!pedido) break;
     await processar(pedido);
