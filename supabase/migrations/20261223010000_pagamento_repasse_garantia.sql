@@ -44,6 +44,9 @@ create table privado.pagamento_repasse (
       'garantia_ausente_404',
       'garantia_estado_desconhecido',
       'estorno_em_andamento',
+      'estorno_em_revisao_manual',
+      'estorno_recusado_posicao_cancelada',
+      'estorno_parcial_repasse',
       'estorno_concluido',
       'turno_nao_verificado',
       'contestacao_aberta',
@@ -88,6 +91,7 @@ declare
   v_c privado.pagamento_cobranca;
   v_q privado.pagamento_cotacao;
   v_verificacao text;
+  v_posicao_estado text;
   v_repasse_estornado bigint;
   v_k privado.pagamento_contestacao_provedor;
 begin
@@ -103,7 +107,7 @@ begin
     from privado.pagamento_cotacao
    where id = v_c.cotacao_id;
 
-  -- 1. Devolvido: cobrança devolvida por inteiro ou repasse integralmente devolvido em estornos concluídos.
+  -- 1. Devolvido: cobrança devolvida por inteiro ou 100% do repasse devolvido em estornos concluídos.
   select coalesce(sum(p.repasse_centavos), 0)
     into v_repasse_estornado
     from privado.pagamento_pedido_estorno p
@@ -116,7 +120,7 @@ begin
     return;
   end if;
 
-  -- 2. Devolução pendente: pedido de estorno aberto ou devolução pendente na fila.
+  -- 2. Devolução pendente: pedido em andamento ou fila pendente.
   if exists (
        select 1
          from privado.pagamento_pedido_estorno p
@@ -133,7 +137,42 @@ begin
     return;
   end if;
 
-  -- 3. Contestação do provedor: aberta, encerrada `contra_nos` ou com sinal novo após encerramento.
+  -- 3. Pedido de estorno em `revisao_manual`: nunca libera sozinho enquanto não resolvido.
+  if exists (
+    select 1
+      from privado.pagamento_pedido_estorno p
+     where p.cobranca_id = v_c.id
+       and p.estado = 'revisao_manual'
+  ) then
+    return query select 'devolucao_pendente'::text, 'estorno_em_revisao_manual'::text;
+    return;
+  end if;
+
+  -- 4. Estorno concluído que abate PARTE do repasse (> 0 e < 100%): fica não livre (`desconhecido`)
+  --    com a operação até os sócios decidirem. Só taxa (0 do repasse) segue livre.
+  if v_repasse_estornado > 0 and v_repasse_estornado < v_q.repasse_centavos then
+    return query select 'desconhecido'::text, 'estorno_parcial_repasse'::text;
+    return;
+  end if;
+
+  -- 5. Pedido de estorno `recusado` com posição `cancelada`: nunca vira `livre` sozinho.
+  select p.estado::text
+    into v_posicao_estado
+    from public.posicao p
+   where p.id = v_c.posicao_id;
+
+  if v_posicao_estado = 'cancelada'
+     and exists (
+       select 1
+         from privado.pagamento_pedido_estorno e
+        where e.cobranca_id = v_c.id
+          and e.estado = 'recusado'
+     ) then
+    return query select 'bloqueado'::text, 'estorno_recusado_posicao_cancelada'::text;
+    return;
+  end if;
+
+  -- 6. Contestação do provedor: aberta, encerrada `contra_nos` ou com sinal novo após encerramento.
   select * into v_k
     from privado.pagamento_contestacao_provedor k
    where k.cobranca_id = v_c.id;
@@ -157,7 +196,7 @@ begin
     end if;
   end if;
 
-  -- 4. Regra espelho do CTO: `nao_verificado` nunca libera nem devolve sozinho.
+  -- 7. Regra espelho do CTO: `nao_verificado` nunca libera nem devolve sozinho.
   if v_c.turno_id is not null then
     select t.verificacao::text
       into v_verificacao
@@ -431,7 +470,8 @@ begin
       -- Bloqueador local prevalece sobre DONE (nunca vira `livre`).
       v_situacao := v_b.situacao;
       v_motivo := v_b.motivo;
-      if v_b.situacao = 'bloqueado' and not exists (
+      if (v_b.situacao in ('bloqueado', 'desconhecido') or v_b.motivo = 'estorno_em_revisao_manual')
+         and not exists (
         select 1
           from privado.falha_execucao f
          where f.origem = 'conferir_repasse'

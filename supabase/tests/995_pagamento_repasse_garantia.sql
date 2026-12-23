@@ -1,7 +1,7 @@
 -- PR-11a: situação do repasse pela garantia (ACTIVE/DONE/404, nao_verificado, devolvido e contestação).
 
 begin;
-select plan(40);
+select plan(50);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -32,11 +32,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 10) i;
+from generate_series(1, 16) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 10) i
+  from generate_series(1, 16) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (
@@ -185,14 +185,40 @@ select is(
   'consulta_falhou preserva situação e reagenda em 30 min'
 );
 
--- ── 6. Devolução pendente e devolvido (PR-08b) ───────────────────────────────
+-- ── 6. Todos os estados do pedido de estorno e estorno parcial (PR-08b / Lupa) ─
 select pg_temp.cobrar_e_receber(4, true);
 select (privado.registrar_pedido_estorno(pg_temp.chave(44), 13488, 13000, pg_temp.chave(204))).id;
 select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(44), 'done', 'esc_4', null, privado.agora(), 'garantia_expirada');
 select is(
   (select situacao || '/' || motivo from privado.pagamento_repasse where cobranca_id = pg_temp.chave(44)),
   'devolucao_pendente/estorno_em_andamento',
-  'DONE com pedido de estorno aberto vira devolucao_pendente, nunca livre'
+  'DONE com pedido pendente vira devolucao_pendente, nunca livre'
+);
+
+-- Demais estados em aberto do pedido: aguardando_saldo, enviando, incerto, aguardando.
+update privado.pagamento_pedido_estorno set estado = 'aguardando_saldo' where cobranca_id = pg_temp.chave(44);
+select is(
+  (select situacao || '/' || motivo from privado.situacao_efetiva_repasse(pg_temp.chave(44))),
+  'devolucao_pendente/estorno_em_andamento',
+  'pedido aguardando_saldo segura o repasse'
+);
+update privado.pagamento_pedido_estorno set estado = 'enviando', ocupa_lugar = true where cobranca_id = pg_temp.chave(44);
+select is(
+  (select situacao || '/' || motivo from privado.situacao_efetiva_repasse(pg_temp.chave(44))),
+  'devolucao_pendente/estorno_em_andamento',
+  'pedido enviando segura o repasse'
+);
+update privado.pagamento_pedido_estorno set estado = 'incerto' where cobranca_id = pg_temp.chave(44);
+select is(
+  (select situacao || '/' || motivo from privado.situacao_efetiva_repasse(pg_temp.chave(44))),
+  'devolucao_pendente/estorno_em_andamento',
+  'pedido incerto segura o repasse'
+);
+update privado.pagamento_pedido_estorno set estado = 'aguardando' where cobranca_id = pg_temp.chave(44);
+select is(
+  (select situacao || '/' || motivo from privado.situacao_efetiva_repasse(pg_temp.chave(44))),
+  'devolucao_pendente/estorno_em_andamento',
+  'pedido aguardando segura o repasse'
 );
 
 select (privado.concluir_pedido_estorno(
@@ -202,7 +228,94 @@ select is(
   (select situacao || '/' || motivo || '/' || (proxima_consulta_em is null)
      from privado.pagamento_repasse where cobranca_id = pg_temp.chave(44)),
   'devolvido/estorno_concluido/true',
-  'estorno concluído vira devolvido e sai da fila'
+  'estorno total concluído vira devolvido e sai da fila'
+);
+
+-- Pedido em `revisao_manual` + DONE nunca vira `livre` (achado REP-QA-05b).
+select pg_temp.cobrar_e_receber(10, true);
+update privado.pagamento_devolucao_pendente set situacao = 'processada' where cobranca_id = pg_temp.chave(50);
+select (privado.registrar_pedido_estorno(pg_temp.chave(50), 13488, 13000, pg_temp.chave(210))).id;
+select (privado.concluir_pedido_estorno(
+  (select id from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(50)), 'revisao_manual')).estado;
+select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(50), 'done', 'esc_10', null, privado.agora(), 'garantia_expirada');
+select is(
+  (select r.situacao || '/' || r.motivo || '/' || e.situacao || '/' || e.motivo
+     from privado.pagamento_repasse r
+     cross join privado.situacao_efetiva_repasse(pg_temp.chave(50)) e
+    where r.cobranca_id = pg_temp.chave(50)),
+  'devolucao_pendente/estorno_em_revisao_manual/devolucao_pendente/estorno_em_revisao_manual',
+  'pedido em revisao_manual nunca vira livre mesmo com garantia DONE'
+);
+
+-- Pedido `recusado` com posição `cancelada` (sem nao_verificado) nunca vira `livre`.
+select pg_temp.cobrar_e_receber(11, false);
+update public.posicao set estado = 'cancelada' where id = pg_temp.chave(31);
+-- Sem ocorrência de cancelamento: registrar_pedido_estorno grava pedido `recusado`.
+select (privado.registrar_pedido_estorno(pg_temp.chave(51), 13488, 13000, pg_temp.chave(211))).id;
+select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(51), 'done', 'esc_11', null, privado.agora(), 'garantia_expirada');
+select is(
+  (select r.situacao || '/' || r.motivo || '/' || e.situacao || '/' || e.motivo
+     from privado.pagamento_repasse r
+     cross join privado.situacao_efetiva_repasse(pg_temp.chave(51)) e
+    where r.cobranca_id = pg_temp.chave(51)),
+  'bloqueado/estorno_recusado_posicao_cancelada/bloqueado/estorno_recusado_posicao_cancelada',
+  'pedido recusado com posição cancelada nunca vira livre'
+);
+
+-- Pedido `recusado` com posição `cumprida` (turno cumprido): DONE libera normalmente.
+select pg_temp.cobrar_e_receber(12, false);
+update public.posicao set estado = 'cumprida', profissional_id = pg_temp.chave(3), confirmado_em = privado.agora()
+ where id = pg_temp.chave(32);
+select (privado.registrar_pedido_estorno(pg_temp.chave(52), 13488, 13000, pg_temp.chave(212))).id;
+select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(52), 'done', 'esc_12', null, privado.agora(), 'garantia_expirada');
+select is(
+  (select situacao || '/' || motivo from privado.pagamento_repasse where cobranca_id = pg_temp.chave(52)),
+  'livre/garantia_expirada',
+  'pedido recusado com turno cumprido libera normalmente com DONE'
+);
+
+-- Estorno parcial concluído abatendo PARTE do repasse (4000 de 13000) -> `desconhecido/estorno_parcial_repasse` (nunca livre).
+select pg_temp.cobrar_e_receber(13, true);
+update privado.pagamento_devolucao_pendente set situacao = 'processada' where cobranca_id = pg_temp.chave(53);
+select (privado.registrar_pedido_estorno(pg_temp.chave(53), 5000, 4000, pg_temp.chave(213))).id;
+select (privado.concluir_pedido_estorno(
+  (select id from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(53)), 'concluido')).estado;
+select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(53), 'done', 'esc_13', null, privado.agora(), 'garantia_expirada');
+select is(
+  (select r.situacao || '/' || r.motivo || '/' || e.situacao || '/' || e.motivo || '/' ||
+          (select count(*)::int from privado.falha_execucao f
+            where f.origem = 'conferir_repasse' and f.codigo = 'repasse_garantia_done_com_bloqueio'
+              and f.detalhes ->> 'cobranca_id' = pg_temp.chave(53)::text)
+     from privado.pagamento_repasse r
+     cross join privado.situacao_efetiva_repasse(pg_temp.chave(53)) e
+    where r.cobranca_id = pg_temp.chave(53)),
+  'desconhecido/estorno_parcial_repasse/desconhecido/estorno_parcial_repasse/1',
+  'estorno parcial que abate parte do repasse fica desconhecido com a operação e alerta'
+);
+
+-- Estorno parcial concluído só da taxa (0 do repasse) -> segue livre com DONE.
+select pg_temp.cobrar_e_receber(14, true);
+update privado.pagamento_devolucao_pendente set situacao = 'processada' where cobranca_id = pg_temp.chave(54);
+select (privado.registrar_pedido_estorno(pg_temp.chave(54), 488, 0, pg_temp.chave(214))).id;
+select (privado.concluir_pedido_estorno(
+  (select id from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(54)), 'concluido')).estado;
+select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(54), 'done', 'esc_14', null, privado.agora(), 'garantia_expirada');
+select is(
+  (select situacao || '/' || motivo from privado.pagamento_repasse where cobranca_id = pg_temp.chave(54)),
+  'livre/garantia_expirada',
+  'estorno parcial só da taxa (0 do repasse) segue livre'
+);
+
+-- Estorno parcial concluído devolvendo 100% do repasse (retendo taxa) -> devolvido/estorno_concluido.
+select pg_temp.cobrar_e_receber(15, true);
+select (privado.registrar_pedido_estorno(pg_temp.chave(55), 13000, 13000, pg_temp.chave(215))).id;
+select (privado.concluir_pedido_estorno(
+  (select id from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(55)), 'concluido')).estado;
+select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(55), 'done', 'esc_15', null, privado.agora(), 'garantia_expirada');
+select is(
+  (select situacao || '/' || motivo from privado.pagamento_repasse where cobranca_id = pg_temp.chave(55)),
+  'devolvido/estorno_concluido',
+  'estorno que devolve 100% do repasse (retendo taxa) vira devolvido'
 );
 
 -- ── 7. Regra espelho: nao_verificado nunca libera nem devolve sozinho ────────
