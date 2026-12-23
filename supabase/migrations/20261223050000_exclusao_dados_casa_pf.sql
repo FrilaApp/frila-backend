@@ -100,7 +100,7 @@ grant execute on function privado.sincronizar_documentos_da_casa(uuid) to servic
 
 -- ── 3. public.aceitar_convite_membro: recusa aceite em casa já sem membros ─────
 
--- contrato: corpo-sem-mudanca-de-superficie public.aceitar_convite_membro 0.2.123
+-- contrato: corpo-sem-mudanca-de-superficie public.aceitar_convite_membro 0.2.126
 create or replace function public.aceitar_convite_membro(
   token text
 )
