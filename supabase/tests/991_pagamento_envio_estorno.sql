@@ -256,6 +256,7 @@ select throws_ok(pg_temp.liberar(105), 'PGRST', null, 'só há o que liberar uma
 select pg_temp.enviar();
 select is(pg_temp.concluir(106, 'credencial_recusada'), 'pendente', 'volta para a fila');
 select ok(not (select ativo from privado.pagamento_configuracao), 'e a geração para');
+update privado.pagamento_configuracao set estorno_ativo = true;
 select pg_temp.passar('1 hour');
 select pg_temp.enviar();
 select pg_temp.concluir(106, 'cancelado');
@@ -263,7 +264,7 @@ select is(pg_temp.intencao(106), 'recusada', 'cancelado no provedor não vira de
 
 -- ── 10. Saldo lido por nós e um por vez ─────────────────────────────────────
 update privado.pagamento_configuracao
-   set ativo = true, estorno_margem_centavos = null, estorno_reserva_minima_centavos = null;
+   set ativo = true, estorno_ativo = true, estorno_margem_centavos = null, estorno_reserva_minima_centavos = null;
 select pg_temp.cobrar(5);
 select pg_temp.receber(5);
 select pg_temp.pedir(5, 13488, 13000, 107);
@@ -342,7 +343,7 @@ select throws_ok(
   '23514', 'mudança de cobrança inválida', 'e o turno também');
 
 -- Em revisão com recebimento gravado: devolve até o que entrou, e isso basta para soltar.
-update privado.pagamento_configuracao set ativo = true;
+update privado.pagamento_configuracao set ativo = true, estorno_ativo = true;
 select pg_temp.cobrar(7);
 select throws_ok('select pg_temp.pedir(7, 100, 0, 109)', 'PGRST', null, 'sem recebimento, nem em revisão');
 select pg_temp.receber(7, 'revisao_manual', 10000);

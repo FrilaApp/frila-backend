@@ -82,8 +82,9 @@ begin
 
   if p_cancelada then
     update public.posicao set estado = 'cancelada' where id = pg_temp.chave(20 + n);
-    insert into public.cancelamento (posicao_id, autor_id, causa, motivo, falta)
-    values (pg_temp.chave(20 + n), pg_temp.chave(1), 'estabelecimento', 'teste', false);
+    insert into public.ocorrencia (tipo, posicao_id, autor_id, motivo, criada_em)
+    select 'cancelamento', p.id, pg_temp.chave(1), 'vaga_cancelada', p.inicio_em - interval '1 hour'
+      from public.posicao p where p.id = pg_temp.chave(20 + n);
   end if;
 
   return v_cob;
@@ -167,6 +168,10 @@ select is(
   'pendente',
   'A1: após nao_saiu, novo pedido na mesma cobrança é aceito'
 );
+-- Limpa o pedido 102 da fila para não ser reivindicado antes do 103 no caso 3b.
+update privado.pagamento_pedido_estorno
+   set estado = 'recusado', ocupa_lugar = false, proxima_em = null
+ where chave = pg_temp.chave(102);
 
 -- Caso 3b: intenção 'desconhecida' (POST pode ter saído): nao_saiu exige 24h desde envio_iniciado_em.
 select pg_temp.criar_cobranca(2);
@@ -265,8 +270,7 @@ select throws_ok(
       'op_1', 'chamado-555', 'acordo_operacao')$$,
   'PGRST', null, 'A3: não dispensa intenção em curso / trava de valor'
 );
--- Limpar pedido anterior da cobrança 1 (chave 102) que ocupa a fila ou garantir saldo suficiente e testar até 'enviar'!
-update privado.pagamento_pedido_estorno set estado = 'recusado', ocupa_lugar = false where chave = pg_temp.chave(102);
+-- Testar até 'enviar' com o pedido da operação (chave 106).
 select is(
   (select acao || '/' || provedor_cobranca_id
      from privado.reivindicar_envio_estorno('emissora', 50000)),
