@@ -7,6 +7,7 @@ import {
   sanitizarLinhaExtrato,
   type SqlClient,
 } from "./index.ts";
+import type { ClienteAsaas } from "../_compartilhado/asaas.ts";
 
 const SEGREDO = "segredo-extrato-teste-123";
 const EMISSORA = "emissora_1";
@@ -292,6 +293,53 @@ Deno.test("pagamento 23:59 em D-2 com recebimento em D-1: grava D e D-1 antes de
   assertEquals(res.status, 200);
   assertEquals(ordem, ["2026-12-22", "2026-12-21", "2026-12-20"]);
   assertEquals(diferencasD2, 0);
+});
+
+function clienteComExtratoVazio(): ClienteAsaas {
+  return {
+    consultarCarteiras: () => Promise.resolve({ tipo: "ok", valor: [CARTEIRA] }),
+    consultarExtrato: () => Promise.resolve({ tipo: "ok", valor: [] }),
+  } as unknown as ClienteAsaas;
+}
+
+Deno.test("banco recusa um dia: os outros são conferidos e o dia fica pendente com motivo próprio", async () => {
+  const mock = mockSql();
+  const original = mock.client.conferirDia;
+  mock.client.conferirDia = (conta, dia, linhas) =>
+    dia === "2026-12-21" ? Promise.reject(new Error("linha recusada: dado do extrato")) : original(conta, dia, linhas);
+
+  const res = await handler(reqPost({ dias: ["2026-12-20", "2026-12-21", "2026-12-22"] }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    clienteAsaas: clienteComExtratoVazio(),
+  });
+
+  assertEquals(res.status, 200);
+  const texto = await res.text();
+  assertEquals(texto.includes("linha recusada"), false);
+  assertEquals(JSON.parse(texto).pendentes, ["2026-12-21"]);
+  assertEquals(mock.conferidos.map((c) => c.dia), ["2026-12-22", "2026-12-20"]);
+  assertEquals(mock.falhas, [{ conta: EMISSORA, dia: "2026-12-21", motivo: "gravacao_falhou" }]);
+});
+
+Deno.test("nem a pendência grava: termina em 500 e ainda confere os outros dias", async () => {
+  const mock = mockSql();
+  const original = mock.client.conferirDia;
+  mock.client.conferirDia = (conta, dia, linhas) =>
+    dia === "2026-12-22" ? Promise.reject(new Error("banco")) : original(conta, dia, linhas);
+  mock.client.registrarFalhaDia = () => Promise.reject(new Error("banco"));
+
+  const res = await handler(reqPost({ dias: ["2026-12-21", "2026-12-22"] }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    clienteAsaas: clienteComExtratoVazio(),
+  });
+
+  assertEquals(res.status, 500);
+  const corpo = await res.json();
+  assertEquals(corpo.erro, "falha_sem_registro");
+  assertEquals(corpo.semRegistro, ["2026-12-22"]);
+  assertEquals(mock.conferidos.map((c) => c.dia), ["2026-12-21"]);
 });
 
 Deno.test("diasPadraoBrasilia e sanitizarLinhaExtrato", () => {

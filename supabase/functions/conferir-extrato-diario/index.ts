@@ -8,6 +8,8 @@
 // 3. Confere a carteira da emissora uma vez por rodada antes do 1º GET do extrato (ajuste 3).
 // 4. Revê D-2, D-1 e D (em Brasília) por padrão; repetir o dia não duplica.
 // 5. Nunca altera cobrança nem move dinheiro. 401/403 para na 1ª resposta; 3 falhas seguidas param.
+// 6. O banco recusar um dia não derruba os outros: o dia fica pendente com `gravacao_falhou`. Se nem a
+//    pendência puder ser gravada, a rodada termina em 500, para o dia não sumir.
 
 import postgres from "npm:postgres@3.4.4";
 import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
@@ -35,7 +37,8 @@ export type MotivoFalhaConferencia =
   | "extrato_incompleto"
   | "carteira_nao_conferida"
   | "chave_de_outra_conta"
-  | "credencial_recusada";
+  | "credencial_recusada"
+  | "gravacao_falhou";
 
 export interface ResumoDiaConferencia {
   dia: string;
@@ -132,7 +135,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           select privado.registrar_extrato_e_conferir_dia(
             ${contaEmissoraId},
             ${dia}::date,
-            ${JSON.stringify(linhas)}::jsonb
+            ${sql.json(linhas.map((l) => ({ ...l })))}
           ) as resumo
         `;
         const r = (rows[0]?.resumo ?? {}) as Record<string, unknown>;
@@ -272,6 +275,7 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
 
   const resultados: ResumoDiaConferencia[] = [];
   const pendentes: string[] = [];
+  const semRegistro: string[] = [];
   let falhasSeguidas = 0;
 
   for (const dia of dias) {
@@ -279,8 +283,17 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     if (r.tipo === "ok") {
       falhasSeguidas = 0;
       const linhas = r.valor.map(sanitizarLinhaExtrato);
-      const resumo = await sql.conferirDia(contaEmissoraId, dia, linhas);
-      resultados.push(resumo);
+      try {
+        resultados.push(await sql.conferirDia(contaEmissoraId, dia, linhas));
+      } catch {
+        // O erro do banco pode citar a linha recusada: não vai para log nem resposta.
+        pendentes.push(dia);
+        try {
+          await sql.registrarFalhaDia(contaEmissoraId, dia, "gravacao_falhou");
+        } catch {
+          semRegistro.push(dia);
+        }
+      }
       continue;
     }
 
@@ -300,6 +313,16 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     if (falhasSeguidas >= FALHAS_QUE_PARAM) {
       break;
     }
+  }
+
+  if (semRegistro.length > 0) {
+    return json(500, {
+      ok: false,
+      erro: "falha_sem_registro",
+      dias_conferidos: resultados.length,
+      pendentes,
+      semRegistro,
+    });
   }
 
   return json(200, {
