@@ -61,6 +61,8 @@ language sql stable security definer set search_path = '' as $$
         or (l.provedor_cobranca_id is null and l.numero_fatura_provedor = c.numero_fatura_provedor)
   )
   select exists (select 1 from do_dia d where d.sinal = 1 and d.data = p_data)
+     -- Zero é estorno cancelado ou excluído: o split não é refeito (sandbox, 23/12), então não cala.
+     and (select sum(t.sinal * abs(t.valor)) from todas t where t.sinal is not null) > 0
      and (select sum(t.sinal * abs(t.valor)) from todas t where t.sinal is not null)
          <= (select sum(p.valor_centavos)
                from privado.pagamento_pedido_estorno p
@@ -368,6 +370,53 @@ begin
     ) then
       v_difs_novas := v_difs_novas + 1;
     end if;
+  end loop;
+
+  -- Passo 2c: cancelamento de estorno que zera a devolução. O desbloqueio pode ter sido calado num dia
+  -- anterior, quando a saída ainda valia; agora a garantia está encerrada sem o dinheiro ter voltado.
+  for v_dev in
+    select c.id, u.lancamento_id, c.numero_fatura_provedor as fatura
+      from privado.pagamento_cobranca c
+      join privado.pagamento_extrato_linha u
+        on u.conta_emissora_id = c.conta_emissora_id
+       and u.tipo = 'PAYMENT_CUSTODY_BLOCK_REVERSAL'
+       and u.numero_fatura_provedor = c.numero_fatura_provedor
+     where c.id in (
+         select k.id
+           from jsonb_array_elements(p_linhas) e
+           join privado.pagamento_cobranca k
+             on k.conta_emissora_id = p_conta_emissora_id
+            and (k.provedor_cobranca_id = nullif(btrim(e.value ->> 'cobranca_id'), '')
+                 or (nullif(btrim(e.value ->> 'cobranca_id'), '') is null
+                     and k.numero_fatura_provedor = nullif(btrim(e.value ->> 'fatura'), '')))
+          where upper(btrim(e.value ->> 'tipo')) in ('PAYMENT_REFUND_CANCELLED', 'REFUND_REQUEST_CANCELLED')
+       )
+       and (select sum(privado.sinal_devolucao_extrato(l.tipo) * abs(l.valor_centavos))
+              from privado.pagamento_extrato_linha l
+             where l.conta_emissora_id = c.conta_emissora_id
+               and privado.sinal_devolucao_extrato(l.tipo) is not null
+               and (l.provedor_cobranca_id = c.provedor_cobranca_id
+                    or (l.provedor_cobranca_id is null and l.numero_fatura_provedor = c.numero_fatura_provedor))
+           ) <= 0
+       and not exists (
+         select 1
+           from privado.falha_execucao f
+          where f.origem = 'conferir_extrato'
+            and f.codigo = 'extrato_desfazimento_bloqueio_inesperado'
+            and f.detalhes ->> 'lancamento_id' = u.lancamento_id
+       )
+  loop
+    perform privado.registrar_falha_execucao(
+      'conferir_extrato',
+      'extrato_desfazimento_bloqueio_inesperado',
+      jsonb_build_object(
+        'lancamento_id', v_dev.lancamento_id,
+        'cobranca_id', v_dev.id,
+        'fatura', v_dev.fatura,
+        'estorno_cancelado', true
+      )
+    );
+    v_alertas_novos := v_alertas_novos + 1;
   end loop;
 
   -- Passo 3: registro nosso sem lançamento no extrato após D+1 (Ajuste 5).

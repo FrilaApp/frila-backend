@@ -1,7 +1,7 @@
 -- PR-11b: conferência diária do extrato da emissora, diferenças, alertas, fechamento e retenção.
 
 begin;
-select plan(77);
+select plan(80);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -551,7 +551,7 @@ select is(
   'ciclo completo do sandbox não gera diferença nem alerta'
 );
 
--- PAYMENT_REFUND_CANCELLED: só documentação, não visto no sandbox.
+-- PAYMENT_REFUND_CANCELLED: visto no sandbox em 23/12 ao excluir a autorização do estorno.
 select pg_temp.criar_cobranca(15);
 select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
   pg_temp.devolucao(15, 'ftn_c1', 'PAYMENT_REVERSAL', -13488),
@@ -627,6 +627,46 @@ select is(pg_temp.alertas_de('ftn_u19'), 1, 'pedido recusado não cala o desbloq
 select is(pg_temp.alertas_de('ftn_u20'), 1, 'desbloqueio sem saída de estorno no extrato alerta, mesmo com pedido nosso');
 select is(pg_temp.alertas_de('ftn_u21'), 1, 'desbloqueio em dia anterior à saída do estorno alerta');
 select is(pg_temp.alertas_de('ftn_u22'), 1, 'devolvido acima do que pedimos não cala o desbloqueio');
+
+-- Estorno excluído no painel (sandbox, 23/12): o Asaas lança a saída e depois o cancelamento, a garantia
+-- fica encerrada e o split não é refeito. O nosso pedido ainda pode estar "aguardando".
+-- As 8 linhas da emissora no T2 (tipos, sinais, valores e presença de cobrança como o sandbox devolveu;
+-- identificadores inventados). Cobrança 143,00, split 130,00, bloqueio 12,01.
+update privado.pagamento_configuracao set taxa_bps = 1000 where id;
+select pg_temp.criar_cobranca(23, true, '2026-12-20 15:00:00+00', '99623', 14300);
+update privado.pagamento_configuracao set taxa_bps = 375 where id;
+select pg_temp.pedido_estorno(23, 14300, 'aguardando');
+select pg_temp.criar_cobranca(24);
+select pg_temp.pedido_estorno(24, 13488, 'aguardando');
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
+  pg_temp.desbloqueio(24, 'ftn_u24'), pg_temp.devolucao(24, 'ftn_r24', 'PAYMENT_REVERSAL', -13488)
+));
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', (
+  select jsonb_agg(jsonb_build_object('id', l.id, 'tipo', l.tipo, 'valor_centavos', l.centavos,
+           'data', '2026-12-20', 'cobranca_id', l.cobranca, 'fatura', '99623'))
+    from (values
+      ('ftn_t1', 'PAYMENT_RECEIVED', 14300, 'pay_996_23'),
+      ('ftn_t2', 'PAYMENT_FEE', -99, 'pay_996_23'),
+      ('ftn_t3', 'INTERNAL_TRANSFER_DEBIT', -13000, 'pay_996_23'),
+      ('ftn_t4', 'PAYMENT_CUSTODY_BLOCK', -1201, null),
+      ('ftn_t5', 'INTERNAL_TRANSFER_CREDIT', 13000, null),
+      ('ftn_u23', 'PAYMENT_CUSTODY_BLOCK_REVERSAL', 1201, null),
+      ('ftn_t7', 'PAYMENT_REVERSAL', -14300, 'pay_996_23'),
+      ('ftn_t8', 'PAYMENT_REFUND_CANCELLED', 14300, 'pay_996_23')
+    ) l(id, tipo, centavos, cobranca)
+));
+select is(pg_temp.alertas_de('ftn_u23'), 1, 'estorno cancelado no mesmo dia não cala o desbloqueio');
+-- O cancelamento pode chegar dias depois, quando o desbloqueio já foi calado.
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-21', jsonb_build_array(
+  jsonb_build_object('id', 'ftn_c24', 'tipo', 'PAYMENT_REFUND_CANCELLED', 'valor_centavos', 13488,
+    'data', '2026-12-21', 'cobranca_id', 'pay_996_24')
+));
+select is(pg_temp.alertas_de('ftn_u24'), 1, 'cancelamento em dia posterior levanta o desbloqueio calado');
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-21', jsonb_build_array(
+  jsonb_build_object('id', 'ftn_c24', 'tipo', 'PAYMENT_REFUND_CANCELLED', 'valor_centavos', 13488,
+    'data', '2026-12-21', 'cobranca_id', 'pay_996_24')
+));
+select is(pg_temp.alertas_de('ftn_u24'), 1, 'repetir o dia não duplica o alerta');
 
 -- ── 9. Retenção configurável de linhas do extrato (piso 7 dias) ──────────────
 select is(privado.limpar_extrato_antigo(), 0, 'sem extrato_retencao_dias configurado não apaga nada');
