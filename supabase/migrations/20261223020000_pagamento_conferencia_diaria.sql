@@ -13,7 +13,7 @@
 alter table privado.pagamento_configuracao
   add column extrato_retencao_dias integer,
   add column extrato_tarifa_esperada_centavos bigint,
-  add constraint pagamento_extrato_retencao_valida check (extrato_retencao_dias >= 1),
+  add constraint pagamento_extrato_retencao_valida check (extrato_retencao_dias >= 7),
   add constraint pagamento_extrato_tarifa_valida check (extrato_tarifa_esperada_centavos >= 0);
 
 -- ── 2. Linhas do extrato (só INSERT, sem descrição) ──────────────────────────
@@ -287,6 +287,7 @@ declare
   v_agora timestamptz := privado.agora();
   v_hoje date := (v_agora at time zone 'America/Sao_Paulo')::date;
   v_tarifa_esperada bigint;
+  v_retencao_dias integer;
   v_elem jsonb;
   v_lanc_id text;
   v_tipo text;
@@ -314,8 +315,8 @@ begin
     perform public.erro(422, 'linhas_extrato_invalidas');
   end if;
 
-  select extrato_tarifa_esperada_centavos
-    into v_tarifa_esperada
+  select extrato_tarifa_esperada_centavos, extrato_retencao_dias
+    into v_tarifa_esperada, v_retencao_dias
     from privado.pagamento_configuracao
    where id;
 
@@ -536,8 +537,20 @@ begin
     end if;
   end loop;
 
-  -- Passo 3: registro nosso sem lançamento no extrato após D+1 (Ajuste 5: só acusa após rever D-1 e D-2).
-  if p_dia <= v_hoje - 2 then
+  -- Passo 3: registro nosso sem lançamento no extrato após D+1 (Ajuste 5).
+  -- Só acusa se o dia seguinte já estiver 'concluida' (linhas gravadas) e p_dia ainda estiver
+  -- dentro da janela de retenção configurada (evita falso positivo na virada 23:59->00:01 e em
+  -- reprocessamento de dia antigo).
+  if p_dia <= v_hoje - 2
+    and (v_retencao_dias is null or p_dia > v_hoje - v_retencao_dias)
+    and exists (
+      select 1
+        from privado.pagamento_conferencia_dia d_seg
+       where d_seg.conta_emissora_id = p_conta_emissora_id
+         and d_seg.dia = p_dia + 1
+         and d_seg.estado = 'concluida'
+    )
+  then
     for v_cob_sem_lanc in
       select c.id, c.recebimento_valor_centavos
         from privado.pagamento_cobranca c
@@ -724,8 +737,15 @@ begin
   end if;
 
   perform set_config('frila.limpando_extrato_pagamento', 'sim', true);
-  delete from privado.pagamento_extrato_linha
-   where registrado_em < privado.agora() - make_interval(days => v_dias);
+  delete from privado.pagamento_extrato_linha l
+   where l.registrado_em < privado.agora() - make_interval(days => v_dias)
+     and not exists (
+       select 1
+         from privado.pagamento_conferencia_dia d
+        where d.conta_emissora_id = l.conta_emissora_id
+          and d.estado = 'pendente'
+          and l.data_lancamento in (d.dia, d.dia + 1)
+     );
   get diagnostics v_apagadas = row_count;
   perform set_config('frila.limpando_extrato_pagamento', '', true);
 

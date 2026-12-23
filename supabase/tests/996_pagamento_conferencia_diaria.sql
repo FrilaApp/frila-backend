@@ -1,7 +1,7 @@
 -- PR-11b: conferência diária do extrato da emissora, diferenças, alertas, fechamento e retenção.
 
 begin;
-select plan(56);
+select plan(62);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -33,11 +33,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 8) i;
+from generate_series(1, 11) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 8) i
+  from generate_series(1, 11) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (ativo, processamento_ativo, taxa_bps, pagador_taxa)
@@ -100,8 +100,8 @@ select ok(not has_function_privilege(r, f, 'execute'), r || ' não executa ' || 
 
 -- ── 2. Restrições CHECK, unicidade e triggers (23 testes) ────────────────────
 select throws_ok(
-  $$update privado.pagamento_configuracao set extrato_retencao_dias = 0 where id$$,
-  '23514', null, 'CHECK pagamento_extrato_retencao_valida'
+  $$update privado.pagamento_configuracao set extrato_retencao_dias = 6 where id$$,
+  '23514', null, 'CHECK pagamento_extrato_retencao_valida (piso 7 dias)'
 );
 select throws_ok(
   $$update privado.pagamento_configuracao set extrato_tarifa_esperada_centavos = -1 where id$$,
@@ -259,14 +259,26 @@ select is(
   'e incrementa tentativas'
 );
 
--- ── 4. Espera antes de acusar (meia-noite + D-1 vs D-2) ──────────────────────
--- Cobrança 2: recebida perto da meia-noite em 2026-12-20, mas caiu no extrato de 2026-12-21 -> casa sem diferença!
+-- ── 4. Espera antes de acusar (meia-noite + D-1 concluida + reprocessamento) ─
+-- Cobrança 8: recebida às 23:59 BRT em D-2 (2026-12-20) antes de D-1 (2026-12-21) estar concluida.
+-- Conferir D-2 antes de D-1 NÃO pode acusar registro_sem_lancamento.
+select pg_temp.criar_cobranca(8, true, '2026-12-21 02:59:00+00', '99608'); -- 23:59 BRT de 2026-12-20
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', '[]'::jsonb);
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(48) and tipo = 'registro_sem_lancamento'),
+  0,
+  'pagamento 23:59 em D-2 não acusa antes de D-1 estar concluida'
+);
+
+-- Cobrança 2 e Cobrança 8: recebidas perto da meia-noite em 2026-12-20, caem no extrato de 2026-12-21.
 select pg_temp.criar_cobranca(2, true, '2026-12-21 02:55:00+00', '99602'); -- 23:55 BRT de 2026-12-20
 select privado.registrar_extrato_e_conferir_dia(
   'emissora',
   '2026-12-21',
   jsonb_build_array(
-    jsonb_build_object('id', 'ftn_meia_noite', 'tipo', 'PAYMENT_RECEIVED', 'valor_centavos', 13488, 'data', '2026-12-21', 'cobranca_id', 'pay_996_2')
+    jsonb_build_object('id', 'ftn_meia_noite', 'tipo', 'PAYMENT_RECEIVED', 'valor_centavos', 13488, 'data', '2026-12-21', 'cobranca_id', 'pay_996_2'),
+    jsonb_build_object('id', 'ftn_meia_noite_2359', 'tipo', 'PAYMENT_RECEIVED', 'valor_centavos', 13488, 'data', '2026-12-21', 'cobranca_id', 'pay_996_8')
   )
 );
 select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', '[]'::jsonb);
@@ -275,6 +287,32 @@ select is(
     where cobranca_id = pg_temp.chave(42) and tipo = 'registro_sem_lancamento'),
   0,
   'pagamento perto da meia-noite que caiu no dia seguinte não gera falso positivo'
+);
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(48) and tipo = 'registro_sem_lancamento'),
+  0,
+  'após D-1 concluida com recebimento da cobrança 23:59, D-2 segue sem diferença'
+);
+
+-- Reprocessamento de dia antigo (2026-12-18) com dia seguinte (2026-12-19) pendente não acusa;
+-- depois que 2026-12-19 fica concluida sem lançamento, reprocessar 2026-12-18 acusa.
+select pg_temp.criar_cobranca(9, true, '2026-12-18 15:00:00+00', '99609');
+select privado.registrar_falha_conferencia_dia('emissora', '2026-12-19', 'extrato_falhou');
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-18', '[]'::jsonb);
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(49) and tipo = 'registro_sem_lancamento'),
+  0,
+  'reprocessamento de dia antigo com dia seguinte pendente não acusa registro_sem_lancamento'
+);
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-19', '[]'::jsonb);
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-18', '[]'::jsonb);
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(49) and tipo = 'registro_sem_lancamento'),
+  1,
+  'após dia seguinte ficar concluida sem lançamento, reprocessar dia antigo acusa registro_sem_lancamento'
 );
 
 -- Cobrança 3: recebida em D-1 (2026-12-21) sem lançamento -> NÃO acusa ainda (espera D+1).
@@ -374,14 +412,14 @@ select is(
 );
 
 -- ── 7. Falha na leitura do extrato deixa dia pendente com 1 alerta ───────────
-select privado.registrar_falha_conferencia_dia('emissora', '2026-12-19', 'extrato_incompleto');
-select privado.registrar_falha_conferencia_dia('emissora', '2026-12-19', 'extrato_incompleto');
+select privado.registrar_falha_conferencia_dia('emissora', '2026-12-17', 'extrato_incompleto');
+select privado.registrar_falha_conferencia_dia('emissora', '2026-12-17', 'extrato_incompleto');
 select is(
   (select estado || '/' || motivo || '/' || tentativas from privado.pagamento_conferencia_dia
-    where conta_emissora_id = 'emissora' and dia = '2026-12-19') || '/' ||
+    where conta_emissora_id = 'emissora' and dia = '2026-12-17') || '/' ||
   (select count(*)::int from privado.falha_execucao
     where origem = 'conferir_extrato' and codigo = 'conferencia_extrato_dia_pendente'
-      and detalhes ->> 'dia' = '2026-12-19'),
+      and detalhes ->> 'dia' = '2026-12-17'),
   'pendente/extrato_incompleto/2/1',
   'falha de leitura deixa dia pendente, conta tentativas e emite 1 alerta'
 );
@@ -414,18 +452,37 @@ select throws_ok(
   'PGRST', null, 'fechamento de diferença é de uso único'
 );
 
--- ── 9. Retenção configurável de linhas do extrato ────────────────────────────
+-- ── 9. Retenção configurável de linhas do extrato (piso 7 dias) ──────────────
 select is(privado.limpar_extrato_antigo(), 0, 'sem extrato_retencao_dias configurado não apaga nada');
 
-insert into privado.pagamento_extrato_linha (conta_emissora_id, lancamento_id, tipo, valor_centavos, registrado_em)
-values ('emissora', 'l_antiga', 'PAYMENT_FEE', -100, privado.agora() - interval '45 days');
+-- Com retenção = 7 dias (piso válido), dia fora da retenção (2026-12-15 = D-7) NÃO acusa registro_sem_lancamento.
+update privado.pagamento_configuracao set extrato_retencao_dias = 7 where id;
+select pg_temp.criar_cobranca(10, true, '2026-12-15 15:00:00+00', '99610');
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-16', '[]'::jsonb);
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-15', '[]'::jsonb);
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(50) and tipo = 'registro_sem_lancamento'),
+  0,
+  'dia fora da retenção (D-7 com retenção=7) não acusa registro_sem_lancamento'
+);
+
+insert into privado.pagamento_extrato_linha (conta_emissora_id, lancamento_id, tipo, valor_centavos, data_lancamento, registrado_em)
+values
+  ('emissora', 'l_antiga', 'PAYMENT_FEE', -100, '2026-11-01', privado.agora() - interval '45 days'),
+  ('emissora', 'l_pendente', 'PAYMENT_RECEIVED', 13488, '2026-12-17', privado.agora() - interval '45 days');
 update privado.pagamento_configuracao set extrato_retencao_dias = 30 where id;
-select is(privado.limpar_extrato_antigo(), 1, 'com extrato_retencao_dias=30 apaga 1 linha antiga');
+select is(privado.limpar_extrato_antigo(), 1, 'com extrato_retencao_dias=30 apaga 1 linha antiga fora de pendência');
 select is(
   exists (select 1 from privado.pagamento_extrato_linha where lancamento_id = 'l_antiga')::text || '/' ||
   exists (select 1 from privado.pagamento_extrato_linha where lancamento_id = 'ftn_ok_1')::text,
   'false/true',
   'mantendo as linhas recentes intactas'
+);
+select is(
+  exists (select 1 from privado.pagamento_extrato_linha where lancamento_id = 'l_pendente'),
+  true,
+  'limpar_extrato_antigo preserva linha ligada a dia pendente'
 );
 
 select * from finish();

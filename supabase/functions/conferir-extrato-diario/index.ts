@@ -76,12 +76,12 @@ function dataValida(ymd: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === ymd;
 }
 
-/** Calcula [D-2, D-1, D] no fuso de Brasília (-03:00). */
+/** Calcula [D, D-1, D-2] no fuso de Brasília (-03:00), do mais recente ao mais antigo. */
 export function diasPadraoBrasilia(agora: Date): string[] {
   const brasiliaMs = agora.getTime() - 3 * 60 * 60 * 1000;
   const base = new Date(brasiliaMs);
   const dias: string[] = [];
-  for (const offset of [-2, -1, 0]) {
+  for (const offset of [0, -1, -2]) {
     const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + offset));
     dias.push(d.toISOString().slice(0, 10));
   }
@@ -244,7 +244,7 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
         ) {
           return json(400, { ok: false, erro: "dias_invalidos" });
         }
-        dias = [...new Set(corpo.dias)].sort();
+        dias = [...new Set(corpo.dias)].sort().reverse();
       }
     }
   } catch {

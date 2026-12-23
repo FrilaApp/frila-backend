@@ -141,8 +141,8 @@ Deno.test("carteira de outra conta bloqueia antes do 1º GET de extrato e marca 
   assertEquals(urls.length, 1);
   assertEquals(mock.carteiras, [{ conta: EMISSORA, motivo: "chave_de_outra_conta" }]);
   assertEquals(mock.falhas, [
-    { conta: EMISSORA, dia: "2026-12-20", motivo: "chave_de_outra_conta" },
     { conta: EMISSORA, dia: "2026-12-21", motivo: "chave_de_outra_conta" },
+    { conta: EMISSORA, dia: "2026-12-20", motivo: "chave_de_outra_conta" },
   ]);
 });
 
@@ -181,7 +181,7 @@ Deno.test("revê D-2, D-1 e D em Brasília, só GET, e descarta descrição do e
   const body = await res.json();
   assertEquals(body.dias_conferidos, 3);
   assertEquals(metodos.every((m) => m === "GET"), true);
-  assertEquals(mock.conferidos.map((c) => c.dia), ["2026-12-20", "2026-12-21", "2026-12-22"]);
+  assertEquals(mock.conferidos.map((c) => c.dia), ["2026-12-22", "2026-12-21", "2026-12-20"]);
   assertEquals(mock.conferidos[0].linhas[0], {
     id: "ftn_1",
     tipo: "PAYMENT_CUSTODY_BLOCK",
@@ -213,21 +213,92 @@ Deno.test("extrato falhou (503) deixa dia pendente sem gravar parcial; 401 para 
   assertEquals(res.status, 200);
   const body = await res.json();
   assertEquals(body.dias_conferidos, 0);
-  assertEquals(body.pendentes, ["2026-12-20", "2026-12-21"]);
+  assertEquals(body.pendentes, ["2026-12-22", "2026-12-21"]);
   assertEquals(mock.credenciais, [401]);
   assertEquals(mock.falhas, [
-    { conta: EMISSORA, dia: "2026-12-20", motivo: "extrato_falhou" },
+    { conta: EMISSORA, dia: "2026-12-22", motivo: "extrato_falhou" },
     { conta: EMISSORA, dia: "2026-12-21", motivo: "credencial_recusada" },
   ]);
   // Não chamou o 3º dia após 401.
   assertEquals(n, 2);
 });
 
+Deno.test("pagamento 23:59 em D-2 com recebimento em D-1: grava D e D-1 antes de conferir D-2", async () => {
+  const linhasGravadas = new Set<string>();
+  const diasConcluidos = new Set<string>();
+  const ordem: string[] = [];
+  let diferencasD2 = -1;
+
+  const sqlClient: SqlClient = {
+    conferirDia: (_conta, dia, linhas) => {
+      ordem.push(dia);
+      for (const l of linhas) {
+        if (l.tipo === "PAYMENT_RECEIVED" && l.cobranca_id) {
+          linhasGravadas.add(l.cobranca_id);
+        }
+      }
+      diasConcluidos.add(dia);
+      let difs = 0;
+      if (dia === "2026-12-20") {
+        // Quando D-2 é conferido, D-1 já deve estar concluído e com pay_2359 gravada.
+        if (diasConcluidos.has("2026-12-21") && !linhasGravadas.has("pay_2359")) {
+          difs = 1;
+        }
+        diferencasD2 = difs;
+      }
+      return Promise.resolve({
+        dia,
+        linhas_total: linhas.length,
+        linhas_novas: linhas.length,
+        diferencas_novas: difs,
+        alertas_novos: difs,
+      });
+    },
+    registrarFalhaDia: () => Promise.resolve(),
+    recusarCredencial: () => Promise.resolve(),
+    anotarCarteira: () => Promise.resolve(),
+  };
+
+  // 2026-12-22T22:00:00-03:00 -> D=2026-12-22, D-1=2026-12-21, D-2=2026-12-20
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient,
+    agora: () => new Date("2026-12-23T01:00:00Z"),
+    fetch: (input) => {
+      const url = String(input);
+      if (url.endsWith("/wallets/")) {
+        return Promise.resolve(respostaJson(200, { hasMore: false, data: [{ id: CARTEIRA }] }));
+      }
+      if (url.includes("startDate=2026-12-21")) {
+        return Promise.resolve(
+          respostaJson(200, {
+            hasMore: false,
+            data: [
+              {
+                id: "ftn_2359_d1",
+                type: "PAYMENT_RECEIVED",
+                value: 134.88,
+                date: "2026-12-21",
+                paymentId: "pay_2359",
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.resolve(respostaJson(200, { hasMore: false, data: [] }));
+    },
+  });
+
+  assertEquals(res.status, 200);
+  assertEquals(ordem, ["2026-12-22", "2026-12-21", "2026-12-20"]);
+  assertEquals(diferencasD2, 0);
+});
+
 Deno.test("diasPadraoBrasilia e sanitizarLinhaExtrato", () => {
   assertEquals(diasPadraoBrasilia(new Date("2026-12-23T01:30:00Z")), [
-    "2026-12-20",
-    "2026-12-21",
     "2026-12-22",
+    "2026-12-21",
+    "2026-12-20",
   ]);
   assertEquals(
     sanitizarLinhaExtrato({
