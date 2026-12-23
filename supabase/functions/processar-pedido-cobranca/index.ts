@@ -32,7 +32,9 @@ export type ResultadoConclusao =
   | "incerto"
   | "recusado"
   | "credencial_recusada"
-  | "revisao_manual";
+  | "revisao_manual"
+  | "nao_enviado"
+  | "consulta_falhou";
 
 export interface PedidoReivindicado {
   pedido_id: string;
@@ -211,14 +213,14 @@ export async function processarUmPedido(
     }
 
     const pausar = leitura.tipo === "recusado" && HTTP_CREDENCIAL.has(leitura.http);
-    await sqlClient.concluirPedido(pedido.pedido_id, "incerto", {
+    await sqlClient.concluirPedido(pedido.pedido_id, "consulta_falhou", {
       http: leitura.http,
       motivo: leitura.tipo === "recusado"
         ? sanitizarMotivo(leitura.codigos, leitura.motivo)
         : `consulta_${leitura.motivo}`,
       pausarEnvios: pausar,
     });
-    return { resultado: "incerto", pausouEnvios: pausar };
+    return { resultado: "consulta_falhou", pausouEnvios: pausar };
   }
 
   // acao === "criar": no máximo UM POST de criação.
@@ -248,9 +250,17 @@ export async function processarUmPedido(
     return { resultado: "revisao_manual", pausouEnvios: false };
   }
 
-  if (escrita.tipo === "incerto" || escrita.tipo === "nao_enviado") {
+  if (escrita.tipo === "nao_enviado") {
+    await sqlClient.concluirPedido(pedido.pedido_id, "nao_enviado", {
+      http: null,
+      motivo: escrita.motivo,
+    });
+    return { resultado: "nao_enviado", pausouEnvios: false };
+  }
+
+  if (escrita.tipo === "incerto") {
     await sqlClient.concluirPedido(pedido.pedido_id, "incerto", {
-      http: escrita.tipo === "incerto" ? escrita.http : null,
+      http: escrita.http,
       motivo: escrita.motivo,
     });
     return { resultado: "incerto", pausouEnvios: false };
@@ -393,6 +403,8 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     recusado: 0,
     credencial_recusada: 0,
     revisao_manual: 0,
+    nao_enviado: 0,
+    consulta_falhou: 0,
   };
 
   // Um pedido por vez: reivindica imediatamente antes de cada chamada externa,

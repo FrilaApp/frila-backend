@@ -141,6 +141,7 @@ export interface SqlClient {
   reivindicarAviso: () => Promise<AvisoReivindicado | null>;
   listarCobrancasParaReconciliacao: (limite: number) => Promise<CobrancaParaReconciliacao[]>;
   aplicarConsulta: (params: ParametrosAplicacao) => Promise<string>;
+  anotarCarteira?: (conta: string, motivo: string | null) => Promise<void>;
 }
 
 export interface Dependencias {
@@ -320,7 +321,30 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         return String(rows[0]?.resultado ?? "");
       });
     },
+    async anotarCarteira(conta: string, motivo: string | null): Promise<void> {
+      await com(async (sql) => {
+        await sql`select privado.anotar_carteira_reconciliacao(${conta}, ${motivo})`;
+      });
+    },
   };
+}
+
+/**
+ * H1: confere uma vez por rodada que a chave da emissora pertence à carteira esperada.
+ * Retorna `null` quando bate; motivo fechado quando diverge ou falha (nunca consulta nem solta reserva).
+ */
+export async function conferirCarteiraReconciliacao(
+  asaas: ClienteAsaas,
+  carteiraEsperada: string,
+): Promise<string | null> {
+  const r = await asaas.consultarCarteiras();
+  if (r.tipo !== "ok") {
+    return "carteira_nao_conferida";
+  }
+  if (r.valor.length !== 1 || r.valor[0] !== carteiraEsperada) {
+    return "chave_de_outra_conta";
+  }
+  return null;
 }
 
 async function consultarNoAsaas(
@@ -611,6 +635,23 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   }
 
   const sqlClient = criarSqlClient(deps);
+  const carteiraEsperada = (ler("ASAAS_CARTEIRA_EMISSORA_ID") ?? contaEmissoraId).trim();
+  const erroCarteira = await conferirCarteiraReconciliacao(asaas, carteiraEsperada);
+  if (erroCarteira !== null) {
+    await sqlClient.anotarCarteira?.(contaEmissoraId, erroCarteira);
+    return json(200, {
+      ok: true,
+      desligado: false,
+      carteira_invalida: true,
+      motivo: erroCarteira,
+      avisos_processados: 0,
+      reconciliadas: 0,
+      resultados_avisos: {},
+      resultados_reconciliacao: {},
+    });
+  }
+  await sqlClient.anotarCarteira?.(contaEmissoraId, null);
+
   const resultadosAvisos: Record<string, number> = {};
   let avisosProcessados = 0;
 

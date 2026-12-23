@@ -65,9 +65,9 @@ select is(
 );
 
 -- Liga pagamento com taxa configurável de 375 bps (3,75%, nunca 10% fixo)
-insert into privado.pagamento_configuracao (ativo, taxa_bps, pagador_taxa)
-values (true, 375, 'casa')
-on conflict (id) do update set ativo = true, taxa_bps = 375, pagador_taxa = 'casa';
+insert into privado.pagamento_configuracao (ativo, taxa_bps, pagador_taxa, antecedencia_maxima_dias)
+values (true, 375, 'casa', 30)
+on conflict (id) do update set ativo = true, taxa_bps = 375, pagador_taxa = 'casa', antecedencia_maxima_dias = 30;
 
 -- ── 2. Cotação + cobrança + registro de pedido idempotente e divergente ───────
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
