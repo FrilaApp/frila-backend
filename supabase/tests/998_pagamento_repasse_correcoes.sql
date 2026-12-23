@@ -1,7 +1,7 @@
 -- Correções do repasse pela garantia (A2, A4 e H2).
 
 begin;
-select plan(22);
+select plan(26);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -34,11 +34,11 @@ select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao wh
   privado.agora() + ((i + 2) || ' days')::interval,
   'Teste', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Teste', 'urgencia',
   pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 5) i;
+from generate_series(1, 8) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 5) i
+  from generate_series(1, 8) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (ativo, processamento_ativo, taxa_bps, pagador_taxa)
@@ -210,6 +210,53 @@ select throws_ok(
   $$select privado.verificar_antecedencia_pagamento(null)$$,
   'PGRST', null, 'H2: início nulo é recusado'
 );
+
+-- ── Estorno aceito pelo provedor e depois cancelado (sandbox 23/12, T2) ──────
+-- O split foi estornado e não é refeito; a garantia aparece encerrada. Posição não cancelada.
+create function pg_temp.pedido_aceito(n int) returns uuid language plpgsql as $$
+declare v_id uuid;
+begin
+  perform pg_temp.criar_cobranca(n, 'verificado');
+  select (privado.registrar_pedido_estorno_operacao(pg_temp.chave(40 + n), 13488, 13000, pg_temp.chave(500 + n),
+    'op_1', 'chamado', 'acordo_operacao')).id into v_id;
+  return v_id;
+end $$;
+create function pg_temp.repasse(n int) returns text language sql as $$
+  select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(40 + n), 'done', 'esc_' || n, null,
+    privado.agora(), 'garantia_encerrada');
+  select situacao || '/' || motivo from privado.situacao_efetiva_repasse(pg_temp.chave(40 + n))
+$$;
+
+-- Excluído no painel: o estorno some da lista ("ausente") e o pedido vai para revisão manual.
+create function pg_temp.concluir(n int, resultado text) returns text language sql as $$
+  select (privado.concluir_pedido_estorno(
+    (select id from privado.pagamento_pedido_estorno where chave = pg_temp.chave(500 + n)), resultado, 200)).estado
+$$;
+select pg_temp.pedido_aceito(6);
+select pg_temp.concluir(6, 'aguardando_autorizacao');
+select pg_temp.concluir(6, 'ausente');
+select is(pg_temp.repasse(6), 'devolucao_pendente/estorno_em_revisao_manual',
+  'estorno que some depois de aceito não libera o repasse');
+-- O operador encerra como cancelado no provedor.
+select privado.encerrar_estorno_revisao_manual(
+  (select id from privado.pagamento_pedido_estorno where chave = pg_temp.chave(506)),
+  'op_1', 'painel', 'cancelado_no_provedor', 1);
+select is(pg_temp.repasse(6), 'desconhecido/estorno_cancelado_apos_aceito',
+  'encerrado pelo operador como cancelado, o repasse não vira livre');
+
+-- O provedor informa o estorno como cancelado.
+select pg_temp.pedido_aceito(7);
+select pg_temp.concluir(7, 'aguardando_autorizacao');
+select pg_temp.concluir(7, 'cancelado');
+select is(pg_temp.repasse(7), 'desconhecido/estorno_cancelado_apos_aceito',
+  'cancelado informado pelo provedor não vira livre');
+
+-- Controle: recusa do próprio envio (nada foi criado, split intacto) continua livre.
+select pg_temp.pedido_aceito(8);
+update privado.pagamento_pedido_estorno set estado = 'enviando', envio_iniciado_em = privado.agora()
+ where chave = pg_temp.chave(508);
+select pg_temp.concluir(8, 'recusado');
+select is(pg_temp.repasse(8), 'livre/garantia_encerrada', 'envio recusado não segura o repasse');
 
 select * from finish();
 rollback;
