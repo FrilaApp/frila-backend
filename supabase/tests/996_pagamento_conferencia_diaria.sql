@@ -1,7 +1,7 @@
 -- PR-11b: conferência diária do extrato da emissora, diferenças, alertas, fechamento e retenção.
 
 begin;
-select plan(62);
+select plan(67);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -33,11 +33,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 11) i;
+from generate_series(1, 20) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 11) i
+  from generate_series(1, 20) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (ativo, processamento_ativo, taxa_bps, pagador_taxa)
@@ -450,6 +450,71 @@ select throws_ok(
       (select id from privado.pagamento_conferencia_diferenca where lancamento_id = 'ftn_desc'),
       'op_s3', 'falso_positivo_extrato')$$,
   'PGRST', null, 'fechamento de diferença é de uso único'
+);
+
+-- ── 8b. Devolução conferida pela soma ────────────────────────────────────────
+create function pg_temp.pedido_estorno(n int, valor bigint, situacao text) returns void language plpgsql as $$
+declare
+  v_intencao uuid;
+begin
+  insert into privado.pagamento_intencao_estorno (cobranca_id, valor_centavos)
+  values (pg_temp.chave(40 + n), valor)
+  returning id into v_intencao;
+  insert into privado.pagamento_pedido_estorno
+    (intencao_id, cobranca_id, chave, conta_emissora_id, valor_centavos, repasse_centavos, estado)
+  values (v_intencao, pg_temp.chave(40 + n), gen_random_uuid(), 'emissora', valor, 0, situacao);
+end $$;
+
+create function pg_temp.devolucao(n int, id text, tipo text, centavos bigint) returns jsonb language sql as $$
+  select jsonb_build_object('id', id, 'tipo', tipo, 'valor_centavos', centavos, 'data', '2026-12-20',
+    'cobranca_id', 'pay_996_' || n)
+$$;
+
+select pg_temp.criar_cobranca(11);
+select pg_temp.pedido_estorno(11, 13488, 'recusado');
+select pg_temp.criar_cobranca(12);
+select pg_temp.pedido_estorno(12, 13488, 'concluido');
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
+  pg_temp.devolucao(11, 'ftn_rec', 'PAYMENT_REFUNDED', -13488),
+  pg_temp.devolucao(12, 'ftn_nosso', 'PAYMENT_REFUNDED', -13488),
+  pg_temp.devolucao(99, 'ftn_alheio', 'PAYMENT_REFUNDED', -500)
+));
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca
+    where cobranca_id = pg_temp.chave(51) and tipo = 'devolucao_sem_intencao'),
+  1,
+  'pedido recusado não cala a devolução que apareceu no extrato'
+);
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca where cobranca_id = pg_temp.chave(52)),
+  0,
+  'devolução coberta por pedido concluído não acusa'
+);
+select is(
+  (select tipo from privado.pagamento_conferencia_diferenca where lancamento_id = 'ftn_alheio'),
+  'cobranca_desconhecida',
+  'devolução de cobrança que não é nossa é acusada'
+);
+
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
+  pg_temp.devolucao(12, 'ftn_nosso_2', 'PAYMENT_REFUNDED', -13488)
+));
+select is(
+  (select valor_esperado_centavos || '/' || valor_encontrado_centavos
+     from privado.pagamento_conferencia_diferenca where cobranca_id = pg_temp.chave(52)),
+  '13488/26976',
+  'segunda devolução além do pedido é acusada pela soma'
+);
+
+select pg_temp.criar_cobranca(13);
+select pg_temp.pedido_estorno(13, 13488, 'enviando');
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
+  pg_temp.devolucao(13, 'ftn_em_curso', 'PAYMENT_REFUNDED', -13488)
+));
+select is(
+  (select count(*)::int from privado.pagamento_conferencia_diferenca where cobranca_id = pg_temp.chave(53)),
+  0,
+  'estorno enviado e ainda em curso não é acusado'
 );
 
 -- ── 9. Retenção configurável de linhas do extrato (piso 7 dias) ──────────────
