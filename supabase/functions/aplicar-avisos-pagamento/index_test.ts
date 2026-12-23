@@ -669,3 +669,50 @@ Deno.test("PR-09e: reconciliarUmaCobranca repassa consulta_marca da T1 para a T2
   assertEquals(mock.aplicacoes[0].statusProvedor, "PENDING");
   assertEquals(mock.aplicacoes[0].consultaMarca, marca);
 });
+
+Deno.test("PR-13: repassa motivo exato (estorno vs disputa) e valorEstornadoCentavos ignorando cancelados", async () => {
+  const aEst = avisoBase({ aviso_id: 801, recurso_id: "pay_pr13_1", cobranca_provedor_id: "pay_pr13_1" });
+  const aDisp = avisoBase({ aviso_id: 802, recurso_id: "pay_pr13_2", cobranca_provedor_id: "pay_pr13_2" });
+  const aParc = avisoBase({ aviso_id: 803, recurso_id: "pay_pr13_3", cobranca_provedor_id: "pay_pr13_3" });
+  const mock = mockSql([aEst, aDisp, aParc]);
+  const respostas = [
+    cobrancaAsaasJson({
+      id: "pay_pr13_1",
+      status: "REFUNDED",
+      refunds: [
+        { status: "DONE", value: 80.00 },
+        { status: "CANCELLED", value: 50.00 },
+        { status: "PENDING", value: 20.00 },
+      ],
+    }),
+    cobrancaAsaasJson({
+      id: "pay_pr13_2",
+      status: "CHARGEBACK_DISPUTE",
+      refunds: [],
+    }),
+    cobrancaAsaasJson({
+      id: "pay_pr13_3",
+      status: "RECEIVED",
+      refunds: [{ status: "DONE", value: 40.00 }],
+    }),
+  ];
+  let idx = 0;
+  const res = await handler(reqPost({ limite: 3 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, respostas[idx++])),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes.length, 3);
+
+  assertEquals(mock.aplicacoes[0].statusProvedor, "ESTORNO_OU_DISPUTA");
+  assertEquals(mock.aplicacoes[0].motivo, "refunded");
+  assertEquals(mock.aplicacoes[0].valorEstornadoCentavos, 10000);
+
+  assertEquals(mock.aplicacoes[1].statusProvedor, "ESTORNO_OU_DISPUTA");
+  assertEquals(mock.aplicacoes[1].motivo, "chargeback_dispute");
+  assertEquals(mock.aplicacoes[1].valorEstornadoCentavos, null);
+
+  assertEquals(mock.aplicacoes[2].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes[2].valorEstornadoCentavos, 4000);
+});
