@@ -34,8 +34,10 @@ deno test --allow-all --lock=deno.lock --frozen supabase/functions/ supabase/tem
   (`brew install colima docker` e
   `colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta`). Deixe o repositório dentro do
   seu `$HOME`: fora dele o `supabase test db` não enxerga os testes e responde `NOTESTS`.
+- Se o `supabase start` falhar ao montar o `docker.sock`, use `supabase start -x vector,logflare`.
 
-Os usuários e cenários de teste estão em [`supabase/README.md`](supabase/README.md).
+Os usuários e cenários de teste estão em [`supabase/README.md`](supabase/README.md). Essas contas
+não têm senha: a entrada nelas é só pelo código.
 
 ## Estrutura
 
@@ -63,9 +65,9 @@ As funções em `supabase/functions/`:
 |---|---|
 | Entrada e conta | `autenticar-senha`, `confirmar-dispositivo-otp`, `reenviar-dispositivo-otp`, `definir-senha`, `revogar-dispositivos`, `autenticar-social` (ainda não no ar), `entrar-demonstracao` (revisão da loja) |
 | Avisos | `despachar`, `enviar-push`, `enviar-email` |
-| Fotos | `enviar-midia`, `ler-midia`, `moderar-midia`, `expurgar-midias` |
+| Fotos | `enviar-midia`, `ler-midia`, `moderar-midia` |
 | Dados da pessoa e relatórios | `excluir-conta`, `exportar-meus-dados`, `exportar-turnos` |
-| Manutenção | `saude`, `limpar-contas-orfas` |
+| Manutenção | `saude`, `limpar-contas-orfas`, `expurgar-midias` |
 
 ## Ambientes
 
