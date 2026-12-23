@@ -120,7 +120,7 @@ $$;
 select ok(not has_function_privilege(r, f, 'execute'), r || ' não executa ' || f)
   from unnest(array['anon', 'authenticated']) r,
        unnest(array['privado.registrar_pedido_estorno(uuid, bigint, bigint, uuid)',
-                    'privado.reivindicar_pedido_estorno()',
+                    'privado.reivindicar_pedido_estorno(text)',
                     'privado.situacao_envio_estorno(text)',
                     'privado.reivindicar_envio_estorno(text, bigint)',
                     'privado.recusar_credencial_estorno(integer)',
@@ -168,9 +168,9 @@ select is(pg_temp.intencao(101), 'pendente_autorizacao', 'estado próprio na int
 select throws_ok(pg_temp.confirmar(21, 6), '23P01', null, 'enquanto não conclui, a posição segue presa');
 select throws_ok(pg_temp.confirmar(26, 3), '23P01', null, 'e a agenda também');
 select is(pg_temp.concluir(101, 'saldo_insuficiente'), 'aguardando', 'quem consulta não reabre envio');
-select is((select count(*)::int from privado.reivindicar_pedido_estorno()), 0, 'respeita a espera');
+select is((select count(*)::int from privado.reivindicar_pedido_estorno('emissora')), 0, 'respeita a espera');
 select pg_temp.passar('1 minute');
-select is((select acao from privado.reivindicar_pedido_estorno()), 'consultar', 'depois só consulta');
+select is((select acao from privado.reivindicar_pedido_estorno('emissora')), 'consultar', 'depois só consulta');
 select is(pg_temp.concluir(101, 'estado_desconhecido'), 'aguardando', 'estado desconhecido nunca conclui');
 
 -- ── 5. Total concluído libera uma vez ────────────────────────────────────────
@@ -224,7 +224,7 @@ select pg_temp.receber(3);
 select pg_temp.pedir(3, 13488, 13000, 105);
 select pg_temp.enviar();
 select pg_temp.passar('61 seconds');
-select is((select acao from privado.reivindicar_pedido_estorno()), 'consultar', 'enviando velho só consulta');
+select is((select acao from privado.reivindicar_pedido_estorno('emissora')), 'consultar', 'enviando velho só consulta');
 do $$
 begin
   for i in 1..6 loop
@@ -242,7 +242,7 @@ select pg_temp.pedir(4, 13488, 13000, 106);
 select is(privado.situacao_envio_estorno('emissora'), 'lugar_ocupado', 'o que ficou sem prova segura o lugar');
 select is(pg_temp.enviar(), null, 'e nada é enviado');
 select pg_temp.passar('2 hours');
-select privado.reivindicar_pedido_estorno();
+select privado.reivindicar_pedido_estorno('emissora');
 select is(pg_temp.alertas('estorno_segurando_fila'), 1, 'não para os outros em silêncio');
 create function pg_temp.liberar(chave_n int, conferencia text default 'painel do provedor') returns text language sql as $$
   select format('select privado.liberar_lugar_estorno(%L, ''operacao'', %L, ''sem estorno no provedor'')',
@@ -256,6 +256,7 @@ select throws_ok(pg_temp.liberar(105), 'PGRST', null, 'só há o que liberar uma
 select pg_temp.enviar();
 select is(pg_temp.concluir(106, 'credencial_recusada'), 'pendente', 'volta para a fila');
 select ok(not (select ativo from privado.pagamento_configuracao), 'e a geração para');
+update privado.pagamento_configuracao set estorno_ativo = true;
 select pg_temp.passar('1 hour');
 select pg_temp.enviar();
 select pg_temp.concluir(106, 'cancelado');
@@ -263,7 +264,7 @@ select is(pg_temp.intencao(106), 'recusada', 'cancelado no provedor não vira de
 
 -- ── 10. Saldo lido por nós e um por vez ─────────────────────────────────────
 update privado.pagamento_configuracao
-   set ativo = true, estorno_margem_centavos = null, estorno_reserva_minima_centavos = null;
+   set ativo = true, estorno_ativo = true, estorno_margem_centavos = null, estorno_reserva_minima_centavos = null;
 select pg_temp.cobrar(5);
 select pg_temp.receber(5);
 select pg_temp.pedir(5, 13488, 13000, 107);
@@ -342,7 +343,7 @@ select throws_ok(
   '23514', 'mudança de cobrança inválida', 'e o turno também');
 
 -- Em revisão com recebimento gravado: devolve até o que entrou, e isso basta para soltar.
-update privado.pagamento_configuracao set ativo = true;
+update privado.pagamento_configuracao set ativo = true, estorno_ativo = true;
 select pg_temp.cobrar(7);
 select throws_ok('select pg_temp.pedir(7, 100, 0, 109)', 'PGRST', null, 'sem recebimento, nem em revisão');
 select pg_temp.receber(7, 'revisao_manual', 10000);
@@ -479,9 +480,9 @@ select is((pg_temp.pedido(124)).proxima_em, privado.agora() + interval '10 minut
 select is(pg_temp.enviar(), 'enviar', 'desligar a geração não impede devolver');
 update privado.pagamento_configuracao set processamento_ativo = false;
 select pg_temp.passar('2 minutes');
-select is((select count(*)::int from privado.reivindicar_pedido_estorno()), 0, 'sem processamento não acompanha');
+select is((select count(*)::int from privado.reivindicar_pedido_estorno('emissora')), 0, 'sem processamento não acompanha');
 update privado.pagamento_configuracao set processamento_ativo = true;
-select is((select acao from privado.reivindicar_pedido_estorno()), 'consultar', 'ligado, acompanha');
+select is((select acao from privado.reivindicar_pedido_estorno('emissora')), 'consultar', 'ligado, acompanha');
 
 -- Vaga e posição `n` em dia próprio, além das oito do preparo.
 create function pg_temp.nova(n int) returns void language sql as $$

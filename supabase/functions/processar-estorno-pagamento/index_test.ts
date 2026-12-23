@@ -74,8 +74,8 @@ function cenario(
       saldosLidos.push(centavos);
       return Promise.resolve(tirar("enviar"));
     },
-    recusarCredencial: (http) => {
-      credenciais.push(http);
+    recusarCredencial: (_, http) => {
+      if (http !== null) credenciais.push(http);
       return Promise.resolve();
     },
     anotarCarteira: (_, motivo) => {
@@ -430,7 +430,7 @@ Deno.test("envio de estorno desligado: não lê saldo nem envia, mas acompanha o
     const r = await c.rodar(env({ ASAAS_ESTORNO_LIGADO: valor as string }));
     assertEquals(r.corpo.semEnvio, "estorno_desligado");
     assertEquals(c.conclusoes.length, 1);
-    assertEquals([c.leiturasDeSaldo(), c.leiturasDeCarteira(), c.posts().length], [0, 0, 0]);
+    assertEquals([c.leiturasDeSaldo(), c.leiturasDeCarteira(), c.posts().length], [0, 1, 0]);
   }
 });
 
@@ -479,4 +479,33 @@ Deno.test("o provedor devolve outra cobrança: não envia", async () => {
   await c.rodar();
   assertEquals(c.conclusoes.map((x) => x.resultado), ["revisao_sem_envio"]);
   assertEquals(c.posts().length, 0);
+});
+
+Deno.test("A10: carteira de outra conta bloqueia ANTES da 1ª consulta (sem GET /payments nem revisao_manual)", async () => {
+  const c = cenario(
+    [pedido({ acao: "consultar" }), pedido({ acao: "enviar" })],
+    () => [404, {}],
+    undefined,
+    () => [200, { hasMore: false, data: [{ id: "wal_outra" }] }],
+  );
+  const r = await c.rodar();
+  assertEquals(r.corpo.semEnvio, "chave_de_outra_conta");
+  assertEquals(c.leiturasDeCarteira(), 1);
+  assertEquals(c.chamadas.length, 0);
+  assertEquals(c.conclusoes.length, 0);
+  assertEquals(c.anotacoes, ["chave_de_outra_conta"]);
+});
+
+Deno.test("A10: sem ASAAS_CONTA_EMISSORA_ID ou ASAAS_CARTEIRA_EMISSORA_ID não consulta nem envia", async () => {
+  const casos: Record<string, string>[] = [
+    { ASAAS_CONTA_EMISSORA_ID: "" },
+    { ASAAS_CARTEIRA_EMISSORA_ID: "" },
+  ];
+  for (const extra of casos) {
+    const c = cenario([pedido({ acao: "consultar" })], () => [200, cobranca()]);
+    await c.rodar(env(extra));
+    assertEquals(c.leiturasDeCarteira(), 0);
+    assertEquals(c.chamadas.length, 0);
+    assertEquals(c.conclusoes.length, 0);
+  }
 });
