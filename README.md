@@ -1,237 +1,126 @@
 # frila-backend
 
-Backend do **Frila**, a plataforma de contratação por turno avulso que nasce no Distrito
-Federal. Supabase: Postgres com PostGIS, autenticação por código no e-mail, as regras do
-ciclo em funções RPC, e o despacho fora da requisição com `pg_cron`, `pgmq` e Edge
-Functions.
+Servidor do **Frila**, em Supabase. Tem o banco de dados e as migrações, as regras de vaga,
+turno e check-in, as funções do servidor, os avisos no celular e por e-mail, os testes e os
+alertas.
 
-O ciclo que este repositório fecha:
+O Frila liga bares, restaurantes e eventos do Distrito Federal a profissionais por turno. A
+entrada é por e-mail e senha; em aparelho novo, o servidor pede também um código enviado por
+e-mail.
 
-```
-publicar → notificar → candidatar → confirmar → executar → avaliar
-```
-
-Loja em 13/11/2026. O que o Frila é hoje está em
-[`produto/AGORA.md`](https://github.com/FrilaApp/frila-docs/blob/main/produto/AGORA.md), no frila-docs;
-o plano de trabalho, no [quadro do Trello](https://trello.com/b/0eyqvbRJ/frila).
+O que o produto é hoje está em
+[`produto/AGORA.md`](https://github.com/FrilaApp/frila-docs/blob/main/produto/AGORA.md), e o
+trabalho em andamento, no [Trello](https://trello.com/b/TQ5MBmop/frila). Os dois links têm
+acesso só do time.
 
 ## Rodar
 
-```bash
-cp .env.example .env      # e preencha
-supabase start            # sobe Postgres, Auth, PostgREST e a caixa de e-mail local
-supabase db reset         # aplica as migrações e o seed do zero
-supabase test db          # pgTAP
-```
-
-O `supabase start` imprime a URL, a chave anônima e o endereço do **Inbucket**, onde o
-código de entrada por e-mail chega sem envio real. Precisa do Docker aberto.
-
-Para o despacho local, preencha `AGENDADOR_SECRET` no `.env`. O
-`ciclo-completo.sh` aplica esse valor ao banco local antes de executar o fluxo; não
-versione o segredo.
-
-### Sem Docker Desktop: Colima
-
-Funciona com o [Colima](https://github.com/abiosoft/colima) no lugar do Docker Desktop
-(medido com Colima 0.10.3 e Docker 29, em Apple Silicon):
+Precisa de Docker, da [CLI do Supabase](https://supabase.com/docs/guides/local-development)
+(a CI usa a 2.121.0) e do [Deno](https://deno.com) 2.
 
 ```bash
-brew install colima docker
-colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta
-supabase start -x vector,logflare
+cp .env.example .env      # preencha AGENDADOR_SECRET com um valor qualquer, só para o local
+supabase start            # sobe o banco, o login, a API e a caixa de e-mail local
+supabase db reset         # recria o banco: migrações e dados de teste
+supabase test db          # testes do banco (pgTAP)
+./scripts/ciclo-completo.sh   # fluxo por HTTP: conta, vaga, candidatura e recusas
+deno test --allow-all --lock=deno.lock --frozen supabase/functions/ supabase/templates/
 ```
 
-- **`-x vector,logflare` é obrigatório.** O container `vector` monta o socket do Docker,
-  e no Colima isso falha com `error while creating mount source path
-  '.../.colima/default/docker.sock': operation not supported`. O pgTAP e o ciclo não usam
-  nenhum dos dois. A CI já sobe sem eles.
-- **O repositório precisa estar dentro do `$HOME`.** O Colima só compartilha o home com a
-  VM. Fora dele, o `supabase test db` responde `Files=0, Tests=0, Result: NOTESTS`, sem
-  erro, porque o container do `pg_prove` enxerga a pasta de testes vazia.
-- O Colima não volta sozinho depois de reiniciar o Mac: `colima start` de novo, ou
-  `brew services start colima`.
-- O aviso `docker-credential-desktop not found` é inofensivo.
+- Os e-mails do ambiente local não saem de verdade: aparecem em http://127.0.0.1:54324.
+- O `ciclo-completo.sh` precisa do `AGENDADOR_SECRET`, que ele grava no banco local.
+- `supabase stop` desliga tudo.
+- No macOS sem Docker Desktop, o [Colima](https://github.com/abiosoft/colima) funciona
+  (`colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta`). Deixe o repositório dentro
+  do seu `$HOME`: fora dele o `supabase test db` não enxerga os testes e responde `NOTESTS`.
 
-| Comando | O que faz |
-|---|---|
-| `supabase start` / `stop` | Ambiente local |
-| `supabase db reset` | Recria o banco aplicando todas as migrações e o seed |
-| `supabase migration new <nome>` | Cria uma migração datada |
-| `supabase test db` | Roda o pgTAP de `supabase/tests/` |
-| `supabase db push` | Aplica as migrações no projeto remoto |
-| `./scripts/desvio.sh <ref>` | Compara o projeto remoto com o que as migrações constroem |
-| `./scripts/teste-entrega.sh` | Autoteste da janela de manutenção e do desvio |
-| `./scripts/ciclo-completo.sh` | Smoke test: `criar_conta` → `publicar_vaga` → `candidatar` → check-in → `avaliar` |
+Os usuários e cenários de teste estão em [`supabase/README.md`](supabase/README.md).
 
 ## Estrutura
 
 ```
 supabase/
-├── migrations/    DDL datado e imutável. Correção é migração nova, nunca edição
-├── functions/     Edge Functions (Deno): despacho, push, excluir-conta, exportação
-├── seed.sql       Só o catálogo de funções. Dado de teste fica em tests/
-└── tests/         pgTAP — um teste por CHECK e por política, com o nome da regra
+├── migrations/    Esquema e regras do banco. Migração aplicada não se edita
+├── functions/     Funções do servidor (Edge Functions, em Deno)
+├── templates/     Modelos dos e-mails de acesso e a página do código
+├── tests/         Testes do banco (pgTAP)
+├── operacao/      Roteiros e SQL de operação
+├── seed.sql       Dados que todo ambiente precisa (vai também para os remotos)
+└── cenarios.sql   Dados de teste (só local e CI)
 
-contrato/openapi.yaml   Espelho do contrato do Frila. Divergência quebra a CI
-scripts/                ciclo-completo e demais scripts de operação
+contrato/                      Cópia do contrato da API (openapi.yaml)
+scripts/                       Testes de fluxo e de corrida, publicação, backup e operação
+docs/                          Runbooks, decisões e guias
+vigia-cloudflare/              Vigia externo da saúde do servidor (Worker da Cloudflare)
+lembrete-segredos-cloudflare/  Aviso de chave perto de vencer (Worker da Cloudflare)
+.github/workflows/             CI, publicação, backup e alertas
 ```
+
+As funções em `supabase/functions/`:
+
+| Assunto | Funções |
+|---|---|
+| Entrada e conta | `autenticar-senha`, `confirmar-dispositivo-otp`, `reenviar-dispositivo-otp`, `definir-senha`, `revogar-dispositivos`, `autenticar-social` (ainda não no ar), `entrar-demonstracao` (revisão da loja) |
+| Avisos | `despachar`, `enviar-push`, `enviar-email` |
+| Fotos | `enviar-midia`, `ler-midia`, `moderar-midia`, `expurgar-midias` |
+| Dados da pessoa e relatórios | `excluir-conta`, `exportar-meus-dados`, `exportar-turnos` |
+| Manutenção | `saude`, `limpar-contas-orfas` |
 
 ## Ambientes
 
 | Ambiente | Para quê |
 |---|---|
-| local | Cada dev, com `supabase start`. Migração destrutiva e teste de corrida moram aqui |
-| `frila-dev` | Compartilhado: integração com o iOS e o TestFlight |
-| `frila-prod` | Produção (`hbjkkcenbudiezmamiak` · `sa-east-1`), usada pelo app da App Store. Deploy via tag `backend-v*` com aprovação de revisor |
-
-A chave de serviço fica fora do app e fora do git: só o agendador e a CI a usam.
-
-### Antes de aplicar no frila-dev ou em produção
-
-Configure `frila.agendador_secret` no banco e o mesmo valor como
-`AGENDADOR_SECRET` na Edge Function `despachar` **antes** de aplicar a migração do
-motor de despacho. Sem os dois valores, `publicar_vaga` falha ao enfileirar o
-despacho.
-
-### Entrega contínua (#207)
-
-Ninguém aplica migração nem publica Edge Function à mão. O workflow `Entrega`
-(`.github/workflows/entrega.yml`) faz isso:
-
-| Quando | O que acontece |
-|---|---|
-| Merge na `develop` que muda `supabase/` | Migrações e semente no `frila-dev` (`scripts/aplicar-remoto.sh`), `supabase functions deploy` e a comparação de desvio |
-| Todo dia às 8h | Só a comparação de desvio no `frila-dev` |
-| Tag `backend-v*` num commit da `develop` | Pede aprovação no Environment `frila-prod`, confere a janela abaixo e faz o mesmo no `frila-prod` |
-
-Para publicar em produção: `git tag backend-v0.3.0 origin/develop && git push origin
-backend-v0.3.0`, e um revisor aprova em *Actions*. Dentro da janela proibida, quando a RNF12 está ativa (`RNF12_ATIVA=1`), o job recusa;
-rode de novo depois das 2h.
-
-**Desvio.** `scripts/desvio.sh <project_ref>` compara o remoto com o banco que as
-migrações constroem do zero: tabelas, colunas, restrições, índices, funções (corpo em md5),
-quem pode executar cada uma, privilégios, políticas de RLS, gatilhos, visões e os jobs do
-pg_cron. O que foi mudado pelo painel aparece como `+` (só no remoto) ou `-` (só no
-repositório) e falha o workflow. Não usa `supabase db diff --linked` porque ele pede a
-senha do banco. Para rodar na máquina: `supabase start` e depois o script, com o token
-no `.env`.
-
-**O que continua manual**, uma vez por projeto: o `frila.agendador_secret` no banco e os
-segredos das Edge Functions (`supabase secrets set`). O `aplicar-remoto.sh` recusa seguir
-sem o segredo do agendador, porque sem ele `publicar_vaga` falha.
-
-**Configuração no GitHub:** Environments `frila-dev` e `frila-prod`, cada um com o secret
-`SUPABASE_ACCESS_TOKEN`; o `frila-prod` com revisores obrigatórios. O repositório é
-público: nenhum segredo vai para o workflow.
-
-### Janela de migração (RNF12)
-
-**Hoje desligada:** a janela só volta com 10 mil usuários ativos (decisão do Cauê, 08/11/2026). Até lá, o workflow Entrega não confere o horário (o passo só roda com a variável do repositório `RNF12_ATIVA=1`). Quando voltar, vale a regra abaixo.
-
-Migração em `frila-prod` **nunca** de quinta a domingo entre 16h e 2h, horário de
-Brasília (19h às 5h UTC). É o pico do food service, e um turno que não abre porque o
-banco está em manutenção é um turno perdido para as duas partes.
-
-| Dia | Pode migrar |
-|---|---|
-| Segunda | A partir das 2h (o pico de domingo termina às 2h de segunda) |
-| Terça e quarta | O dia inteiro |
-| Quinta | Até 15h59 |
-| Sexta, sábado e domingo | Das 2h às 15h59 |
-
-Mudança destrutiva segue em duas fases (adiciona e escreve nos dois, depois remove), e
-cada fase respeita a janela. No `frila-dev` a janela não vale, mas avise no grupo antes
-de aplicar em dia de TestFlight.
-
-### Limite de escrita por conta
-
-Cada conta autenticada faz no máximo **60 escritas por minuto**; a seguinte recebe
-`429 limite_excedido` até o minuto virar. A conferência roda antes de cada requisição,
-pela opção `pgrst.db_pre_request` do papel `authenticator`
-(`requisicao.conferir_limite()`), e conta só o que não é GET: toda leitura do contrato é
-GET. Anônimo e `service_role` não contam. O teto muda por migração nova em
-`privado.limite_de_escrita_por_minuto()`.
-
-Num projeto remoto, confira depois de aplicar a migração `20260929220000`:
-
-```sql
-select setconfig from pg_db_role_setting s join pg_roles r on r.oid = s.setrole
- where r.rolname = 'authenticator';   -- traz pgrst.db_pre_request=requisicao.conferir_limite
-```
-
-### Painel de métricas e contas da equipe
-
-As views de métricas do funil residem no schema `metrica` (`metrica.funil_geral`, `metrica.funil_por_estabelecimento`, `metrica.funil_por_dia`), com acesso restrito a `service_role`. Podem ser consultadas diretamente pelo terminal:
-
-```bash
-./scripts/funil.sh
-```
-
-As contas de demonstração (`usuario.demonstracao = true`) e as contas da Equipe Frila são automaticamente excluídas de todas as etapas do funil. Para marcar uma conta como da equipe, insira o `usuario_id` na tabela privada `privado.conta_equipe` por inserção manual via `service_role`:
-
-```sql
-insert into privado.conta_equipe (usuario_id) values ('<uuid-do-usuario>');
-```
+| local | A máquina de cada pessoa, com `supabase start` |
+| `frila-dev` | Compartilhado pelo time, para integrar com os apps |
+| `frila-prod` | Produção |
 
 ### Limites do plano gratuito do Supabase
 
-Os dois projetos remotos rodam no plano gratuito, e o plano cobra o preço assim:
+No plano gratuito são no máximo dois projetos ativos, o projeto pausa depois de 1 semana sem
+uso, não há backup automático e as cotas são somadas na organização (o uso do `frila-dev`
+consome a cota do `frila-prod`). Os números estão na
+[página de preços](https://supabase.com/pricing), e a escolha do plano, em
+[`docs/decisoes/D03-plano-do-supabase.md`](docs/decisoes/D03-plano-do-supabase.md).
 
-- **Dois projetos ativos por organização.** `frila-dev` e `frila-prod` ocupam os dois.
-  Um terceiro projeto, mesmo de teste, obriga a pausar um deles.
-- **Pausa depois de 1 semana sem uso.** Um projeto parado volta pelo painel, mas enquanto
-  isso o app que aponta para ele não funciona. Vale para o `frila-dev` em semana sem
-  TestFlight.
-- **Nenhum backup automático.** O backup do `frila-prod` é nosso (cartão `S3 · Infra ·
-  Backup lógico diário do frila-prod e ensaio de restauração`).
-- **Cotas mensais somadas na organização.** Invocações de Edge Function e tráfego de
-  saída são contados para os dois projetos juntos. Um laço no despacho do `frila-dev`
-  consome a cota do `frila-prod`.
+## Como se publica
 
-Os números exatos de cada cota mudam; a fonte é a
-[página de preços do Supabase](https://supabase.com/pricing).
+Migração e função não são aplicadas à mão. O workflow
+[`Entrega`](.github/workflows/entrega.yml) faz isso:
 
-### Backup lógico e ensaio de restauração (RNF12, cartão mwdFSEHe)
+| Quando | O que acontece |
+|---|---|
+| Merge na `develop` que muda o banco ou as funções | Publica no `frila-dev` |
+| Tag `backend-v*` num commit da `develop` | Publica no `frila-prod`, depois da aprovação de um revisor |
 
-O que existe hoje é o **ensaio**: `./scripts/ensaio-restauracao.sh` gera o dump do banco
-local (`public`, `privado`, `metrica`, `requisicao` e `auth`), empacota e cifra com AES-256
-(`openssl`, chave em `BACKUP_ENCRYPTION_KEY` ou efêmera), restaura num banco descartável,
-**compara a contagem de linhas por tabela com a origem**, roda o pgTAP de estrutura e RLS no
-banco restaurado e imprime o tempo de cada etapa (é o número que vai para o cartão).
-`./scripts/teste-ensaio-restauracao.sh` é o autoteste (7 casos, incluindo os que provam que
-restauração com dado perdido e estrutura quebrada reprovam). O workflow `.github/workflows/ensaio-backup.yml` roda o autoteste às 04h de Brasília e sob
-demanda, sem segredo e sem guardar artefato (o repositório é público).
+As migrações vão pelo `scripts/aplicar-remoto.sh`, e não por `supabase db push`. Os segredos
+de cada projeto são configurados à parte, uma vez (veja o começo do workflow).
 
-**Backup diário do `frila-prod` (issue #352, RNF12):** implementado no workflow
-`.github/workflows/backup-prod.yml`, executado diariamente às 04:00 BRT (07:00 UTC) e sob
-demanda (`workflow_dispatch`). Utiliza o Environment dedicado `frila-backup` (sem revisores
-obrigatórios, evitando bloqueios na rotina noturna), executa `scripts/backup-logico.sh` com
-cifra `age` e envia o pacote v2 cifrado diretamente para um bucket S3-compatível (Cloudflare R2
-ou Backblaze B2) com retenção de 14 dias via Lifecycle Rule no storage. Lista de segredos no
-Environment `frila-backup`: `BACKUP_DB_URL`, `BACKUP_PUBLIC_KEY`, `BACKUP_S3_ENDPOINT`,
-`BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID` e `BACKUP_S3_SECRET_ACCESS_KEY`.
+**Desvio.** O `scripts/desvio.sh` compara o banco remoto com o que as migrações constroem e
+acusa o que foi mudado por fora. Roda depois de cada publicação e uma vez por dia no
+`frila-dev`.
+
+A janela que impede publicar em produção de quinta a domingo, das 16h às 2h, está desligada.
+Como religar e como voltar uma versão:
+[`docs/RunbookHotfixERollback.md`](docs/RunbookHotfixERollback.md).
+
+## Como se trabalha
+
+- A branch nasce de `origin/develop` (`<tipo>/<assunto>`) e o PR vai para `develop`. A `main`
+  recebe só releases.
+- Um assunto por PR, pequeno. Lógica nova entra com teste.
+- Mudou uma função pública da API? O contrato muda junto, primeiro no `frila-docs`.
+- As regras completas, para pessoas e agentes de IA, estão no [`AGENTS.md`](AGENTS.md).
 
 ## Onde está o resto
 
 | O quê | Onde |
 |---|---|
-| Histórico formal de versões (1.0.0+) | [`CHANGELOG.md`](CHANGELOG.md) |
-| Documentos de produto e contrato da API | [`FrilaApp/frila-docs`](https://github.com/FrilaApp/frila-docs) |
-| App iOS | [`FrilaApp/frila-frontend`](https://github.com/FrilaApp/frila-frontend) · `iOS/` |
-
-> A ponte da Bancada (vault de registros e `bancada-sync`) foi descontinuada em 04/11/2026.
-
-> O cartão `S0 · Infra · Criar o projeto no Supabase` diz que o backend fica em
-> `Frila/supabase/`. Mudou em 22/09: o código do backend vive aqui. O contrato continua
-> nascendo no repositório do Frila e é espelhado em `contrato/`.
-
-## Como se trabalha
-
-Um cartão do Trello por vez, do quadro ao merge.
-
-- **Branch base e destino de PR: SEMPRE `develop`**: todo branch parte de `origin/develop` (`git fetch origin develop && git checkout -b sX/<slug> origin/develop`), todo PR deve ser aberto com `--base develop` (`gh pr create --base develop`), e o merge de PR aprovado entra exclusivamente na `develop`. A branch `main` é estritamente reservada para releases estáveis de produção.
-- O pipeline, os agentes e as regras que o código segue estão em [`AGENTS.md`](AGENTS.md).
+| Versões | [`CHANGELOG.md`](CHANGELOG.md) |
+| Apps iPhone, Android e web | [`FrilaApp/frila-frontend`](https://github.com/FrilaApp/frila-frontend) |
+| Produto e contrato da API (acesso só do time) | [`FrilaApp/frila-docs`](https://github.com/FrilaApp/frila-docs) |
+| Backup diário e restauração | [`docs/BackupDoProd.md`](docs/BackupDoProd.md) e o [ensaio](.github/workflows/ensaio-backup.yml) |
+| Métricas do funil | [`docs/PainelDoPiloto.md`](docs/PainelDoPiloto.md). Para tirar uma conta da equipe das métricas, inclua o `usuario_id` em `privado.conta_equipe` |
+| Incidentes e plantão | [`docs/RUNBOOK-INCIDENTES.md`](docs/RUNBOOK-INCIDENTES.md) e [`docs/RunbookPlantao.md`](docs/RunbookPlantao.md) |
 
 ## Time
 
