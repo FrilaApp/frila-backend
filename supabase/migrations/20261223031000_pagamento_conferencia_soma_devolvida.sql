@@ -24,6 +24,52 @@ $$;
 
 revoke all on function privado.sinal_devolucao_extrato(text) from public, anon, authenticated;
 
+-- Estornar cobrança em garantia solta o bloqueio antes do vencimento (sandbox, 23/12/2026). Só é "nosso
+-- estorno" com as três provas: a saída aparece no extrato no MESMO dia, há pedido nosso enviado ou
+-- concluído, e o total devolvido da cobrança cabe no que pedimos. Faltando uma, o alerta segue.
+-- Limite: o extrato só tem data; liberação por outra via no mesmo dia do nosso estorno não se distingue.
+create function privado.desbloqueio_do_nosso_estorno(
+  p_cobranca_id uuid,
+  p_data date,
+  p_linhas jsonb
+)
+returns boolean
+language sql stable security definer set search_path = '' as $$
+  with c as (
+    select conta_emissora_id, provedor_cobranca_id, numero_fatura_provedor
+      from privado.pagamento_cobranca
+     where id = p_cobranca_id
+  ),
+  -- Linhas do dia vêm do parâmetro: no meio do laço a tabela ainda não tem as que seguem o desbloqueio.
+  do_dia as (
+    select nullif(btrim(e.value ->> 'id'), '') as lancamento_id,
+           privado.sinal_devolucao_extrato(upper(btrim(e.value ->> 'tipo'))) as sinal,
+           (e.value ->> 'valor_centavos')::bigint as valor,
+           nullif(btrim(e.value ->> 'data'), '')::date as data
+      from c, jsonb_array_elements(p_linhas) e
+     where nullif(btrim(e.value ->> 'cobranca_id'), '') = c.provedor_cobranca_id
+        or (nullif(btrim(e.value ->> 'cobranca_id'), '') is null
+            and nullif(btrim(e.value ->> 'fatura'), '') = c.numero_fatura_provedor)
+  ),
+  todas as (
+    select lancamento_id, sinal, valor from do_dia
+    union
+    select l.lancamento_id, privado.sinal_devolucao_extrato(l.tipo), l.valor_centavos
+      from c
+      join privado.pagamento_extrato_linha l on l.conta_emissora_id = c.conta_emissora_id
+     where l.provedor_cobranca_id = c.provedor_cobranca_id
+        or (l.provedor_cobranca_id is null and l.numero_fatura_provedor = c.numero_fatura_provedor)
+  )
+  select exists (select 1 from do_dia d where d.sinal = 1 and d.data = p_data)
+     and (select sum(t.sinal * abs(t.valor)) from todas t where t.sinal is not null)
+         <= (select sum(p.valor_centavos)
+               from privado.pagamento_pedido_estorno p
+              where p.cobranca_id = p_cobranca_id
+                and p.estado in ('concluido', 'enviando', 'incerto', 'aguardando'))
+$$;
+
+revoke all on function privado.desbloqueio_do_nosso_estorno(uuid, date, jsonb) from public, anon, authenticated;
+
 create or replace function privado.registrar_extrato_e_conferir_dia(
   p_conta_emissora_id text,
   p_dia date,
@@ -194,8 +240,11 @@ begin
       end if;
 
       if v_c.id is null
-         or v_r.garantia_vence_em is null
-         or coalesce(v_data, p_dia) < (v_r.garantia_vence_em at time zone 'America/Sao_Paulo')::date then
+         or (
+           (v_r.garantia_vence_em is null
+             or coalesce(v_data, p_dia) < (v_r.garantia_vence_em at time zone 'America/Sao_Paulo')::date)
+           and privado.desbloqueio_do_nosso_estorno(v_c.id, coalesce(v_data, p_dia), p_linhas) is not true
+         ) then
         if not exists (
           select 1
             from privado.falha_execucao f

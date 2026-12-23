@@ -1,7 +1,7 @@
 -- PR-11b: conferência diária do extrato da emissora, diferenças, alertas, fechamento e retenção.
 
 begin;
-select plan(70);
+select plan(77);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -33,11 +33,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Teste', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 20) i;
+from generate_series(1, 24) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 20) i
+  from generate_series(1, 24) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 insert into privado.pagamento_configuracao (ativo, processamento_ativo, taxa_bps, pagador_taxa)
@@ -575,6 +575,58 @@ select is(
   1,
   'tipo desconhecido alerta uma vez por tipo por dia'
 );
+
+-- ── 8e. Desbloqueio de garantia que vem do nosso estorno (sandbox, 23/12/2026) ─
+-- No Asaas, o estorno de cobrança em garantia solta o bloqueio antes do vencimento: a fatura aparece com
+-- PAYMENT_CUSTODY_BLOCK_REVERSAL (sem paymentId) e, no mesmo dia, PAYMENT_REVERSAL.
+create function pg_temp.desbloqueio(n int, id text, dia text default '2026-12-20') returns jsonb language sql as $$
+  select jsonb_build_object('id', id, 'tipo', 'PAYMENT_CUSTODY_BLOCK_REVERSAL', 'valor_centavos', 81, 'data', dia,
+    'fatura', '9960' || n)
+$$;
+create function pg_temp.alertas_de(lanc text) returns int language sql as $$
+  select count(*)::int from privado.falha_execucao
+   where origem = 'conferir_extrato' and codigo = 'extrato_desfazimento_bloqueio_inesperado'
+     and detalhes ->> 'lancamento_id' = lanc
+$$;
+
+select pg_temp.criar_cobranca(16);  -- estorno concluído, sem linha de repasse
+select pg_temp.pedido_estorno(16, 13488, 'concluido');
+select pg_temp.criar_cobranca(17);  -- estorno ainda em curso, garantia com vencimento à frente
+select pg_temp.pedido_estorno(17, 13488, 'aguardando');
+select privado.aplicar_consulta_garantia_repasse(
+  pg_temp.chave(57), 'active', 'esc_996_17', '2026-12-25 12:00:00+00'::timestamptz, null, null
+);
+select pg_temp.criar_cobranca(18);  -- devolvida por fora: não há pedido nosso
+select pg_temp.criar_cobranca(19);  -- nosso pedido foi recusado
+select pg_temp.pedido_estorno(19, 13488, 'recusado');
+select pg_temp.criar_cobranca(20);  -- temos estorno, mas o extrato não mostra a saída
+select pg_temp.pedido_estorno(20, 13488, 'concluido');
+select pg_temp.criar_cobranca(21);  -- desbloqueio em dia anterior ao estorno
+select pg_temp.pedido_estorno(21, 13488, 'concluido');
+select pg_temp.criar_cobranca(22);  -- saiu mais do que pedimos
+select pg_temp.pedido_estorno(22, 13488, 'concluido');
+
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-19', jsonb_build_array(
+  pg_temp.desbloqueio(21, 'ftn_u21', '2026-12-19')
+));
+-- O desbloqueio vem ANTES da saída, como no extrato real.
+select privado.registrar_extrato_e_conferir_dia('emissora', '2026-12-20', jsonb_build_array(
+  pg_temp.desbloqueio(16, 'ftn_u16'), pg_temp.devolucao(16, 'ftn_r16', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.desbloqueio(17, 'ftn_u17'), pg_temp.devolucao(17, 'ftn_r17', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.desbloqueio(18, 'ftn_u18'), pg_temp.devolucao(18, 'ftn_r18', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.desbloqueio(19, 'ftn_u19'), pg_temp.devolucao(19, 'ftn_r19', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.desbloqueio(20, 'ftn_u20'),
+  pg_temp.devolucao(21, 'ftn_r21', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.desbloqueio(22, 'ftn_u22'), pg_temp.devolucao(22, 'ftn_r22', 'PAYMENT_REVERSAL', -13488),
+  pg_temp.devolucao(22, 'ftn_r22b', 'PAYMENT_REVERSAL', -13488)
+));
+select is(pg_temp.alertas_de('ftn_u16'), 0, 'desbloqueio do nosso estorno concluído não alerta');
+select is(pg_temp.alertas_de('ftn_u17'), 0, 'desbloqueio do nosso estorno em curso não alerta');
+select is(pg_temp.alertas_de('ftn_u18'), 1, 'devolução sem pedido nosso: o desbloqueio segue alertando');
+select is(pg_temp.alertas_de('ftn_u19'), 1, 'pedido recusado não cala o desbloqueio');
+select is(pg_temp.alertas_de('ftn_u20'), 1, 'desbloqueio sem saída de estorno no extrato alerta, mesmo com pedido nosso');
+select is(pg_temp.alertas_de('ftn_u21'), 1, 'desbloqueio em dia anterior à saída do estorno alerta');
+select is(pg_temp.alertas_de('ftn_u22'), 1, 'devolvido acima do que pedimos não cala o desbloqueio');
 
 -- ── 9. Retenção configurável de linhas do extrato (piso 7 dias) ──────────────
 select is(privado.limpar_extrato_antigo(), 0, 'sem extrato_retencao_dias configurado não apaga nada');
