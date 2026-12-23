@@ -1,6 +1,6 @@
 -- Testes pgTAP da anonimização de dados da casa PF sem membros após 15 dias (migração 20261223050000).
 begin;
-select plan(24);
+select plan(25);
 
 -- ── 1. Privilégios da função auxiliar ─────────────────────────────────────────
 select ok(
@@ -275,6 +275,36 @@ select ok(
      'Plano Piloto'
    ) ->> 'id') is not null,
   '24. CPF da casa PF anonimizada fica livre para novo cadastro em cadastrar_estabelecimento'
+);
+
+-- 25. Turno antigo da casa PF anonimizada continua legível em public.meus_turnos
+select set_config('request.jwt.claim.sub', 'a0000000-0000-4000-8000-000000000947', true);
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000947","role":"authenticated"}', true);
+select ok(
+  (
+    with item as (
+      select elem as t
+        from jsonb_array_elements(
+          public.meus_turnos('2026-11-01 00:00:00+00'::timestamptz, '2026-12-31 00:00:00+00'::timestamptz)
+        ) as elem
+       where elem ->> 'id' = 'f2000000-0000-4000-8000-000000000942'
+    )
+    select exists (
+      select 1
+        from item
+       where coalesce(t -> 'vaga' ->> 'funcao', '') <> ''
+         and (t -> 'vaga' ->> 'inicio_em')::timestamptz = '2026-11-28 12:00:00+00'::timestamptz
+         and (t -> 'vaga' ->> 'fim_em')::timestamptz = '2026-11-28 18:00:00+00'::timestamptz
+         and (t -> 'vaga' ->> 'valor_centavos')::bigint = 20000
+         and (t ->> 'valor_acordado_centavos')::bigint = 20000
+         and t -> 'vaga' ->> 'local' = 'SQN 308 Bloco B Ap 101'
+         and t -> 'contraparte' ->> 'nome' = 'Conta encerrada'
+         and (t -> 'avaliacao' ->> 'resposta')::boolean = true
+         and (t -> 'contraparte' -> 'reputacao' ->> 'positivas')::int = 4
+         and (t -> 'contraparte' -> 'reputacao' ->> 'total')::int = 5
+    )
+  ),
+  '25. turno antigo da casa PF anonimizada continua legível em public.meus_turnos (função, data, valor, local, avaliação, reputação e nome Conta encerrada)'
 );
 
 select * from finish();
