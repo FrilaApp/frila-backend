@@ -1,6 +1,6 @@
 -- Testes pgTAP da anonimização de dados da casa PF sem membros após 15 dias (migração 20261223050000).
 begin;
-select plan(26);
+select plan(29);
 
 -- ── 1. Privilégios da função auxiliar ─────────────────────────────────────────
 select ok(
@@ -330,6 +330,28 @@ select ok(
       ) f
   ),
   '26. excluir_conta e aceitar_convite_membro travam public.estabelecimento FOR NO KEY UPDATE antes de vaga/convite_membro'
+);
+
+-- 27-29. Cobertura de comportamento da restrição estabelecimento_anonimizacao_coerente (mutação)
+select throws_ok(
+  $$update public.estabelecimento set documento = null where id = 'e0000000-0000-4000-8000-000000000944'$$,
+  '23514',
+  null,
+  '27. casa não anonimizada não pode ter documento nulo (estabelecimento_anonimizacao_coerente)'
+);
+
+select throws_ok(
+  $$update public.estabelecimento set ponto = null where id = 'e0000000-0000-4000-8000-000000000944'$$,
+  '23514',
+  null,
+  '28. casa não anonimizada não pode ter ponto nulo (estabelecimento_anonimizacao_coerente)'
+);
+
+select throws_ok(
+  $$update public.estabelecimento set anonimizado_em = '2026-12-16 12:00:00+00'::timestamptz where id = 'e0000000-0000-4000-8000-000000000943'$$,
+  '23514',
+  null,
+  '29. casa marcada como anonimizada não pode manter documento/ponto preenchidos (estabelecimento_anonimizacao_coerente)'
 );
 
 select * from finish();
