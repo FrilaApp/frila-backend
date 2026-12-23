@@ -55,8 +55,16 @@ begin
   values (pg_temp.chave(30 + n), pg_temp.chave(20 + n), pg_temp.chave(1), pg_temp.chave(3));
   insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
   values (pg_temp.chave(40 + n), pg_temp.chave(30 + n), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
-  insert into public.turno (id, posicao_id, valor_acordado_centavos)
-  values (pg_temp.chave(80 + n), pg_temp.chave(20 + n), 13000);
+  insert into public.turno (id, posicao_id, valor_acordado_centavos, checkin_em, checkin_tipo, checkin_distancia_m, verificacao)
+  values (
+    pg_temp.chave(80 + n),
+    pg_temp.chave(20 + n),
+    13000,
+    case when cancelar_turno then null else privado.agora() end,
+    case when cancelar_turno then null else 'geolocalizado'::public.tipo_registro end,
+    case when cancelar_turno then null else 50 end,
+    case when cancelar_turno then 'pendente'::public.verificacao_turno else 'verificado'::public.verificacao_turno end
+  );
   update privado.pagamento_cobranca
      set cobranca_estado = 'recebida',
          conta_emissora_id = 'emissora',
@@ -294,9 +302,10 @@ select is(
 );
 
 -- Estorno parcial concluído só da taxa (0 do repasse) -> segue livre com DONE.
-select pg_temp.cobrar_e_receber(14, true);
-update privado.pagamento_devolucao_pendente set situacao = 'processada' where cobranca_id = pg_temp.chave(54);
-select (privado.registrar_pedido_estorno(pg_temp.chave(54), 488, 0, pg_temp.chave(214))).id;
+select pg_temp.cobrar_e_receber(14);
+select (privado.registrar_pedido_estorno_operacao(
+  pg_temp.chave(54), 488, 0, pg_temp.chave(214), 'op_995', 'ref_taxa', 'acordo_operacao'
+)).id;
 select (privado.concluir_pedido_estorno(
   (select id from privado.pagamento_pedido_estorno where cobranca_id = pg_temp.chave(54)), 'concluido')).estado;
 select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(54), 'done', 'esc_14', null, privado.agora(), 'garantia_expirada');
@@ -320,7 +329,7 @@ select is(
 
 -- ── 7. Regra espelho: nao_verificado nunca libera nem devolve sozinho ────────
 select pg_temp.cobrar_e_receber(5);
-update public.turno set verificacao = 'nao_verificado' where id = pg_temp.chave(85);
+update public.turno set checkin_em = null, checkin_tipo = null, checkin_distancia_m = null, verificacao = 'nao_verificado' where id = pg_temp.chave(85);
 select privado.aplicar_consulta_garantia_repasse(pg_temp.chave(45), 'done', 'esc_5', null, privado.agora(), 'garantia_expirada');
 select is(
   (select r.situacao || '/' || r.motivo || '/' || e.situacao || '/' || e.motivo
