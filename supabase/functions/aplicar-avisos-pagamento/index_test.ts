@@ -107,6 +107,17 @@ function mockSql(
   };
 }
 
+
+function comCarteiraOk(inner: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/wallets")) {
+      return Promise.resolve(respostaJson(200, { data: [{ id: EMISSORA }] }));
+    }
+    return inner(input, init);
+  };
+}
+
 function respostaJson(status: number, corpo: unknown): Response {
   return new Response(JSON.stringify(corpo), {
     status,
@@ -146,10 +157,18 @@ Deno.test("recusa requisição sem segredo válido com 401", async () => {
   assertEquals(res.status, 401);
 });
 
+
+function handlerComCarteira(req: Request, deps: Parameters<typeof handler>[1] = {}) {
+  return handler(req, {
+    ...deps,
+    fetch: deps?.fetch ? comCarteiraOk(deps.fetch) : undefined,
+  });
+}
+
 Deno.test("aviso RECEIVED só decide via GET: envia RECEIVED com valor e split conferidos, zero POST", async () => {
   const mock = mockSql([avisoBase()]);
   const metodos: string[] = [];
-  const res = await handler(reqPost(), {
+  const res = await handlerComCarteira(reqPost(), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: (_input, init) => {
@@ -169,7 +188,7 @@ Deno.test("aviso RECEIVED só decide via GET: envia RECEIVED com valor e split c
 
 Deno.test("aviso falso (PAYMENT_RECEIVED) com cobrança PENDING no Asaas envia PENDING e não avança", async () => {
   const mock = mockSql([avisoBase()]);
-  const res = await handler(reqPost(), {
+  const res = await handlerComCarteira(reqPost(), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ status: "PENDING" }))),
@@ -184,7 +203,7 @@ Deno.test("CONFIRMED e status desconhecido NÃO são tratados como RECEIVED", as
     ["NOVO_STATUS_FUTURO", "DESCONHECIDO"],
   ] as const) {
     const mock = mockSql([avisoBase()]);
-    const res = await handler(reqPost(), {
+    const res = await handlerComCarteira(reqPost(), {
       lerEnv: envLigado(),
       sqlClient: mock.client,
       fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ status: statusAsaas }))),
@@ -201,7 +220,7 @@ Deno.test("estornado, em disputa ou removida viram ESTORNO_OU_DISPUTA / REMOVIDA
     [{ status: "PENDING", deleted: true }, "REMOVIDA"],
   ] as const) {
     const mock = mockSql([avisoBase()]);
-    const res = await handler(reqPost(), {
+    const res = await handlerComCarteira(reqPost(), {
       lerEnv: envLigado(),
       sqlClient: mock.client,
       fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson(override))),
@@ -231,7 +250,7 @@ Deno.test("RECEIVED com 0, 1 ou 2 splits (e removida) mantém status RECEIVED; s
     cobrancaAsaasJson({ id: "pay_srem", paymentDate: "2026-12-22", deleted: true }),
   ];
   let idx = 0;
-  const res = await handler(reqPost({ limite: 4 }), {
+  const res = await handlerComCarteira(reqPost({ limite: 4 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, respostas[idx++])),
@@ -268,7 +287,7 @@ Deno.test("RECEIVED com 0, 1 ou 2 splits (e removida) mantém status RECEIVED; s
 
 Deno.test("consulta que falha (503 ou timeout) envia CONSULTA_FALHOU (nunca pago nem não pago)", async () => {
   const mock = mockSql([avisoBase()]);
-  const res = await handler(reqPost(), {
+  const res = await handlerComCarteira(reqPost(), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(503, {})),
@@ -287,7 +306,7 @@ Deno.test("aviso antes da resposta do POST (sem recurso_id) consulta por externa
     }),
   ]);
   const urls: string[] = [];
-  const res = await handler(reqPost(), {
+  const res = await handlerComCarteira(reqPost(), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: (input) => {
@@ -313,7 +332,7 @@ Deno.test("varredura de aviso perdido (reconciliar=true): consulta via GET e apl
     etapa: 0,
   };
   const mock = mockSql([], [cob]);
-  const res = await handler(reqPost({ reconciliar: true, limite_reconciliacao: 5 }), {
+  const res = await handlerComCarteira(reqPost({ reconciliar: true, limite_reconciliacao: 5 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson())),
@@ -339,7 +358,7 @@ Deno.test("reconciliação com cobrança não encontrada no provedor registra NA
     etapa: 1,
   };
   const mock = mockSql([], [cob]);
-  const res = await handler(reqPost({ reconciliar: true }), {
+  const res = await handlerComCarteira(reqPost({ reconciliar: true }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, { hasMore: false, data: [] })),
@@ -364,7 +383,7 @@ Deno.test("três falhas seguidas do provedor param a rodada imediatamente (não 
   }));
   const mock = mockSql([], cobs);
   let gets = 0;
-  const res = await handler(reqPost({ reconciliar: true, limite_reconciliacao: 5 }), {
+  const res = await handlerComCarteira(reqPost({ reconciliar: true, limite_reconciliacao: 5 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => {
@@ -394,7 +413,7 @@ Deno.test("5 avisos + 5 conferências com 401 param na 1ª chamada sem reivindic
   }));
   const mock = mockSql(avisos, cobs);
   let gets = 0;
-  const res = await handler(reqPost({ limite: 5, reconciliar: true, limite_reconciliacao: 5 }), {
+  const res = await handlerComCarteira(reqPost({ limite: 5, reconciliar: true, limite_reconciliacao: 5 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => {
@@ -430,7 +449,7 @@ Deno.test("5 avisos + 5 conferências com 503 param na 3ª chamada sem reivindic
   }));
   const mock = mockSql(avisos, cobs);
   let gets = 0;
-  const res = await handler(reqPost({ limite: 5, reconciliar: true, limite_reconciliacao: 5 }), {
+  const res = await handlerComCarteira(reqPost({ limite: 5, reconciliar: true, limite_reconciliacao: 5 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => {
@@ -465,7 +484,7 @@ Deno.test("falha, falha, sucesso, falha não para a rodada (resposta boa zera a 
   const mock = mockSql(avisos, cobs);
   const sequencia = [503, 503, 200, 503, 200];
   let idx = 0;
-  const res = await handler(reqPost({ limite: 4, reconciliar: true, limite_reconciliacao: 1 }), {
+  const res = await handlerComCarteira(reqPost({ limite: 4, reconciliar: true, limite_reconciliacao: 1 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => {
@@ -484,7 +503,7 @@ Deno.test("falha, falha, sucesso, falha não para a rodada (resposta boa zera a 
 Deno.test("interruptor de processamento (ASAAS_PROCESSAMENTO_LIGADO) nasce desligado mesmo com ASAAS_LIGADO=sim e geração ligada", async () => {
   const mock = mockSql([avisoBase()]);
   let chamadasFetch = 0;
-  const res = await handler(reqPost({ reconciliar: true }), {
+  const res = await handlerComCarteira(reqPost({ reconciliar: true }), {
     lerEnv: envLigado({ ASAAS_PROCESSAMENTO_LIGADO: "nao", ASAAS_GERACAO_LIGADA: "sim" }),
     sqlClient: mock.client,
     fetch: () => {
@@ -517,7 +536,7 @@ Deno.test("desligar geração (ASAAS_GERACAO_LIGADA=nao) NÃO para leitura de av
     etapa: 0,
   };
   const mock = mockSql([avisoBase()], [cob]);
-  const res = await handler(reqPost({ reconciliar: true }), {
+  const res = await handlerComCarteira(reqPost({ reconciliar: true }), {
     lerEnv: envLigado({ ASAAS_GERACAO_LIGADA: "nao" }),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ paymentDate: "2026-12-22" }))),
@@ -566,7 +585,7 @@ Deno.test("RECEIVED envia hora do provedor classificada (instante, só data e au
     cobrancaAsaasJson({ id: "pay_h3" }),
   ];
   let i = 0;
-  const res = await handler(reqPost({ limite: 3 }), {
+  const res = await handlerComCarteira(reqPost({ limite: 3 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, respostas[i++])),
@@ -589,7 +608,7 @@ Deno.test("RECEIVED envia hora do provedor classificada (instante, só data e au
 
 Deno.test("401/403 envia credencialRecusada=true para o SQL parar envios e alertar, e interrompe a rodada", async () => {
   const mock = mockSql([avisoBase({ aviso_id: 601 }), avisoBase({ aviso_id: 602 })]);
-  const res = await handler(reqPost({ limite: 2 }), {
+  const res = await handlerComCarteira(reqPost({ limite: 2 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(401, { errors: [{ code: "unauthorized" }] })),
@@ -605,7 +624,7 @@ Deno.test("401/403 envia credencialRecusada=true para o SQL parar envios e alert
 Deno.test("429, 503 e falha de rede marcam falhaProvedor=true; 400 (do aviso) marca falhaProvedor=false", async () => {
   // 429
   const m429 = mockSql([avisoBase({ aviso_id: 701 })]);
-  await handler(reqPost({ limite: 1 }), {
+  await handlerComCarteira(reqPost({ limite: 1 }), {
     lerEnv: envLigado(),
     sqlClient: m429.client,
     fetch: () => Promise.resolve(respostaJson(429, {})),
@@ -615,7 +634,7 @@ Deno.test("429, 503 e falha de rede marcam falhaProvedor=true; 400 (do aviso) ma
 
   // 503
   const m503 = mockSql([avisoBase({ aviso_id: 702 })]);
-  await handler(reqPost({ limite: 1 }), {
+  await handlerComCarteira(reqPost({ limite: 1 }), {
     lerEnv: envLigado(),
     sqlClient: m503.client,
     fetch: () => Promise.resolve(respostaJson(503, {})),
@@ -625,7 +644,7 @@ Deno.test("429, 503 e falha de rede marcam falhaProvedor=true; 400 (do aviso) ma
 
   // Rede
   const mRede = mockSql([avisoBase({ aviso_id: 703 })]);
-  await handler(reqPost({ limite: 1 }), {
+  await handlerComCarteira(reqPost({ limite: 1 }), {
     lerEnv: envLigado(),
     sqlClient: mRede.client,
     fetch: () => Promise.reject(new TypeError("network down")),
@@ -635,7 +654,7 @@ Deno.test("429, 503 e falha de rede marcam falhaProvedor=true; 400 (do aviso) ma
 
   // 400 (erro do próprio aviso, não do provedor)
   const m400 = mockSql([avisoBase({ aviso_id: 704 })]);
-  await handler(reqPost({ limite: 1 }), {
+  await handlerComCarteira(reqPost({ limite: 1 }), {
     lerEnv: envLigado(),
     sqlClient: m400.client,
     fetch: () => Promise.resolve(respostaJson(400, { errors: [{ code: "invalid_request" }] })),
@@ -659,7 +678,7 @@ Deno.test("PR-09e: reconciliarUmaCobranca repassa consulta_marca da T1 para a T2
     consulta_marca: marca,
   };
   const mock = mockSql([], [cob]);
-  const res = await handler(reqPost({ reconciliar: true }), {
+  const res = await handlerComCarteira(reqPost({ reconciliar: true }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ status: "PENDING" }))),
@@ -697,7 +716,7 @@ Deno.test("PR-13: repassa motivo exato (estorno vs disputa) e valorEstornadoCent
     }),
   ];
   let idx = 0;
-  const res = await handler(reqPost({ limite: 3 }), {
+  const res = await handlerComCarteira(reqPost({ limite: 3 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => Promise.resolve(respostaJson(200, respostas[idx++])),
@@ -715,4 +734,64 @@ Deno.test("PR-13: repassa motivo exato (estorno vs disputa) e valorEstornadoCent
 
   assertEquals(mock.aplicacoes[2].statusProvedor, "RECEIVED");
   assertEquals(mock.aplicacoes[2].valorEstornadoCentavos, 4000);
+});
+
+
+Deno.test("H1: carteira divergente aborta rodada sem consultar avisos nem reconciliar e anota episódio", async () => {
+  const anotacoes: Array<{ conta: string; motivo: string | null }> = [];
+  const mock = mockSql([avisoBase()], [{
+    cobranca_id: "98000000-0000-4000-8000-000000000041",
+    provedor_cobranca_id: "pay_000099",
+    referencia_externa: "98000000-0000-4000-8000-000000000041",
+    pix_expira_em: "2026-12-23T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+  }]);
+  mock.client.anotarCarteira = (conta, motivo) => {
+    anotacoes.push({ conta, motivo });
+    return Promise.resolve();
+  };
+  let chamadasPayments = 0;
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/wallets")) {
+        return Promise.resolve(respostaJson(200, { data: [{ id: "wallet_outra_conta" }] }));
+      }
+      chamadasPayments++;
+      return Promise.resolve(respostaJson(404, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.carteira_invalida, true);
+  assertEquals(body.motivo, "chave_de_outra_conta");
+  assertEquals(chamadasPayments, 0);
+  assertEquals(mock.aplicacoes.length, 0);
+  assertEquals(anotacoes, [{ conta: EMISSORA, motivo: "chave_de_outra_conta" }]);
+});
+
+Deno.test("H1: falha ao consultar carteira aborta rodada sem mandar NAO_ENCONTRADA", async () => {
+  const anotacoes: Array<{ conta: string; motivo: string | null }> = [];
+  const mock = mockSql([avisoBase()]);
+  mock.client.anotarCarteira = (conta, motivo) => {
+    anotacoes.push({ conta, motivo });
+    return Promise.resolve();
+  };
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(503, {})),
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.carteira_invalida, true);
+  assertEquals(body.motivo, "carteira_nao_conferida");
+  assertEquals(mock.aplicacoes.length, 0);
+  assertEquals(anotacoes, [{ conta: EMISSORA, motivo: "carteira_nao_conferida" }]);
 });

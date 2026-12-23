@@ -427,3 +427,34 @@ Deno.test("interruptor de geração (ASAAS_GERACAO_LIGADA) nasce desligado mesmo
   assertEquals(chamadasFetch, 0);
   assertEquals(mock.getReivindicacoes(), 0);
 });
+
+Deno.test("A8a: GET pré-POST falha (503) devolve nao_enviado com zero POST", async () => {
+  const p = pedidoBase();
+  const mock = mockSql([p]);
+  let posts = 0;
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: (_input, init) => {
+      if ((init?.method ?? "GET") === "POST") posts++;
+      return Promise.resolve(respostaJson(503, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(posts, 0);
+  assertEquals(mock.conclusoes.length, 1);
+  assertEquals(mock.conclusoes[0].resultado, "nao_enviado");
+});
+
+Deno.test("A8b: falha transitória na consulta de pedido incerto devolve consulta_falhou", async () => {
+  const p = pedidoBase({ acao: "consultar", tentativas_consulta: 1 });
+  const mock = mockSql([p]);
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(503, {})),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.conclusoes.length, 1);
+  assertEquals(mock.conclusoes[0].resultado, "consulta_falhou");
+});

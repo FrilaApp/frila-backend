@@ -103,11 +103,11 @@ select ok(
 );
 
 -- Liga pagamento com padrão 300s (5m) de tolerância + 300s (5m) de prazo extra
-insert into privado.pagamento_configuracao (id, ativo, processamento_ativo, taxa_bps, pagador_taxa, tolerancia_reserva_segundos, prazo_extra_reserva_segundos)
-values (true, true, true, 375, 'casa', 300, 300)
+insert into privado.pagamento_configuracao (id, ativo, processamento_ativo, taxa_bps, pagador_taxa, tolerancia_reserva_segundos, prazo_extra_reserva_segundos, antecedencia_maxima_dias)
+values (true, true, true, 375, 'casa', 300, 300, 30)
 on conflict (id) do update
   set ativo = true, processamento_ativo = true, taxa_bps = 375, pagador_taxa = 'casa',
-      tolerancia_reserva_segundos = 300, prazo_extra_reserva_segundos = 300;
+      tolerancia_reserva_segundos = 300, prazo_extra_reserva_segundos = 300, antecedencia_maxima_dias = 30;
 
 -- ── 2. Congelamento na criação, imutabilidade e prazo zero ────────────────────
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
