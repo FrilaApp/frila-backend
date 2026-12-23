@@ -47,7 +47,7 @@ on conflict (id) do update set
   ativo = true, processamento_ativo = true, taxa_bps = 375, pagador_taxa = 'casa',
   antecedencia_maxima_dias = null;
 
-create function pg_temp.criar_cobranca(n int, p_verificacao public.verificacao_presenca default 'verificado')
+create function pg_temp.criar_cobranca(n int, p_verificacao public.verificacao_turno default 'verificado')
 returns uuid language plpgsql as $$
 declare
   v_cob uuid := pg_temp.chave(40 + n);
@@ -58,8 +58,16 @@ begin
   insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
   values (v_cob, pg_temp.chave(30 + n), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
 
-  insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao)
-  values (pg_temp.chave(80 + n), pg_temp.chave(20 + n), 13000, p_verificacao);
+  insert into public.turno (id, posicao_id, valor_acordado_centavos, checkin_em, checkin_tipo, checkin_distancia_m, verificacao)
+  values (
+    pg_temp.chave(80 + n),
+    pg_temp.chave(20 + n),
+    13000,
+    case when p_verificacao = 'verificado' then privado.agora() else null end,
+    case when p_verificacao = 'verificado' then 'geolocalizado'::public.tipo_registro else null end,
+    case when p_verificacao = 'verificado' then 50 else null end,
+    p_verificacao
+  );
 
   update privado.pagamento_cobranca
      set cobranca_estado = 'recebida',
@@ -116,7 +124,7 @@ select is(
   'bloqueado/turno_nao_verificado',
   'A2: com turno nao_verificado após done, fica bloqueado'
 );
-update public.turno set verificacao = 'verificado' where id = pg_temp.chave(82);
+update public.turno set checkin_em = privado.agora(), checkin_tipo = 'geolocalizado', checkin_distancia_m = 50, verificacao = 'verificado' where id = pg_temp.chave(82);
 select is(
   (select situacao || '/' || motivo from privado.situacao_efetiva_repasse(pg_temp.chave(42))),
   'livre/garantia_expirada',
@@ -176,7 +184,7 @@ select is(
   'bloqueado/turno_pendente',
   'H2: turno com verificação pendente bloqueia repasse com motivo turno_pendente (nunca livre)'
 );
-update public.turno set verificacao = 'verificado' where id = pg_temp.chave(84);
+update public.turno set checkin_em = privado.agora(), checkin_tipo = 'geolocalizado', checkin_distancia_m = 50, verificacao = 'verificado' where id = pg_temp.chave(84);
 select is(
   (select situacao || '/' || motivo from privado.situacao_efetiva_repasse(pg_temp.chave(44))),
   'livre/garantia_expirada',

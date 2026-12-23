@@ -665,12 +665,12 @@ begin
       select 1
         from privado.falha_execucao f
        where f.origem = 'conferir_repasse'
-         and f.codigo = 'repasse_garantia_desconhecida'
+         and f.codigo = 'repasse_garantia_estado_desconhecido'
          and f.detalhes ->> 'cobranca_id' = v_c.id::text
     ) then
       perform privado.registrar_falha_execucao(
         'conferir_repasse',
-        'repasse_garantia_desconhecida',
+        'repasse_garantia_estado_desconhecido',
         jsonb_build_object('cobranca_id', v_c.id)
       );
     end if;
