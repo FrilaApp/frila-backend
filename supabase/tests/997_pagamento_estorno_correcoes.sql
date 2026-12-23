@@ -1,7 +1,7 @@
 -- Correções do fluxo de estorno (A1, A3, A10 + itens 2 e 3 da leitura do CTO).
 
 begin;
-select plan(42);
+select plan(41);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -218,10 +218,14 @@ select is(
   (select estado || '/' || visto_no_provedor::text
      from privado.encerrar_estorno_revisao_manual(
        (select id from privado.pagamento_pedido_estorno where chave = pg_temp.chave(104)),
-       'op_1', 'painel-asaas-104', 'saiu', 1)) || '/' ||
-  (select (devolvida_em is not null)::text from privado.pagamento_cobranca where id = pg_temp.chave(43)),
-  'concluido/true/true',
-  'A1: saiu conclui, marca visto_no_provedor e devolvida_em mesmo com contestação aberta'
+       'op_1', 'painel-asaas-104', 'saiu', 1)),
+  'concluido/true',
+  'A1: saiu conclui e marca visto_no_provedor mesmo com contestação aberta'
+);
+select is(
+  (select (devolvida_em is not null) from privado.pagamento_cobranca where id = pg_temp.chave(43)),
+  true,
+  'A1: saiu marca devolvida_em na cobrança quando completa o total'
 );
 
 -- Caso 3d: 'cancelado_no_provedor' exige outros + 1, recusa intenção, mantém visto_no_provedor=true;
