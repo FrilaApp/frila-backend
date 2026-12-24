@@ -254,6 +254,45 @@ Deno.test("recusa parâmetro 'ate' com data inválida com 422 campo_invalido", a
   assertEquals(json.details, "ate");
 });
 
+// Cartão aNZJBSqS (item 210): `Date.parse` aceita hora 24 ("T24:00:00Z" vira 00:00 do dia seguinte) e o contrato (RFC 3339 `date-time`
+// de `Instante`) não: a hora vai de 00 a 23. Sem a recusa, "de" ou "ate" com hora 24 deslocava o período em silêncio.
+Deno.test("recusa 'de' e 'ate' com hora 24 com 422 campo_invalido, em qualquer forma de fuso", async () => {
+  const comHora24 = [
+    "2026-09-30T24:00:00Z",
+    "2026-09-30T24:00:00.000Z",
+    "2026-09-30t24:00:00z",
+    "2026-09-30T24:00:00+00:00",
+    "2026-09-30T24:00:00-03:00",
+    "2026-09-30T24:30:00Z",
+  ];
+  for (const campo of ["de", "ate"] as const) {
+    for (const valor of comHora24) {
+      const e = criarEspiao();
+      const corpo = campo === "de"
+        ? { de: valor, ate: "2026-10-05T00:00:00Z", formato: "csv" }
+        : { de: "2026-09-01T00:00:00Z", ate: valor, formato: "csv" };
+      const res = await chamar(e, requisicao(corpo));
+      assertEquals(res.status, 422, `${campo}=${valor}`);
+      const json = await res.json();
+      assertEquals(json.code, "campo_invalido", `${campo}=${valor}`);
+      assertEquals(json.details, campo, `${campo}=${valor}`);
+      assertEquals(e.pedidos.length, 0, `${campo}=${valor}: não pode chegar ao banco`);
+    }
+  }
+});
+
+Deno.test("aceita 'de' e 'ate' com hora 00 e 23 (fronteiras da hora válida)", async () => {
+  for (const [de, ate] of [
+    ["2026-09-01T00:00:00Z", "2026-09-30T23:59:59Z"],
+    ["2026-09-01T00:00:00-03:00", "2026-09-30T23:59:59.999+00:00"],
+  ]) {
+    const e = criarEspiao();
+    const res = await chamar(e, requisicao({ de, ate, formato: "csv" }));
+    assert(res.status !== 422, `${de} .. ${ate}: devolveu ${res.status}`);
+    assertEquals(e.pedidos.length, 1, `${de} .. ${ate}`);
+  }
+});
+
 Deno.test("recusa período com 'de' posterior a 'ate' com 422 campo_invalido", async () => {
   const e = criarEspiao();
   const res = await chamar(
@@ -1144,6 +1183,44 @@ Deno.test("exportar-turnos: usuario com id nao-string no Auth retorna 401 nao_au
   assertEquals(json.code, "nao_autenticado");
 });
 
+// Auth fora do ar não é token inválido: 401 desloga a pessoa (o app trata 401 como sessão perdida), e 502 pede só para tentar de novo.
+Deno.test("exportar-turnos: Auth com 5xx retorna 502 erro_interno, e nao 401, sem consultar o banco", async () => {
+  for (const status of [500, 502, 503, 504]) {
+    const e = criarEspiao();
+    e.fetchFn = () => Promise.resolve(new Response(JSON.stringify({ message: "error" }), { status }));
+    const res = await chamar(e, requisicao());
+    assertEquals(res.status, 502, `Auth ${status}`);
+    assertEquals((await res.json()).code, "erro_interno", `Auth ${status}`);
+    assertEquals(e.pedidos.length, 0, `Auth ${status}`);
+  }
+});
+
+Deno.test("exportar-turnos: falha de rede ao chamar o Auth retorna 502 erro_interno, e nao 401", async () => {
+  const e = criarEspiao();
+  e.fetchFn = () => Promise.reject(new TypeError("error sending request"));
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const res = await chamar(e, requisicao());
+    assertEquals(res.status, 502);
+    assertEquals((await res.json()).code, "erro_interno");
+    assertEquals(e.pedidos.length, 0);
+  } finally {
+    console.error = original;
+  }
+});
+
+Deno.test("exportar-turnos: o Auth recusando o token (4xx) segue retornando 401 nao_autenticado", async () => {
+  for (const status of [400, 401, 403]) {
+    const e = criarEspiao();
+    e.fetchFn = () => Promise.resolve(new Response(JSON.stringify({ message: "invalid" }), { status }));
+    const res = await chamar(e, requisicao());
+    assertEquals(res.status, 401, `Auth ${status}`);
+    assertEquals((await res.json()).code, "nao_autenticado", `Auth ${status}`);
+    assertEquals(e.pedidos.length, 0, `Auth ${status}`);
+  }
+});
+
 Deno.test("exportar-turnos: corpo com JSON quebrado ou nao-objeto retorna 422 campo_obrigatorio formato", async () => {
   const e = criarEspiao();
   const reqQuebrado = new Request(`${URL_BASE}/functions/v1/exportar-turnos`, {
@@ -1185,3 +1262,53 @@ Deno.test("exportar-turnos: metodos PUT e OPTIONS retornam 405 metodo_nao_permit
 
 
 
+
+// byVNbblH: `de` e `ate` são instantes ISO-8601 com fuso (contrato `Instante`, `format: date-time`); o resto é `422 campo_invalido`.
+Deno.test("recusa 'de' e 'ate' que não são instante ISO-8601 com 422 campo_invalido (details do campo)", async () => {
+  const invalidos = ["Nov 1, 2026", "2026-11-01", "1", "2026-11-01T10:00:00", "2026-11-01 10:00:00Z", "2026-02-30T00:00:00Z", "2026-13-01T00:00:00Z", "2026-09-01T25:00:00Z", "2026-09-01T10:61:00Z", "2026-09-01T10:00:61Z", ""];
+  for (const campo of ["de", "ate"] as const) {
+    for (const valor of invalidos) {
+      if (valor === "") continue; // vazio equivale a omitido (default dos 15 dias), regra anterior
+      const e = criarEspiao();
+      const corpo: Record<string, unknown> = { de: "2026-09-01T00:00:00Z", ate: "2026-09-10T00:00:00Z", formato: "csv" };
+      corpo[campo] = valor;
+      const res = await chamar(e, requisicao(corpo));
+      assertEquals(res.status, 422, `${campo}=${valor}`);
+      const json = await res.json();
+      assertEquals(json.code, "campo_invalido", `${campo}=${valor}`);
+      assertEquals(json.details, campo, `${campo}=${valor}`);
+      assertEquals(e.pedidos.length, 0, `${campo}=${valor}: nada consultado`);
+    }
+  }
+});
+
+Deno.test("recusa 'de' e 'ate' que não são texto (número, objeto) com 422 campo_invalido", async () => {
+  for (const campo of ["de", "ate"] as const) {
+    for (const valor of [1, 1790000000000, {}, ["2026-09-01T00:00:00Z"], true]) {
+      const e = criarEspiao();
+      const corpo: Record<string, unknown> = { de: "2026-09-01T00:00:00Z", ate: "2026-09-10T00:00:00Z", formato: "csv" };
+      corpo[campo] = valor;
+      const res = await chamar(e, requisicao(corpo));
+      assertEquals(res.status, 422, `${campo}=${JSON.stringify(valor)}`);
+      assertEquals((await res.json()).details, campo);
+    }
+  }
+});
+
+Deno.test("aceita 'de' e 'ate' ISO-8601 com Z, com milissegundos (o que o iOS manda) e com deslocamento", async () => {
+  for (
+    const [de, ate] of [
+      ["2026-09-01T00:00:00Z", "2026-09-10T00:00:00Z"],
+      ["2026-09-01T03:00:00.000Z", "2026-10-01T02:59:59.999Z"],
+      ["2026-09-01T00:00:00-03:00", "2026-09-10T00:00:00+00:00"],
+      ["2026-09-01t00:00:00z", "2026-09-10T00:00:00.5+05:30"],
+    ]
+  ) {
+    const e = criarEspiao();
+    const res = await chamar(e, requisicao({ de, ate, formato: "csv" }));
+    assertEquals(res.status, 200, `${de} .. ${ate}`);
+    assertEquals(e.pedidos.length, 1);
+    assertEquals(e.pedidos[0].de, de);
+    assertEquals(e.pedidos[0].ate, ate);
+  }
+});
