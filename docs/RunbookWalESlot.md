@@ -26,7 +26,7 @@ Um slot lógico segura todo o WAL desde o `restart_lsn` dele. Parado, ele retém
 2. **Alertas:** a `verificar_saude`, a cada 5 min, emite `registro_acesso_wal_atrasado` (atraso acima da metade do teto) e `registro_acesso_parado` (sem consumo há mais de 15 min).
 3. **O servidor:** acima de 1 GB retido, o Postgres invalida o slot (`wal_status = lost`). Leva ~2 h a partir do slot parado. É a defesa de quando o `pg_cron` inteiro para: os dois jobs juntos.
 
-As defesas 1 e 2 rodam no `pg_cron`. **Se o `pg_cron` parar, só a 3 protege o disco, e nada avisa ninguém** (a sonda da `saude` mede os jobs, mas não o slot nem o disco; o vigia externo é o da seção 6; desenho original, superado em parte: `docs/historico/desenho-alerta-pg-cron-parado.md`).
+As defesas 1 e 2 rodam no `pg_cron`. **Se o `pg_cron` parar, só a 3 protege o disco, e nada avisa ninguém** (a sonda da `saude` mede os jobs, mas não o slot nem o disco; o vigia externo é o da seção 6).
 
 ## 2. A pasta do WAL não encolhe depois de uma invalidação
 

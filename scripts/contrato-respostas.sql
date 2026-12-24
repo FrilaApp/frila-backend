@@ -127,11 +127,17 @@ select '00000000-0000-0000-0000-000000000000', c.id, 'authenticated','authentica
     ('cc000000-0000-4000-8000-000000000002'::uuid,'contrato-prof@t.test'),
     ('cc000000-0000-4000-8000-000000000003'::uuid,'contrato-prof2@t.test'),
     ('cc000000-0000-4000-8000-000000000004'::uuid,'contrato-suspenso@t.test'),
-    ('cc000000-0000-4000-8000-000000000005'::uuid,'contrato-prof3@t.test')
+    ('cc000000-0000-4000-8000-000000000005'::uuid,'contrato-prof3@t.test'),
+    ('cc000000-0000-4000-8000-000000000007'::uuid,'contrato-sem-conta@t.test'),
+    ('cc000000-0000-4000-8000-000000000008'::uuid,'contrato-operador@t.test'),
+    ('cc000000-0000-4000-8000-000000000009'::uuid,'contrato-doc-duplicado@t.test')
   ) as c(id, email);
 
+-- 0.2.123: a resposta colhida é a do app novo, que não manda telefone. As contas abaixo seguem com os cinco
+-- argumentos do app já instalado. O contrato exige a chave `telefone`, sempre "" (const).
 select pg_temp.guarda('criarConta', pg_temp.como('cc000000-0000-4000-8000-000000000001',
-  $$ select public.criar_conta('contratante','Casa do Contrato','+5561944440001','1980-05-05','2026-11-13') $$));
+  $$ select public.criar_conta(perfil => 'contratante', nome => 'Casa do Contrato',
+                               nascimento => '1980-05-05', termos_versao => '2026-11-13') $$));
 select pg_temp.como('cc000000-0000-4000-8000-000000000002',
   $$ select public.criar_conta('profissional','Pê do Contrato','+5561944440002','1995-05-05','2026-09-22') $$);
 select pg_temp.como('cc000000-0000-4000-8000-000000000003',
@@ -140,6 +146,20 @@ select pg_temp.como('cc000000-0000-4000-8000-000000000004',
   $$ select public.criar_conta('profissional','Pê Suspenso','+5561944440004','1993-05-05','2026-09-22') $$);
 select pg_temp.como('cc000000-0000-4000-8000-000000000005',
   $$ select public.criar_conta('profissional','Pê Três','+5561944440005','1992-05-05','2026-09-22') $$);
+
+-- BE-2: nenhum documento enviado pode ser persistido sem o pepper do Vault.
+select pg_temp.guarda('promete:criarConta:503', pg_temp.observado('cc000000-0000-4000-8000-000000000007',
+  $$ select public.criar_conta('profissional','Conta sem pepper',null,'1990-01-01','2026-11-16',null,'52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:401', pg_temp.observado(null,
+  $$ select public.informar_documento('52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:404', pg_temp.observado('cc000000-0000-4000-8000-000000000007',
+  $$ select public.informar_documento('52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:503', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('52998224725') $$));
+select pg_temp.guarda('promete:informarDocumento:422', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('12ABC34501DE25') $$));
+select pg_temp.guarda('promete:informarDocumento:422', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento(null) $$));
 
 select pg_temp.guarda('minhaConta', pg_temp.como('cc000000-0000-4000-8000-000000000002',
   $$ select public.minha_conta() $$));
@@ -185,6 +205,24 @@ create temp table casa as
     $$ select public.cadastrar_estabelecimento('Casa do Contrato','29979036000140','food_service',
          'CLN 108','{"latitude":-15.7905,"longitude":-47.8855}') $$)) as r;
 select pg_temp.guarda('cadastrarEstabelecimento', (select r from casa));
+
+select pg_temp.como('cc000000-0000-4000-8000-000000000008',
+  $$ select public.criar_conta('contratante','Pê Operador',null,'1990-05-05','2026-11-16') $$);
+insert into public.membro_estabelecimento(usuario_id, estabelecimento_id, papel)
+values ('cc000000-0000-4000-8000-000000000008', (select casa.r->>'id' from casa)::uuid, 'operador');
+select pg_temp.guarda('promete:informarDocumento:422', pg_temp.observado('cc000000-0000-4000-8000-000000000008',
+  $$ select public.informar_documento('52998224725') $$));
+
+-- Secret sintético apenas dentro desta transação descartável: exercita respostas e duplicidade sem segredo real.
+select vault.create_secret('pepper-sintetico-contrato-respostas', 'documento_pepper');
+select pg_temp.guarda('informarDocumento', pg_temp.como('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('529.982.247-25') $$));
+select pg_temp.guarda('promete:informarDocumento:409', pg_temp.observado('cc000000-0000-4000-8000-000000000002',
+  $$ select public.informar_documento('111.444.777-35') $$));
+select pg_temp.guarda('promete:informarDocumento:409', pg_temp.observado('cc000000-0000-4000-8000-000000000003',
+  $$ select public.informar_documento('529.982.247-25') $$));
+select pg_temp.guarda('promete:criarConta:409', pg_temp.observado('cc000000-0000-4000-8000-000000000009',
+  $$ select public.criar_conta('profissional','Documento duplicado',null,'1990-01-01','2026-11-16',null,'52998224725') $$));
 
 select pg_temp.guarda('meusEstabelecimentos', pg_temp.como('cc000000-0000-4000-8000-000000000001',
   $$ select public.meus_estabelecimentos() $$));
@@ -271,9 +309,6 @@ create temp table cand2 as
 
 select pg_temp.guarda('meusTurnos', pg_temp.como('cc000000-0000-4000-8000-000000000002',
   $$ select public.meus_turnos() $$));
-
-select pg_temp.guarda('contatoDoTurno', pg_temp.como('cc000000-0000-4000-8000-000000000002', format(
-  $$ select public.contato_do_turno(%L::uuid) $$, ((select r from cand)->>'turno_id')::uuid)));
 
 -- ── Suporte a partir do turno (contrato 0.2.40) ────────────────────────────────
 select pg_temp.guarda('abrirSuporte', pg_temp.como('cc000000-0000-4000-8000-000000000002', format(
@@ -578,6 +613,8 @@ select privado.suspender(
   'Suspensão para validação contratual',
   'cc000000-0000-4000-8000-000000000001'::uuid
 );
+select pg_temp.guarda('promete:informarDocumento:403', pg_temp.observado('cc000000-0000-4000-8000-000000000004',
+  $$ select public.informar_documento('52998224725') $$));
 
 select pg_temp.guarda('contestarSuspensao', pg_temp.como('cc000000-0000-4000-8000-000000000004',
   $$ select public.contestar_suspensao('Apresento relato detalhado com mais de dez caracteres para contestar a suspensao.') $$));
@@ -733,13 +770,13 @@ select pg_temp.guarda('promete:perfilPublico:404',
       where p.usuario_id = 'cc000000-0000-4000-8000-000000000003'))));
 
 -- ── 15 pares de maior risco (privacidade, dinheiro, exclusão, bloqueio, autorização) ──
--- 1. contatoDoTurno: 403 sem_permissao (conta suspensa tentando ler contato do turno)
-select pg_temp.guarda('promete:contatoDoTurno:403',
+-- 1. contatoDoTurno: 410 contato_descontinuado para a conta suspensa (0.2.122; era 403)
+select pg_temp.guarda('promete:contatoDoTurno:410',
   pg_temp.observado('cc000000-0000-4000-8000-000000000004', format(
     $$ select public.contato_do_turno(%L::uuid) $$, ((select r from cand)->>'turno_id')::uuid)));
 
--- 2. contatoDoTurno: 404 nao_encontrado (turno inexistente)
-select pg_temp.guarda('promete:contatoDoTurno:404',
+-- 2. contatoDoTurno: 410 também para turno inexistente (0.2.122; era 404)
+select pg_temp.guarda('promete:contatoDoTurno:410',
   pg_temp.observado('cc000000-0000-4000-8000-000000000002',
     $$ select public.contato_do_turno('c0000000-0000-4000-8000-000000000099'::uuid) $$));
 
@@ -1380,8 +1417,8 @@ select pg_temp.guarda('promete:confirmarCheckinManual:422',
   pg_temp.observado('cc000000-0000-4000-8000-000000000001',
     $$ select public.confirmar_checkin_manual(null) $$));
 
--- 101. contatoDoTurno: 422 campo_obrigatorio (turno_id nulo)
-select pg_temp.guarda('promete:contatoDoTurno:422',
+-- 101. contatoDoTurno: 410 também com turno_id nulo (0.2.122; era 422)
+select pg_temp.guarda('promete:contatoDoTurno:410',
   pg_temp.observado('cc000000-0000-4000-8000-000000000002',
     $$ select public.contato_do_turno(null) $$));
 
@@ -1746,6 +1783,13 @@ values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', '
 -- `eventos_app` (LGPD nUpPFCpM) já consta em MeusDados desde o contrato 0.2.45 (frila-docs#96).
 select pg_temp.guarda('exportarMeusDados',
   privado.meus_dados('cc000000-0000-4000-8000-000000000002'));
+
+-- 0.2.123: a colhida acima é a conta sem telefone (`telefone: null` em UsuarioExportado). Esta é a conta antiga,
+-- com o número guardado antes da 0.2.123, que o titular continua recebendo: os dois ramos do esquema medidos.
+update public.usuario set telefone = '+5561944440001' where id = 'cc000000-0000-4000-8000-000000000001';
+-- E a conta com número guardado continua respondendo "" em minha_conta: o `const` do contrato reprova o número.
+select pg_temp.guarda('minhaConta', pg_temp.como('cc000000-0000-4000-8000-000000000001',
+  $$ select public.minha_conta() $$));
 
 -- Amostra também para a conta contratante (Casa), exercitando estabelecimentos vinculados
 select pg_temp.guarda('exportarMeusDados',

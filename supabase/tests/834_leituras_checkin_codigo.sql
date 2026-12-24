@@ -31,7 +31,7 @@ create function pg_temp.r(plataforma text, versao text) returns text language sq
   select public.configuracao_do_app(plataforma, versao)->'recursos'->>'checkin_por_codigo' $$;
 
 select is((select string_agg(k, ',' order by k) from jsonb_object_keys(public.configuracao_do_app('ios')->'recursos') k),
-  'busca_profissionais,chamada_direta,checkin_por_codigo,foto_de_perfil,perfil_rico',
+  'busca_profissionais,chamada_direta,checkin_por_codigo,documento_profissional_obrigatorio,foto_de_perfil,perfil_rico',
   'RecursosDoApp tem exatamente os recursos do contrato, com checkin_por_codigo (0.2.68) e busca_profissionais (0.2.85)');
 -- Desde 20261112230000 o recurso nasce como o "vale para todos": chave ligada e mínimo de 1.2.0 só no iOS.
 select is(pg_temp.r('ios', '9.9'), 'true', 'como nasce (chave ligada, mínimo 1.2.0 no iOS, 20261112230000): "9.9" é true');
@@ -284,14 +284,14 @@ select n.nspname || '.' || p.proname as f, p.prosrc
  where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_';
 
 select is((select array_agg(distinct f order by f) from funcoes where prosrc ~ '\mconfianca_baixa\M'),
-  array['privado.meus_dados', 'public.validar_codigo_checkin'],
+  array['privado.meus_dados_sem_documento', 'public.validar_codigo_checkin'],
   'regra (b): só a validação (que grava) e a exportação citam confianca_baixa; o expurgo apaga a linha inteira, e nada de taxa, avaliação, ordenação, despacho ou suspensão a lê');
 select is((select array_agg(distinct f order by f) from funcoes where prosrc ~ '\mcheckin_codigo_tentativa\M'),
-  array['privado.meus_dados', 'public.validar_codigo_checkin'],
+  array['privado.meus_dados_sem_documento', 'public.validar_codigo_checkin'],
   'as tentativas: só a validação grava e só a exportação lê');
 select is((select array_agg(distinct f order by f) from funcoes where prosrc ~ '\mcheckin_codigo\M'),
   array['privado.apagar_checkin_codigo_da_conta', 'privado.apagar_codigos_checkin_vencidos', 'privado.estado_do_codigo',
-        'privado.limpar_checkin_por_codigo', 'privado.meus_dados', 'privado.registrar_erro_codigo',
+        'privado.limpar_checkin_por_codigo', 'privado.meus_dados_sem_documento', 'privado.registrar_erro_codigo',
         'privado.resposta_do_checkin', 'public.fazer_checkin', 'public.gerar_codigo_checkin',
         'public.validar_codigo_checkin'],
   'o estado do código: a lista fechada de quem o lê (o caminho do código, a guarda e a exportação); leitor novo entra aqui com o motivo');

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A porta de demonstração da revisão da App Store, por HTTP, como o revisor faria:
 #
-#   entrar-demonstracao → vagas_abertas → meus_turnos → contato_do_turno
+#   entrar-demonstracao → vagas_abertas → meus_turnos → contato_do_turno (410)
 #
 # Existe pelo mesmo motivo do `ciclo-completo.sh`: o pgTAP roda dentro do banco e não
 # prova que a Edge Function está no ar, que ela devolve o schema `Sessao` do contrato,
@@ -165,9 +165,13 @@ print(ts[0]['id'] if ts else '')")
 ok "meus_turnos: o turno confirmado está lá"
 
 r=$(chamar "$URL/rest/v1/rpc/contato_do_turno" "{\"turno_id\":\"$turno\"}" "$TOKEN")
-[ "$(status_de "$r")" = "200" ] || falhou "contato_do_turno devolveu $(status_de "$r")"
-[ -n "$(campo "$(corpo_de "$r")" telefone)" ] || falhou "o contato veio sem telefone"
-ok "contato_do_turno: contato liberado, com prazo"
+[ "$(status_de "$r")" = "410" ] || falhou "contato_do_turno devolveu $(status_de "$r"), esperado 410"
+[ "$(campo "$(corpo_de "$r")" code)" = "contato_descontinuado" ] \
+  || falhou "contato_do_turno devolveu code $(campo "$(corpo_de "$r")" code), esperado contato_descontinuado"
+[ -z "$(campo "$(corpo_de "$r")" telefone)" ] || falhou "contato_do_turno ainda devolveu telefone"
+printf '%s' "$(corpo_de "$r")" | grep -qiE '\+55|wa\.me' \
+  && falhou "contato_do_turno vazou telefone ou WhatsApp: $(corpo_de "$r")"
+ok "contato_do_turno: 410 contato_descontinuado, sem telefone"
 
 # ── O ciclo da presença, que é a metade do app que a revisão precisa alcançar ─────────
 #

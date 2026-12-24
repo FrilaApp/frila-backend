@@ -23,7 +23,7 @@ conferir() { # conferir <descrição> <saída esperada> <frase esperada> <comand
   local saida codigo
   saida=$("$@" 2>&1); codigo=$?
   casos=$((casos+1))
-  if [ "$codigo" = "$esperado" ] && printf '%s' "$saida" | grep -qF -- "$frase"; then
+  if [ "$codigo" = "$esperado" ] && grep -qF -- "$frase" <<< "$saida"; then
     echo "  ✓ $desc"
   else
     echo "  ✗ $desc: saiu $codigo (esperado $esperado)"
@@ -33,6 +33,12 @@ conferir() { # conferir <descrição> <saída esperada> <frase esperada> <comand
 }
 
 echo "▸ Teste da conferência de Auth remoto"
+
+conferir "sem argumentos exibe uso no Bash do macOS" 1 "Uso:" \
+  /bin/bash ./scripts/conferir-auth-remoto.sh
+conferir "somente --social exibe uso no Bash do macOS" 1 "Uso:" \
+  /bin/bash ./scripts/conferir-auth-remoto.sh --social
+
 
 conferir "cenário bom: configuração completa e válida passa com exit 0" \
   0 "Configuração de Auth remoto válida." \
@@ -86,6 +92,62 @@ conferir "o domínio do remetente sai, o endereço inteiro não" \
 conferir "aponta para supabase/operacao/configurar-smtp-auth.md na falha" \
   1 "supabase/operacao/configurar-smtp-auth.md" \
   ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_smtp_desligado.json
+
+# Somente fixtures temporárias: nenhuma consulta à Management API.
+casos=$((casos+1))
+if ! python3 - <<'PY_SOCIAL'
+import json
+import pathlib
+import subprocess
+import tempfile
+
+base = json.loads(pathlib.Path("scripts/fixtures/auth_bom.json").read_text())
+campos = ("hook_custom_access_token_enabled", "mailer_notifications_identity_linked_enabled",
+          "external_apple_enabled", "external_google_enabled")
+urls = ("https://frila-web-dev.frilabr.workers.dev/app/entrar/google/retorno",
+        "https://frila-web-dev.frilabr.workers.dev/app/entrar/apple/retorno",
+        "frila-auth://auth/callback", "https://frilabr.com/app/auth/callback")
+marcador = "SEGREDO_SINTETICO_NAO_IMPRIMIR"
+with tempfile.TemporaryDirectory(prefix="frila-auth-social-") as pasta:
+    fixture = pathlib.Path(pasta) / "auth.json"
+    def rodar(data, social=True):
+        fixture.write_text(json.dumps(data))
+        args = ["./scripts/conferir-auth-remoto.sh", "--fixture", str(fixture)]
+        if social:
+            args.append("--social")
+        p = subprocess.run(args, capture_output=True, text=True)
+        assert marcador not in p.stdout + p.stderr
+        return p.returncode, p.stdout
+    data = dict(base, **{c: True for c in campos},
+                uri_allow_list=",".join([*urls, *(u + "?tx=*" for u in urls), "https://" + marcador]),
+                external_apple_secret=marcador, external_google_client_id=marcador)
+    codigo, saida = rodar(data)
+    assert codigo == 0
+    for c in campos:
+        assert f"{c}: ligado" in saida
+    assert saida.count("base=presente; tx=presente") == 4
+    assert "Login social:" not in rodar(data, social=False)[1]
+    for valor, estado in ((False, "desligado"), (None, "ausente ou inválido"),
+                          (marcador, "ausente ou inválido")):
+        codigo, saida = rodar(dict(data, **{c: valor for c in campos}, uri_allow_list=None))
+        assert codigo == 0
+        for c in campos:
+            assert f"{c}: {estado}" in saida
+        assert "uri_allow_list: ausente ou inválida" in saida
+    codigo, saida = rodar(dict(data, uri_allow_list=["https://falso.test/" + urls[-1], urls[2]]))
+    assert codigo == 0 and "callback iOS: base=presente; tx=ausente" in saida
+    assert "callback Android Release: base=ausente; tx=ausente" in saida
+    # Campos sociais ligados/desligados/ausentes não mudam o veredito do portão antigo.
+    for arquivo in pathlib.Path("scripts/fixtures").glob("auth_*.json"):
+        fixture_data = json.loads(arquivo.read_text())
+        a, _ = rodar(fixture_data, social=False)
+        b, _ = rodar(fixture_data)
+        assert a == b, arquivo
+print("  ✓ social: flags, ausência, allowlist exata, não vazamento e portão preservado")
+PY_SOCIAL
+then
+  falhas=$((falhas+1))
+fi
 
 if [ "$falhas" -gt 0 ]; then
   echo "Total de falhas: $falhas de $casos casos." >&2

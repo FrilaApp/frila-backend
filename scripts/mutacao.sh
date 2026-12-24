@@ -50,7 +50,11 @@
 # fatia onde está, e a lista `estruturais` é conferida contra a lista INTEIRA de alvos em
 # toda fatia. `--fatia` não regrava o mapa: uma fatia só enxerga 1/N dele.
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || {
+  codigo=$?
+  printf 'Mutação: etapa=preparação status=falha código=%s (diretório do repositório)\n' "$codigo" >&2
+  exit "$codigo"
+}
 
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
 MAPA="$PWD/scripts/mutacao-matadores.tsv"
@@ -109,20 +113,185 @@ if [ "$fatia_n" -gt 0 ] && [ "$regravar_mapa" -eq 1 ]; then
   exit 1
 fi
 
-# ── Mudança 1: pular a mutação se o PR não tocar no que ela mede ──────────────
+# Suíte completa: ~300 s/alvo na CI e baseline local de 219 s (BE #737).
+# Damos 2× a referência mais lenta à suíte e um orçamento de suíte a um candidato.
+# Decisão/Git só leem metadados locais. Catálogo e DDL são operações SQL pontuais
+# sobre o banco de teste. O limite no servidor também cobre um docker exec desconectado.
+# Os MUTACAO_TIMEOUT_* são limites por chamada, em segundos inteiros positivos.
+limite_suite=${MUTACAO_TIMEOUT_SUITE:-600}
+limite_candidato=${MUTACAO_TIMEOUT_CANDIDATO:-300}
+limite_metadados=${MUTACAO_TIMEOUT_METADADOS:-30}
+limite_catalogo=${MUTACAO_TIMEOUT_CATALOGO:-60}
+limite_ddl=${MUTACAO_TIMEOUT_DDL:-90}
+for limite in "$limite_suite" "$limite_candidato" "$limite_metadados" "$limite_catalogo" "$limite_ddl"; do
+  if ! [[ "$limite" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'Mutação: etapa=preparação status=falha código=2 (limite inválido: %s)\n' "$limite" >&2
+    exit 2
+  fi
+done
+if ! command -v timeout >/dev/null; then
+  echo 'Mutação: etapa=preparação status=falha código=127 (comando timeout ausente)' >&2
+  exit 127
+fi
+temporarios=$(mktemp -d) || {
+  codigo=$?
+  printf 'Mutação: etapa=preparação status=falha código=%s (mktemp)\n' "$codigo" >&2
+  exit "$codigo"
+}
+saida_etapa="$temporarios/saida"
+stderr_etapa="$temporarios/erro"
+sinal=0
+sinais_recebidos=0
+pid_etapa=''
+cancelamento_enviado=0
+restaurar_pendente=''
+restaurar_nome=''
+mapa_temporario=''
+
+rodar_etapa() {
+  etapa="$1"
+  prazo="$2"
+  alvo_etapa="$3"
+  shift 3
+  codigo_etapa=0
+  estado_etapa=falha
+
+  # wait sobre filho assíncrono permite ao Bash tratar TERM sem aguardar toda a suíte.
+  # A devolução tem seu próprio prazo e deve terminar mesmo se chegar outro sinal.
+  if [ "$etapa" != restauração ] && [ "$sinal" -ne 0 ]; then
+    # O DROP ainda não foi lançado nesta etapa.
+    [ "$etapa" != mutação ] || restaurar_pendente=''
+    relatar_interrupcao
+    exit "$sinal"
+  fi
+  cancelamento_enviado=0
+  timeout --verbose --kill-after=5 "$prazo" "$@" >"$saida_etapa" 2>"$stderr_etapa" &
+  pid_etapa=$!
+  interromper_etapa
+  local sinais_antes
+  while :; do
+    sinais_antes=$sinais_recebidos
+    codigo_etapa=0
+    wait "$pid_etapa" || codigo_etapa=$?
+    [ "$sinais_antes" -ne "$sinais_recebidos" ] || break
+  done
+  pid_etapa=''
+  if [ "$etapa" != restauração ] && [ "$sinal" -ne 0 ]; then
+    relatar_interrupcao
+    exit "$sinal"
+  fi
+
+  case "$codigo_etapa" in
+    0) estado_etapa=ok ;;
+    124) estado_etapa='timeout' ;;
+    137)
+      # GNU e BSD devolvem 137 na escalada para KILL. Um KILL externo sem aviso
+      # do timeout continua sendo tratado como falha de processo.
+      if grep -Eq '^timeout: (sending signal (KILL|kill\(9\))|time limit reached)' "$stderr_etapa"; then
+        estado_etapa='timeout'
+      fi
+      ;;
+  esac
+  return "$codigo_etapa"
+}
+
+interromper_etapa() {
+  if [ "$sinal" -ne 0 ] && [ -n "$pid_etapa" ] && [ "$etapa" != restauração ] &&
+     [ "$cancelamento_enviado" -eq 0 ]; then
+    cancelamento_enviado=1
+    kill -TERM "$pid_etapa" 2>/dev/null || :
+  fi
+}
+
+# Chamado pelos traps INT e TERM, inclusive enquanto o pai espera o subprocesso.
+# shellcheck disable=SC2329
+registrar_sinal() {
+  sinal="$1"
+  sinais_recebidos=$((sinais_recebidos + 1))
+  interromper_etapa
+}
+
+relatar_interrupcao() {
+  estado_etapa=interrompida
+  codigo_etapa=$sinal
+  relatar_etapa
+}
+
+relatar_etapa() {
+  printf 'Mutação: etapa=%s' "$etapa" >&2
+  if [ -n "$alvo_etapa" ]; then
+    printf ' alvo=%s' "$alvo_etapa" >&2
+  fi
+  printf ' status=%s código=%s limite=%ss\n' "$estado_etapa" "$codigo_etapa" "$prazo" >&2
+}
+
+cauda_etapa() {
+  cat "$saida_etapa" "$stderr_etapa" | tail -20 | sed 's/^/    /' >&2
+}
+
+# Usamos psql com limite no servidor além do limite do processo no host.
+rodar_sql() {
+  local etapa_sql="$1" prazo_sql="$2" alvo_sql="$3" limite_sql="$4"
+  shift 4
+  rodar_etapa "$etapa_sql" "$prazo_sql" "$alvo_sql" \
+    docker exec -i -e "PGOPTIONS=-c statement_timeout=${limite_sql}s" "$DB" \
+    psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$@" || {
+    if grep -q '^ERROR:.*canceling statement due to statement timeout' "$stderr_etapa"; then
+      estado_etapa='timeout'
+    fi
+    return "$codigo_etapa"
+  }
+}
+
+restaurar_alvo() {
+  local comando="$restaurar_pendente"
+  restaurar_pendente=''
+  if ! rodar_sql restauração "$limite_ddl" "$restaurar_nome" 60 -q -c "$comando"; then
+    relatar_etapa
+    cauda_etapa
+    echo 'RESTAURAÇÃO FALHOU. O estado do objeto ficou incerto. Rode supabase db reset antes de medir novamente.' >&2
+    return "$codigo_etapa"
+  fi
+}
+
+# Chamado pelo trap EXIT.
+# shellcheck disable=SC2329
+finalizar() {
+  local codigo="$1"
+  trap - EXIT
+  # Receber TERM de novo não cancela a única tentativa de restauração/limpeza.
+  trap ':' INT TERM
+  if [ -n "$restaurar_pendente" ]; then
+    if restaurar_alvo; then
+      printf "Objeto devolvido: '%s'.\n" "$restaurar_nome" >&2
+    fi
+  fi
+  rm -rf "$temporarios"
+  if [ -n "$mapa_temporario" ]; then
+    rm -f "$mapa_temporario"
+  fi
+  exit "$codigo"
+}
+
+trap 'finalizar "$?"' EXIT
+trap 'registrar_sinal 130' INT
+trap 'registrar_sinal 143' TERM
+
+# Decisão de pular: só o código 10 autoriza. Erro mantém a falha segura preexistente.
 if [ "$modo_completo" -eq 0 ] && [ "$forcar_mutacao" -eq 0 ] && [ "$regravar_mapa" -eq 0 ] && [ -z "$filtro" ]; then
   if [ -x "./scripts/deve-rodar-mutacao.sh" ]; then
-    decisao_codigo=0
-    ./scripts/deve-rodar-mutacao.sh || decisao_codigo=$?
+    rodar_etapa decisão "$limite_metadados" '' ./scripts/deve-rodar-mutacao.sh
+    decisao_codigo=$?
+    cat "$saida_etapa"
+    cat "$stderr_etapa" >&2
     if [ "$decisao_codigo" -eq 10 ]; then
       exit 0
     elif [ "$decisao_codigo" -ne 0 ]; then
+      relatar_etapa
       echo "Aviso: decisor de mutação retornou código inesperado ($decisao_codigo). Rodando mutação por segurança." >&2
     fi
   fi
 fi
-
-psql() { docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
 
 # Nomes dos arquivos de teste que falharam, extraídos de uma saída de `supabase test db`
 # lida da entrada padrão, um por linha.
@@ -135,11 +304,26 @@ psql() { docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$
 nomes_falhados() { sed -n 's|.*/supabase/tests/\([0-9a-z_]*\)\.sql.*Failed.*|\1|p;
                            s|^/.*tests/\([0-9a-z_]*\)\.sql .*Dubious.*|\1|p' | sort -u; }
 
-# Nomes dos arquivos de teste que falharam nesta rodada, um por linha.
-falhas() { supabase test db 2>&1 | nomes_falhados; }
-
-# Nomes dos arquivos de teste candidatos que falharam nesta rodada.
-falhas_candidatos() { supabase test db "$@" 2>&1 | nomes_falhados; }
+# Preserva o leitor de nomes, mas só aceita vermelho concluído pelo pgTAP.
+# Um subprocesso pode escrever o primeiro Dubious e falhar antes de fechar o relatório.
+medir_testes() {
+  local fase="$1" prazo_testes="$2" alvo_testes="$3"
+  shift 3
+  quem=''
+  if rodar_etapa "$fase" "$prazo_testes" "$alvo_testes" supabase test db "$@"; then
+    return 0
+  fi
+  if [ "$codigo_etapa" -eq 1 ] &&
+     grep -Eq '^Result: FAIL[[:space:]]*$' "$saida_etapa" "$stderr_etapa" &&
+     ! grep -Eq '(^psql: error:|failed to connect to postgres)' "$saida_etapa" "$stderr_etapa" &&
+     quem=$(cat "$saida_etapa" "$stderr_etapa" | nomes_falhados) &&
+     [ -n "$quem" ]; then
+    return 0
+  fi
+  relatar_etapa
+  cauda_etapa
+  exit "$codigo_etapa"
+}
 
 # ── Defesa 1: a linha de base ──────────────────────────────────────────────────
 #
@@ -150,7 +334,9 @@ falhas_candidatos() { supabase test db "$@" 2>&1 | nomes_falhados; }
 # portão que sabe que está vermelho e joga fora a única informação que resolve é o mesmo
 # pecado que ele existe para pegar.
 printf '▸ Linha de base... '
-if ! base=$(supabase test db 2>&1); then
+if ! rodar_etapa 'linha de base' "$limite_suite" '' supabase test db; then
+  relatar_etapa
+  base=$(cat "$saida_etapa" "$stderr_etapa")
   echo "SUÍTE JÁ VERMELHA"
   echo
   vermelhos=$(printf '%s\n' "$base" | nomes_falhados)
@@ -168,7 +354,7 @@ if ! base=$(supabase test db 2>&1); then
   echo
   echo "Mutação não diz nada com a suíte quebrada: toda regra pareceria coberta."
   echo "Rode 'supabase test db' e conserte antes."
-  exit 1
+  exit "$codigo_etapa"
 fi
 echo "verde ✓"
 echo
@@ -197,6 +383,17 @@ obter_candidatos() {
         ;;
     esac
   done
+}
+
+tem_no_mapa() {
+  local prefixo="$1	$2	"
+  local l
+  for l in ${mapa_linhas[@]+"${mapa_linhas[@]}"}; do
+    case "$l" in
+      "$prefixo"*) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # ── Defesa 2 (candidatos): validação da linha de base individual ───────────────
@@ -228,11 +425,14 @@ if [ "$modo_completo" -eq 0 ] && [ "${#mapa_linhas[@]}" -gt 0 ]; then
       if [ ! -f "$arq" ]; then
         candidatos_invalidos_lista="$candidatos_invalidos_lista $cand"
         descartados=$((descartados + 1))
-      elif supabase test db "$arq" >/dev/null 2>&1; then
-        candidatos_validos_lista="$candidatos_validos_lista $cand"
       else
-        candidatos_invalidos_lista="$candidatos_invalidos_lista $cand"
-        descartados=$((descartados + 1))
+        medir_testes 'linha de base individual' "$limite_candidato" "$cand" "$arq"
+        if [ -z "$quem" ]; then
+          candidatos_validos_lista="$candidatos_validos_lista $cand"
+        else
+          candidatos_invalidos_lista="$candidatos_invalidos_lista $cand"
+          descartados=$((descartados + 1))
+        fi
       fi
     done
     if [ "$descartados" -gt 0 ]; then
@@ -246,7 +446,17 @@ fi
 
 # ── Os alvos: restrições e triggers ────────────────────────────────────────────
 alvos=()
-adicionar() { while IFS= read -r l; do [ -n "$l" ] && alvos+=("$l"); done; }
+adicionar() {
+  if ! rodar_sql "catálogo ($1)" "$limite_catalogo" '' 45 -tAc "$2"; then
+    relatar_etapa
+    cauda_etapa
+    exit "$codigo_etapa"
+  fi
+  local linha
+  while IFS= read -r linha; do
+    [ -n "$linha" ] && alvos+=("$linha")
+  done < "$saida_etapa"
+}
 
 # tipo|rótulo|derrubar|restaurar
 #
@@ -255,7 +465,7 @@ adicionar() { while IFS= read -r l; do [ -n "$l" ] && alvos+=("$l"); done; }
 # o total de alvos subisse: o verificador continuou dizendo 71 de 71, que é o jeito mais
 # convincente de um portão mentir. Regra nova em schema que ninguém varre é regra sem
 # cobertura que se apresenta como coberta.
-adicionar < <(psql -tAc "
+adicionar "restrições" "
   select 'restrição|' || c.conname || '|' ||
          'alter table ' || c.conrelid::regclass || ' drop constraint ' || quote_ident(c.conname) || '|' ||
          'alter table ' || c.conrelid::regclass || ' add constraint ' ||
@@ -264,7 +474,7 @@ adicionar < <(psql -tAc "
     join pg_class t on t.oid = c.conrelid
     join pg_namespace n on n.oid = t.relnamespace
    where n.nspname in ('public','privado') and c.contype in ('c','x')
-   order by c.conname")
+   order by c.conname"
 
 # Restrição de unicidade, em bloco próprio e não junto do `c`/`x` acima.
 #
@@ -297,7 +507,7 @@ adicionar < <(psql -tAc "
 # únicas que esta consulta sabe devolver. Se algum dia algo mais depender do índice, a
 # contagem não fecha, o `cascade` não é emitido, o `drop` simples é recusado e o alvo sai
 # como "não medido" — ruidoso, em vez de um objeto perdido em silêncio.
-adicionar < <(psql -tAc "
+adicionar "unicidade" "
   select 'unicidade|' || c.conname || '|' ||
          'alter table ' || c.conrelid::regclass || ' drop constraint ' || quote_ident(c.conname) ||
            case when d.todos > 0 and d.todos = d.estrangeiras then ' cascade' else '' end || '|' ||
@@ -322,7 +532,7 @@ adicionar < <(psql -tAc "
          and p.refclassid = 'pg_class'::regclass
          and p.deptype = 'n') d on true
    where n.nspname in ('public','privado') and c.contype in ('u'::char)
-   order by c.conname")
+   order by c.conname"
 
 # Índice único, que **não** é constraint: não tem `contype`, não está em `pg_constraint` e
 # por isso estava fora do portão por dois motivos independentes — nem o filtro nem a
@@ -337,7 +547,7 @@ adicionar < <(psql -tAc "
 # que é pior do que não medir, porque envenena todos os alvos seguintes com um esquema
 # que ninguém sabe que mudou. `pg_get_indexdef` devolve a instrução completa, com o
 # `where`, e é por isso que ela é o restore.
-adicionar < <(psql -tAc "
+adicionar "índices" "
   select 'índice|' || i.relname || '|' ||
          'drop index ' || quote_ident(n.nspname) || '.' || quote_ident(i.relname) || '|' ||
          pg_get_indexdef(x.indexrelid)
@@ -348,10 +558,10 @@ adicionar < <(psql -tAc "
    where n.nspname in ('public','privado')
      and x.indisunique
      and not exists (select 1 from pg_constraint c where c.conindid = x.indexrelid)
-   order by i.relname")
+   order by i.relname"
 
 # Trigger não se derruba e se recria de graça — desabilitar basta e é reversível.
-adicionar < <(psql -tAc "
+adicionar "triggers" "
   select 'trigger|' || t.tgname || '|' ||
          'alter table ' || t.tgrelid::regclass || ' disable trigger ' || quote_ident(t.tgname) || '|' ||
          'alter table ' || t.tgrelid::regclass || ' enable trigger ' || quote_ident(t.tgname)
@@ -359,7 +569,7 @@ adicionar < <(psql -tAc "
     join pg_class c on c.oid = t.tgrelid
     join pg_namespace n on n.oid = c.relnamespace
    where n.nspname in ('public','privado') and not t.tgisinternal
-   order by t.tgname")
+   order by t.tgname"
 
 # Política de RLS, por dois caminhos opostos, porque as falhas são opostas.
 #
@@ -373,7 +583,7 @@ adicionar < <(psql -tAc "
 # A segunda existe porque uma revisão mediu seis políticas que sobreviviam a ela, com a
 # suíte verde — e o que passaria era token de push, distância de check-in e valor de
 # turno de terceiros.
-adicionar < <(psql -tAc "
+adicionar "políticas frouxas" "
   select 'frouxa|' || p.polname || '|' ||
          'alter policy ' || quote_ident(p.polname) || ' on ' || p.polrelid::regclass ||
            ' using (true)' || '|' ||
@@ -388,9 +598,9 @@ adicionar < <(psql -tAc "
      -- quem está logado. Afrouxá-la não muda nada, e cobrá-la seria cobrar um teste
      -- impossível.
      and pg_get_expr(p.polqual, p.polrelid) <> 'true'
-   order by p.polname")
+   order by p.polname"
 
-adicionar < <(psql -tAc "
+adicionar "políticas ausentes" "
   select 'ausente|' || p.polname || '|' ||
          'drop policy ' || quote_ident(p.polname) || ' on ' || p.polrelid::regclass || '|' ||
          'create policy ' || quote_ident(p.polname) || ' on ' || p.polrelid::regclass ||
@@ -406,7 +616,7 @@ adicionar < <(psql -tAc "
      join pg_class c on c.oid = p.polrelid
      join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public'
-    order by p.polname")
+    order by p.polname"
 
 # ── O total, por categoria ─────────────────────────────────────────────────────
 #
@@ -491,42 +701,77 @@ pulados=()
 caiu_na_suite_inteira=()
 novos_matadores=()
 mapa_desatualizado=()
+alvos_novos_fora_do_mapa=()
 mortos=0
 
-# ── Defesa 4: a janela entre derrubar e restaurar ──────────────────────────────
-#
-# A linha que derruba e a que restaura têm uma suíte pgTAP inteira entre elas, que leva
-# minutos por alvo. Interrupção nesse intervalo — `Ctrl-C`, `SIGTERM`, timeout de CI,
-# janela fechada — deixava o esquema sem o objeto, sem aviso, e sem nada no disco dizendo
-# qual era. A Defesa 3 cobre "a restauração falhou"; não cobria "a restauração nunca foi
-# tentada", e este portão passou de 117 para 136 alvos, o que é 19 janelas novas.
-#
-# Deliberadamente sem arquivo de trava e sem estado entre execuções: uma trava contra
-# execução dupla trocaria "perde um alvo" por "não roda nunca mais, em silêncio", que é o
-# modo de falha caro. No caminho normal `restaurar_pendente` está vazio quando o trap
-# roda, e ele não imprime nada.
-restaurar_pendente=''
-restaurar_nome=''
-
-# shellcheck disable=SC2329
-devolver() {
-  [ -z "$restaurar_pendente" ] && return 0
-  local comando="$restaurar_pendente"
-  restaurar_pendente=''
-  echo
-  if psql -q -c "$comando" >/dev/null 2>&1; then
-    echo "Interrompido durante a mutação de '$restaurar_nome' — o objeto foi devolvido."
-  else
-    echo "ATENÇÃO: o banco ficou SEM '$restaurar_nome' e a devolução também falhou."
-    echo "Nada medido neste banco vale enquanto isso não for consertado:"
-    echo "rode 'supabase db reset'."
+# ── Aviso de alvo novo do PR fora do mapa de matadores ─────────────────────────
+# Só atua em pull_request e no modo rápido, lendo as linhas adicionadas em
+# supabase/migrations/ do commit de merge (HEAD^1..HEAD com HEAD^2 presente).
+# Falha segura: erro do git ou ausência de merge não altera nem derruba a rodada.
+linhas_migracao_adicionadas=''
+if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ "$modo_completo" -eq 0 ]; then
+  if rodar_etapa 'pais do merge' "$limite_metadados" '' git rev-parse --quiet --verify HEAD^2; then
+    if rodar_etapa 'diff de migrações' "$limite_metadados" '' \
+         git -c core.quotePath=false diff -U0 --no-renames HEAD^1..HEAD -- supabase/migrations/; then
+      linhas_migracao_adicionadas=$(
+        tr -d '\r' < "$saida_etapa" |
+          sed -n '/^+++ /d; s/^+//p' |
+          sed 's/--.*//'
+      )
+    else
+      relatar_etapa
+    fi
+  elif [ "$codigo_etapa" -ne 1 ]; then
+    relatar_etapa
   fi
+fi
+
+escapar_ere() {
+  printf '%s' "$1" | sed 's/[.[*^()+?$\\{|]/\\&/g'
 }
 
-trap devolver EXIT
-trap 'devolver; exit 130' INT
-trap 'devolver; exit 143' TERM
+alvo_novo_do_pr() {
+  local tipo="$1" nome="$2" derrubar="$3"
+  [ -z "$linhas_migracao_adicionadas" ] && return 1
+  tem_no_mapa "$tipo" "$nome" && return 1
 
+  local nome_re
+  nome_re=$(escapar_ere "$nome")
+  # Sem -q com pipefail para não disparar SIGPIPE quando o diff for grande.
+  if printf '%s\n' "$linhas_migracao_adicionadas" |
+     grep -iE "(^|[^[:alnum:]_])${nome_re}($|[^[:alnum:]_])" >/dev/null; then
+    return 0
+  fi
+
+  if [ "$tipo" = "restrição" ] || [ "$tipo" = "unicidade" ]; then
+    local tabela tabela_re schema nome_tab schema_re nome_tab_re
+    tabela=${derrubar#alter table }
+    tabela=${tabela%% drop constraint *}
+    tabela=${tabela//\"/}
+    if [[ "$tabela" == *.* ]]; then
+      schema=${tabela%%.*}
+      nome_tab=${tabela#*.}
+      nome_tab_re=$(escapar_ere "$nome_tab")
+      if [ "$schema" = "public" ]; then
+        tabela_re="(\"?public\"?\\.)?\"?${nome_tab_re}\"?"
+      else
+        schema_re=$(escapar_ere "$schema")
+        tabela_re="\"?${schema_re}\"?\\.\"?${nome_tab_re}\"?"
+      fi
+    else
+      nome_tab_re=$(escapar_ere "$tabela")
+      tabela_re="(\"?public\"?\\.)?\"?${nome_tab_re}\"?"
+    fi
+    if printf '%s\n' "$linhas_migracao_adicionadas" |
+       grep -iE "(^|[^[:alnum:]_])(create[[:space:]]+table([[:space:]]+if[[:space:]]+not[[:space:]]+exists)?|alter[[:space:]]+table([[:space:]]+if[[:space:]]+exists)?([[:space:]]+only)?)[[:space:]]+${tabela_re}($|[^[:alnum:]_])" >/dev/null; then
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+# ── Defesas 3 e 4: restauração antes de pontuar, inclusive ao interromper ───────
 for alvo in ${alvos_a_mutar[@]+"${alvos_a_mutar[@]}"}; do
   IFS='|' read -r tipo nome derrubar restaurar <<< "$alvo"
 
@@ -534,25 +779,29 @@ for alvo in ${alvos_a_mutar[@]+"${alvos_a_mutar[@]}"}; do
 
   printf '  %-9s %-40s ' "$tipo" "$nome"
 
-  # Alvo que não se consegue mutar é alvo **não medido**, e não medido nunca conta como
-  # coberto. Regra geral deste repositório para portão: qualquer caminho que não seja
-  # "medi e o resultado foi X" tem que sair diferente de zero.
-  if ! psql -q -c "$derrubar" >/dev/null 2>&1; then
-    echo "NÃO CONSEGUI MUTAR — não medido"
-    pulados+=("$tipo $nome")
-    continue
-  fi
-
-  # Armada só depois de o drop ter dado certo: armar antes faria o trap tentar
-  # restaurar um objeto que nunca saiu.
+  # Arma antes do DROP: o servidor pode confirmar a alteração antes de o
+  # cliente receber a resposta. Recusa SQL confirmada não exige devolução.
   restaurar_pendente="$restaurar"
   restaurar_nome="$nome"
+  if ! rodar_sql mutação "$limite_ddl" "$nome" 60 -q -c "$derrubar"; then
+    relatar_etapa
+    cauda_etapa
+    if { [ "$codigo_etapa" -eq 1 ] || [ "$codigo_etapa" -eq 3 ]; } &&
+       grep -q '^ERROR:' "$stderr_etapa"; then
+      restaurar_pendente=''
+      [ "$estado_etapa" != timeout ] || exit "$codigo_etapa"
+      echo "NÃO CONSEGUI MUTAR — não medido"
+      pulados+=("$tipo $nome")
+      continue
+    fi
+    exit "$codigo_etapa"
+  fi
 
   quem=''
   usou_suite_inteira=0
 
   if [ "$modo_completo" -eq 1 ]; then
-    quem=$(falhas)
+    medir_testes 'suíte completa' "$limite_suite" "$nome"
     if [ -n "$quem" ] && [ "$regravar_mapa" -eq 0 ]; then
       gravados=$(obter_candidatos "$tipo" "$nome")
       if [ -z "$gravados" ]; then
@@ -587,7 +836,7 @@ for alvo in ${alvos_a_mutar[@]+"${alvos_a_mutar[@]}"}; do
 
     if [ "${#candidatos_validos[@]}" -gt 0 ]; then
       for cand_arq in "${candidatos_validos[@]}"; do
-        quem=$(falhas_candidatos "$cand_arq")
+        medir_testes 'candidato' "$limite_candidato" "$nome ($cand_arq)" "$cand_arq"
         if [ -n "$quem" ]; then
           break
         fi
@@ -595,12 +844,12 @@ for alvo in ${alvos_a_mutar[@]+"${alvos_a_mutar[@]}"}; do
       if [ -z "$quem" ]; then
         # Candidatos individuais não mataram a mutação — cai na suíte inteira
         usou_suite_inteira=1
-        quem=$(falhas)
+        medir_testes 'suíte completa' "$limite_suite" "$nome"
       fi
     else
       # Alvo sem candidatos válidos no mapa — cai na suíte inteira
       usou_suite_inteira=1
-      quem=$(falhas)
+      medir_testes 'suíte completa' "$limite_suite" "$nome"
     fi
   fi
 
@@ -608,22 +857,20 @@ for alvo in ${alvos_a_mutar[@]+"${alvos_a_mutar[@]}"}; do
     caiu_na_suite_inteira+=("$tipo $nome")
   fi
 
-  # ── Defesa 3: a restauração é obrigatória ────────────────────────────────────
-  if ! psql -q -c "$restaurar" >/dev/null 2>&1; then
-    # Este ramo já diz tudo o que o trap diria, e com mais contexto. Desarmar evita a
-    # mensagem em dobro no EXIT.
-    restaurar_pendente=''
-    echo "RESTAURAÇÃO FALHOU"
-    echo
-    echo "O banco ficou sem '$nome' e o script parou aqui de propósito: seguir mutando"
-    echo "um esquema mutilado produziria um relatório que não vale nada."
-    echo "Restaure com 'supabase db reset'."
-    exit 1
+  restaurar_alvo
+  codigo_restauracao=$?
+  if [ "$sinal" -ne 0 ]; then
+    relatar_interrupcao
+    exit "$sinal"
   fi
-  restaurar_pendente=''
+  [ "$codigo_restauracao" -eq 0 ] || exit "$codigo_restauracao"
 
   if [ "$regravar_mapa" -eq 1 ] && [ -n "$quem" ]; then
     novos_matadores+=("$tipo"$'\t'"$nome"$'\t'"$(echo "$quem" | tr '\n' ' ' | sed 's/ $//')")
+  fi
+
+  if [ -n "$quem" ] && alvo_novo_do_pr "$tipo" "$nome" "$derrubar"; then
+    alvos_novos_fora_do_mapa+=("$tipo"$'\t'"$nome"$'\t'"$(echo "$quem" | tr '\n' ' ' | sed 's/ $//')")
   fi
 
   # ── Defesa 2: identidade do que falhou ───────────────────────────────────────
@@ -650,12 +897,15 @@ echo "comportamento: $mortos · estrutura: ${#estrutura[@]}" \
 if [ "$regravar_mapa" -eq 1 ] && [ "${#novos_matadores[@]}" -gt 0 ]; then
   echo
   printf 'Regravando mapa em %s... ' "$MAPA"
-  {
-    echo '# tipo	nome	matadores'
-    for item in "${novos_matadores[@]}"; do
-      echo "$item"
-    done
-  } > "$MAPA"
+  if mapa_temporario=$(mktemp "$MAPA.XXXXXX") &&
+     printf '%s\n' $'# tipo\tnome\tmatadores' "${novos_matadores[@]}" > "$mapa_temporario" &&
+     mv -f "$mapa_temporario" "$MAPA"; then
+    mapa_temporario=''
+  else
+    codigo=$?
+    printf 'Mutação: etapa=regravar mapa status=falha código=%s\n' "$codigo" >&2
+    exit "$codigo"
+  fi
   echo "concluído ✓ (${#novos_matadores[@]} entradas)"
 fi
 
@@ -664,6 +914,17 @@ if [ "${#caiu_na_suite_inteira[@]}" -gt 0 ]; then
   echo "Alvos que caíram na suíte inteira (fora do mapa ou mapa desatualizado):"
   printf '  %s\n' "${caiu_na_suite_inteira[@]}"
   echo "Para atualizar o mapa: ./scripts/mutacao.sh --regravar-mapa"
+fi
+
+if [ "${#alvos_novos_fora_do_mapa[@]}" -gt 0 ]; then
+  echo
+  echo "Alvos novos do PR fora do mapa de matadores (${#alvos_novos_fora_do_mapa[@]}):"
+  for item in "${alvos_novos_fora_do_mapa[@]}"; do
+    IFS=$'\t' read -r n_tipo n_nome n_matadores <<< "$item"
+    echo "::warning file=scripts/mutacao-matadores.tsv::Alvo novo '$n_tipo $n_nome' fora do mapa de matadores (matador: $n_matadores). Adicione em scripts/mutacao-matadores.tsv."
+  done
+  echo "Linhas prontas para colar em scripts/mutacao-matadores.tsv:"
+  printf '%s\n' "${alvos_novos_fora_do_mapa[@]}"
 fi
 
 if [ "$modo_completo" -eq 1 ] && [ "${#mapa_desatualizado[@]}" -gt 0 ]; then
@@ -722,5 +983,9 @@ if [ "${#pulados[@]}" -gt 0 ]; then
   falta=1
 fi
 
-[ "$falta" -ne 0 ] && exit 1
+[ "$sinal" -eq 0 ] || exit "$sinal"
+if [ "$falta" -ne 0 ]; then
+  echo 'Mutação: etapa=veredito status=reprovado código=1' >&2
+  exit 1
+fi
 exit 0
