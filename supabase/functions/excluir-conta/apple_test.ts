@@ -4,7 +4,7 @@
 // excluída. Nada aqui fala com a Apple de verdade; a chave ES256 é gerada na hora.
 
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1.0.19";
-import { handler, HandlerDeps } from "./index.ts";
+import { FOLGA_DO_COMMIT_MS, handler, HandlerDeps } from "./index.ts";
 
 const USER_ID = "a1111111-1111-4000-8000-000000000001";
 const CODIGO = "codigo-sintetico-da-apple";
@@ -415,6 +415,28 @@ Deno.test("apple: exclusão que falhou no banco não gasta o código nem revoga,
     assertEquals(r.passos, EXCLUSAO, "a conta ficou intacta, e a ligação com a Apple também");
     assertEquals(r.emSegundoPlano, 0);
   }
+});
+
+Deno.test("apple: resposta que saiu por falta de prazo ainda revoga, mas só se a exclusão se concluir depois", async (t) => {
+  // O banco passa do teto (prazo mais a folga do COMMIT) e responde em seguida.
+  const depoisDoTeto = { timeoutMs: 100, demoraNoBancoMs: 100 + FOLGA_DO_COMMIT_MS + 300, segundoPlano: true };
+
+  await t.step("a transação valeu: o erro sai no teto, e a revogação corre em segundo plano", async () => {
+    const r = await excluir(depoisDoTeto);
+
+    assertEquals([r.status, r.corpo.code], [500, "erro_interno"]);
+    assert(r.respostaMs < depoisDoTeto.demoraNoBancoMs, `respondeu em ${Math.round(r.respostaMs)} ms`);
+    assertEquals(r.passos, COM_REVOGACAO);
+    assertEquals(r.logsNaResposta.some((l) => l.includes("apple")), false);
+    assertRegistro(r.logs.filter((l) => l.includes("apple")), "apple_revogada");
+  });
+  await t.step("a transação voltou atrás: a Apple nem é chamada, e nada vai para o alerta", async () => {
+    const r = await excluir({ ...depoisDoTeto, erroNoBanco: { code: "57014", message: "canceling statement" } });
+
+    assertEquals(r.status, 500);
+    assertEquals(r.passos, EXCLUSAO);
+    assertEquals(r.gravadas, []);
+  });
 });
 
 Deno.test("apple: nem o log nem o alerta levam código, token, segredo ou id da conta", async () => {
