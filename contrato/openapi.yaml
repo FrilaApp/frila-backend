@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.137
+  version: 0.2.138
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,10 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.138, de 24/12/2026.** Operação nova `parar_de_procurar`: a casa fecha só os lugares vazios da vaga, com as
+    candidaturas e as chamadas, antes ou depois do início. Quem já aceitou não muda, e nenhum lugar reabre depois. Com isso,
+    `reabrir_por_atraso` e `cancelar_posicao` podem responder `reaberta: false` também nessa vaga. Nenhum código de erro novo.
 
     **Versão 0.2.137, de 24/12/2026.** `cancelar_vaga` recusa quando alguém da vaga já tem a presença confirmada ou a
     saída registrada: `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, e nada muda. Depois do início, a
@@ -4617,6 +4621,64 @@ paths:
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
+  /rpc/parar_de_procurar:
+    post:
+      tags: [Vagas]
+      operationId: pararDeProcurar
+      summary: Parar de procurar gente para a vaga
+      description: |
+        A casa desiste de preencher o que falta (0.2.138). Fecham-se só os lugares vazios, com as candidaturas pendentes
+        (aviso `selecao_encerrada`) e as chamadas abertas (aviso `chamada_cancelada`). Vale antes e depois do início, até o
+        fim do turno.
+
+        Quem já aceitou não muda e não recebe aviso: segue no turno e, se não vier, vale `reabrir_por_atraso`, com a falta
+        de sempre. Com alguém confirmado, a vaga fica `preenchida`; sem ninguém, `encerrada`.
+
+        Depois disso **nenhum lugar reabre**, saia quem sair: nem em `cancelar_posicao`, nem em `reabrir_por_atraso`, nem na
+        exclusão ou na suspensão da conta de quem trabalha. Se a última pessoa sair antes do início, a vaga vira
+        `encerrada`. A vaga de seleção deixa de oferecer `republicar_posicoes_restantes` (`sem_posicoes_restantes`).
+
+        Idempotente: repetir, por qualquer pessoa da casa, devolve `200` com o estado de agora e a hora da primeira vez, sem
+        avisar de novo. Vaga cancelada, encerrada ou que já terminou, sem a busca encerrada antes, é `409 vaga_encerrada`.
+        Vaga que não existe, ou de outra casa, é `404 nao_encontrado`. Conta de profissional recebe `422 perfil_incompativel`.
+      x-requisitos: [RF14]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vaga_id]
+              properties:
+                vaga_id:
+                  $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: A vaga não procura mais ninguém.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vaga_id, estado, busca_encerrada_em]
+                properties:
+                  vaga_id:
+                    $ref: '#/components/schemas/Uuid'
+                  estado:
+                    $ref: '#/components/schemas/EstadoVaga'
+                  busca_encerrada_em:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
   /rpc/vagas_abertas:
     get:
       tags: [Vagas]
@@ -6391,6 +6453,9 @@ paths:
         Após `greatest(inicio_em, confirmado_em) + 15 min`, sem check-in, o contratante decide esperar ou
         reabrir (D06). Reabrir abre uma nova posição, que é notificada de novo. **Regra 4 (0.2.107):** confirmado em
         `inicio_em − 15 min` ou depois encerra sem falta; confirmado antes mantém a falta normal. Antes dos 15 minutos: `422 reabertura_antes_da_tolerancia`. Com check-in já feito: `409`.
+
+        **Busca encerrada (0.2.138):** depois de `parar_de_procurar`, a falta é marcada do mesmo jeito, mas o lugar
+        não reabre: `reaberta: false` e `nova_posicao_id: null`.
       x-requisitos: [RF13, RF14, RN12, UC05, UC08]
       requestBody:
         required: true
