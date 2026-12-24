@@ -13,7 +13,8 @@
 -- A trava do caso aberto e da ordem é a da guarda da apuração (20261224243000: privado.casos_que_prendem e ordens_que_prendem). Sem
 -- ela no banco, esta rotina não apaga nada: tudo o que venceu aparece como preso por 'sem_guarda'.
 --
--- Para ver o que a rotina vai apagar, sem apagar: select * from privado.ocorrencias_vencidas(). A rotina usa essa mesma lista.
+-- Para ver o que a rotina vai apagar, sem apagar: select * from privado.ocorrencias_vencidas(). A rotina usa essa mesma lista. Na
+-- publicação, dentro da mesma transação e antes do commit, essa lista tem de vir vazia; se vier uma linha, volte atrás e leia.
 --
 -- A falta anulada e a verificação de identidade citavam a ocorrência e a seguravam sem data. Agora a citação se solta quando ela sai: a
 -- falta continua anulada e a reputação não muda.
@@ -24,16 +25,16 @@
 select set_config('lock_timeout', '2s', true);
 
 -- ── 1. O suporte que fica 5 anos ──────────────────────────────────────────────
--- O suporte sobre um turno denunciado é reconhecido sozinho. Os outros, a equipe marca.
+-- O suporte sobre um turno denunciado, o servidor marca. Os outros, a equipe marca.
 
 create table privado.suporte_guarda_longa (
   ocorrencia_id uuid primary key references public.ocorrencia (id) on delete cascade,
   motivo        text not null constraint suporte_guarda_longa_motivo check (motivo in ('denuncia', 'pedido_de_dados')),
-  marcada_por   uuid not null references public.usuario (id),
+  marcada_por   uuid references public.usuario (id),  -- nulo: o servidor, por privado.guardar_ligacoes_das_ocorrencias
   marcada_em    timestamptz not null default privado.agora()
 );
 comment on table privado.suporte_guarda_longa is
-  'Pedidos de suporte que ficam 5 anos, e não 12 meses, por estarem ligados a uma denúncia ou a um pedido da pessoa sobre os dados dela. Só privado.operacao_marcar_suporte escreve aqui.';
+  'Pedidos de suporte que ficam 5 anos, e não 12 meses, por estarem ligados a uma denúncia ou a um pedido da pessoa sobre os dados dela. Escrevem aqui a equipe, por privado.operacao_marcar_suporte, e a rotina diária.';
 alter table privado.suporte_guarda_longa enable row level security;
 revoke all on privado.suporte_guarda_longa from public, anon, authenticated, service_role;
 
@@ -58,6 +59,57 @@ begin
 end $$;
 comment on function privado.operacao_marcar_suporte(uuid, text, uuid) is
   'Marca um pedido de suporte para ficar 5 anos: motivo ''denuncia'' ou ''pedido_de_dados''. Repetir não muda nada. Só o service_role executa.';
+
+-- As ligações de uma ocorrência passam pelo turno, pela posição e pela chamada, que saem antes dela (o turno aos 5 anos, a chamada não
+-- aceita aos 90 dias). Todo dia, antes dessas limpezas, a rotina grava a ligação em si.
+create table privado.ocorrencia_ligada (
+  ocorrencia_id uuid not null references public.ocorrencia (id) on delete cascade,
+  caso_id       uuid not null references public.ocorrencia (id) on delete cascade,
+  primary key (ocorrencia_id, caso_id)
+);
+create index ocorrencia_ligada_caso on privado.ocorrencia_ligada (caso_id);
+comment on table privado.ocorrencia_ligada is
+  'Que ocorrência está ligada a que caso (denúncia ou contestação), pelo turno, pela posição ou pela chamada. Continua valendo depois que eles saem. Enquanto o caso está aberto, ela não sai.';
+alter table privado.ocorrencia_ligada enable row level security;
+revoke all on privado.ocorrencia_ligada from public, anon, authenticated, service_role;
+
+create function privado.ligacoes_das_ocorrencias()
+returns table (ocorrencia_id uuid, caso_id uuid)
+language sql stable security definer set search_path to '' as $$
+  with caso as (
+    select a.id, a.turno_id, a.chamada_id, coalesce(a.posicao_id, t.posicao_id) as posicao_id
+      from public.ocorrencia a left join public.turno t on t.id = a.turno_id
+     where a.tipo in ('denuncia', 'contestacao') and a.resolvido_em is null
+  ), alvo as (
+    select o.id, o.turno_id, o.chamada_id, coalesce(o.posicao_id, t.posicao_id) as posicao_id
+      from public.ocorrencia o left join public.turno t on t.id = o.turno_id
+  )
+  select o.id, a.id from alvo o join caso a on a.turno_id = o.turno_id where a.id <> o.id
+  union select o.id, a.id from alvo o join caso a on a.posicao_id = o.posicao_id where a.id <> o.id
+  union select o.id, a.id from alvo o join caso a on a.chamada_id = o.chamada_id where a.id <> o.id
+$$;
+
+create function privado.guardar_ligacoes_das_ocorrencias()
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_ligadas  integer;
+  v_suportes integer;
+begin
+  insert into privado.ocorrencia_ligada (ocorrencia_id, caso_id)
+  select l.ocorrencia_id, l.caso_id from privado.ligacoes_das_ocorrencias() l
+  on conflict do nothing;
+  get diagnostics v_ligadas = row_count;
+
+  insert into privado.suporte_guarda_longa (ocorrencia_id, motivo)
+  select s.id, 'denuncia' from public.ocorrencia s
+   where s.tipo = 'suporte' and s.origem = 'app'
+     and exists (select 1 from public.ocorrencia d where d.tipo = 'denuncia' and d.turno_id = s.turno_id)
+  on conflict do nothing;
+  get diagnostics v_suportes = row_count;
+  return jsonb_build_object('ligadas', v_ligadas, 'suportes', v_suportes);
+end $$;
+comment on function privado.guardar_ligacoes_das_ocorrencias() is
+  'Grava, antes que o turno e a chamada saiam, o que está ligado a cada caso aberto e o suporte do turno de uma denúncia, que fica 5 anos. Passo da rotina diária, antes de expurgo_chamadas_nao_aceitas e de expurgo_turnos_antigos.';
 
 -- ── 2. Os atos da equipe ──────────────────────────────────────────────────────
 -- Os dois de 20261224290000 e mais três, todos pelos textos fixos que as operações gravam.
@@ -210,10 +262,6 @@ begin
       classe := privado.ato_da_equipe(o.motivo, o.resultado);
       if classe is null then
         espera := 'sem_classe';
-      elsif classe = 'conta_reativada' and exists (select 1 from public.ocorrencia s
-                                                    where s.tipo = 'suspensao' and s.usuario_id = o.usuario_id and s.criada_em <= o.criada_em) then
-        -- Ela diz quando a suspensão acabou: sai depois dela.
-        espera := 'suspensao_guardada';
       else
         vence_em := greatest(o.criada_em, v_turno) + interval '5 years';
       end if;
@@ -224,12 +272,12 @@ begin
   return next;
 end $$;
 comment on function privado.prazo_da_ocorrencia(uuid) is
-  'A classe da ocorrência, o dia em que ela vence e, sem data, o que ela espera: sem_resposta, suspensao_sem_fim, suspensao_guardada ou sem_classe. O que não tem classe nunca sai. Fonte única dos prazos de G1 e G2 (Jurídico, 24/12/2026).';
+  'A classe da ocorrência, o dia em que ela vence e, sem data, o que ela espera: sem_resposta, suspensao_sem_fim ou sem_classe. O que não tem classe nunca sai. Fonte única dos prazos de G1 e G2 (Jurídico, 24/12/2026).';
 
 -- ── 5. O que prende ───────────────────────────────────────────────────────────
 
--- O que a guarda da apuração já sabe da própria ocorrência, e mais as que estão no mesmo turno ou na mesma chamada de um caso aberto,
--- e as da pessoa que tem contestação aberta: é delas que a contestação trata.
+-- O que a guarda da apuração já sabe da própria ocorrência, e mais as que estão no mesmo turno, na mesma posição ou na mesma chamada de
+-- um caso aberto, e as da pessoa que tem contestação aberta: é delas que a contestação trata. Na dúvida, prende.
 create function privado.o_que_prende_a_ocorrencia(p_ocorrencia uuid)
 returns text language plpgsql stable security definer set search_path to '' as $$
 declare
@@ -242,22 +290,77 @@ begin
   if v_casos is null or v_ordens is null then
     return 'sem_guarda';
   end if;
-  execute format('select cardinality(%s(''ocorrencia'', $1)) > 0, cardinality(%s(''ocorrencia'', $1)) > 0', v_ordens::oid::regproc, v_casos::oid::regproc)
+  -- Resposta nula não é "nada prende": é não saber.
+  execute format('select coalesce(cardinality(%s(''ocorrencia'', $1)) > 0, true), coalesce(cardinality(%s(''ocorrencia'', $1)) > 0, true)', v_ordens::oid::regproc, v_casos::oid::regproc)
     into v_ordem, v_caso using p_ocorrencia;
   if v_ordem then
     return 'ordem';
   end if;
   if v_caso
+     or exists (select 1 from privado.ocorrencia_ligada l join public.ocorrencia a on a.id = l.caso_id
+                 where l.ocorrencia_id = p_ocorrencia and a.resolvido_em is null)
      or exists (
        select 1
          from public.ocorrencia o
+         left join public.turno t on t.id = o.turno_id
          join public.ocorrencia a on a.id <> o.id and a.tipo in ('denuncia', 'contestacao') and a.resolvido_em is null
+         left join public.turno ta on ta.id = a.turno_id
         where o.id = p_ocorrencia
           and (a.turno_id = o.turno_id
                or a.chamada_id = o.chamada_id
-               or o.posicao_id in (a.posicao_id, (select t.posicao_id from public.turno t where t.id = a.turno_id))
+               or coalesce(a.posicao_id, ta.posicao_id) = coalesce(o.posicao_id, t.posicao_id)
                or (a.tipo = 'contestacao' and a.usuario_id in (o.usuario_id, o.autor_id)))) then
     return 'apuracao';
+  end if;
+  return null;
+end $$;
+
+-- Se outro registro ainda cita a ocorrência por uma chave que impede apagar, como a vaga que continua oculta.
+create function privado.ocorrencia_citada(p_ocorrencia uuid)
+returns boolean language plpgsql stable security definer set search_path to '' as $$
+declare
+  v      record;
+  v_cita boolean;
+begin
+  for v in
+    select c.conrelid::regclass as tabela, a.attname as coluna
+      from pg_catalog.pg_constraint c
+      join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+     where c.contype = 'f' and c.confrelid = 'public.ocorrencia'::regclass and c.confdeltype in ('a', 'r')
+  loop
+    execute format('select exists (select 1 from %s x where x.%I = $1)', v.tabela, v.coluna) into v_cita using p_ocorrencia;
+    if v_cita then
+      return true;
+    end if;
+  end loop;
+  return false;
+end $$;
+
+-- Por que a ocorrência vencida fica, ou nulo. A reativação diz quando a suspensão acabou: ela sai logo depois das suspensões da pessoa
+-- que vieram antes dela, na mesma rodada (`sai_com_a_suspensao`), ou espera por elas (`suspensao_guardada`).
+create function privado.por_que_fica(p_ocorrencia uuid)
+returns text language plpgsql stable security definer set search_path to '' as $$
+declare
+  o        public.ocorrencia%rowtype;
+  v_motivo text := privado.o_que_prende_a_ocorrencia(p_ocorrencia);
+  v_todas  integer;
+  v_saem   integer;
+begin
+  if v_motivo is not null then
+    return v_motivo;
+  end if;
+  if privado.ocorrencia_citada(p_ocorrencia) then
+    return 'citada';
+  end if;
+  select * into o from public.ocorrencia x where x.id = p_ocorrencia;
+  if o.tipo = 'suporte' and o.origem is distinct from 'app' and privado.ato_da_equipe(o.motivo, o.resultado) = 'conta_reativada' then
+    select count(*), count(*) filter (where p.vence_em <= privado.agora() and privado.por_que_fica(s.id) is null)
+      into v_todas, v_saem
+      from public.ocorrencia s cross join lateral privado.prazo_da_ocorrencia(s.id) p
+     where s.tipo = 'suspensao' and s.usuario_id = o.usuario_id and s.criada_em <= o.criada_em;
+    if v_todas > 0 then
+      return case when v_saem = v_todas then 'sai_com_a_suspensao' else 'suspensao_guardada' end;
+    end if;
   end if;
   return null;
 end $$;
@@ -339,17 +442,17 @@ end $citacoes$;
 create function privado.ocorrencias_vencidas(p_ocorrencia uuid default null)
 returns table (ocorrencia_id uuid, tipo public.tipo_ocorrencia, classe text, criada_em timestamptz, vence_em timestamptz, presa_por text)
 language sql stable security definer set search_path to '' as $$
-  select o.id, o.tipo, p.classe, o.criada_em, p.vence_em, privado.o_que_prende_a_ocorrencia(o.id)
+  select o.id, o.tipo, p.classe, o.criada_em, p.vence_em, privado.por_que_fica(o.id)
     from public.ocorrencia o
    cross join lateral privado.prazo_da_ocorrencia(o.id) p
    where (p_ocorrencia is null or o.id = p_ocorrencia)
      -- Nenhum prazo é menor que 12 meses. O piso vale mesmo que a conta de cima mude.
      and o.criada_em <= privado.agora() - interval '12 months'
      and p.vence_em <= privado.agora()
-   order by o.criada_em, o.id
+   order by o.criada_em, (p.classe = 'conta_reativada'), o.id
 $$;
 comment on function privado.ocorrencias_vencidas(uuid) is
-  'O que a rotina diária vai apagar, linha por linha, e o que está vencido mas preso (presa_por: apuracao, ordem ou sem_guarda). Só lê. privado.apagar_ocorrencias_vencidas usa esta mesma lista.';
+  'O que a rotina diária vai apagar, linha por linha: o que tem presa_por nulo ou sai_com_a_suspensao. O resto está vencido, mas fica: ordem, apuracao, sem_guarda, citada ou suspensao_guardada. Só lê. privado.apagar_ocorrencias_vencidas usa esta mesma lista.';
 
 create function privado.apagar_ocorrencias_vencidas(p_limite integer default 500)
 returns jsonb language plpgsql security definer set search_path to '' as $$
@@ -357,60 +460,85 @@ declare
   v_limite   integer := least(greatest(coalesce(p_limite, 500), 1), 5000);
   v_apagadas jsonb := '{}'::jsonb;
   v_total    integer := 0;
-  v_citadas  integer := 0;
   r          record;
 begin
   perform set_config('privado.retencao', 'on', true);
-  -- Duas voltas: a reativação só vence depois que a suspensão dela saiu.
-  for i in 1 .. 2 loop
-    v_citadas := 0;
-    for r in select v.ocorrencia_id as id, v.classe from privado.ocorrencias_vencidas() v where v.presa_por is null limit v_limite - v_total loop
-      perform 1 from public.ocorrencia o where o.id = r.id for update skip locked;
-      -- Com a linha travada, confere de novo: um caso pode ter aberto enquanto a lista era feita.
-      continue when not found or not exists (select 1 from privado.ocorrencias_vencidas(r.id) v where v.presa_por is null);
-      begin
-        delete from privado.auditoria_ciclo a where a.entidade = 'ocorrencia' and a.entidade_id = r.id;
-        delete from public.ocorrencia o where o.id = r.id;
-        v_total := v_total + 1;
-        v_apagadas := v_apagadas || jsonb_build_object(r.classe, coalesce((v_apagadas ->> r.classe)::int, 0) + 1);
-      exception when foreign_key_violation then
-        -- Outro registro ainda aponta para ela, como a vaga que continua oculta: sai depois dele.
-        v_citadas := v_citadas + 1;
-      end;
-    end loop;
-    exit when v_total >= v_limite;
+  -- O limite conta só o que sai: o que fica não ocupa a vez.
+  for r in
+    select v.ocorrencia_id as id, v.classe from privado.ocorrencias_vencidas() v
+     where v.presa_por is null or v.presa_por = 'sai_com_a_suspensao'
+     limit v_limite
+  loop
+    perform 1 from public.ocorrencia o where o.id = r.id for update skip locked;
+    -- Com a linha travada, confere de novo: um caso pode ter aberto enquanto a lista era feita. A reativação já não tem suspensão.
+    continue when not found or not exists (select 1 from privado.ocorrencias_vencidas(r.id) v where v.presa_por is null);
+    begin
+      delete from privado.auditoria_ciclo a where a.entidade = 'ocorrencia' and a.entidade_id = r.id;
+      delete from public.ocorrencia o where o.id = r.id;
+      v_total := v_total + 1;
+      v_apagadas := v_apagadas || jsonb_build_object(r.classe, coalesce((v_apagadas ->> r.classe)::int, 0) + 1);
+    exception when foreign_key_violation then
+      -- Citada entre a conferência e agora: fica para a próxima rodada.
+      null;
+    end;
   end loop;
   perform set_config('privado.retencao', 'off', true);
 
   return jsonb_build_object(
     'apagadas',   v_total,
     'por_classe', v_apagadas,
-    'citadas',    v_citadas,
-    'presas',     (select count(*) from privado.ocorrencias_vencidas() v where v.presa_por is not null),
+    'presas',     (select coalesce(jsonb_object_agg(x.presa_por, x.n), '{}') from (select v.presa_por, count(*) as n from privado.ocorrencias_vencidas() v where v.presa_por is not null group by 1) x),
     'sem_prazo',  (select count(*) from public.ocorrencia o cross join lateral privado.prazo_da_ocorrencia(o.id) p where p.espera = 'sem_classe'));
 end $$;
 comment on function privado.apagar_ocorrencias_vencidas(integer) is
-  'Apaga as ocorrências de privado.ocorrencias_vencidas() que nada prende, com a trilha delas. Devolve só contagens: por classe, as que outro registro ainda cita, as presas e as que não têm classe (essas nunca saem). Passo da rotina diária.';
+  'Apaga as ocorrências que privado.ocorrencias_vencidas() diz que saem, com a trilha delas. Devolve só contagens: por classe, as que ficam e por quê, e as que não têm classe (essas nunca saem). Passo da rotina diária.';
+
+-- O dia das decisões sobre a foto (20261224290000) sai no prazo das decisões sobre conteúdo.
+create function privado.apagar_decisoes_da_foto_vencidas(p_limite integer default 1000)
+returns integer language plpgsql security definer set search_path to '' as $$
+declare
+  v_total integer;
+begin
+  with alvo as (
+    select f.id from privado.decisao_da_foto f
+     where f.em <= privado.agora() - interval '5 years'
+       and not exists (select 1 from public.ocorrencia d where d.midia_id = f.midia_id and d.tipo = 'denuncia' and (d.resolvido_em is null or privado.o_que_prende_a_ocorrencia(d.id) is not null))
+     order by f.em limit least(greatest(coalesce(p_limite, 1000), 1), 5000) for update of f skip locked
+  )
+  delete from privado.decisao_da_foto f using alvo a where f.id = a.id;
+  get diagnostics v_total = row_count;
+  return v_total;
+end $$;
+comment on function privado.apagar_decisoes_da_foto_vencidas(integer) is
+  'Apaga o registro do dia de uma decisão sobre foto 5 anos depois dela, menos o da foto que tem denúncia aberta ou presa. Passo da rotina diária.';
 
 -- ── 9. Na rotina diária, no lugar do passo antigo ─────────────────────────────
 
 do $passo$
 declare
-  c_antes constant text := '[''anonimizacao_ocorrencias_antigas'', ''privado.anonimizar_ocorrencias_antigas(5, 500)'']';
-  v_def   text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+  c_ocorrencias constant text := '[''anonimizacao_ocorrencias_antigas'', ''privado.anonimizar_ocorrencias_antigas(5, 500)'']';
+  -- O primeiro passo que desfaz ligação: o das chamadas. O dos turnos vem depois dele.
+  c_ligacoes    constant text := '[''expurgo_chamadas_nao_aceitas'',';
+  v_def         text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
 begin
-  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
-    raise exception 'executar_retencao_diaria mudou: confira onde entra o passo das ocorrências';
+  if length(v_def) - length(replace(v_def, c_ocorrencias, '')) <> length(c_ocorrencias)
+     or length(v_def) - length(replace(v_def, c_ligacoes, '')) <> length(c_ligacoes)
+     or position(c_ligacoes in v_def) > position('[''expurgo_turnos_antigos'',' in v_def) or position('[''expurgo_turnos_antigos'',' in v_def) = 0 then
+    raise exception 'executar_retencao_diaria mudou: confira onde entram os passos das ocorrências';
   end if;
-  execute replace(v_def, c_antes, '[''suporte_de_conta_excluida'',        ''privado.encerrar_suporte_de_conta_excluida()''],
-    [''ocorrencias_vencidas'',             ''privado.apagar_ocorrencias_vencidas(500)'']');
+  v_def := replace(v_def, c_ligacoes, '[''ligacoes_das_ocorrencias'',         ''privado.guardar_ligacoes_das_ocorrencias()''],
+    ' || c_ligacoes);
+  execute replace(v_def, c_ocorrencias, '[''suporte_de_conta_excluida'',        ''privado.encerrar_suporte_de_conta_excluida()''],
+    [''ocorrencias_vencidas'',             ''privado.apagar_ocorrencias_vencidas(500)''],
+    [''decisoes_da_foto_vencidas'',        ''privado.apagar_decisoes_da_foto_vencidas(1000)'']');
 end $passo$;
 
 drop function privado.anonimizar_ocorrencias_antigas(integer, integer);
 
 revoke all on function privado.operacao_marcar_suporte(uuid, text, uuid), privado.fim_da_suspensao(uuid), privado.prazo_da_ocorrencia(uuid),
   privado.resultado_sem_resposta(), privado.anotar_saida_do_texto(), privado.suporte_de_conta_excluida(), privado.encerrar_suporte_de_conta_excluida(),
-  privado.o_que_prende_a_ocorrencia(uuid), privado.ocorrencias_vencidas(uuid), privado.apagar_ocorrencias_vencidas(integer)
+  privado.ligacoes_das_ocorrencias(), privado.guardar_ligacoes_das_ocorrencias(), privado.ocorrencia_citada(uuid), privado.por_que_fica(uuid),
+  privado.apagar_decisoes_da_foto_vencidas(integer), privado.o_que_prende_a_ocorrencia(uuid), privado.ocorrencias_vencidas(uuid), privado.apagar_ocorrencias_vencidas(integer)
   from public, anon, authenticated, service_role;
 grant execute on function privado.operacao_marcar_suporte(uuid, text, uuid), privado.ocorrencias_vencidas(uuid),
   privado.apagar_ocorrencias_vencidas(integer), privado.suporte_de_conta_excluida() to service_role;
