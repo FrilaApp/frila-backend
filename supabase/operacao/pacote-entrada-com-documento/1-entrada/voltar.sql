@@ -10,12 +10,16 @@ do $guarda$ begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261223050000','20261223060000')) <> 0 then
     raise exception 'recusado (antes): o histórico não tem 0 das 2 migrações da parte 2-apagamento';
   end if;
-  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000')) <> 5 then
-    raise exception 'recusado (antes): o histórico não tem 5 das 5 migrações da parte 1-entrada';
+  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 6 then
+    raise exception 'recusado (antes): o histórico não tem 6 das 6 migrações da parte 1-entrada';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'acionar_sincronizacao_documento_casa') <> '06f65bf77f9ab0b1218031dde4740ef5' then
     raise exception 'recusado (antes): privado.acionar_sincronizacao_documento_casa não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'conta_do_documento') <> '379b84e2ecc6295f139ed185caf9b113' then
+    raise exception 'recusado (antes): privado.conta_do_documento não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'documento_em_mascara') <> 'cb83b2d048ee1a1bb728513b61ec440e' then
@@ -24,6 +28,14 @@ do $guarda$ begin
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'documento_valido') <> '164c69cf20da6e232539b78d0f9feba9' then
     raise exception 'recusado (antes): privado.documento_valido não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'exigir_resposta_inteira') <> '11d84371177ad157a5c01e73d06aaa44' then
+    raise exception 'recusado (antes): privado.exigir_resposta_inteira não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'limite_de_documento_excedido') <> '7f51c289d9ca7d0958082c6d3457b501' then
+    raise exception 'recusado (antes): privado.limite_de_documento_excedido não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'limpar_documentos_conta_anonimizada') <> 'a90aa90aa05bd04134ff73f877ffbe3c' then
@@ -38,6 +50,14 @@ do $guarda$ begin
     raise exception 'recusado (antes): privado.normalizar_documento não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'recusar_sem_desfazer') <> '49c49b23daf82e9015c2da31315bd5b7' then
+    raise exception 'recusado (antes): privado.recusar_sem_desfazer não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'rede_da_requisicao') <> 'e2a3178bef1e8821aa7aff2fa1cbdbf3' then
+    raise exception 'recusado (antes): privado.rede_da_requisicao não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'reindexar_documentos_estabelecimento') <> '80a9d456c033734a53b4c82a61222e49' then
     raise exception 'recusado (antes): privado.reindexar_documentos_estabelecimento não está como esperado';
   end if;
@@ -48,6 +68,10 @@ do $guarda$ begin
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'resolver_login_por_documento') <> 'e6a4efdafc5c07eed1b4c345f2db4674' then
     raise exception 'recusado (antes): privado.resolver_login_por_documento não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'retirar_documento_da_conta') <> '053530fb5a80a8932c51ef22f57e41f0' then
+    raise exception 'recusado (antes): privado.retirar_documento_da_conta não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'sincronizar_documentos_da_casa') <> '225fb515e1b31c5ec2004165c29f21f9' then
@@ -66,11 +90,11 @@ do $guarda$ begin
     raise exception 'recusado (antes): public.conta_em_json não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
-      where pronamespace = 'public'::regnamespace and proname = 'criar_conta') <> '8309398213aade5233ddaed49d778b3b' then
+      where pronamespace = 'public'::regnamespace and proname = 'criar_conta') <> 'fc6c24a54d5b1e0b4e8fd818b8eb2884' then
     raise exception 'recusado (antes): public.criar_conta não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
-      where pronamespace = 'public'::regnamespace and proname = 'informar_documento') <> 'd6e1a00d93ec45b9b1238e69963d3d6d' then
+      where pronamespace = 'public'::regnamespace and proname = 'informar_documento') <> '6eead8b0438301def91d139b3cac498b' then
     raise exception 'recusado (antes): public.informar_documento não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
@@ -522,7 +546,7 @@ do $novas$
 declare r record;
 begin
   for r in select p.oid::regprocedure as assinatura from pg_proc p
-            where (p.pronamespace::regnamespace::text || '.' || p.proname) in ('privado.acionar_sincronizacao_documento_casa', 'privado.documento_em_mascara', 'privado.limpar_documentos_conta_anonimizada', 'privado.normalizar_documento', 'privado.reindexar_documentos_estabelecimento', 'privado.resolver_login_por_documento', 'privado.sincronizar_documentos_da_casa', 'public.informar_documento')
+            where (p.pronamespace::regnamespace::text || '.' || p.proname) in ('privado.acionar_sincronizacao_documento_casa', 'privado.conta_do_documento', 'privado.documento_em_mascara', 'privado.exigir_resposta_inteira', 'privado.limite_de_documento_excedido', 'privado.limpar_documentos_conta_anonimizada', 'privado.normalizar_documento', 'privado.recusar_sem_desfazer', 'privado.rede_da_requisicao', 'privado.reindexar_documentos_estabelecimento', 'privado.resolver_login_por_documento', 'privado.retirar_documento_da_conta', 'privado.sincronizar_documentos_da_casa', 'public.informar_documento')
   loop
     execute 'drop function ' || r.assinatura;
   end loop;
@@ -540,15 +564,19 @@ alter table public.estabelecimento drop constraint estabelecimento_documento_che
 alter table public.estabelecimento add constraint estabelecimento_documento_check
   check (documento ~ '^([0-9]{11}|[0-9]{14})$');
 
-delete from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000')
+delete from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')
    and statements = array['aplicada pelo pacote da entrada com documento'];
 do $confere$ begin
-  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000')) <> 0 then
-    raise exception 'recusado (depois): o histórico não tem 0 das 5 migrações da parte 1-entrada';
+  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 0 then
+    raise exception 'recusado (depois): o histórico não tem 0 das 6 migrações da parte 1-entrada';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'acionar_sincronizacao_documento_casa') <> 'ausente' then
     raise exception 'recusado (depois): privado.acionar_sincronizacao_documento_casa não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'conta_do_documento') <> 'ausente' then
+    raise exception 'recusado (depois): privado.conta_do_documento não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'documento_em_mascara') <> 'ausente' then
@@ -557,6 +585,14 @@ do $confere$ begin
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'documento_valido') <> 'd2bd497fd6d4c97db4e8564ff6fa5cf1' then
     raise exception 'recusado (depois): privado.documento_valido não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'exigir_resposta_inteira') <> 'ausente' then
+    raise exception 'recusado (depois): privado.exigir_resposta_inteira não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'limite_de_documento_excedido') <> 'ausente' then
+    raise exception 'recusado (depois): privado.limite_de_documento_excedido não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'limpar_documentos_conta_anonimizada') <> 'ausente' then
@@ -571,6 +607,14 @@ do $confere$ begin
     raise exception 'recusado (depois): privado.normalizar_documento não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'recusar_sem_desfazer') <> 'ausente' then
+    raise exception 'recusado (depois): privado.recusar_sem_desfazer não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'rede_da_requisicao') <> 'ausente' then
+    raise exception 'recusado (depois): privado.rede_da_requisicao não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'reindexar_documentos_estabelecimento') <> 'ausente' then
     raise exception 'recusado (depois): privado.reindexar_documentos_estabelecimento não está como esperado';
   end if;
@@ -581,6 +625,10 @@ do $confere$ begin
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'resolver_login_por_documento') <> 'ausente' then
     raise exception 'recusado (depois): privado.resolver_login_por_documento não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'retirar_documento_da_conta') <> 'ausente' then
+    raise exception 'recusado (depois): privado.retirar_documento_da_conta não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'sincronizar_documentos_da_casa') <> 'ausente' then

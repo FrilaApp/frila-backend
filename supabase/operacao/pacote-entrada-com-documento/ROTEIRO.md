@@ -8,7 +8,7 @@ O desenho, os limites medidos e a regra da chave estão no `frila-docs`, `arquit
 ## O que tem
 | Parte | Migrações | O que faz |
 |---|---|---|
-| `1-entrada` | `20261127041000`, `20261127051000`, `20261216120000`, `20261216153000`, `20261216170000` | A base da entrada por documento, desligada. CNPJ com letras passa a ser aceito no cadastro da casa. |
+| `1-entrada` | `20261127041000`, `20261127051000`, `20261216120000`, `20261216153000`, `20261216170000`, `20261224280000` | A base da entrada por documento, desligada, com o limite de tentativas ao informar e a retirada pelo suporte. CNPJ com letras passa a ser aceito no cadastro da casa. |
 | `2-apagamento` | `20261223050000`, `20261223060000` | Casa com CPF que fica sem ninguém perde nome, CPF, endereço, ponto, convites e foto 15 dias depois. |
 | função `autenticar-senha` | — | Aceita CPF ou CNPJ no lugar do e-mail. Sem a chave no cofre, responde 503 a documento, e o e-mail segue igual. |
 
@@ -17,7 +17,7 @@ para depois, a `20261127051000` desfaria a configuração nova do app. O tempo d
 
 **De onde vem.** A parte de banco é parte do pacote das 18 migrações do João Paulo (`frila-backend` #773, rascunho): são
 dele o método (`gerar`, `conferir`, `ensaio`), quase toda a volta, a cópia das casas, a restauração e as casas do
-ensaio. Aqui mudou: só as 7 migrações deste assunto, em duas partes com volta própria; a guarda olha o corpo de cada
+ensaio. Aqui mudou: só as 8 migrações deste assunto, em duas partes com volta própria; a guarda olha o corpo de cada
 função e não o total do histórico, porque outros pacotes entram antes; e há `desligar.sql` e `religar.sql`.
 **Se o #773 for aplicado antes, as partes 1 e 2 já terão entrado:** o `conferir.sql` mostra isso, e daqui só se usam a
 função e a chave.
@@ -42,16 +42,11 @@ exige CPF e o que o iPhone mostra. Consequências:
 | 1 | CPF opcional nos apps, com "Agora não" | Fora do servidor. `documento_profissional_obrigatorio` fica **desligado**; nenhum passo daqui o liga. |
 | 2 | Política, Termos e página "Excluir conta" no mesmo dia | Texto pronto no `frila-docs`. |
 | 3 | O número digitado não fica em registro | Provado em banco local (#822, `scripts/prova-documento-fora-dos-registros.ts`). No real, conferir as linhas `registro do banco` do `conferir.sql`: `log_statement` em `none` ou `ddl`; as durações `log_min_duration_*` em `-1`; `log_parameter_max_length_on_error` em `0`; `auto_explain.log_min_duration` em `-1` ou `10000` ou mais; `pgaudit.log` em `none`; e `prazo por comando` de `authenticated` e `authenticator` em `8s`, menor que o do registro de comando lento. **Diferente: não crie a chave.** |
-| 4 e 5 | O suporte retira o documento, também o contestado | Migração `20261224280000`, #822. |
-| 6 | Limite de tentativas ao informar o documento | A mesma migração. |
+| 4 e 5 | O suporte retira o documento, também o contestado | Na parte 1 (`20261224280000`). |
+| 6 | Limite de tentativas ao informar o documento | Na parte 1, a mesma migração. |
 | 7 | Teste do legítimo interesse, registro das operações e formulários das lojas | No `frila-docs`. |
 
-**A migração `20261224280000` entra neste pacote antes de ligar.** Ela ainda não está na `develop`: depois de juntada, ponha a
-versão no fim da lista `1-entrada` do gerador, gere de novo e repita o ensaio. Ela troca `criar_conta` por trecho, e o gerador
-só lê corpo inteiro: o resumo de `criar_conta` depois da parte 1 tem de ser posto à mão, lido no banco do ensaio. Sem ela, a
-parte 1 pode ir ao real, mas a chave não.
-
-**A função também é a do #822:** publique `autenticar-senha` de um commit da `develop` que já o tenha.
+**A função é a da `develop`,** com o prazo de 8 segundos por comando ao banco (#822).
 
 Faltam também as condições técnicas do ADR-004, seção "Antes de ligar", e esta, achada na revisão: com a chave no cofre, duas
 pessoas gravadas **direto no banco** na equipe da mesma casa, ao mesmo tempo, fazem uma das gravações falhar (`23505`, no
@@ -69,11 +64,11 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
 1. **Refazer e ensaiar.** `git fetch`; conferir em `JA_NO_REAL` (`scripts/gerar-pacote-entrada-documento.py`) as
    migrações que o real tem e a `main` não; `./scripts/gerar-pacote-entrada-documento.py --conferir`; repetir o ensaio.
 2. **Cópia de segurança do dia,** com sucesso: `gh run list --workflow backup-prod.yml --limit 1`.
-3. **Antes:** rodar `conferir.sql` e guardar a saída. Esperado: `0 de 5` e `0 de 2`; `16 antes, 0 depois, 0 DIFERENTES`;
+3. **Antes:** rodar `conferir.sql` e guardar a saída. Esperado: `0 de 6` e `0 de 2`; `22 antes, 0 depois, 0 DIFERENTES`;
    `6 antes, 0 depois, 0 DIFERENTES`; as três linhas de chaves e de verificação de identidade em `0`.
    **Qualquer `DIFERENTE`: pare,** gere de novo com a `main` em dia e repita o ensaio.
 4. **Parte 1:** rodar `1-entrada/aplicar.sql`. Tem de sair sem erro; se recusar, nada foi gravado. Rodar `conferir.sql`:
-   `5 de 5` e `0 antes, 16 depois, 0 DIFERENTES`.
+   `6 de 6` e `0 antes, 22 depois, 0 DIFERENTES`.
 5. **Função.** Baixar a que está no ar (`supabase functions download autenticar-senha --project-ref <ref> --use-api
    --workdir <pasta de volta>`), anotar versão e `verify_jwt` (é `false`) e ler a diferença para a deste ramo. Pode vir
    junto o prazo de 10 segundos por chamada ao serviço de contas. Publicar só ela, com o nome escrito:

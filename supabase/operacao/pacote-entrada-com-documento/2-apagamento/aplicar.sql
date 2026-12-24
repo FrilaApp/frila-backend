@@ -10,8 +10,8 @@ do $guarda$ begin
   if coalesce(current_setting('frila.apagamento_liberado', true), '') <> 'sim' then
     raise exception 'recusado: o apagamento não faz parte deste pacote (ver ROTEIRO.md)';
   end if;
-  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000')) <> 5 then
-    raise exception 'recusado (antes): o histórico não tem 5 das 5 migrações da parte 1-entrada';
+  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 6 then
+    raise exception 'recusado (antes): o histórico não tem 6 das 6 migrações da parte 1-entrada';
   end if;
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261223050000','20261223060000')) <> 0 then
     raise exception 'recusado (antes): o histórico não tem 0 das 2 migrações da parte 2-apagamento';

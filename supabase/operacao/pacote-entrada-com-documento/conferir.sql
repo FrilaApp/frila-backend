@@ -3,20 +3,26 @@
 begin read only;
 with f(parte, nome, antes, depois) as (values
     ('1-entrada', 'privado.acionar_sincronizacao_documento_casa', 'ausente', '06f65bf77f9ab0b1218031dde4740ef5'),
+    ('1-entrada', 'privado.conta_do_documento', 'ausente', '379b84e2ecc6295f139ed185caf9b113'),
     ('1-entrada', 'privado.documento_em_mascara', 'ausente', 'cb83b2d048ee1a1bb728513b61ec440e'),
     ('1-entrada', 'privado.documento_valido', 'd2bd497fd6d4c97db4e8564ff6fa5cf1', '164c69cf20da6e232539b78d0f9feba9'),
+    ('1-entrada', 'privado.exigir_resposta_inteira', 'ausente', '11d84371177ad157a5c01e73d06aaa44'),
+    ('1-entrada', 'privado.limite_de_documento_excedido', 'ausente', '7f51c289d9ca7d0958082c6d3457b501'),
     ('1-entrada', 'privado.limpar_documentos_conta_anonimizada', 'ausente', 'a90aa90aa05bd04134ff73f877ffbe3c'),
     ('1-entrada', 'privado.meus_dados', '49f266143660f89538930d041381dc94', '08c47cad293b2589f5d73fbc1e86e122'),
     ('1-entrada', 'privado.normalizar_documento', 'ausente', '5d26697ffd54cb8c04bc8c9e2a8be08d'),
+    ('1-entrada', 'privado.recusar_sem_desfazer', 'ausente', '49c49b23daf82e9015c2da31315bd5b7'),
+    ('1-entrada', 'privado.rede_da_requisicao', 'ausente', 'e2a3178bef1e8821aa7aff2fa1cbdbf3'),
     ('1-entrada', 'privado.reindexar_documentos_estabelecimento', 'ausente', '80a9d456c033734a53b4c82a61222e49'),
     ('1-entrada', 'privado.reservar_reenvio_desafio', '88d55e19b14509ecfe97b856257b48a9', '6726b805280bd58058744eed45c3ad16'),
     ('1-entrada', 'privado.resolver_login_por_documento', 'ausente', 'e6a4efdafc5c07eed1b4c345f2db4674'),
+    ('1-entrada', 'privado.retirar_documento_da_conta', 'ausente', '053530fb5a80a8932c51ef22f57e41f0'),
     ('1-entrada', 'privado.sincronizar_documentos_da_casa', 'ausente', '225fb515e1b31c5ec2004165c29f21f9'),
     ('1-entrada', 'public.cadastrar_estabelecimento', '33a5df68a0f528ca913c1bdf9d20ed1c', 'b8cccba79494d07053b20ef8e239eb1c'),
     ('1-entrada', 'public.configuracao_do_app', '33ac89edd7bf7467d1b35dab5c9efb74', 'bea93ee75262524150f1324f87afc850'),
     ('1-entrada', 'public.conta_em_json', '59dc0d104c4fda1f470023c6a1707cee', '7eb8b6fad755de7e3e331612d22cc8b4'),
-    ('1-entrada', 'public.criar_conta', 'bf642262b7f2c49bbce09c62ad677ebb', '8309398213aade5233ddaed49d778b3b'),
-    ('1-entrada', 'public.informar_documento', 'ausente', 'd6e1a00d93ec45b9b1238e69963d3d6d'),
+    ('1-entrada', 'public.criar_conta', 'bf642262b7f2c49bbce09c62ad677ebb', 'fc6c24a54d5b1e0b4e8fd818b8eb2884'),
+    ('1-entrada', 'public.informar_documento', 'ausente', '6eead8b0438301def91d139b3cac498b'),
     ('1-entrada', 'public.vaga_publica', 'bf9e46d67d73d88583546c10f4eca7f3', 'c1f74bd04aca0a8e0ce5d1659ec43349'),
     ('2-apagamento', 'privado.excluir_conta', '8ed71b7dc02355d66aade43a21e53c67', 'fbe714710aeddfe726a462bf4e409d8b'),
     ('2-apagamento', 'privado.limpar_casas_pf_sem_membros', 'ausente', 'd67154a910c4079d9590403dd516653b'),
@@ -39,7 +45,7 @@ atual as (
               else 'DIFERENTE' end as situacao
     from atual
 )
-select 1, 'historico da parte 1-entrada', count(*) || ' de 5' from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000')
+select 1, 'historico da parte 1-entrada', count(*) || ' de 6' from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')
 union all
 select 1, 'historico da parte 2-apagamento', count(*) || ' de 2' from supabase_migrations.schema_migrations where version in ('20261223050000','20261223060000')
 union all

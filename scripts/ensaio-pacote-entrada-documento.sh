@@ -5,7 +5,7 @@
 # Prova: o banco como o real aceita a parte 1 e a parte 2; a 2ª rodada é recusada; cada volta devolve o catálogo de
 # antes; a parte 2 não entra sem a 1 e a 1 não volta com a 2 dentro; as casas com CPF sem ninguém são marcadas, têm os
 # dados apagados aos 15 dias e voltam pela cópia; o que falta da develop, aplicado por cima, termina igual à develop do
-# zero; os testes do banco passam nesse estado. Saída 0: tudo certo. 1: alguma prova falhou. 2: não mediu.
+# zero; os testes do banco passam nesse estado; e a parte 1 funciona só com o que o real tem, sem o resto da develop. Saída 0: tudo certo. 1: alguma prova falhou. 2: não mediu.
 #
 # Uso: ./scripts/ensaio-pacote-entrada-documento.sh <pasta da pilha>
 #   A pasta tem supabase/ com um config.toml de project_id e portas próprios (nunca o "frila-backend").
@@ -95,7 +95,20 @@ entra "$P/desligar.sql" "desligar.sql"; [ "$(situacao c)" = 503 ] && ok "desliga
 entra "$P/religar.sql" "religar.sql"; [ "$(situacao d)" = 200 ] && ok "religada: responde" || falhou "religar"
 echo "▸ 6. as duas partes e o que falta da develop, em ordem: igual à develop do zero"
 zerar_real
-entra "$P/1-entrada/aplicar.sql" "parte 1"; entra "$(liberado "$P/2-apagamento/aplicar.sql")" "parte 2"
+entra "$P/1-entrada/aplicar.sql" "parte 1"
+# Aqui o banco tem só o que o real tem e a parte 1: nada dela pode precisar do resto da develop.
+if supabase db lint --local --workdir "$PILHA/real" --level warning --schema public,privado > "$TMP/lint.log" 2>&1 \
+   && grep -q 'No schema errors found' "$TMP/lint.log"; then ok "só com o que o real tem: nenhuma função aponta para o que não existe"
+else falhou "lint com a parte 1 sobre o real"; head -30 "$TMP/lint.log" >&2; fi
+mkdir -p "$PILHA/real/supabase/tests"
+for t in 932_cnpj_alfanumerico 933_documento_conta 934_login_por_documento 979_documento_limite_e_retirada; do
+  cp "supabase/tests/$t.sql" "$PILHA/real/supabase/tests/" || nao_medi "$t"
+done
+supabase test db --local --workdir "$PILHA/real" > "$TMP/pgtap-real.log" 2>&1
+if grep -q '^Result: PASS' "$TMP/pgtap-real.log"; then ok "testes do documento sobre o real: $(grep -oE 'Tests=[0-9]+' "$TMP/pgtap-real.log")"
+else falhou "testes do documento sobre o real"; grep -E '^#|ERROR' "$TMP/pgtap-real.log" | head -20 >&2; fi
+rm -rf "$PILHA/real/supabase/tests"
+entra "$(liberado "$P/2-apagamento/aplicar.sql")" "parte 2"
 faltam=0
 for f in supabase/migrations/*.sql; do
   v=$(basename "$f" | cut -d_ -f1)

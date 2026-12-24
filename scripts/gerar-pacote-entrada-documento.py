@@ -18,11 +18,12 @@ import subprocess
 import sys
 
 REAL, NOVO = "origin/main", "origin/develop"
-JA_NO_REAL = ["20261220180000", "20261224210000"]
+JA_NO_REAL = ["20261220180000", "20261224245000", "20261224246000", "20261224247000"]
 PASTA = pathlib.Path("supabase/operacao/pacote-entrada-com-documento")
 MARCA = "aplicada pelo pacote da entrada com documento"
 PARTES = {
-    "1-entrada": ["20261127041000", "20261127051000", "20261216120000", "20261216153000", "20261216170000"],
+    "1-entrada": ["20261127041000", "20261127051000", "20261216120000", "20261216153000", "20261216170000",
+                  "20261224280000"],
     "2-apagamento": ["20261223050000", "20261223060000"],
 }
 
@@ -50,6 +51,22 @@ CRIA = re.compile(r"^create\s+(?:or\s+replace\s+)?function\s+((?:public|privado)
 COMENTA = re.compile(r"^comment on function\s+((?:public|privado)\.\w+)\s*\([^)]*\)\s+is\s+(?:'(?:[^']|'')*'\s*)+;", re.M | re.I)
 
 
+# Migração que troca só trechos de uma função: os pares (sai, entra) são lidos do próprio texto dela.
+TROCA_TRECHOS = {"20261224280000": "public.criar_conta"}
+
+
+def trocar_trechos(v, corpo):
+    s = texto[v]
+    bloco = s[s.index("array array["):s.index("  loop\n", s.index("array array["))]
+    literais = [m.group(2) if m.group(1) is None else m.group(1).replace("\\n", "\n").replace("''", "'")
+                for m in re.finditer(r"E'((?:[^']|'')*)'|\$novo\$(.*?)\$novo\$", bloco, re.S)]
+    assert literais and len(literais) % 2 == 0, f"não li os trechos de {v}"
+    for sai, entra in zip(literais[::2], literais[1::2]):
+        assert corpo.count(sai) == 1, f"{v}: o trecho não aparece uma vez só"
+        corpo = corpo.replace(sai, entra)
+    return corpo
+
+
 def funcoes(s):
     """(nome, instrução inteira, corpo exato que o Postgres guarda em prosrc)"""
     for m in CRIA.finditer(s):
@@ -66,6 +83,11 @@ def estado(versoes):
     for v in versoes:
         for n, inteira, corpo in funcoes(texto[v]):
             defs[n] = (inteira, corpo)
+        if v in TROCA_TRECHOS:
+            n = TROCA_TRECHOS[v]
+            inteira, corpo = defs[n]
+            novo = trocar_trechos(v, corpo)
+            defs[n] = (inteira.replace(corpo, novo), novo)
         for m in COMENTA.finditer(texto[v]):
             coments[m.group(1).lower()] = m.group(0)
     return defs, coments
