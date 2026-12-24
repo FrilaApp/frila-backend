@@ -177,8 +177,10 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
   }
 
   return {
-    assunto: `Recebemos sua denúncia · protocolo ${curto}`,
+    assunto: `Recebemos o seu aviso, protocolo ${curto}`,
     texto: [
+      aberturaDoProtocolo(d.ocorrencia_id),
+      "",
       "Recebemos sua denúncia e ela já está com a Equipe Frila.",
       "",
       `Protocolo: ${d.ocorrencia_id}`,
