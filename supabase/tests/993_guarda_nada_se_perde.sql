@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-993';
-select plan(44);
+select plan(58);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -124,6 +124,18 @@ select pg_temp.rotina(), privado.validar_expurgo_midia_perfil(pg_temp.id(84), 'm
 select is(coalesce(pg_temp.pendentes(), '-') || ' / ' || pg_temp.guardadas(), '- / convite74 estabelecimento24 foto84 vaga35 vaga37', 'E6 no dia seguinte, com a guarda boa, tudo vai para ela');
 select is((select nunca_antes_de from privado.guarda_da_apuracao where origem_id = pg_temp.id(37)), '2027-02-12 06:30+00'::timestamptz, 'E7 com o prazo contado da exclusão, e não da nova tentativa');
 
+-- O que a excluir-conta faz: os dados e o acesso, tudo ou nada. Devolve 'ok' ou o erro com o tipo da peça.
+create function pg_temp.exclui(n int) returns text language plpgsql as $$
+declare v_peca text;
+begin
+  perform privado.excluir_conta(pg_temp.id(n));
+  delete from auth.users where id = pg_temp.id(n);
+  return 'ok';
+exception when others then
+  get stacked diagnostics v_peca = pg_exception_detail;
+  return sqlstate || ' ' || v_peca;
+end $$;
+
 -- ── F. Não dá para saber se há caso; e nem a pendência se grava ────────────────
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where id in (pg_temp.id(62), pg_temp.id(64));
 insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, recado, expira_em, criada_em, respondida_em, chave, estado)
@@ -135,12 +147,59 @@ select privado.limpar_chamadas_expurgadas(90);
 select is((select count(*)::int from public.chamada where id = pg_temp.id(41)), 1, 'F2b outra passada da rotina também não apaga a chamada que espera');
 create or replace function pg_temp.quebra() returns trigger language plpgsql as $$ begin raise exception 'falha sintética'; end $$;
 create trigger quebra before insert on privado.guarda_pendente for each row execute function pg_temp.quebra();
-select throws_ok(format('update public.vaga set local = %L where id = %L', '[removido por exclusão de conta]', pg_temp.id(36)), null, null, 'F3 se nem a pendência se grava, a rotina para sem apagar');
-select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(12)), 'F3b mas a exclusão da conta não espera nem assim');
+select throws_ok(format('update public.vaga set local = %L where id = %L', '[removido por exclusão de conta]', pg_temp.id(36)), 'P0001', 'falha sintética', 'F3 se nem a pendência se grava, a rotina para sem apagar');
+select is(pg_temp.exclui(12), 'ZG001 email', 'F3b e sem dar para saber se há caso ou ordem, a exclusão da conta também não se conclui');
 drop trigger quebra on privado.guarda_pendente;
 alter table public.ocorrencia rename column chamada_id_993 to chamada_id;
 select is(pg_temp.rotina(), '[]'::jsonb, 'F4 na rotina seguinte, dá para saber');
 select is(coalesce(pg_temp.pendentes(), '-') || ' ' || (select count(*) from privado.guarda_da_apuracao where origem = 'chamada') || ' ' || (select count(*) from public.chamada where id = pg_temp.id(41)), '- 0 0', 'F5 não há caso: o recado se apaga, e a chamada também');
+-- ── G. Na exclusão da conta, nem a cópia nem a pendência se gravam ─────────────
+-- Casa 25 (CPF), conta 5: vaga 38 no ar, com uma denúncia dela. Casa 26, conta 6: vaga 39, sem caso, e uma ordem sobre a conta 6.
+-- Casa 27, conta 7: vaga 40, sem caso nem ordem.   13: profissional com uma ordem sobre a conta.   14: profissional sem nada.
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética ' || n, 'c993-' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
+  from unnest(array[5, 6, 7, 13, 14]) n;
+insert into auth.users (id, email) select pg_temp.id(n), 'c993-' || n || '@frila.test' from unnest(array[5, 6, 7, 13, 14]) n;
+insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[13, 14]) n;
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+select pg_temp.id(20 + n), 'Casa 993 ' || n, '9930000013' || n, 'evento', 'Rua Sintética ' || n, 'POINT(-47.8822 -15.7942)', 'Plano Piloto' from generate_series(5, 7) n;
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) select pg_temp.id(n), pg_temp.id(20 + n), 'administrador' from generate_series(5, 7) n;
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+select pg_temp.id(80 + n), pg_temp.id(n), pg_temp.id(20 + n), 'estabelecimento', 'foto_perfil', 'sintetica/993-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada' from generate_series(5, 7) n;
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(33 + n), pg_temp.id(20 + n), g.funcao_id, '2027-02-10 21:00+00', '2027-02-11 02:00+00', 'Rua Sintética ' || 33 + n, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Responsável ' || 33 + n, 'urgencia', gen_random_uuid(), pg_temp.id(n), '2027-01-19 12:00+00', 'publicada'
+  from generate_series(5, 7) n, public.vaga g where g.id = pg_temp.id(34);
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(65), 'denuncia', pg_temp.id(25), pg_temp.id(11), 'assedio', 'Relato sintético 65', '2027-01-20 12:00+00');
+insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em) values (pg_temp.id(38), pg_temp.id(65), privado.agora());
+select privado.operacao_marcar_ordem('conta', pg_temp.id(n), 'Ofício sintético ' || n, null, pg_temp.id(9), pecas) from (values (6, array['vaga']), (13, array['nome'])) o(n, pecas);
+-- Tudo o que a exclusão mexe, com a foto, o acesso e a fila de arquivos a apagar.
+create function pg_temp.retrato(n int) returns text language sql as $$
+  select md5(concat_ws('|', (select u::text from public.usuario u where u.id = pg_temp.id(n)), (select a::text from auth.users a where a.id = pg_temp.id(n)),
+    (select string_agg(m::text, ',' order by m::text) from public.membro_estabelecimento m where m.usuario_id = pg_temp.id(n)), (select e::text from public.estabelecimento e where e.id = pg_temp.id(20 + n)),
+    (select string_agg(v::text, ',' order by v.id) from public.vaga v where v.publicado_por = pg_temp.id(n)), (select m::text from privado.midia m where m.id = pg_temp.id(80 + n)),
+    (select f::text from public.profissional f where f.usuario_id = pg_temp.id(n)), (select count(*) from pgmq.q_expurgo_midia), (select count(*) from pgmq.q_email))) $$;
+create temp table retratos as select n, pg_temp.retrato(n) as r from unnest(array[5, 6, 13]) n;
+alter table privado.guarda_da_apuracao add constraint falha_sintetica check (false) not valid;
+create trigger quebra before insert on privado.guarda_pendente for each row execute function pg_temp.quebra();
+select is(pg_temp.exclui(5), 'ZG001 vaga', 'G1 ligada a um caso, a exclusão não se conclui, e o erro só diz o tipo da peça');
+select is(pg_temp.exclui(6), 'ZG001 vaga', 'G2 ligada a uma ordem, também não');
+select is(pg_temp.exclui(13), 'ZG001 nome', 'G3 nem quando a peça é o nome, que sai no fim da exclusão');
+select is((select string_agg(n::text, ' ' order by n) from retratos where r = pg_temp.retrato(n)), '5 6 13', 'G4 e nada mudou: o cadastro, a casa, a vaga, a foto, o acesso e os arquivos a apagar');
+-- A peça sem caso nem ordem nem chega a ser copiada: para a falha alcançar também a dela, quem falha é a função inteira.
+alter function privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz) rename to guardar_peca_993;
+select is(pg_temp.exclui(7), 'ok', 'G5 sem caso nem ordem, a exclusão da casa segue');
+select is(pg_temp.exclui(14), 'ok', 'G6 e a do profissional também');
+select is(pg_temp.textos(40) || ' ' || (select count(*) from auth.users where id in (pg_temp.id(7), pg_temp.id(14))), '[removido por exclusão de conta]|[removido por exclusão de conta] 0', 'G7 com o texto fora do app e o acesso encerrado');
+alter function privado.guardar_peca_993(text, uuid, uuid, jsonb, timestamptz) rename to guardar_peca;
+drop trigger quebra on privado.guarda_pendente;
+select is(pg_temp.exclui(5), 'ok', 'G8 a pendência volta a funcionar: a pessoa tenta de novo e conclui, mesmo sem a cópia');
+select is((select string_agg(origem, ' ' order by origem) from privado.guarda_pendente where origem_id = pg_temp.id(38)), 'vaga', 'G9 e o texto da vaga fica pendente');
+alter table privado.guarda_da_apuracao drop constraint falha_sintetica;
+select is(pg_temp.exclui(6) || ' ' || pg_temp.exclui(13), 'ok ok', 'G10 a cópia volta a funcionar: as outras duas também concluem');
+select is(pg_temp.g('vaga', 39) ->> 'local' || ' / ' || (pg_temp.g('nome', 13) ->> 'nome'), 'Rua Sintética 39 / Pessoa Sintética 13', 'G11 com a cópia guardada');
+select is((select count(*)::int from auth.users where id in (pg_temp.id(5), pg_temp.id(6), pg_temp.id(13))), 0, 'G12 e sem acesso');
+select is((select count(*)::int from privado.falha_execucao where detalhes::text ~ '(Sintética|frila\.test|99300000)'), 0, 'G13 o que fica registrado não leva conteúdo nem conta');
+select is(has_function_privilege('authenticated', 'privado.excluir_conta(uuid)', 'execute') or has_function_privilege('anon', 'privado.excluir_conta(uuid)', 'execute'), false, 'G14 o app não chama a exclusão direto: o erro ZG001 só chega à excluir-conta');
 select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) p, unnest(array['select', 'insert', 'update', 'delete']) x where has_table_privilege(p, 'privado.guarda_pendente', x))
         + (select count(*)::int from pg_proc f, unnest(array['anon', 'authenticated', 'service_role']) p where f.pronamespace = 'privado'::regnamespace
              and f.proname in ('guardar_peca', 'avisar_guarda_nao_gravada', 'concluir_guarda_pendente', 'tem_relacao_com_o_caso') and has_function_privilege(p, f.oid, 'execute')), 0, 'F6 nenhum papel do app nem do serviço alcança a pendência');

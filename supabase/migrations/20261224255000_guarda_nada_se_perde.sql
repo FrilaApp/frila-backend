@@ -4,7 +4,9 @@
 --   Se a cópia falha, ou não dá para saber se há um caso, o original vai para privado.guarda_pendente, que ninguém lê. A rotina do
 --   dia seguinte tenta de novo e só então decide: guarda, ou apaga. A equipe é avisada, e as outras peças seguem.
 --   Na exclusão da conta, a pessoa não espera: a conta fecha na hora, e o que ficou pendente já não aparece no app.
---   Na rotina, se nem a pendência se grava, o passo para sem apagar nada e volta no dia seguinte.
+--   Se nem a pendência se grava, nada se apaga: na rotina, o passo volta no dia seguinte; na exclusão, só quando a peça está ligada
+--   a um caso ou a uma ordem (pedido 38), a exclusão inteira volta atrás. Quem avisa a equipe é a Edge Function excluir-conta, por
+--   fora do banco. Depois de 24 horas, a equipe conclui: supabase/operacao/concluir-exclusao-que-nao-se-concluiu.md.
 --   Entram: a foto e os convites da casa com CPF que tem um caso aberto, e o nome e o local do evento com uma vaga no caso.
 -- E quem tem relação com o caso não lê a guarda dele nem diz de que vaga a denúncia trata (privado.tem_relacao_com_a_denuncia).
 -- Volta: supabase/operacao/voltar-guarda-nada-se-perde.sql. Recusa enquanto houver pendência.
@@ -164,6 +166,7 @@ declare
   -- Na exclusão da conta o texto sai na hora, e os 15 dias ainda vão correr. Nas rotinas, já correram.
   v_ate      timestamptz := privado.agora() + case when v_exclusao then interval '15 days' else interval '0' end;
   v_dados    jsonb;
+  v_ligada   boolean;
 begin
   -- A chamada cujo recado ainda está pendente não se apaga: sem ela, não dá mais para saber de que caso o recado é.
   if tg_op = 'DELETE' and pg_trigger_depth() = 1
@@ -191,9 +194,20 @@ begin
       begin
         insert into privado.guarda_pendente (origem, origem_id, vaga_id, dados, nunca_antes_de) values (v_origem, old.id, v_vaga, v_dados, v_ate);
       exception when others then
-        -- Nem a pendência se grava. A exclusão da conta não espera (o nome e o e-mail só saem nela); a rotina para aqui, sem apagar.
+        -- Nem a pendência se grava. A rotina para aqui, sem apagar. O nome e o e-mail só saem na exclusão da conta.
         if not v_exclusao and v_origem not in ('nome', 'email') then
           raise;
+        end if;
+        -- Na exclusão, só a peça ligada a um caso ou a uma ordem a segura. Sem dar para saber, conta como ligada: a pessoa tenta de
+        -- novo, e o texto apagado não volta.
+        begin
+          v_ligada := cardinality(privado.casos_que_prendem(v_origem, old.id)) + cardinality(privado.ordens_que_prendem(v_origem, old.id)) > 0;
+        exception when others then
+          v_ligada := true;
+        end;
+        if v_ligada then
+          -- A excluir-conta reconhece o ZG001, avisa a equipe e responde à pessoa como em qualquer outra falha.
+          raise exception 'guarda_nao_gravada' using errcode = 'ZG001', detail = v_origem;
         end if;
         return case when tg_op = 'DELETE' then old else null end;
       end;
