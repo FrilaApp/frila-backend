@@ -1813,8 +1813,9 @@ values (
 -- Semeia mídia para exercitar a coleção midias em MeusDados (0.2.59)
 insert into privado.midia (dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02.jpg', 'image/jpeg', 1024, 'aprovada'),
--- E uma foto escondida, para a coleção decisoes vir com item (0.2.140)
-       ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02-antiga.jpg', 'image/jpeg', 1024, 'ocultada');
+       ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02-antiga.jpg', 'image/jpeg', 1024, 'em_analise');
+-- A segunda é escondida depois, como no produto: é a mudança que anota o dia, e a coleção decisoes vem com item (0.2.140).
+update privado.midia set estado = 'ocultada' where storage_path = 'perfil/cc02-antiga.jpg';
 
 -- `eventos_app` (LGPD nUpPFCpM) já consta em MeusDados desde o contrato 0.2.45 (frila-docs#96).
 select pg_temp.guarda('exportarMeusDados',
