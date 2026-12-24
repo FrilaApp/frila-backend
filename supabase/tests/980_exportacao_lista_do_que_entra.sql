@@ -11,7 +11,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-980';
-select plan(86);
+select plan(87);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -170,6 +170,9 @@ select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'conteudo_intimo', pg_temp.id(1))), 'sem erro', 'G3 gravar de novo corrige');
 select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização.'::text), 'G4 com a frase do Jurídico');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'risco_seguranca', pg_temp.id(1))), 'campo_invalido regra', 'G5 motivo de denúncia não é regra');
+-- A operação barra antes; a tabela também, para quem escrever nela sem passar pela operação.
+select throws_ok(format('insert into privado.regra_da_decisao (ocorrencia_id, regra, gravada_por) values (%L, %L, %L)', pg_temp.id(511), 'risco_seguranca', pg_temp.id(1)), '23514',
+  'new row for relation "regra_da_decisao" violates check constraint "regra_da_decisao_conhecida"', 'G5b regra_da_decisao_conhecida: a tabela só aceita as regras conhecidas');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', pg_temp.id(511), 'ofensa', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'G6 suspensão não recebe regra de conteúdo');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from public.ocorrencia where resultado like 'Vaga reexibida%' and usuario_id = pg_temp.id(2)), 'ofensa', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'G6b nem a decisão de devolver');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'ofensa', pg_temp.id(2))), 'campo_invalido operador_id', 'G7 quem publicou não escolhe a regra');
@@ -200,7 +203,7 @@ insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, m
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(615);
 update privado.midia set estado = 'removida' where id = pg_temp.id(615);
 select is((select string_agg(situacao, ',' order by id) from privado.decisao_da_foto where midia_id in (pg_temp.id(614), pg_temp.id(615))), 'retirado,voltou', 'I8 só ficam os dias da retirada e da volta, e apagar a própria foto não é decisão');
-select throws_ok(format('insert into privado.decisao_da_foto (midia_id, situacao) values (%L, ''escondido'')', pg_temp.id(615)), '23514', null, 'I9 só há duas situações');
+select throws_ok(format('insert into privado.decisao_da_foto (midia_id, situacao) values (%L, ''escondido'')', pg_temp.id(615)), '23514', 'new row for relation "decisao_da_foto" violates check constraint "decisao_da_foto_situacao"', 'I9 decisao_da_foto_situacao: só há duas situações');
 
 -- ── H. O encaixe da denúncia urgente ───────────────────────────────────────────
 select is((select count(*)::int from public.usuario u, privado.decisoes_da_denuncia(u.id)), 0, 'H1 vazio até a decisão da denúncia chegar');

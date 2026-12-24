@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2032-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-982';
-select plan(59);
+select plan(60);
 -- As ocorrências do banco de exemplo já estariam vencidas em 2032 e entrariam na contagem.
 select set_config('privado.retencao', 'on', true);
 delete from public.ocorrencia;
@@ -158,6 +158,8 @@ select is((select string_agg(classe, ',' order by ocorrencia_id) from privado.oc
 select is(privado.operacao_marcar_suporte(pg_temp.id(504), 'pedido_de_dados', pg_temp.id(1)) and privado.operacao_marcar_suporte(pg_temp.id(505), 'denuncia', pg_temp.id(1))
   and privado.operacao_marcar_suporte(pg_temp.id(505), 'denuncia', pg_temp.id(1)), true, 'B2 a equipe marca os dois, e repetir não muda nada');
 select is(pg_temp.erro(format('select privado.operacao_marcar_suporte(%L, %L, %L)', pg_temp.id(502), 'outro', pg_temp.id(1))), 'campo_invalido motivo', 'B3 só há dois motivos');
+select throws_ok(format('insert into privado.suporte_guarda_longa (ocorrencia_id, motivo) values (%L, %L)', pg_temp.id(502), 'outro'), '23514',
+  'new row for relation "suporte_guarda_longa" violates check constraint "suporte_guarda_longa_motivo"', 'B3b suporte_guarda_longa_motivo: a tabela também recusa');
 select is(pg_temp.erro(format('select privado.operacao_marcar_suporte(%L, %L, %L)', pg_temp.id(532), 'denuncia', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'B4 só vale para suporte pedido pelo app');
 select is(pg_temp.erro(format('select privado.operacao_marcar_suporte(%L, %L, %L)', pg_temp.id(502), 'denuncia', pg_temp.id(11))), 'campo_invalido operador_id', 'B5 quem pediu não marca o próprio pedido');
 

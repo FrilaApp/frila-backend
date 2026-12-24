@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-987';
-select plan(38);
+select plan(39);
 select set_config('privado.retencao', 'on', true);
 delete from public.ocorrencia;
 select set_config('privado.retencao', 'off', true);
@@ -98,6 +98,10 @@ insert into public.ocorrencia (id, tipo, autor_id, usuario_id, criada_em, resolv
 insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em) values (pg_temp.id(37), pg_temp.id(607), '2027-02-01');
 delete from privado.vaga_ocultada where vaga_id = pg_temp.id(37);
 select is((select vaga_id from privado.lugares_da_ocorrencia(pg_temp.id(607))), pg_temp.id(37), 'B8 a decisão sobre a vaga também guarda qual era');
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, criada_em, resolvido_em, motivo) values (pg_temp.id(618), 'suporte', pg_temp.id(1), pg_temp.id(13), '2027-02-01', '2027-02-01', 'Moderação Diretriz 1.2 (texto): sintético');
+insert into privado.texto_da_vaga_ocultado (vaga_id, ocorrencia_id, oculto_em, responsavel_local) values (pg_temp.id(37), pg_temp.id(618), '2027-02-01', 'Pessoa Sintética');
+delete from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(37);
+select is((select vaga_id from privado.lugares_da_ocorrencia(pg_temp.id(618))), pg_temp.id(37), 'B8b e a decisão sobre o texto dela também');
 
 -- A ordem sobre uma chamada só. 45 e 46 são da vaga 37 e saem aos 90 dias; a 47 é da vaga 36 e sai com a limpeza da vaga, depois do turno.
 insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, estado, expira_em, criada_em, chave)
