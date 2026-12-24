@@ -30,6 +30,9 @@ export interface DadosDaOcorrencia {
   // O caso segue um roteiro próprio: quem denunciou recebe só um recibo. Ou o aviso a quem publicou espera a leitura da equipe.
   separada?: boolean;
   aviso_segurado?: boolean;
+  // A equipe já tinha mantido este conteúdo. Com o motivo, quem denunciou o lê na hora; sem ele, recebe só o recebimento.
+  mantido_antes?: boolean;
+  resposta_pronta?: string | null;
 }
 
 export interface Mensagem {
@@ -139,6 +142,11 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
       ...(d.conteudo_oculto === undefined ? [] : [d.conteudo_oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho."]),
       ...(d.separada ? [ROTEIRO_PROPRIO] : []),
       ...(d.aviso_segurado ? ["Quem publicou ainda não foi avisado: olhe o conteúdo e decida, ou libere o aviso."] : []),
+      ...(d.mantido_antes
+        ? [d.resposta_pronta
+          ? "A equipe já tinha mantido este conteúdo, e quem denunciou recebeu o motivo. Leia: se houver fato novo, decida; se não, encerre."
+          : "A equipe já tinha mantido este conteúdo, e quem denunciou ainda não recebeu resposta. Leia e decida."]
+        : []),
       "",
       "O relato não vai por e-mail. Abra a ocorrência pelo protocolo para lê-lo.",
       "",
@@ -161,6 +169,20 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
         "",
         ...(d.separada
           ? [`Recebemos o seu aviso, protocolo ${curto}. Uma pessoa da equipe vai olhar com prioridade. Guarde este número.`]
+          : d.resposta_pronta
+          ? [
+            "Recebemos a sua denúncia. A equipe já tinha analisado este conteúdo, e ele continua no Frila.",
+            "",
+            `Motivo da decisão: ${d.resposta_pronta}.`,
+            "",
+            "Uma pessoa da equipe também vai ler o que você escreveu, em até 24 horas. Se a decisão mudar, ou se você trouxe algo novo, você recebe outro e-mail.",
+            "",
+            `Se você discorda, ${CONTESTE}`,
+            "",
+            "Não contamos a quem publicou quem fez a denúncia.",
+            "",
+            "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
+          ]
           : [
             `Recebemos a sua denúncia, protocolo ${curto}. ` +
             (d.conteudo_oculto

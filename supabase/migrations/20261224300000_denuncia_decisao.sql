@@ -5,7 +5,9 @@
 --     privado.operacao_encerrar_denuncia, que guarda quem decidiu e quando.
 --   * Denúncia com conteúdo escondido e sem decisão não se encerra, venha de onde vier o encerramento.
 --   * Quem decide vê antes os e-mails como vão sair, e confirma. Sem a confirmação, nada muda.
---   * O que a equipe já analisou e manteve só se esconde de novo com fato novo. Sem ele, a denúncia espera a leitura da equipe.
+--   * O que a equipe já analisou e manteve só se esconde de novo com fato novo. Sem ele, a denúncia espera a leitura da equipe, e quem
+--     denunciou pode receber na hora a decisão anterior, se quem decidiu disse que o motivo pode ser lido por qualquer pessoa.
+--   * No lugar do texto escondido fica uma frase que vale antes e depois da decisão: "Texto não disponível".
 --   * O texto do perfil que a pessoa apagou durante a análise não volta.
 --   * `denunciar` ganha `parece_menor` (sim, nao, nao_sei), opcional. "sim" já nasce separado: a equipe é avisada na hora, quem publicou não
 --     recebe nada e quem denunciou recebe um recibo neutro. "nao_sei" ou em branco: o aviso a quem publicou espera uma pessoa olhar.
@@ -26,6 +28,7 @@ alter table privado.conteudo_escondido
   add column decisao            text,
   add column decisao_motivo     text,
   add column decidido_em        timestamptz,
+  add column motivo_publico     boolean not null default false,
   add column decidido_por       uuid references public.usuario (id) on delete set null,
   add column impressao          text,
   add column voltou             boolean,
@@ -36,6 +39,7 @@ alter table privado.conteudo_escondido
     check (decisao in ('retirar', 'manter') and num_nulls(decisao, decisao_motivo, decidido_em) in (0, 3));
 comment on column privado.conteudo_escondido.regra is 'O motivo da denúncia que decide qual regra da comunidade vai no e-mail a quem publicou. O motivo em si nunca sai para ele.';
 comment on column privado.conteudo_escondido.apagado is 'Textos do perfil que a pessoa apagou enquanto o conteúdo estava escondido: não voltam.';
+comment on column privado.conteudo_escondido.motivo_publico is 'Quem decidiu conferiu que o motivo não cita alguém nem algo que só aquela denúncia contou: pode ser lido por quem denunciar o mesmo depois.';
 comment on column privado.conteudo_escondido.impressao is 'Resumo sha256 do conteúdo decidido, para saber se ele mudou. Não traz o texto.';
 comment on column privado.conteudo_escondido.voltou is 'Se, decidido manter, o conteúdo ficou mesmo no ar. Falso quando quem publicou já o tinha apagado ou trocado.';
 
@@ -67,6 +71,21 @@ returns boolean language sql stable security definer set search_path to '' as $$
   select exists (select 1 from privado.denuncia_detalhe d
                    join privado.conteudo_escondido e on e.id = d.escondido_id
                   where d.ocorrencia_id = p_ocorrencia and e.decisao = 'manter' and e.voltou)
+$$;
+
+-- O motivo que responde na hora a denúncia repetida, ou nulo: aí ela recebe só o recebimento. Exige que quem denunciou tenha dito quem é e
+-- que a pessoa do conteúdo é adulta, e que o conteúdo continue no ar.
+create function privado.motivo_da_resposta_pronta(p_ocorrencia uuid)
+returns text language sql stable security definer set search_path to '' as $$
+  select e.decisao_motivo
+    from public.ocorrencia o
+    join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+    join privado.conteudo_escondido e on e.id = d.escondido_id
+   where o.id = p_ocorrencia and o.resolvido_em is null
+     and e.decisao = 'manter' and e.voltou and e.motivo_publico
+     and d.papel is not null and d.parece_menor = 'nao' and d.separada_em is null
+     and not exists (select 1 from privado.conteudo_escondido x where x.conteudo = e.conteudo and x.referencia = e.referencia and x.devolvido_em is null)
+     and (e.conteudo <> 'foto_perfil' or exists (select 1 from privado.midia m where m.id = e.referencia and m.estado = 'aprovada'))
 $$;
 
 create function privado.conteudo_separado(p_escondido uuid)
@@ -268,14 +287,14 @@ returns boolean language sql stable security definer set search_path to '' as $$
       select 1 from public.vaga v
         left join public.evento e on e.id = v.evento_id
        where v.id = p_antes.referencia
-         and case when p_antes.original ? 'texto' then v.responsavel_local not in ('[removido pela moderação]', '[removido por exclusão de conta]', 'Expurgado (LGPD)')
+         and case when p_antes.original ? 'texto' then v.responsavel_local not in ('Texto não disponível', '[removido pela moderação]', '[removido por exclusão de conta]', 'Expurgado (LGPD)')
                   else e.nome = p_antes.original ->> 'evento_nome' end)
     when 'recado_chamada' then exists (select 1 from public.chamada c where c.id = p_antes.referencia and c.recado = p_antes.original ->> 'recado')
     when 'motivo_cancelamento' then exists (select 1 from public.ocorrencia o where o.id = p_antes.referencia and o.motivo = p_antes.original ->> 'motivo')
   end
 $$;
 
-create function privado.aplicar_decisao(ocorrencia_id uuid, decisao text, motivo text, operador_id uuid, outras_ids uuid[])
+create function privado.aplicar_decisao(ocorrencia_id uuid, decisao text, motivo text, operador_id uuid, outras_ids uuid[], motivo_publico boolean)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_id      uuid := aplicar_decisao.ocorrencia_id;
@@ -395,7 +414,8 @@ begin
   if v_e.decisao is null then
     update privado.conteudo_escondido e
        set decisao = v_decisao, decisao_motivo = v_motivo, decidido_em = privado.agora(), decidido_por = v_op,
-           regra = v_o.motivo::public.motivo_denuncia, impressao = privado.impressao_do_escondido(e.id)
+           regra = v_o.motivo::public.motivo_denuncia, impressao = privado.impressao_do_escondido(e.id),
+           motivo_publico = v_decisao = 'manter' and coalesce(aplicar_decisao.motivo_publico, false)
      where e.id = v_e.id
     returning * into v_e;
     if v_decisao = 'manter' then
@@ -415,13 +435,13 @@ begin
 
   return jsonb_build_object('ocorrencia_id', v_id, 'ja_estava_decidida', false, 'decisao', v_e.decisao, 'decidida_em', v_e.decidido_em,
                             'denuncias_encerradas', to_jsonb(v_todas), 'conteudo_no_ar', coalesce(v_e.voltou, false),
-                            'emails', privado.emails_da_decisao(v_e.id, v_todas));
+                            'motivo_publico', v_e.motivo_publico, 'emails', privado.emails_da_decisao(v_e.id, v_todas));
 end $$;
 
 -- Aplica, monta os e-mails e, sem a confirmação daquele resultado exato, desfaz tudo. Mudou o motivo, as denúncias ou o que cada lado vai
 -- ler: o código muda, e a operação mostra de novo.
 create function privado.operacao_decidir_denuncia(ocorrencia_id uuid, decisao text, motivo text, operador_id uuid, outras_ids uuid[] default '{}',
-                                                  confirmacao text default null)
+                                                  confirmacao text default null, motivo_publico boolean default false)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_r      jsonb;
@@ -429,7 +449,7 @@ declare
 begin
   begin
     v_r := privado.aplicar_decisao(operacao_decidir_denuncia.ocorrencia_id, operacao_decidir_denuncia.decisao, operacao_decidir_denuncia.motivo,
-                                   operacao_decidir_denuncia.operador_id, operacao_decidir_denuncia.outras_ids);
+                                   operacao_decidir_denuncia.operador_id, operacao_decidir_denuncia.outras_ids, operacao_decidir_denuncia.motivo_publico);
     if (v_r ->> 'ja_estava_decidida')::boolean then
       return v_r;
     end if;
@@ -442,8 +462,8 @@ begin
   end;
   return v_r || jsonb_build_object('confirmada', true);
 end $$;
-comment on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text) is
-  'A Equipe Frila decide o conteúdo de uma denúncia urgente: retirar ou manter, com o motivo concreto que vai aos dois lados, ou fora_do_frila, quando não há o que esconder (aí o motivo é só a justificativa interna). Exige operador da equipe sem relação com o caso. outras_ids são as outras denúncias abertas do mesmo conteúdo que a decisão também responde; se faltar alguma, recusa e diz quais. Sem confirmacao, nada muda: a resposta traz os e-mails que sairiam e o código que confirma aquele resultado. Com ele, encerra as denúncias e enfileira os e-mails. Repetir não muda nada.';
+comment on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text, boolean) is
+  'A Equipe Frila decide o conteúdo de uma denúncia urgente: retirar ou manter, com o motivo concreto que vai aos dois lados, ou fora_do_frila, quando não há o que esconder (aí o motivo é só a justificativa interna). Exige operador da equipe sem relação com o caso. outras_ids são as outras denúncias abertas do mesmo conteúdo que a decisão também responde; se faltar alguma, recusa e diz quais. motivo_publico, ao manter: quem decide conferiu que o motivo pode ser lido por quem denunciar o mesmo depois. Sem confirmacao, nada muda: a resposta traz os e-mails que sairiam e o código que confirma aquele resultado. Com ele, encerra as denúncias e enfileira os e-mails. Repetir não muda nada.';
 
 -- ── 5. O caso com roteiro próprio ─────────────────────────────────────────────
 
@@ -724,6 +744,15 @@ begin
         -- Esconder guarda a regra e avisa quem publicou, salvo quando a equipe já tinha ocultado o texto.
         ('privado.esconder_conteudo(uuid)'::regprocedure, 1,
          E'and v_ref is not null then\n      v_original := ''{}'';', E'and v_ref is not null then\n      v_original := jsonb_build_object(''ja_oculta'', true);'),
+        -- As frases no lugar do texto valem durante a análise e depois da decisão, e não dizem o que houve.
+        ('privado.esconder_conteudo(uuid)'::regprocedure, 1, $a$constant text := '[removido pela moderação]';$a$, $b$constant text := 'Texto não disponível';$b$),
+        ('privado.esconder_conteudo(uuid)'::regprocedure, 1, $a$constant text := 'Evento em análise';$a$, $b$constant text := 'Nome do evento não disponível';$b$),
+        ('privado.esconder_conteudo(uuid)'::regprocedure, 1, $a$constant text := 'Texto em análise';$a$, $b$constant text := 'Texto não disponível';$b$),
+        ('privado.devolver_conteudo(uuid)'::regprocedure, 1, $a$v.responsavel_local = '[removido pela moderação]'$a$, $b$v.responsavel_local = 'Texto não disponível'$b$),
+        ('privado.devolver_conteudo(uuid)'::regprocedure, 1, $a$e.nome = 'Evento em análise'$a$, $b$e.nome = 'Nome do evento não disponível'$b$),
+        ('privado.devolver_conteudo(uuid)'::regprocedure, 1, $a$o.motivo = 'Texto em análise'$a$, $b$o.motivo = 'Texto não disponível'$b$),
+        -- E nenhuma delas vai parar numa vaga nova, ao republicar.
+        ('privado.sem_marca_de_removido(text)'::regprocedure, 1, $a$'[removido pela moderação]')$a$, $b$'[removido pela moderação]', 'Texto não disponível', 'Nome do evento não disponível')$b$),
         ('privado.esconder_conteudo(uuid)'::regprocedure, 1,
 $a$insert into privado.conteudo_escondido (conteudo, referencia, original)
     values (v_d.conteudo, v_ref, v_original)
@@ -807,7 +836,9 @@ $b$and v_estado <> 'anonimizada'
 $b$'conteudo_oculto', privado.denuncia_esconde(v_o.id)) end
     || case when privado.denuncia_separada(v_o.id) then '{"separada": true}'::jsonb
             when exists (select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.id and privado.denuncia_espera_decisao(v_o.id) and privado.aviso_segurado(d.escondido_id))
-            then '{"aviso_segurado": true}'::jsonb else '{}'::jsonb end;$b$),
+            then '{"aviso_segurado": true}'::jsonb
+            when privado.denuncia_de_conteudo_mantido(v_o.id) and v_o.resolvido_em is null
+            then jsonb_build_object('mantido_antes', true, 'resposta_pronta', privado.motivo_da_resposta_pronta(v_o.id)) else '{}'::jsonb end;$b$),
 
         ('privado.verificar_saude()'::regprocedure, 1, E'     and not privado.denuncia_esconde(o.id);\n',
          E'     and not privado.denuncia_esconde(o.id)\n     and not privado.denuncia_de_conteudo_mantido(o.id);\n'),
@@ -855,16 +886,16 @@ comment on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, u
 revoke execute on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) from public, anon;
 grant  execute on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) to authenticated, service_role;
 
-revoke execute on function privado.aviso_segurado(uuid), privado.avisar_caso_separado(uuid), privado.denuncia_espera_decisao(uuid), privado.denuncia_de_conteudo_mantido(uuid), privado.conteudo_separado(uuid),
+revoke execute on function privado.motivo_da_resposta_pronta(uuid), privado.aviso_segurado(uuid), privado.avisar_caso_separado(uuid), privado.denuncia_espera_decisao(uuid), privado.denuncia_de_conteudo_mantido(uuid), privado.conteudo_separado(uuid),
   privado.denuncia_separada(uuid), privado.impressao_do_escondido(uuid), privado.decisao_anterior(uuid, uuid), privado.quem_publicou(text, uuid),
   privado.conferir_motivo_da_decisao(text, uuid[]), privado.exigir_equipe_sem_relacao(uuid, uuid), privado.travar_conteudo(text, uuid),
-  privado.conteudo_no_ar(privado.conteudo_escondido), privado.aplicar_decisao(uuid, text, text, uuid, uuid[]),
-  privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text), privado.emails_da_decisao(uuid, uuid[]), privado.confirmar_correio_das_decisoes(),
+  privado.conteudo_no_ar(privado.conteudo_escondido), privado.aplicar_decisao(uuid, text, text, uuid, uuid[], boolean),
+  privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text, boolean), privado.emails_da_decisao(uuid, uuid[]), privado.confirmar_correio_das_decisoes(),
   privado.avisar_decisao_perto_do_prazo(),
   privado.operacao_separar_denuncia(uuid, text, uuid, boolean), privado.denuncia_exige_decisao(), privado.dados_do_email_da_decisao(text, uuid),
   privado.registrar_email_da_decisao(text, uuid), privado.marcar_texto_apagado(uuid, text[])
   from public, anon, authenticated;
-grant execute on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text), privado.confirmar_correio_das_decisoes(), privado.operacao_separar_denuncia(uuid, text, uuid, boolean),
+grant execute on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text, boolean), privado.confirmar_correio_das_decisoes(), privado.operacao_separar_denuncia(uuid, text, uuid, boolean),
   privado.dados_do_email_da_decisao(text, uuid), privado.registrar_email_da_decisao(text, uuid)
   to service_role;
 

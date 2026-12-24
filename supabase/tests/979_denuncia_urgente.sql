@@ -184,12 +184,12 @@ insert into g select 'perfil', pg_temp.denunciar(2, pg_temp.pessoa(11, '{"conteu
 select ok(pg_temp.perfil(1, 111)::text not like all (array['%Sobre mim sintético%', '%Lugares sintéticos%', '%Curso %', '%Pacote sintético%', '%Inclui sintético%']), 'D9 os cinco textos do perfil somem');
 insert into g select 'vaga', pg_temp.denunciar(14, pg_temp.casa21(jsonb_build_object('conteudo', 'texto_vaga', 'vaga_id', pg_temp.id(31))));
 select ok(pg_temp.vaga(11)::text not like all (array['%Recebe Sintético%', '%Traje sintético%', '%Observação sintética%', '%Evento sintético%']), 'D10 o texto da vaga some para quem está confirmado');
-select is((select nome from public.evento where id = pg_temp.id(61)), 'Evento em análise', 'D11 com o nome do evento');
+select is((select nome from public.evento where id = pg_temp.id(61)), 'Nome do evento não disponível', 'D11 com o nome do evento');
 select is((select estado::text from public.posicao where id = pg_temp.id(311)), 'confirmada', 'D12 e o turno segue');
 insert into g select 'recado', pg_temp.denunciar(12, pg_temp.casa21(jsonb_build_object('conteudo', 'recado_chamada', 'chamada_id', pg_temp.id(41))));
 select ok(pg_temp.chamada() ->> 'estado' = 'aberta' and pg_temp.chamada() ->> 'recado' is null, 'D13 o recado some, e a chamada segue aberta');
 insert into g select 'motivo', pg_temp.denunciar(1, pg_temp.pessoa(13, jsonb_build_object('conteudo', 'motivo_cancelamento', 'turno_id', pg_temp.id(413))));
-select ok(pg_temp.painel() not like '%Motivo sintético%' and pg_temp.painel() like '%Texto em análise%', 'D14 o motivo do cancelamento some do painel da casa');
+select ok(pg_temp.painel() not like '%Motivo sintético%' and pg_temp.painel() like '%Texto não disponível%', 'D14 o motivo do cancelamento some do painel da casa');
 select throws_ok(format('update public.ocorrencia set motivo = %L where id = %L', 'x', (select v ->> 'ocorrencia_id' from g where k = 'motivo')), '23001', null, 'D15 e a ocorrência volta a ser imutável');
 select is((select count(*)::int from privado.conteudo_escondido where devolvido_em is null), 6, 'D16 seis conteúdos, seis registros');
 select is(pg_temp.avisos('denuncia\_urgente\_%'), 0, 'D17 escondido, sem aviso de urgência: basta o e-mail da denúncia');
@@ -335,7 +335,7 @@ select is(pg_temp.texto(32), (select t from texto), 'I15 e a equipe ainda conseg
 
 -- O texto da vaga é da casa: volta mesmo que quem publicou tenha saído.
 insert into g select 'saiu', pg_temp.denunciar(14, pg_temp.casa22(33));
-select is(pg_temp.texto(33), '[removido pela moderação]', 'I16 partida: o texto saiu do ar');
+select is(pg_temp.texto(33), 'Texto não disponível', 'I16 partida: o texto saiu do ar');
 update public.usuario set estado = 'anonimizada', anonimizado_em = privado.agora(), nome = 'Conta encerrada', email = null where id = pg_temp.id(3);
 select ok(privado.devolver_conteudo(pg_temp.escondido('saiu')), 'I17 quem publicou encerrou a conta');
 select is(pg_temp.texto(33), (select t from texto), 'I18 e o texto volta para a casa');

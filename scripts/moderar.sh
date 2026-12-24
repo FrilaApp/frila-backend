@@ -101,10 +101,16 @@ SQL
   retirar|manter|fora)
     decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
     decidir() {
-      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" <<'SQL'
-select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', '')));
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean));
 SQL
     }
+    publico=false
+    if [ "$decisao" = manter ]; then
+      printf 'Quem denunciar o mesmo conteúdo depois pode receber este motivo na hora. Ele cita alguém, ou algo que só esta denúncia contou? (s/n) '
+      read -r cita
+      [ "$cita" != n ] || publico=true
+    fi
     previa=$(decidir "${2:-}" "${3:-}" "${*:4}" "")
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }

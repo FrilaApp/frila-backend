@@ -2327,6 +2327,33 @@ Deno.test("caso separado: quem denunciou recebe só o recibo, em qualquer motivo
   assert(!alertaParaEquipe("moderacao_vencida", 1).texto.includes("Jurídico"));
 });
 
+Deno.test("denúncia repetida: com o motivo liberado, a decisão anterior vai no lugar do recebimento, sem falar da outra denúncia", () => {
+  const base = { motivo: "violencia_mulher", decidir_ate: "2026-09-30T14:00:00+00:00", conteudo_oculto: false, mantido_antes: true };
+  const com = dados({ ...base, resposta_pronta: "A foto mostra o salão vazio" });
+  assertEquals(denunciaParaAutor(com), {
+    assunto: "Recebemos o seu aviso, protocolo 3F2A1B9C",
+    texto: `${ABERTURA_PROTOCOLO}
+
+Recebemos a sua denúncia. A equipe já tinha analisado este conteúdo, e ele continua no Frila.
+
+Motivo da decisão: A foto mostra o salão vazio.
+
+Uma pessoa da equipe também vai ler o que você escreveu, em até 24 horas. Se a decisão mudar, ou se você trouxe algo novo, você recebe outro e-mail.
+
+Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.
+
+Não contamos a quem publicou quem fez a denúncia.
+
+Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`,
+  });
+  assertStringIncludes(denunciaParaEquipe(com).texto, "se houver fato novo, decida; se não, encerre");
+  const sem = dados({ ...base, resposta_pronta: null });
+  assertStringIncludes(denunciaParaAutor(sem).texto, "A equipe já foi avisada e responde em até 24 horas.");
+  assert(!denunciaParaAutor(sem).texto.includes("já tinha analisado"));
+  assertStringIncludes(denunciaParaEquipe(sem).texto, "ainda não recebeu resposta");
+  assert(!denunciaParaAutor(dados({ ...com, separada: true })).texto.includes("já tinha analisado"), "caso separado: só o recibo");
+});
+
 Deno.test("decisão: o conteúdo se nomeia sem apontar quem leu, e sem repetir 'no Frila'", () => {
   for (const [conteudo, nome] of [
     ["foto_perfil", "a sua foto de perfil no Frila"],
