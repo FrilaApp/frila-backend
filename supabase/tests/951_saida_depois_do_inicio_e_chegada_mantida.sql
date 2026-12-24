@@ -6,12 +6,13 @@
 --   B  o resto da janela não mudou: fim + 60 min, relógio adiantado, conta de demonstração e saída sem chegada
 --   C  a chegada boa (dentro do raio e do prazo) não é trocada por um toque longe ou sem posição
 --   D  toque bom renova o prazo, e a chegada que já não vale é trocada como antes
+--   E  as bordas: 50 e 51 m, e o reenvio de uma saída antecipada gravada antes desta regra
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste';
 select set_config('frila.agora', '2027-01-11 20:00:00+00', true);
-select plan(26);
+select plan(31);
 update privado.recurso set ligado = true where chave = 'checkin_por_codigo';
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -105,6 +106,16 @@ select pg_temp.agora('20:50:01');
 select is(pg_temp.chegar(13, 400)->>'distancia_m', '400', 'D4 passado o prazo, vale o toque novo');
 select is(pg_temp.codigo(13), 'checkin_pendente', 'D5 e a casa espera nova chegada');
 select is((pg_temp.turno(13)).checkin_em, '2027-01-11 20:30:00+00'::timestamptz, 'D6 a hora da primeira chegada não muda em nenhum caso');
+
+-- ── E. As bordas ───────────────────────────────────────────────────────────────
+select is(pg_temp.chegar(13, 51)->>'codigo_disponivel', 'false', 'E1 a 51 m, um metro além do raio, a casa ainda não gera o código');
+select is(pg_temp.chegar(13, 50)->>'codigo_disponivel', 'true', 'E2 a 50 m exatos, gera');
+select is(pg_temp.chegar(13, 51)->>'distancia_m', '50', 'E3 e o toque a 51 m não troca a chegada a 50 m');
+-- Saída gravada antes desta regra, 20 minutos antes do início: a janela é conferida antes da repetição, e o reenvio é
+-- recusado como qualquer saída antecipada. O que está gravado fica.
+update public.turno set checkout_em = '2027-01-11 20:40:00+00', checkout_recebido_em = '2027-01-11 20:40:00+00' where id = pg_temp.id(33);
+select is(pg_temp.sair(13, '2027-01-11 20:40:00+00')->>'details', 'antes_do_inicio', 'E4 reenviar uma saída antecipada gravada antes da regra: recusado, com o motivo');
+select is(((pg_temp.turno(13)).checkout_em, (pg_temp.turno(13)).checkout_recebido_em)::text, ('2027-01-11 20:40:00+00'::timestamptz, '2027-01-11 20:40:00+00'::timestamptz)::text, 'E5 e a saída gravada continua como estava');
 
 select * from finish();
 rollback;
