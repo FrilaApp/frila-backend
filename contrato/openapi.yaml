@@ -123,7 +123,8 @@ info:
 
     **Versão 0.2.138, de 24/12/2026.** Operação nova `parar_de_procurar`: a casa fecha só os lugares vazios da vaga, com as
     candidaturas e as chamadas, antes ou depois do início. Quem já aceitou não muda, e nenhum lugar reabre depois. Com isso,
-    `reabrir_por_atraso` e `cancelar_posicao` podem responder `reaberta: false` também nessa vaga. Nenhum código de erro novo.
+    `reabrir_por_atraso` e `cancelar_posicao` podem responder `reaberta: false` também nessa vaga. O painel ganha
+    `busca_encerrada_em` em cada vaga. Nenhum código de erro novo.
 
     **Versão 0.2.137, de 24/12/2026.** `cancelar_vaga` recusa quando alguém da vaga já tem a presença confirmada ou a
     saída registrada: `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, e nada muda. Depois do início, a
@@ -4635,7 +4636,7 @@ paths:
         de sempre. Com alguém confirmado, a vaga fica `preenchida`; sem ninguém, `encerrada`.
 
         Depois disso **nenhum lugar reabre**, saia quem sair: nem em `cancelar_posicao`, nem em `reabrir_por_atraso`, nem na
-        exclusão ou na suspensão da conta de quem trabalha. Se a última pessoa sair antes do início, a vaga vira
+        exclusão ou na suspensão da conta de quem trabalha. A vaga sai de `vagas_abertas` na mesma hora. Se a última pessoa sair antes do início, a vaga vira
         `encerrada`. A vaga de seleção deixa de oferecer `republicar_posicoes_restantes` (`sem_posicoes_restantes`).
 
         Idempotente: repetir, por qualquer pessoa da casa, devolve `200` com o estado de agora e a hora da primeira vez, sem
@@ -10641,6 +10642,14 @@ components:
           $ref: '#/components/schemas/ModoPreenchimento'
         estado:
           $ref: '#/components/schemas/EstadoVaga'
+        busca_encerrada_em:
+          description: |
+            0.2.138. Quando a casa parou de procurar gente para esta vaga (`parar_de_procurar`), ou nulo. Preenchido,
+            nenhum lugar reabre: a tela não oferece parar de novo, e o caminho do atraso só marca a falta. Os lugares
+            fechados assim vêm em `posicoes` com `estado: cancelada` e `profissional: null`. Ausente vale nulo.
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
         oculta:
           type: boolean
           description: |

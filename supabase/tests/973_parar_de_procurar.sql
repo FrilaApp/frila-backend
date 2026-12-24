@@ -5,12 +5,12 @@
 --   31  uma confirmada (11) e um lugar vazio, com uma chamada aberta à 19      32  só um lugar vazio
 --   33  seleção: uma escolhida (13) e uma candidatura pendente (18)            34  a 14 exclui a conta depois
 --   35  a 15 é suspensa depois      36  a 16 não vem, e a casa marca o atraso      37  um lugar reaberto por atraso, aceito pela 17
---   38  um lugar reaberto por atraso, sem ninguém      39  já cancelada
+--   38  um lugar reaberto por atraso, sem ninguém      39  já cancelada      41  vaga direta, com a 28 chamada
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-973';
-select plan(39);
+select plan(44);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -57,9 +57,22 @@ create function pg_temp.parar(conta int, v int) returns text language sql as
 create function pg_temp.estado(v int) returns text language sql as
   $$ select g.estado || ': ' || (select string_agg(p.estado::text, ' ' order by p.estado) from public.posicao p where p.vaga_id = g.id) from public.vaga g where g.id = pg_temp.id(v) $$;
 create function pg_temp.avisos(n int, t text) returns int language sql as $$ select count(*)::int from public.notificacao where usuario_id = pg_temp.id(n) and tipo::text = t $$;
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, origem)
+select pg_temp.id(41), estabelecimento_id, funcao_id, '2027-01-13 21:00+00', '2027-01-14 02:00+00', local, ponto, regiao_administrativa, valor_centavos, 1, true, false, false,
+       responsavel_local, 'urgencia', gen_random_uuid(), publicado_por, publicado_em, 'chamada_direta' from public.vaga where id = pg_temp.id(32);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em) values (pg_temp.id(4141), pg_temp.id(41), '2027-01-13 21:00+00', '2027-01-14 02:00+00');
+insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, expira_em, criada_em, chave, estado)
+values (pg_temp.id(7041), pg_temp.id(41), pg_temp.id(128), pg_temp.id(21), pg_temp.id(1), '2027-01-11 20:00+00', '2027-01-11 11:00+00', gen_random_uuid(), 'aberta');
+create function pg_temp.no_painel(v int) returns jsonb language sql as
+  $$ select x -> 'busca_encerrada_em' from jsonb_array_elements(pg_temp.como(1, format('select public.painel_estabelecimento(%L, %L, %L)', pg_temp.id(21), '2027-01-11 00:00+00', '2027-01-15 00:00+00')) -> 'vagas') x
+      where x -> 'vaga' ->> 'id' = pg_temp.id(v)::text $$;
+create function pg_temp.na_lista() returns int language sql as
+  $$ select count(*)::int from jsonb_array_elements(pg_temp.como(12, 'select public.vagas_abertas()')) x where x ->> 'id' in (pg_temp.id(31)::text, pg_temp.id(32)::text) $$;
 create temp table filas as select count(*) as n from pgmq.q_despacho;
 
 -- ── A. Antes do início ─────────────────────────────────────────────────────────
+select is(pg_temp.no_painel(31) || to_jsonb(pg_temp.na_lista()), '[null, 2]'::jsonb, 'A0 antes, o painel não traz a hora, e as duas vagas estão na lista de abertas');
 select is(pg_temp.parar(1, 31), 'ok preenchida', 'A1 com alguém confirmado, a vaga fica preenchida');
 select is(pg_temp.estado(31), 'preenchida: confirmada cancelada', 'A2 sai só o lugar vazio');
 select is((select estado from public.chamada where id = pg_temp.id(7019)) || pg_temp.avisos(19, 'chamada_cancelada'), 'encerrada1', 'A3 a chamada aberta se encerra, com aviso');
@@ -70,6 +83,10 @@ select is((select estado::text from public.candidatura where id = pg_temp.id(601
 select is((select restantes || ' ' || motivo from privado.republicacao_da_selecao(pg_temp.id(33))), '0 sem_posicoes_restantes', 'A8 e não oferece republicar');
 select is(pg_temp.como(12, format('select public.candidatar(%L)', pg_temp.id(31))) ->> 'code', 'posicao_ja_preenchida', 'A9 ninguém mais entra na vaga preenchida');
 select is(pg_temp.como(12, format('select public.candidatar(%L)', pg_temp.id(32))) ->> 'code', 'vaga_encerrada', 'A10 nem na encerrada');
+select is(pg_temp.na_lista(), 0, 'A11 as duas saem na hora da lista de abertas');
+select is(pg_temp.no_painel(31), to_jsonb('2027-01-11 12:00+00'::timestamptz), 'A12 o painel traz a hora em que a casa parou');
+select is(pg_temp.parar(1, 41) || ' ' || pg_temp.avisos(28, 'chamada_cancelada'), 'ok encerrada 1', 'A13 na vaga direta, a chamada se encerra, com aviso, e a vaga acaba');
+select is(pg_temp.estado(41) || ' ' || (select estado from public.chamada where id = pg_temp.id(7041)), 'encerrada: cancelada encerrada', 'A14 sem lugar aberto nem chamada de pé');
 
 -- ── B. Repetir, e quem pode ────────────────────────────────────────────────────
 create temp table quando as select busca_encerrada_em as em from public.vaga where id = pg_temp.id(31);

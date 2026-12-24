@@ -134,6 +134,10 @@ $b$],
   if v_agora < v_pos.fim_em - interval '1 hour'
      and not exists (select 1 from public.vaga g where g.id = v_pos.vaga_id and g.busca_encerrada_em is not null) then
     insert into public.posicao$b$],
+    ['public.painel_estabelecimento(uuid,timestamptz,timestamptz)', $a$           'estado', v.estado,
+$a$, $b$           'estado', v.estado,
+           'busca_encerrada_em', v.busca_encerrada_em,
+$b$],
     ['privado.republicacao_da_selecao(uuid)', $a$  if v_sobras <= 0 then
 $a$, $b$  if v_sobras <= 0 or v_vaga.busca_encerrada_em is not null then
 $b$]] loop
