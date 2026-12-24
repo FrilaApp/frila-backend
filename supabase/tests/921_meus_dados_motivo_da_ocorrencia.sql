@@ -57,13 +57,13 @@ insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, criada_em
    'SIGILO-921: o denunciado nao pode ler isto', '2026-11-10 10:00:00+00'),
   ('c9210000-0000-4000-8000-0000000000d2', 'suspensao', 'c9210000-0000-4000-8000-000000000003', 'c9210000-0000-4000-8000-000000000002',
    'SUSPENSAO-921: motivo que o titular le', '2026-11-11 10:00:00+00'),
-  ('c9210000-0000-4000-8000-0000000000d3', 'suporte',   'c9210000-0000-4000-8000-000000000002', null,
-   'SUPORTE-921: aberto pelo proprio titular', '2026-11-12 10:00:00+00'),
   -- Outros tipos em que o titular é só o ALVO: só a suspensão mostra o motivo.
   ('c9210000-0000-4000-8000-0000000000d4', 'revisao_despacho', 'c9210000-0000-4000-8000-000000000001', 'c9210000-0000-4000-8000-000000000002',
    'REVISAO-921: texto de outra pessoa', '2026-11-13 10:00:00+00'),
   ('c9210000-0000-4000-8000-0000000000d5', 'cancelamento', 'c9210000-0000-4000-8000-000000000001', 'c9210000-0000-4000-8000-000000000002',
    'CANCELAMENTO-921: texto de outra pessoa', '2026-11-14 10:00:00+00');
+insert into public.ocorrencia (id, tipo, origem, autor_id, motivo, criada_em) values
+  ('c9210000-0000-4000-8000-0000000000d3', 'suporte', 'app', 'c9210000-0000-4000-8000-000000000002', 'SUPORTE-921: aberto pelo proprio titular', '2026-11-12 10:00:00+00');
 
 create temp table alvo as select privado.meus_dados('c9210000-0000-4000-8000-000000000002') as j;
 create temp table autor as select privado.meus_dados('c9210000-0000-4000-8000-000000000001') as j;
@@ -106,8 +106,8 @@ select is((pg_temp.oc((select j from alvo), 'c9210000-0000-4000-8000-0000000000d
 
 -- ── E. A exportação de quem não é parte nenhuma ───────────────────────────────
 
-select is((select jsonb_array_length(privado.meus_dados('c9210000-0000-4000-8000-000000000003')->'ocorrencias')), 1,
-  'E1 a equipe só vê a suspensão que registrou (como autora)');
+select is((select jsonb_array_length(privado.meus_dados('c9210000-0000-4000-8000-000000000003')->'ocorrencias')), 0,
+  'E1 quem registrou a suspensão pela equipe não a recebe no próprio arquivo (0.2.140)');
 select is(position('SIGILO-921' in privado.meus_dados('c9210000-0000-4000-8000-000000000003')::text), 0, 'E2 e o texto da denúncia não está na exportação dela');
 
 select * from finish();

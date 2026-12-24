@@ -10,14 +10,15 @@
 -- `privado.meus_dados` continua com a mesma assinatura, e a Edge Function não muda. Esta migração não depende de nenhuma outra que
 -- ainda não esteja no real, e pode ir antes ou depois de 20261216153000.
 --
--- Volta: apagar o gatilho ocorrencia_motivo_da_suspensao e as funções criadas aqui, e renomear privado.meus_dados_colecoes de volta
--- para privado.meus_dados. As tabelas privado.ocorrencia_fora_do_arquivo e
--- privado.regra_da_decisao só saem depois de conferir que estão vazias.
+-- Volta: devolver a situacao_da_conta o coalesce que estava no lugar de privado.motivo_da_suspensao; apagar os gatilhos
+-- ocorrencia_motivo_da_suspensao e midia_anota_decisao, privado.meus_dados e as funções criadas aqui; renomear
+-- privado.meus_dados_colecoes para privado.meus_dados; e `grant execute on function privado.meus_dados(uuid) to service_role;`. As tabelas privado.ocorrencia_fora_do_arquivo,
+-- privado.regra_da_decisao e privado.decisao_da_foto só saem depois de conferir que estão vazias.
 
 select set_config('lock_timeout', '2s', true);
 
--- ── 1. O caso que não é listado ───────────────────────────────────────────────
--- Há casos que o Jurídico precisa ver antes de qualquer resposta. A equipe marca a decisão, e ela não sai no arquivo automático.
+-- ── 1. O que uma pessoa responde ──────────────────────────────────────────────
+-- Há decisão que só uma pessoa responde. A equipe a marca, e ela não sai no arquivo automático.
 
 create table privado.ocorrencia_fora_do_arquivo (
   ocorrencia_id uuid primary key references public.ocorrencia (id) on delete cascade,
@@ -25,7 +26,7 @@ create table privado.ocorrencia_fora_do_arquivo (
   marcada_em    timestamptz not null default privado.agora()
 );
 comment on table privado.ocorrencia_fora_do_arquivo is
-  'Decisões que não saem no arquivo automático de "Exportar meus dados": o pedido sobre elas é respondido por uma pessoa, depois do Jurídico. Só privado.operacao_tirar_do_arquivo escreve aqui.';
+  'Decisões que não saem no arquivo automático de "Exportar meus dados": quem responde sobre elas é uma pessoa. Só privado.operacao_tirar_do_arquivo escreve aqui.';
 alter table privado.ocorrencia_fora_do_arquivo enable row level security;
 revoke all on privado.ocorrencia_fora_do_arquivo from public, anon, authenticated, service_role;
 
@@ -59,7 +60,7 @@ create function privado.conferir_motivo_da_suspensao()
 returns trigger language plpgsql security definer set search_path to '' as $$
 begin
   if privado.motivo_cita_denuncia(new.motivo) then
-    perform public.erro(422, 'campo_invalido', 'motivo');
+    perform public.erro(422, 'campo_invalido', 'motivo_cita_denuncia');
   end if;
   return new;
 end $$;
@@ -68,6 +69,23 @@ create trigger ocorrencia_motivo_da_suspensao
   before insert on public.ocorrencia
   for each row when (new.tipo = 'suspensao')
   execute function privado.conferir_motivo_da_suspensao();
+
+-- O motivo que a pessoa lê. O gravado antes desta regra, se não a segue, vira a frase que o app já usa quando não há motivo.
+create function privado.motivo_da_suspensao(p_motivo text)
+returns text language sql immutable set search_path to '' as $$
+  select case when p_motivo is null or privado.motivo_cita_denuncia(p_motivo) then 'Suspensão de conta pela Equipe Frila' else p_motivo end
+$$;
+
+do $situacao$
+declare
+  c_antes constant text := 'coalesce(v_susp.motivo, ''Suspensão de conta pela Equipe Frila'')';
+  v_def   text := pg_get_functiondef('public.situacao_da_conta()'::regprocedure);
+begin
+  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
+    raise exception 'situacao_da_conta mudou: confira onde entra o motivo da suspensão';
+  end if;
+  execute replace(v_def, c_antes, 'privado.motivo_da_suspensao(v_susp.motivo)');
+end $situacao$;
 
 -- ── 3. As ocorrências que entram ──────────────────────────────────────────────
 
@@ -79,11 +97,12 @@ returns jsonb language sql stable security definer set search_path to '' as $$
            'papel',        case when o.autor_id = p_usuario then 'autor' else 'alvo' end,
            'criada_em',    o.criada_em,
            'resolvido_em', o.resolvido_em,
-           'motivo',       case when o.autor_id = p_usuario then o.motivo
-                                when o.tipo = 'suspensao' and not privado.motivo_cita_denuncia(o.motivo) then o.motivo end)
+           'motivo',       case when o.autor_id = p_usuario then o.motivo when o.tipo = 'suspensao' then privado.motivo_da_suspensao(o.motivo) end)
          order by o.criada_em desc, o.id), '[]'::jsonb)
     from public.ocorrencia o
-   where o.autor_id = p_usuario
+   -- O que a pessoa abriu. O que ela gravou como equipe (suspensão e atos de tipo suporte) é sobre outras pessoas, e não entra.
+   where (o.autor_id = p_usuario
+          and (o.tipo in ('denuncia', 'contestacao', 'revisao_despacho', 'cancelamento') or (o.tipo = 'suporte' and o.origem = 'app')))
       or (o.usuario_id = p_usuario
           and o.tipo in ('suspensao', 'cancelamento')
           and not exists (select 1 from privado.ocorrencia_fora_do_arquivo f where f.ocorrencia_id = o.id))
@@ -168,6 +187,39 @@ $$;
 comment on function privado.decisoes_da_denuncia(uuid) is
   'Encaixe de privado.decisoes_sobre_conteudo: os fatos da denúncia urgente que atingiram o conteúdo do titular, com a regra que a equipe gravou. Vazia até a decisão da denúncia chegar ao banco.';
 
+-- A foto muda de estado sem guardar o dia. Aqui fica o dia em que ela foi escondida e, daí, se voltou ou foi retirada. Apagar ou trocar
+-- a própria foto não é decisão da equipe, e não entra.
+create table privado.decisao_da_foto (
+  id       bigint generated always as identity primary key,
+  midia_id uuid not null references privado.midia (id) on delete cascade,
+  situacao text not null constraint decisao_da_foto_situacao check (situacao in ('escondido', 'retirado', 'voltou')),
+  em       timestamptz not null default privado.agora()
+);
+create index decisao_da_foto_midia on privado.decisao_da_foto (midia_id);
+comment on table privado.decisao_da_foto is
+  'O dia em que uma foto de perfil saiu do ar para análise, voltou ou foi retirada. Sem a imagem e sem o porquê. Lida por privado.decisoes_sobre_conteudo.';
+alter table privado.decisao_da_foto enable row level security;
+revoke all on privado.decisao_da_foto from public, anon, authenticated, service_role;
+
+create function privado.anotar_decisao_da_foto()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  insert into privado.decisao_da_foto (midia_id, situacao)
+  values (new.id, case when new.estado = 'ocultada' then 'escondido' when new.estado = 'aprovada' then 'voltou' else 'retirado' end);
+  return null;
+end $$;
+create trigger midia_anota_decisao
+  after update of estado on privado.midia
+  for each row when ((old.estado <> 'ocultada' and new.estado = 'ocultada') or (old.estado = 'ocultada' and new.estado in ('aprovada', 'recusada', 'nao_publicada')))
+  execute function privado.anotar_decisao_da_foto();
+
+-- As que já estavam escondidas: o dia da segunda pessoa que denunciou, que é o que a regra de 20261107310000 esconde.
+insert into privado.decisao_da_foto (midia_id, situacao, em)
+select m.id, 'escondido', coalesce((select min(d.criada_em) from public.ocorrencia d where d.midia_id = m.id and d.tipo = 'denuncia'
+                                     group by d.autor_id order by 1 offset 1 limit 1), m.atualizado_em)
+  from privado.midia m
+ where m.estado = 'ocultada';
+
 create function privado.decisoes_sobre_conteudo(p_usuario uuid)
 returns jsonb language sql stable security definer set search_path to '' as $$
   with fato (em, situacao, regra) as (
@@ -181,16 +233,15 @@ returns jsonb language sql stable security definer set search_path to '' as $$
     union all
     select d.em, d.situacao, d.regra from privado.decisoes_da_denuncia(p_usuario) d
     union all
-    -- A foto escondida que espera a decisão da equipe: o dia em que ela saiu do ar.
-    select coalesce((select min(d.criada_em) from public.ocorrencia d where d.midia_id = m.id and d.tipo = 'denuncia'
-                      group by d.autor_id order by 1 offset 1 limit 1), m.atualizado_em),
-           'escondido', null
-      from privado.midia m
-     where m.estado = 'ocultada'
-       and (m.estabelecimento_id is null and m.dono_usuario_id = p_usuario
+    -- A foto que saiu do ar, voltou ou foi retirada, no dia de cada mudança.
+    select f.em, f.situacao,
+           (select r.regra from privado.regra_da_decisao r join public.ocorrencia d on d.id = r.ocorrencia_id where d.midia_id = m.id order by r.gravada_em desc limit 1)
+      from privado.decisao_da_foto f
+      join privado.midia m on m.id = f.midia_id
+     where (m.estabelecimento_id is null and m.dono_usuario_id = p_usuario
             or m.estabelecimento_id in (select e.estabelecimento_id from public.membro_estabelecimento e where e.usuario_id = p_usuario))
        and not exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = m.id)
-       and not exists (select 1 from public.ocorrencia d join privado.ocorrencia_fora_do_arquivo f on f.ocorrencia_id = d.id where d.midia_id = m.id)
+       and not exists (select 1 from public.ocorrencia d join privado.ocorrencia_fora_do_arquivo x on x.ocorrencia_id = d.id where d.midia_id = m.id)
   ), linha (em, texto) as (
     select f.em, format(case
              when f.situacao = 'escondido' then 'Conteúdo escondido em %1$s, de forma provisória.'
@@ -222,7 +273,7 @@ comment on function privado.meus_dados(uuid) is
 comment on function privado.meus_dados_colecoes(uuid) is
   'As coleções do arquivo do titular. Não é a exportação: quem exporta chama privado.meus_dados, que troca `ocorrencias`.';
 
-revoke all on function privado.operacao_tirar_do_arquivo(uuid, uuid), privado.motivo_cita_denuncia(text), privado.regra_da_comunidade(text), privado.operacao_gravar_regra(uuid, text, uuid),
+revoke all on function privado.operacao_tirar_do_arquivo(uuid, uuid), privado.motivo_cita_denuncia(text), privado.motivo_da_suspensao(text), privado.anotar_decisao_da_foto(), privado.regra_da_comunidade(text), privado.operacao_gravar_regra(uuid, text, uuid),
   privado.ato_da_equipe(text, text), privado.conferir_motivo_da_suspensao(), privado.decisoes_da_denuncia(uuid),
   privado.ocorrencias_do_arquivo(uuid), privado.decisoes_sobre_conteudo(uuid), privado.meus_dados_colecoes(uuid), privado.meus_dados(uuid)
   from public, anon, authenticated, service_role;

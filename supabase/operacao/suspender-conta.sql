@@ -4,7 +4,9 @@
 -- Atualiza estado da conta para 'suspensa', cancela turnos futuros e grava ocorrência.
 --
 -- O motivo é lido pela pessoa suspensa, no app e no arquivo dos dados dela. Escreva a regra descumprida. O banco recusa o motivo que
--- cita denúncia, e quem escreve também não cita outra pessoa.
+-- cita denúncia (motivo_cita_denuncia), e quem escreve também não cita outra pessoa.
+--
+-- São dois passos: sem `confirmo`, o comando só mostra o texto que a pessoa vai ler. Com -v confirmo="sim", suspende.
 --
 -- operador_id é a conta (public.usuario) do membro da Equipe Frila que executa: ele assina a
 -- ocorrência, nunca o alvo.
@@ -30,6 +32,20 @@
 \if :{?operador_id}
 \else
   \echo 'Erro: variável operador_id ausente (uuid da conta do membro da Equipe Frila que executa). Uso: -v operador_id="<uuid>"'
+  \q
+\endif
+
+\echo 'A pessoa vai ler, no app e no arquivo dos dados dela:'
+select :'motivo' as motivo_que_a_pessoa_le, privado.motivo_cita_denuncia(:'motivo') as o_banco_vai_recusar;
+
+\if :{?confirmo}
+\else
+  \set confirmo ''
+\endif
+select :'confirmo' = 'sim' as confirmado \gset
+\if :confirmado
+\else
+  \echo 'Nada mudou. Se o texto diz a regra e não cita ninguém, repita com -v confirmo="sim".'
   \q
 \endif
 
