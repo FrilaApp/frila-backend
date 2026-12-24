@@ -257,6 +257,18 @@ jobs:
       - name: A resposta de cada RPC e de cada Edge Function casa com o contrato, e toda recusa prometida é alcançável
         run: ./scripts/contrato-responde.sh
 
+      # As funções de verdade contra o Postgres e o Auth deste job. O job `funcoes` não tem banco e usa
+      # dublês: não vê se a conta sai de `auth.users`, se o prazo desfaz a transação nem se a exportação
+      # leva segredo. Os testes criam as próprias contas sintéticas e recusam banco que não seja o local.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.9.7
+
+      - name: Edge Functions contra o banco de verdade
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|DB_URL|ANON_KEY|SERVICE_ROLE_KEY)=' | sed 's/^/export /')"
+          deno test --allow-all --lock=deno.lock --frozen scripts/*_test.ts
+
       # Cada comando roda mesmo se o anterior falhar. Com o `supabase start` caído por
       # `address already in use` (24/11/2026), o antigo `supabase status && docker ps -a` parava
       # no primeiro e ninguém via quem segurava a porta: o `ss` lista os soquetes em 543xx.
