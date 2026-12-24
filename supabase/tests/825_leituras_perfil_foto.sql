@@ -72,7 +72,7 @@ select pg_temp.como('c8250000-0000-4000-8000-000000000003',
     true, false, false, 'Gerente Marcos', 'selecao', %L::uuid, 'preto completo', false, null, 180,
     'Plano Piloto')$$, gen_random_uuid()));
 select pg_temp.como(('c8250000-0000-4000-8000-00000000000' || n)::uuid,
-  $$select public.candidatar((select id from public.vaga where local = 'CLS 4250 Foto'))$$)
+  format('select public.candidatar(%L)', (select id from public.vaga where local = 'CLS 4250 Foto')))
   from (values (1),(2),(7)) t(n);
 
 -- Fotos. A e C têm foto aprovada; B tem foto em análise; a casa X tem logo aprovada.
