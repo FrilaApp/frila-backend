@@ -191,6 +191,10 @@ create policy vaga_leitura on public.vaga for select to authenticated
           and privado.tenho_turno_confirmado_na_vaga(id))
     )
   );
+-- A política deixou de chamar estas três; quem as chama agora são só funções `security definer`.
+revoke execute on function
+  privado.ocupa_posicao_na_vaga(uuid), privado.candidatou_na_vaga(uuid), privado.vaga_oculta(uuid)
+from authenticated;
 
 -- ── 6. A lista ─────────────────────────────────────────────────────────────────
 create or replace function public.vagas_abertas(latitude numeric DEFAULT NULL::numeric, longitude numeric DEFAULT NULL::numeric, funcao_id uuid DEFAULT NULL::uuid, data date DEFAULT NULL::date, distancia_max_km numeric DEFAULT NULL::numeric, limite integer DEFAULT 30, deslocamento integer DEFAULT 0)

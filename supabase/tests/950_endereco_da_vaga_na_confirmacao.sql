@@ -172,6 +172,15 @@ select is((select count(*)::int from avisos where um <> dois), 0, 'D6 mudar o po
 select ok((select count(*) filter (where um) > 0 and count(*) filter (where not um) > 0 from avisos), 'D7 e há referências dentro e fora do raio');
 select ok((select count(*) from avisos where um <> bar) > 0, 'D8 a casa com CNPJ na mesma ponta segue avisando pelo ponto dela');
 
+-- Medida, sem veredito: de 77 pontos base em volta, quantos mudam de lado no raio de 15 km ao sair do ponto da casa para o
+-- centro da região. As duas casas são pontas de Planaltina, o pior caso.
+select diag(format('raio dos avisos, vaga %s: %s pontos base dentro pelo ponto da casa, %s pelo centro da região, %s em comum',
+         v.id, count(*) filter (where e.casa), count(*) filter (where e.centro), count(*) filter (where e.casa and e.centro)))
+  from public.vaga v cross join refs r
+ cross join lateral (select extensions.st_setsrid(extensions.st_makepoint(r.lon, r.lat), 4326)::extensions.geography as g) x
+ cross join lateral (select extensions.st_dwithin(x.g, v.ponto, 15000) as casa, extensions.st_dwithin(x.g, v.ponto_publico, 15000) as centro) e
+ where v.id in (pg_temp.id(31), pg_temp.id(32)) group by v.id order by v.id;
+
 -- ── E. Nada muda para a casa ───────────────────────────────────────────────────
 select is((select array[t->>'local', t->>'responsavel_local'] from (select pg_temp.linha(1, 31) t) x), array['Rua Sintética 21', 'Pessoa Sintética 21'], 'E1 a casa lê a própria vaga inteira');
 select is(pg_temp.linha(2, 31), null, 'E2 e a outra casa não a lê, como antes');
