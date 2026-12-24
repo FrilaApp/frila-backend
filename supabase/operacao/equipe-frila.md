@@ -233,10 +233,14 @@ O `motivo` é `denuncia` ou `pedido_de_dados`.
 
 ### 5.6. Ver o que a rotina diária vai apagar
 
-A lista é a mesma que a rotina usa. Só lê, e diz o que está vencido mas preso (`apuracao`, `ordem` ou `sem_guarda`):
+A lista é a mesma que a rotina usa. Só lê:
 ```sql
 select classe, presa_por, count(*), min(vence_em) as vence_desde from privado.ocorrencias_vencidas() group by 1, 2 order by 1, 2;
 ```
+Sai o que tem `presa_por` vazio ou `sai_com_a_suspensao` (a reativação, que sai na mesma rodada da suspensão dela). O resto está vencido e fica: `apuracao`, `ordem`, `sem_guarda`, `citada` (outro registro ainda aponta para ela, como a vaga oculta) ou `suspensao_guardada`.
+
+**Antes de publicar a rotina no real:** na mesma transação da migração e antes do commit, essa lista tem de vir vazia. Se vier uma linha, volte atrás e leia.
+
 Pedido sem resposta de conta aberta, suspensão em vigor e denúncia aberta não têm data e nunca saem: responder e encerrar é o que faz o prazo correr. O registro que não se encaixa em nenhum tipo também nunca sai; a rotina conta esses em `sem_prazo`.
 
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
