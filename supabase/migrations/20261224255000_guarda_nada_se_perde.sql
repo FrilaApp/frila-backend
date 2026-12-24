@@ -1,0 +1,281 @@
+-- Nada se perde: a cópia que falha não deixa o original se apagar. E entram na guarda a foto e os convites da casa e o evento.
+--
+-- Parecer do Jurídico de 24/12/2026 (pedido 36). O texto continua saindo do app no prazo de sempre, para todos. O que muda:
+--   Se a cópia falha, ou não dá para saber se há um caso, o original vai para privado.guarda_pendente, que ninguém lê. A rotina do
+--   dia seguinte tenta de novo e só então decide: guarda, ou apaga. A equipe é avisada, e as outras peças seguem.
+--   Na exclusão da conta, a pessoa não espera: a conta fecha na hora, e o que ficou pendente já não aparece no app.
+--   Na rotina, se nem a pendência se grava, o passo para sem apagar nada e volta no dia seguinte.
+--   Entram: a foto e os convites da casa com CPF que tem um caso aberto, e o nome e o local do evento com uma vaga no caso.
+
+select set_config('lock_timeout', '2s', true);
+
+-- ── 1. A pendência ────────────────────────────────────────────────────────────
+
+create table privado.guarda_pendente (
+  id             bigint generated always as identity primary key,
+  origem         text not null,
+  origem_id      uuid not null,
+  vaga_id        uuid,
+  dados          jsonb not null,
+  nunca_antes_de timestamptz not null,
+  criada_em      timestamptz not null default privado.agora(),
+  tentativas     integer not null default 0
+);
+comment on table privado.guarda_pendente is
+  'O texto que saiu do app sem que a cópia para a guarda da apuração desse certo. Ninguém lê. privado.concluir_guarda_pendente tenta de novo todo dia: guarda, se há caso ou ordem, ou apaga.';
+create index guarda_pendente_peca on privado.guarda_pendente (origem, origem_id);
+alter table privado.guarda_pendente enable row level security;
+revoke all on table privado.guarda_pendente from public, anon, authenticated, service_role;
+
+alter table privado.guarda_da_apuracao drop constraint guarda_da_apuracao_origem_check;
+alter table privado.guarda_da_apuracao add constraint guarda_da_apuracao_origem_check
+  check (origem in ('vaga', 'evento', 'chamada', 'ocorrencia', 'estabelecimento', 'convite', 'nome', 'email', 'foto'));
+
+-- ── 2. O que está ligado a quê, com o evento, o convite e a foto da casa ──────
+
+create or replace function privado.casos_que_prendem(p_origem text, p_id uuid)
+returns uuid[] language sql stable security definer set search_path to '' as $$
+  with vagas as (
+    select v.id, v.estabelecimento_id, v.publicado_em, v.fim_em from public.vaga v
+     where (p_origem = 'vaga' and v.id = p_id)
+        -- O evento está no caso quando uma das vagas dele está.
+        or (p_origem = 'evento' and v.id in (select unnest(e.vagas) from public.evento e where e.id = p_id))
+  ), casa as (
+    select p_id as id where p_origem = 'estabelecimento'
+    -- O convite e a foto são dados da casa com CPF. A foto que o dono só trocou, com a casa em uso, não entra.
+    union all
+    select e.id from privado.convite_membro c join public.estabelecimento e on e.id = c.estabelecimento_id
+     where p_origem = 'convite' and c.id = p_id and (e.anonimizado_em is not null or e.documento ~ '^[0-9]{11}$')
+    union all
+    select e.id from privado.midia m join public.estabelecimento e on e.id = m.estabelecimento_id
+     where p_origem = 'foto' and m.id = p_id and e.anonimizado_em is not null
+  )
+  select coalesce(array_agg(distinct a.prende order by a.prende), '{}')
+    from privado.casos_em_apuracao() a
+    join public.ocorrencia o on o.id = a.caso
+   where (p_origem = 'ocorrencia' and o.id = p_id)
+      -- A chamada denunciada, ou a que levou a pessoa ao turno denunciado.
+      or (p_origem = 'chamada'
+          and (o.chamada_id = p_id
+               or exists (select 1 from public.chamada c join public.posicao p on p.vaga_id = c.vaga_id and p.profissional_id = c.profissional_id
+                                     left join public.turno t on t.posicao_id = p.id
+                           where c.id = p_id and (t.id = o.turno_id or p.id = o.posicao_id))
+               -- Ou, na denúncia da casa sem dizer a vaga, a que ela fez a quem denunciou.
+               or (o.turno_id is null and o.chamada_id is null and o.posicao_id is null
+                   and exists (select 1 from public.chamada c join public.profissional r on r.id = c.profissional_id
+                                where c.id = p_id and c.estabelecimento_id = o.estabelecimento_id and r.usuario_id = o.autor_id
+                                  and c.vaga_id = coalesce((select d.vaga_id from privado.denuncia_vaga d where d.denuncia_id = o.id), c.vaga_id)))))
+      or exists (
+        select 1 from casa k
+         where o.estabelecimento_id = k.id
+            or exists (select 1 from public.turno t join public.posicao p on p.id = t.posicao_id join public.vaga v on v.id = p.vaga_id
+                        where t.id = o.turno_id and v.estabelecimento_id = k.id)
+            or exists (select 1 from public.chamada c where c.id = o.chamada_id and c.estabelecimento_id = k.id))
+      or exists (
+        select 1 from vagas v
+         where exists (select 1 from public.turno t join public.posicao p on p.id = t.posicao_id where t.id = o.turno_id and p.vaga_id = v.id)
+            or exists (select 1 from public.posicao p where p.id = o.posicao_id and p.vaga_id = v.id)
+            or exists (select 1 from public.chamada c where c.id = o.chamada_id and c.vaga_id = v.id)
+            or exists (select 1 from privado.vaga_ocultada x where x.ocorrencia_id = o.id and x.vaga_id = v.id)
+            or exists (select 1 from privado.texto_da_vaga_ocultado x where x.ocorrencia_id = o.id and x.vaga_id = v.id)
+            -- A denúncia da casa, sem turno nem chamada, não diz a vaga. Dita pela triagem, vale só ela. Antes disso, valem as que
+            -- estavam no ar na hora da denúncia e as que ligam a casa a quem denunciou: candidatura, turno ou chamada direta.
+            or (o.estabelecimento_id = v.estabelecimento_id and o.turno_id is null and o.chamada_id is null and o.posicao_id is null
+                and case when exists (select 1 from privado.denuncia_vaga d where d.denuncia_id = o.id)
+                         then exists (select 1 from privado.denuncia_vaga d where d.denuncia_id = o.id and d.vaga_id = v.id)
+                         else o.criada_em between v.publicado_em and v.fim_em
+                              or exists (select 1 from public.profissional r where r.usuario_id = o.autor_id
+                                            and (exists (select 1 from public.posicao p where p.vaga_id = v.id and p.profissional_id = r.id)
+                                                 or exists (select 1 from public.candidatura c join public.posicao p on p.id = c.posicao_id where p.vaga_id = v.id and c.profissional_id = r.id)
+                                                 or exists (select 1 from public.chamada c where c.vaga_id = v.id and c.profissional_id = r.id))) end))
+$$;
+
+-- O evento vai com a peça "vaga" do ofício, e o convite, com a peça "estabelecimento".
+create or replace function privado.ordens_que_prendem(p_origem text, p_id uuid)
+returns uuid[] language sql stable security definer set search_path to '' as $$
+  with alvo(tipo, id) as (
+    select p_origem, p_id
+    union all select x.tipo, x.id from public.vaga v, lateral (values ('conta', v.publicado_por), ('estabelecimento', v.estabelecimento_id)) x(tipo, id)
+               where p_origem = 'vaga' and v.id = p_id
+    union all select x.tipo, x.id from public.chamada c,
+                     lateral (values ('conta', c.criada_por), ('conta', (select r.usuario_id from public.profissional r where r.id = c.profissional_id)),
+                                     ('estabelecimento', c.estabelecimento_id), ('vaga', c.vaga_id)) x(tipo, id)
+               where p_origem = 'chamada' and c.id = p_id
+    union all select x.tipo, x.id from public.ocorrencia o,
+                     lateral (values ('conta', o.autor_id), ('conta', o.usuario_id), ('estabelecimento', o.estabelecimento_id), ('chamada', o.chamada_id)) x(tipo, id)
+               where p_origem = 'ocorrencia' and o.id = p_id
+    union all select 'conta', v.publicado_por from public.vaga v where p_origem = 'estabelecimento' and v.estabelecimento_id = p_id
+    union all select 'conta', p_id where p_origem in ('nome', 'email')
+    union all select case when m.estabelecimento_id is null then 'conta' else 'estabelecimento' end, coalesce(m.estabelecimento_id, m.dono_usuario_id)
+                from privado.midia m where p_origem = 'foto' and m.id = p_id
+    union all select x.tipo, x.id from public.evento e, lateral (select 'estabelecimento', e.estabelecimento_id
+                                                                   union all select y.tipo, y.id from public.vaga v, lateral (values ('vaga', v.id), ('conta', v.publicado_por)) y(tipo, id) where v.id = any (e.vagas)) x(tipo, id)
+               where p_origem = 'evento' and e.id = p_id
+    union all select x.tipo, x.id from privado.convite_membro c, lateral (select 'estabelecimento', c.estabelecimento_id
+                                                                            union all select 'conta', v.publicado_por from public.vaga v where v.estabelecimento_id = c.estabelecimento_id) x(tipo, id)
+               where p_origem = 'convite' and c.id = p_id
+  )
+  select coalesce(array_agg(distinct m.id order by m.id), '{}')
+    from privado.ordem_de_autoridade m join alvo a on a.tipo = m.alvo and a.id = m.alvo_id
+   where case p_origem when 'evento' then 'vaga' when 'convite' then 'estabelecimento' else p_origem end = any (m.pecas)
+     and m.encerrada_em is null and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)
+$$;
+
+-- ── 3. Guardar uma peça ───────────────────────────────────────────────────────
+
+-- Falso: nada a prende. Um erro sobe para quem chama.
+create function privado.guardar_peca(p_origem text, p_id uuid, p_vaga uuid, p_dados jsonb, p_nunca_antes_de timestamptz)
+returns boolean language plpgsql security definer set search_path to '' as $$
+declare
+  v_casos  uuid[] := privado.casos_que_prendem(p_origem, p_id);
+  v_ordens uuid[] := privado.ordens_que_prendem(p_origem, p_id);
+begin
+  if cardinality(v_casos) + cardinality(v_ordens) = 0 then
+    return false;
+  end if;
+  insert into privado.guarda_da_apuracao as g (origem, origem_id, vaga_id, dados, casos, ordens, nunca_antes_de)
+  values (p_origem, p_id, p_vaga, p_dados, v_casos, v_ordens, p_nunca_antes_de)
+  on conflict (origem, origem_id) do update
+    set dados = excluded.dados || g.dados,
+        casos = array(select distinct x from unnest(g.casos || excluded.casos) x),
+        ordens = array(select distinct x from unnest(g.ordens || excluded.ordens) x),
+        nunca_antes_de = greatest(g.nunca_antes_de, excluded.nunca_antes_de);
+  return true;
+end $$;
+
+create function privado.avisar_guarda_nao_gravada(p_origem text, p_sqlstate text)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.registrar_falha_execucao('guarda_da_apuracao', 'guarda_nao_gravada', jsonb_build_object('origem', p_origem, 'sqlstate', p_sqlstate));
+exception when others then
+  null;
+end $$;
+
+create or replace function privado.guardar_se_em_apuracao()
+returns trigger language plpgsql security definer set search_path to '' as $$
+declare
+  v_origem   text := tg_argv[0];
+  v_velho    jsonb := to_jsonb(old);
+  v_novo     jsonb := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
+  v_exclusao boolean := coalesce(current_setting('frila.exclusao_de_conta', true), 'off') = 'on';
+  v_vaga     uuid := case v_origem when 'vaga' then old.id when 'chamada' then (v_velho ->> 'vaga_id')::uuid end;
+  -- Na exclusão da conta o texto sai na hora, e os 15 dias ainda vão correr. Nas rotinas, já correram.
+  v_ate      timestamptz := privado.agora() + case when v_exclusao then interval '15 days' else interval '0' end;
+  v_dados    jsonb;
+begin
+  -- A chamada cujo recado ainda está pendente não se apaga: sem ela, não dá mais para saber de que caso o recado é.
+  if tg_op = 'DELETE' and pg_trigger_depth() = 1
+     and exists (select 1 from privado.guarda_pendente x where x.origem = v_origem and x.origem_id = old.id) then
+    return null;
+  end if;
+
+  -- Só os campos citados no gatilho, e só os que mudaram e tinham algo que não fosse a marca de "removido".
+  select jsonb_object_agg(c, v_velho -> c) into v_dados
+    from unnest(tg_argv[1:]) c
+   where v_velho -> c is distinct from v_novo -> c and v_velho ->> c is not null
+     and v_velho ->> c not in ('[removido por exclusão de conta]', 'Expurgado (LGPD)');
+  if v_dados is not null and coalesce(current_setting('privado.guarda_ja_pendente', true), '') <> old.id::text then
+    begin
+      perform privado.guardar_peca(v_origem, old.id, v_vaga, v_dados, v_ate);
+    exception when others then
+      perform privado.avisar_guarda_nao_gravada(v_origem, sqlstate);
+      if tg_op = 'DELETE' and (v_origem = 'convite' or pg_trigger_depth() > 1) then
+        -- Apagar pode esperar: a linha fica, e a rotina volta amanhã. Num apagamento em cascata, quem para é o passo inteiro.
+        if pg_trigger_depth() > 1 then
+          raise;
+        end if;
+        return null;
+      end if;
+      begin
+        insert into privado.guarda_pendente (origem, origem_id, vaga_id, dados, nunca_antes_de) values (v_origem, old.id, v_vaga, v_dados, v_ate);
+      exception when others then
+        -- Nem a pendência se grava. A exclusão da conta não espera; a rotina para aqui, sem apagar.
+        if not v_exclusao then
+          raise;
+        end if;
+        return case when tg_op = 'DELETE' then old else null end;
+      end;
+      if tg_op = 'DELETE' then
+        -- O recado sai do app agora; a chamada, sem ele, espera a pendência acabar.
+        perform set_config('privado.guarda_ja_pendente', old.id::text, true);
+        update public.chamada set recado = null where id = old.id;
+        perform set_config('privado.guarda_ja_pendente', '', true);
+        return null;
+      end if;
+    end;
+  end if;
+  -- Antes de apagar, devolver nulo cancelaria o apagamento.
+  return case when tg_op = 'DELETE' then old else null end;
+end $$;
+
+-- Sem a condição do recado: a chamada que espera uma pendência já está sem ele.
+drop trigger chamada_apagada_guarda_da_apuracao on public.chamada;
+create trigger chamada_apagada_guarda_da_apuracao
+  before delete on public.chamada
+  for each row execute function privado.guardar_se_em_apuracao('chamada', 'recado');
+
+create trigger evento_guarda_da_apuracao
+  after update of nome, local on public.evento
+  for each row when ((new.nome in ('[removido por exclusão de conta]', 'Expurgado (LGPD)') and new.nome is distinct from old.nome)
+                     or (new.local in ('[removido por exclusão de conta]', 'Expurgado (LGPD)') and new.local is distinct from old.local))
+  execute function privado.guardar_se_em_apuracao('evento', 'nome', 'local');
+
+create trigger convite_guarda_da_apuracao
+  before delete on privado.convite_membro
+  for each row execute function privado.guardar_se_em_apuracao('convite', 'email', 'papel', 'convidado_por', 'criado_em', 'usado_em');
+
+-- A foto já saiu do app quando se pede para apagar o arquivo. O arquivo espera enquanto um caso ou uma ordem o prende, e também
+-- quando não dá para saber: o pedido continua na fila.
+create or replace function privado.guardar_foto_da_ordem(p_midia uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  return privado.guardar_peca('foto', p_midia, null, (select jsonb_build_object('arquivo', m.storage_path) from privado.midia m where m.id = p_midia), privado.agora());
+exception when others then
+  perform privado.avisar_guarda_nao_gravada('foto', sqlstate);
+  return true;
+end $$;
+
+-- ── 4. A tentativa do dia seguinte ────────────────────────────────────────────
+
+create function privado.concluir_guarda_pendente()
+returns integer language plpgsql security definer set search_path to '' as $$
+declare
+  v_x     privado.guarda_pendente%rowtype;
+  v_total integer := 0;
+begin
+  for v_x in select * from privado.guarda_pendente x order by x.id for update skip locked loop
+    begin
+      perform privado.guardar_peca(v_x.origem, v_x.origem_id, v_x.vaga_id, v_x.dados, v_x.nunca_antes_de);
+      delete from privado.guarda_pendente x where x.id = v_x.id;
+      v_total := v_total + 1;
+    exception when others then
+      update privado.guarda_pendente x set tentativas = x.tentativas + 1 where x.id = v_x.id;
+      perform privado.avisar_guarda_nao_gravada(v_x.origem, sqlstate);
+    end;
+  end loop;
+  -- O convite que não se copiou ficou na casa já encerrada, que a rotina das casas não visita de novo.
+  delete from privado.convite_membro c using public.estabelecimento e where e.id = c.estabelecimento_id and e.anonimizado_em is not null;
+  return v_total;
+end $$;
+
+do $passo$
+declare
+  c_rotina constant text := E'  c_passos constant text[][] := array[\n';
+  c_triag  constant text := E'where g.origem in (\'vaga\', \'chamada\')';
+  v_def    text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+begin
+  if length(v_def) - length(replace(v_def, c_rotina, '')) <> length(c_rotina) then
+    raise exception 'executar_retencao_diaria mudou: confira onde entra o passo da pendência';
+  end if;
+  -- O primeiro passo: enquanto as linhas de origem ainda existem.
+  execute replace(v_def, c_rotina, c_rotina || E'    [\'guarda_da_apuracao_pendente\',     \'privado.concluir_guarda_pendente()\'],\n');
+
+  v_def := pg_get_functiondef('privado.operacao_identificar_vaga(uuid,uuid,uuid)'::regprocedure);
+  if length(v_def) - length(replace(v_def, c_triag, '')) <> length(c_triag) then
+    raise exception 'operacao_identificar_vaga mudou: confira onde entra o evento';
+  end if;
+  execute replace(v_def, c_triag, E'where g.origem in (\'vaga\', \'chamada\', \'evento\')');
+end $passo$;
+
+revoke all on function privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz), privado.avisar_guarda_nao_gravada(text, text), privado.concluir_guarda_pendente()
+  from public, anon, authenticated, service_role;
