@@ -126,11 +126,9 @@ select is((pg_temp.como_933('e9330000-0000-4000-8000-000000000005',
 select is((pg_temp.como_933('e9330000-0000-4000-8000-000000000006',
   $$ select public.criar_conta('profissional','CPF em outro perfil',null,'1990-01-01','2026-11-16',null,'52998224725') $$)->>'documento_mascarado'),
   '***.***.***-**', 'CPF pode ser usado por conta de perfil diferente');
-select throws_ok(
-  $$ select pg_temp.como_933('e9330000-0000-4000-8000-000000000007',
-       $x$ select public.criar_conta('contratante','Conta duplicada',null,'1990-01-01','2026-11-16',null,'12ABC34501DE35') $x$) $$,
-  'PGRST',
-  '{"code" : "documento_ja_em_uso", "message" : "documento_ja_em_uso", "details" : null, "hint" : null}',
+select is(pg_temp.como_933('e9330000-0000-4000-8000-000000000007',
+  $$ select public.criar_conta('contratante','Conta duplicada',null,'1990-01-01','2026-11-16',null,'12ABC34501DE35') $$),
+  '{"code":"documento_ja_em_uso","message":"documento_ja_em_uso","details":null,"hint":null}'::jsonb,
   'duplicidade de documento pessoal no mesmo perfil é recusada');
 
 select is((pg_temp.como_933('e9330000-0000-4000-8000-000000000002',
