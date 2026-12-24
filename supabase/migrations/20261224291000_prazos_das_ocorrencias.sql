@@ -74,15 +74,16 @@ comment on table privado.ocorrencia_ligada is
 alter table privado.ocorrencia_ligada enable row level security;
 revoke all on privado.ocorrencia_ligada from public, anon, authenticated, service_role;
 
--- De que vaga e de que casa era o turno, a chamada ou o conteúdo oculto da ocorrência. Uma ordem sobre a vaga ou a casa alcança daqui.
+-- De que vaga e de que casa era o turno, a chamada ou o conteúdo oculto da ocorrência. Uma ordem sobre a vaga, a casa ou a chamada alcança daqui.
 create table privado.ocorrencia_lugar (
   ocorrencia_id      uuid not null references public.ocorrencia (id) on delete cascade,
   vaga_id            uuid not null,
   estabelecimento_id uuid,
+  chamada_id         uuid,  -- quando a ligação é por uma chamada
   primary key (ocorrencia_id, vaga_id)
 );
 comment on table privado.ocorrencia_lugar is
-  'A vaga e a casa do turno, da chamada ou do conteúdo oculto de uma ocorrência, gravadas quando a ligação se solta. Sai com a ocorrência.';
+  'A vaga, a casa e a chamada do turno, da chamada ou do conteúdo oculto de uma ocorrência, gravadas quando a ligação se solta. Sai com a ocorrência.';
 alter table privado.ocorrencia_lugar enable row level security;
 revoke all on privado.ocorrencia_lugar from public, anon, authenticated, service_role;
 
@@ -90,20 +91,20 @@ revoke all on privado.ocorrencia_lugar from public, anon, authenticated, service
 create index ocorrencia_turno_id on public.ocorrencia (turno_id) where turno_id is not null;
 
 create function privado.lugares_da_ocorrencia(p_ocorrencia uuid)
-returns table (vaga_id uuid, estabelecimento_id uuid)
+returns table (vaga_id uuid, estabelecimento_id uuid, chamada_id uuid)
 language sql stable security definer set search_path to '' as $$
-  select l.vaga_id, l.estabelecimento_id from privado.ocorrencia_lugar l where l.ocorrencia_id = p_ocorrencia
+  select l.vaga_id, l.estabelecimento_id, l.chamada_id from privado.ocorrencia_lugar l where l.ocorrencia_id = p_ocorrencia
   union
-  select p.vaga_id, v.estabelecimento_id
+  select p.vaga_id, v.estabelecimento_id, null::uuid
     from public.ocorrencia o
     left join public.turno t on t.id = o.turno_id
     join public.posicao p on p.id in (o.posicao_id, t.posicao_id)
     left join public.vaga v on v.id = p.vaga_id
    where o.id = p_ocorrencia
   union
-  select c.vaga_id, c.estabelecimento_id from public.ocorrencia o join public.chamada c on c.id = o.chamada_id where o.id = p_ocorrencia
+  select c.vaga_id, c.estabelecimento_id, c.id from public.ocorrencia o join public.chamada c on c.id = o.chamada_id where o.id = p_ocorrencia
   union
-  select x.vaga_id, v.estabelecimento_id
+  select x.vaga_id, v.estabelecimento_id, null::uuid
     from (select a.vaga_id from privado.vaga_ocultada a where a.ocorrencia_id = p_ocorrencia
           union all select b.vaga_id from privado.texto_da_vaga_ocultado b where b.ocorrencia_id = p_ocorrencia) x
     left join public.vaga v on v.id = x.vaga_id
@@ -160,9 +161,12 @@ begin
   -- Cada turno tem a sua posição: o mesmo turno é a mesma posição.
   select t.id into v_turno from public.turno t where t.posicao_id = v_posicao;
 
-  insert into privado.ocorrencia_lugar (ocorrencia_id, vaga_id, estabelecimento_id)
-  select p_ocorrencia, l.vaga_id, l.estabelecimento_id from privado.lugares_da_ocorrencia(p_ocorrencia) l
-  on conflict do nothing;
+  -- Uma linha por vaga. O turno pode se soltar antes da chamada: quando ela vem, completa a linha.
+  insert into privado.ocorrencia_lugar as x (ocorrencia_id, vaga_id, estabelecimento_id, chamada_id)
+  select p_ocorrencia, l.vaga_id, (array_agg(l.estabelecimento_id) filter (where l.estabelecimento_id is not null))[1],
+         (array_agg(l.chamada_id) filter (where l.chamada_id is not null))[1]
+    from privado.lugares_da_ocorrencia(p_ocorrencia) l group by l.vaga_id
+  on conflict on constraint ocorrencia_lugar_pkey do update set chamada_id = excluded.chamada_id where x.chamada_id is null and excluded.chamada_id is not null;
 
   with grupo as (
     select o.id, o.tipo, o.origem, o.resolvido_em, o.turno_id
@@ -366,7 +370,7 @@ comment on function privado.prazo_da_ocorrencia(uuid) is
 
 -- ── 5. O que prende ───────────────────────────────────────────────────────────
 
--- Uma ordem sobre a vaga ou a casa do turno, da chamada ou do conteúdo oculto prende também, mesmo depois que eles saem. Quanto ao caso:
+-- Uma ordem sobre a vaga, a casa ou a chamada do turno, da chamada ou do conteúdo oculto prende também, mesmo depois que eles saem. Quanto ao caso:
 -- o que a guarda da apuração já sabe da própria ocorrência, e mais as que estão no mesmo turno, na mesma posição ou na mesma chamada de
 -- um caso aberto, e as da pessoa que tem contestação aberta: é delas que a contestação trata. Na dúvida, prende.
 create function privado.o_que_prende_a_ocorrencia(p_ocorrencia uuid)
@@ -390,6 +394,7 @@ begin
          from privado.ordem_de_autoridade m
          join privado.lugares_da_ocorrencia(p_ocorrencia) l
            on (m.alvo = 'vaga' and m.alvo_id = l.vaga_id) or (m.alvo = 'estabelecimento' and m.alvo_id = l.estabelecimento_id)
+              or (m.alvo = 'chamada' and m.alvo_id = l.chamada_id)
         where 'ocorrencia' = any (m.pecas) and m.encerrada_em is null
           and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)) then
     return 'ordem';

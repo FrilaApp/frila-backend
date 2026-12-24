@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-987';
-select plan(31);
+select plan(38);
 select set_config('privado.retencao', 'on', true);
 delete from public.ocorrencia;
 select set_config('privado.retencao', 'off', true);
@@ -98,6 +98,26 @@ insert into public.ocorrencia (id, tipo, autor_id, usuario_id, criada_em, resolv
 insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em) values (pg_temp.id(37), pg_temp.id(607), '2027-02-01');
 delete from privado.vaga_ocultada where vaga_id = pg_temp.id(37);
 select is((select vaga_id from privado.lugares_da_ocorrencia(pg_temp.id(607))), pg_temp.id(37), 'B8 a decisão sobre a vaga também guarda qual era');
+
+-- A ordem sobre uma chamada só. 45 e 46 são da vaga 37 e saem aos 90 dias; a 47 é da vaga 36 e sai com a limpeza da vaga, depois do turno.
+insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, estado, expira_em, criada_em, chave)
+select pg_temp.id(n), pg_temp.id(case when n = 47 then 36 else 37 end), pg_temp.id(70 + n), pg_temp.id(21), pg_temp.id(2), 'expirada', '2032-06-02', '2032-06-01', gen_random_uuid() from unnest(array[45, 46, 47]) n;
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+values (pg_temp.id(336), pg_temp.id(36), '2027-02-01 07:00:00+00', '2027-02-01 12:00:00+00', 'cumprida', pg_temp.id(115), '2027-01-20 12:00:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao, checkin_em, checkin_tipo, checkin_distancia_m) values (pg_temp.id(3036), pg_temp.id(336), 15000, 'verificado', '2027-02-01 07:00:00+00', 'geolocalizado', 20);
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, chamada_id, turno_id, criada_em, resolvido_em, motivo) values
+  (pg_temp.id(611), 'denuncia', pg_temp.id(12), pg_temp.id(13), pg_temp.id(45), null, '2027-02-01', '2027-02-02', 'outro'),
+  (pg_temp.id(612), 'denuncia', pg_temp.id(12), pg_temp.id(13), pg_temp.id(46), null, '2027-02-01', '2027-02-02', 'outro'),
+  (pg_temp.id(613), 'denuncia', pg_temp.id(12), pg_temp.id(13), pg_temp.id(47), pg_temp.id(3036), '2027-02-01', '2027-02-02', 'outro');
+create temp table och as select privado.operacao_marcar_ordem('chamada', pg_temp.id(n), 'Ofício sintético 8', null, pg_temp.id(1)) as id from unnest(array[45, 47]) n;
+select is(pg_temp.lista(611, 613), '611 ordem, 612 sai, 613 ordem', 'B9 a ordem sobre a chamada segura a denúncia dela, e só ela');
+select is(privado.expurgar_turnos_antigos(5, 500), 1, 'B10 sai o turno, e a chamada da mesma vaga vai depois dele');
+select is((select string_agg(right(id::text, 2), ',' order by id) from public.chamada where id between pg_temp.id(45) and pg_temp.id(47)), '45,46', 'B11 as outras duas esperam os 90 dias');
+select is(pg_temp.lista(613, 613), '613 ordem', 'B12 a ordem continua segurando a denúncia, com o turno e a chamada fora do banco');
+select pg_temp.em('2032-09-01 12:00:00');
+select is(privado.limpar_chamadas_expurgadas(90), 2, 'B13 aos 90 dias, saem as duas');
+select is(pg_temp.lista(611, 613), '611 ordem, 612 sai, 613 ordem', 'B14 e a ordem segura do mesmo jeito que antes');
+select ok((select bool_and(privado.operacao_encerrar_ordem(id, pg_temp.id(1))) from och) and privado.apagar_ocorrencias_vencidas() is not null and pg_temp.existem(611, 613) is null, 'B15 acaba a ordem, e as três saem');
 
 -- ── C. O passo das ligações falha ─────────────────────────────────────────────
 create or replace function privado.guardar_ligacoes_das_ocorrencias() returns jsonb language plpgsql as $$ begin raise exception 'falha forçada no 987' using errcode = 'U0987'; end $$;
