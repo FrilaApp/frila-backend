@@ -82,7 +82,10 @@ end $$;
 select set_config('frila.agora', '2027-01-21 12:00:00+00', true);
 select privado.alertar_atrasos(), privado.alertar_fim_sem_checkout(), privado.alertar_vagas_vazias(), privado.enviar_lembretes_turno(), privado.fechar_turnos_e_vagas(), privado.fechar_selecoes(), privado.liberar_teto();
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
-create temp table antes as select pg_temp.dos_outros() as outros, pg_temp.uso() as uso, pg_temp.filas() as filas;
+-- Os avisos que as contas de revisão já têm (de um turno que alguém fez nelas) não são da renovação: ela não cria nem apaga nenhum.
+create function pg_temp.avisos_da_revisao() returns text language sql as $$
+  select coalesce(string_agg(n.id || ' ' || n.tipo, ', ' order by n.id), 'nenhum') from public.notificacao n join public.usuario u on u.id = n.usuario_id where u.demonstracao $$;
+create temp table antes as select pg_temp.avisos_da_revisao() as revisao, pg_temp.dos_outros() as outros, pg_temp.uso() as uso, pg_temp.filas() as filas;
 
 -- ── A. O turno terminado ───────────────────────────────────────────────────────
 select lives_ok('select privado.renovar_dados_demonstracao()', 'A1 a renovação roda');
@@ -118,7 +121,7 @@ select is(pg_temp.como(pg_temp.de(1), format('select to_jsonb(public.avaliar(%L,
 
 -- ── C. Nada sai para ninguém, e as contas comuns não mudam ─────────────────────
 select privado.alertar_atrasos(), privado.alertar_fim_sem_checkout(), privado.alertar_vagas_vazias(), privado.enviar_lembretes_turno(), privado.fechar_turnos_e_vagas(), privado.fechar_selecoes(), privado.liberar_teto();
-select is((select count(*)::int from public.notificacao n join public.usuario u on u.id = n.usuario_id where u.demonstracao), 0, 'C0 nenhum aviso para as contas de revisão');
+select is(pg_temp.avisos_da_revisao(), (select revisao from antes), 'C0 nenhum aviso novo para as contas de revisão');
 select is(pg_temp.filas(), (select filas from antes), 'C1 nenhum aviso, e-mail, push ou despacho, nem depois das tarefas de cada minuto');
 select ok((select count(*) from pg_class c where c.relnamespace = 'metrica'::regnamespace and c.relkind in ('v', 'm')) >= 8, 'C2 (as visões de uso foram lidas)');
 select is(pg_temp.uso(), (select uso from antes), 'C3 os números de uso não mudam');
