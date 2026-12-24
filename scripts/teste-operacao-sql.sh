@@ -362,10 +362,18 @@ fi
 echo "  ✓ fechar-chamado-sem-email.sql: fechou chamado por protocolo_curto com resultado customizado"
 
 # ── Teste 3: suspender-conta.sql ──────────────────────────────────────────────
+previa_susp=$(psql_file "$DIR_OPERACAO/suspender-conta.sql" \
+  -v usuario_id="$ALVO_ID" \
+  -v motivo="Violação confirmada das regras operacionais" \
+  -v operador_id="$OPERADOR_ID")
+if [ "$(psql_cmd -tAc "select estado from public.usuario where id = '$ALVO_ID';")" != "ativa" ] || ! grep -qF "Violação confirmada das regras operacionais" <<<"$previa_susp"; then
+  echo "✗ suspender-conta.sql: sem confirmar, tinha de mostrar o motivo e não mudar a conta" >&2
+  exit 1
+fi
 psql_file "$DIR_OPERACAO/suspender-conta.sql" \
   -v usuario_id="$ALVO_ID" \
   -v motivo="Violação confirmada das regras operacionais" \
-  -v operador_id="$OPERADOR_ID" >/dev/null
+  -v operador_id="$OPERADOR_ID" -v confirmo="sim" >/dev/null
 
 estado_susp=$(psql_cmd -tAc "select estado from public.usuario where id = '$ALVO_ID';")
 if [ "$estado_susp" != "suspensa" ]; then

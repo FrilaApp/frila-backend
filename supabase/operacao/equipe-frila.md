@@ -145,10 +145,13 @@ Nos scripts de suspensão, reativação e moderação, exige-se `operador_id`: o
 ### 5.1. Suspender Conta
 ```bash
 psql -v usuario_id="<uuid-do-usuario>" \
-     -v motivo="Denúncia grave confirmada: assédio verbal no turno do dia 28/09." \
+     -v motivo="Assédio verbal no turno, contra a seção 8 dos Termos de Uso." \
      -v operador_id="<uuid-do-operador>" \
      -f supabase/operacao/suspender-conta.sql
 ```
+Assim, o comando só mostra o texto que a pessoa vai ler e não muda nada. Leia, e repita com `-v confirmo="sim"` para suspender.
+
+**O motivo é lido pela pessoa suspensa**, no app e no arquivo de "Exportar meus dados". Escreva a regra descumprida, sem citar denúncia nem outra pessoa. O banco só reconhece a palavra: recusa todo motivo com "denúncia", "denunciou" e parecidas, com o detalhe `motivo_cita_denuncia`. Ele não reconhece nome de gente nem "queixa" ou "reclamação": isso é com quem confirma. Se a falta foi acusar alguém sem verdade, escreva "Acusação falsa contra outra pessoa".
 
 ### 5.2. Reativar Conta (Após Julgamento de Contestação)
 ```bash
@@ -175,6 +178,26 @@ psql -v vaga_id="<uuid-da-vaga>" \
      -f supabase/operacao/moderar-conteudo.sql
 ```
 
+As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
+
+**Grave a regra ao retirar.** Quem publicou lê a regra que a equipe aplicou, e nunca o motivo marcado por quem denunciou:
+```bash
+./scripts/moderar.sh regra <ocorrencia devolvida pelo comando> <operador> <regra>
+```
+| `regra` | As Regras da Comunidade... |
+|---|---|
+| `conteudo_intimo` | proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização |
+| `ofensa` | proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa |
+| `discriminacao` | proíbem discriminar |
+| `violencia` | proíbem publicar atos de violência |
+| `contato` | proíbem inserir dados de contato direto em textos livres |
+| `golpe` | proíbem pedir adiantamentos, códigos, senhas ou dados bancários, ou divulgar vagas falsas |
+| `dado_de_terceiro` | proíbem divulgar fotos, documentos ou dados de terceiros sem autorização |
+
+Sem regra gravada, o arquivo cita a seção 8 dos Termos de Uso, que não fala de nudez nem de dado de contato: nesses casos, gravar é obrigatório. Se a pessoa perguntar a regra de uma retirada antiga, leia o motivo guardado no registro; se ele não disser, responda que não há esse detalhe, sem deduzir.
+
+Há decisão que só uma pessoa responde. O roteiro está no documento interno.
+
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
 Quando o prazo de 5 dias úteis do chamado de suporte expirar e nenhum e-mail tiver sido recebido na caixa postal:
 ```bash
@@ -193,6 +216,34 @@ psql -v ocorrencia_id="<uuid-da-ocorrencia>" \
 ```
 
 ---
+
+### 5.5. Suporte que fica 5 anos
+
+O pedido de suporte feito pelo app sai 12 meses depois da resposta. Ele fica 5 anos quando está ligado a uma denúncia ou a um pedido da pessoa sobre os dados dela. O que é do mesmo turno de uma denúncia, o servidor reconhece sozinho. Os outros, marque ao responder:
+```bash
+psql -v ocorrencia_id="<uuid-da-ocorrencia>" -v motivo="pedido_de_dados" -v operador_id="<uuid-do-operador>" <<'SQL'
+select privado.operacao_marcar_suporte(:'ocorrencia_id'::uuid, :'motivo', :'operador_id'::uuid);
+SQL
+```
+O `motivo` é `denuncia` ou `pedido_de_dados`.
+
+**Pedido aberto de quem excluiu a conta.** O texto sai 15 dias depois da exclusão. Até lá, o pedido aparece em `privado.suporte_de_conta_excluida()`, na checagem diária e num alerta por dia (`suporte_de_conta_excluida`). Pode ser relato de risco ou pedido sobre os dados: leia, responda e marque enquanto há texto. Quando o texto sai, a rotina encerra o pedido com o resultado "Encerrado sem resposta: conta excluída", e o prazo conta daí. O que está preso por apuração ou ordem continua aberto. Denúncia e contestação nunca se encerram sozinhas.
+
+**Esse pedido não foi respondido.** Quem contar atendimentos deixa de fora as linhas com esse resultado (`privado.resultado_sem_resposta()`).
+
+### 5.6. Ver o que a rotina diária vai apagar
+
+A lista é a mesma que a rotina usa. Só lê:
+```sql
+select classe, presa_por, count(*), min(vence_em) as vence_desde from privado.ocorrencias_vencidas() group by 1, 2 order by 1, 2;
+```
+Sai o que tem `presa_por` vazio ou `sai_com_a_suspensao` (a reativação, que sai na mesma rodada da suspensão dela). O resto está vencido e fica: `apuracao`, `ordem`, `sem_guarda`, `citada` (outro registro ainda aponta para ela, como a vaga oculta) ou `suspensao_guardada`. A linha `citada` pode sair no mesmo dia: a limpeza das vagas roda antes, e, quando a vaga dela é limpa, nada mais aponta para o registro. Uma ordem sobre a casa ou a vaga também aparece como `ordem` nos registros do turno e da chamada, mesmo depois que eles saem.
+
+Se `ligacoes_das_ocorrencias` aparecer em `falhas`, as limpezas de chamadas, turnos e vagas não rodaram naquele dia e também aparecem ali. Elas voltam sozinhas quando o passo passar.
+
+**Antes de publicar a rotina no real:** na mesma transação da migração e antes do commit, essa lista tem de vir vazia. Se vier uma linha, volte atrás e leia.
+
+Pedido sem resposta de conta aberta, suspensão em vigor e denúncia aberta não têm data e nunca saem: responder e encerrar é o que faz o prazo correr. O registro que não se encaixa em nenhum tipo também nunca sai; a rotina conta esses em `sem_prazo`.
 
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
@@ -282,6 +333,7 @@ Olá, [primeiro nome].
 Recebemos em [DATA DO PEDIDO] o seu pedido de [acesso / correção / exclusão / informação] dos seus dados pessoais no Frila (LGPD, art. 18). [UMA DAS RESPOSTAS ABAIXO]
 
 — Acesso: segue em anexo o arquivo com os dados ligados à sua conta, no mesmo formato da opção "Perfil → Exportar meus dados" do app. Ele mostra o que guardamos, para que usamos cada dado e por quanto tempo, como está na nossa Política de Privacidade (frilabr.com/privacidade).
+— Mais do que o arquivo traz: as decisões que atingiram a sua conta ou o seu conteúdo são estas: [LISTA, OU "nenhuma"]. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
 — Correção: corrigimos [DADO] para [VALOR NOVO]. A mudança já aparece no app.
 — Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome e e-mail foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que a lei manda guardar, como explica a seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte.
 — Informação: [RESPOSTA OBJETIVA].
