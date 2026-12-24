@@ -462,7 +462,7 @@ export function titulosECorposPorTipo(
             : "O estabelecimento cancelou a sua participação neste turno por atraso. Isso não conta como falta.",
         };
       }
-      // Texto provisório, até o do design. Diz o que a casa não tem como adivinhar: a vaga reabriu, mas ninguém a vê.
+      // Falta o desenho final do texto. Diz o que a casa não tem como adivinhar: a vaga reabriu, mas ninguém a vê.
       if (variaveis.saiuDaVagaDireta === true) {
         return {
           title: "A pessoa saiu do turno",
