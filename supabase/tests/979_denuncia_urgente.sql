@@ -10,7 +10,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-979';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(124);
+select plan(125);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -350,12 +350,12 @@ insert into g select 'proprio', pg_temp.denunciar(13, pg_temp.casa21(jsonb_build
 select is((select v ->> 'conteudo_oculto' from g where k = 'proprio'), 'false', 'I21 motivo escrito por quem denuncia: nada a esconder');
 select is((select c.motivo from public.ocorrencia c where c.tipo = 'cancelamento' and c.posicao_id = pg_temp.id(313)), 'Motivo sintético da desistência', 'I22 e o texto fica');
 
--- O vigia conta só a denúncia aberta.
+-- O vigia conta a denúncia aberta com o conteúdo no ar: a que não escondeu e a que já foi devolvida. Encerrada, não.
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada'
- where tipo = 'denuncia' and resolvido_em is null and id <> (select (v ->> 'ocorrencia_id')::uuid from g where k = 'proprio');
+ where tipo = 'denuncia' and resolvido_em is null and id not in (select (v ->> 'ocorrencia_id')::uuid from g where k in ('proprio', 'oculta'));
 delete from pgmq.q_email;
 select privado.verificar_saude();
-select is((select array_agg((message ->> 'valor')::int) from pgmq.q_email where message ->> 'codigo' = 'denuncia_urgente_aberta'), array[1], 'I23 o vigia não conta denúncia encerrada');
+select is((select array_agg((message ->> 'valor')::int) from pgmq.q_email where message ->> 'codigo' = 'denuncia_urgente_aberta'), array[2], 'I23 o vigia conta a que não escondeu e a devolvida, e não as encerradas');
 
 -- O dia do volume é o de Brasília: 3 às 23h e 3 à 0h30 são dias diferentes, no mesmo dia em UTC.
 delete from pgmq.q_email;
@@ -369,6 +369,7 @@ select is(pg_temp.avisos('denuncias\_urgentes\_em\_volume'), 1, 'I25 e a sexta d
 
 -- Duas denúncias juntas: a trava não pode ser mais forte que a da chave estrangeira. A disputa em si está em scripts/corrida-denuncia-urgente.sh.
 select ok(pg_get_functiondef('privado.esconder_conteudo(uuid)'::regprocedure) !~* 'for\s+update', 'I26 esconder não pede trava que espere outra denúncia');
+select ok(pg_get_functiondef('privado.devolver_conteudo(uuid)'::regprocedure) !~* 'for\s+update', 'I27 nem devolver');
 
 select * from finish();
 rollback;

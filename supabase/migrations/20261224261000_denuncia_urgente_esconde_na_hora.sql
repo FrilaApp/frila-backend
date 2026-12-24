@@ -153,6 +153,8 @@ begin
     end if;
 
   elsif v_d.conteudo = 'texto_perfil' then
+    -- Trava antes de ler: o texto e os serviços têm de sair do mesmo instante, depois de quem estava na frente terminar.
+    perform 1 from public.profissional p where p.usuario_id = v_o.usuario_id for no key update;
     select p.id,
            nullif(jsonb_strip_nulls(jsonb_build_object(
              'apresentacao', p.apresentacao, 'onde_trabalhei', p.onde_trabalhei, 'cursos', to_jsonb(p.cursos),
@@ -161,8 +163,7 @@ begin
                            where s.profissional_id = p.id and (s.descricao_pacote is not null or s.inclui is not null)))), '{}')
       into v_ref, v_original
       from public.profissional p
-     where p.usuario_id = v_o.usuario_id
-       for no key update;
+     where p.usuario_id = v_o.usuario_id;
     if v_original is not null then
       update public.profissional p set apresentacao = null, onde_trabalhei = null, cursos = null where p.id = v_ref;
       update public.profissional_servico s set descricao_pacote = null, inclui = null
@@ -245,6 +246,8 @@ comment on function privado.esconder_conteudo(uuid) is
 -- Repõe só o que continua vazio: o que o dono escreveu depois não se perde, e o texto da vaga que a exclusão ou a limpeza apagou não
 -- volta. Devolvido, o original sai da guarda. Conta excluída não recebe nada de volta; o texto da vaga é da casa, e volta mesmo que
 -- quem publicou tenha saído.
+-- A ordem das travas é a de esconder: primeiro o conteúdo, depois o registro. Assim denunciar e devolver ao mesmo tempo esperam um pelo
+-- outro, sem impasse.
 
 create function privado.devolver_conteudo(p_id uuid)
 returns boolean language plpgsql security definer set search_path to '' as $$
@@ -255,7 +258,18 @@ declare
   v_ativo    boolean := true;
   v_retencao text;
 begin
-  select * into v_e from privado.conteudo_escondido e where e.id = p_id for update;
+  select * into v_e from privado.conteudo_escondido e where e.id = p_id;
+  if not found then
+    return false;
+  end if;
+  case v_e.conteudo
+    when 'foto_perfil'         then perform 1 from privado.midia m where m.id = v_e.referencia for no key update;
+    when 'texto_perfil'        then perform 1 from public.profissional p where p.id = v_e.referencia for no key update;
+    when 'texto_vaga'          then perform 1 from public.vaga v where v.id = v_e.referencia for no key update;
+    when 'recado_chamada'      then perform 1 from public.chamada c where c.id = v_e.referencia for no key update;
+    when 'motivo_cancelamento' then perform 1 from public.ocorrencia o where o.id = v_e.referencia for no key update;
+  end case;
+  select * into v_e from privado.conteudo_escondido e where e.id = p_id for no key update;
   if not found or v_e.devolvido_em is not null then
     return false;
   end if;
@@ -271,7 +285,7 @@ begin
 
   if v_ativo and not (v_e.original ? 'ja_escondido') then
     if v_e.conteudo = 'foto_perfil' then
-      select * into v_m from privado.midia m where m.id = v_e.referencia for update;
+      select * into v_m from privado.midia m where m.id = v_e.referencia;
       if v_m.estado = 'ocultada' then
         if exists (select 1 from privado.midia o
                     where o.tipo = 'foto_perfil' and o.estado = 'aprovada' and o.dono_tipo = v_m.dono_tipo
