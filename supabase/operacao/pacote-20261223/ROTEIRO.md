@@ -15,10 +15,9 @@ Apple ou Google, publicar site ou Política, religar moderação, mexer no Auth.
 
 ## Antes (todos)
 1. `conferir.sql`. Esperado, medido no real em 24/12 depois da `20261220180000`:
-   `historico 20261220180000 | 265 | do pacote: 1`; `funcoes 27 antes, 1 depois, 1 DIFERENTES`; a única
-   `funcao diferente` é `privado.excluir_conta`. Essa diferença é esperada (o `conferir.sql` das 18 não conhece o
-   corpo da migração sozinha), e **só vale se** o `../pacote-20261220180000/conferir.sql` disser
-   `a da 20261220180000`. Qualquer outra coisa: **pare**. Anote casas, vagas, turnos, fotos, pepper e cron.
+   `historico 20261220180000 | 265 | do pacote: 1`; `funcoes 28 antes, 1 depois, 0 DIFERENTES` (o "1 depois" é a
+   `privado.turno_em_json`, de corpo igual antes e depois). Qualquer `DIFERENTES` ou `funcao diferente`: **pare**.
+   Anote casas, vagas, turnos, fotos, pepper e cron.
 2. **Backup completo.** Disparar o workflow `backup-prod.yml` (`Backup diário do frila-prod`), baixar o objeto do
    bucket `frila-backup-prod` e provar que restaura com `scripts/restauracao-real.sh` (identidade age de
    quem faz a custódia, ver `docs/BackupDoProd.md`). Sem `OK: restaurado igual ao pacote`, **não aplicar**.

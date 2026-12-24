@@ -73,6 +73,13 @@ psql_local < "$E1/conferir.sql"
 psql_local < "$E1/aplicar.sql" >/dev/null && ok "sozinha aplicou" || falhou "sozinha não aplicou"
 if psql_local < "$E1/aplicar.sql" >"$TMP/2b.log" 2>&1; then falhou "a 2ª rodada da sozinha deveria recusar"; else ok "2ª rodada da sozinha recusada"; fi
 psql_local < "$E1/conferir.sql"
+# O conferir das 18 tem de reconhecer a sozinha como estado esperado, antes de aplicar e depois de voltar.
+sem_diferenca() {
+  local s; s=$(psql_local < "$P/conferir.sql") || nao_medi "conferir das 18"
+  echo "$s" | grep '^2|funcoes'
+  echo "$s" | grep -q ' 0 DIFERENTES' && ok "$1" || falhou "$1"
+}
+sem_diferenca "conferir das 18 sobre a sozinha: 0 diferentes"
 retrato "$TMP/sozinha.txt"
 psql_local < "$E1/voltar.sql" >/dev/null && ok "sozinha voltou" || falhou "voltar da sozinha falhou"
 retrato "$TMP/sozinha-voltada.txt"
@@ -84,6 +91,7 @@ sql "drop schema copia_pacote_20261223 cascade" >/dev/null
 retrato "$TMP/aplicado2.txt"
 igual "$TMP/develop.txt.catalogo" "$TMP/aplicado2.txt.catalogo" "$TMP/aplicado2.diff" "catálogo (sozinha + 18) = develop do zero"
 psql_local < "$P/voltar.sql" >/dev/null && ok "18 voltaram" || falhou "voltar.sql falhou"
+sem_diferenca "conferir das 18 depois de voltar com a sozinha: 0 diferentes"
 retrato "$TMP/voltado2.txt"
 igual "$TMP/sozinha.txt.catalogo" "$TMP/voltado2.txt.catalogo" "$TMP/voltado2.diff" "voltar das 18 preserva a sozinha"
 [ "$(sql "select count(*) from supabase_migrations.schema_migrations where version = '20261220180000'")" = 1 ] && ok "histórico da sozinha preservado" || falhou "perdeu o histórico da sozinha"

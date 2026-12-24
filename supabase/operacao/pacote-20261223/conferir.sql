@@ -30,7 +30,12 @@ with f(nome, antes, depois) as (values
     ('public.solicitar_upload_midia_v2', 'ausente', '939ced7ade78d6d8cebeb4853270975d'),
     ('public.vaga_publica', 'bf9e46d67d73d88583546c10f4eca7f3', 'c1f74bd04aca0a8e0ce5d1659ec43349')
 ), atual as (
-  select f.nome, f.antes, f.depois,
+  -- Com a 20261220180000 já aplicada à parte, o "antes" da excluir_conta é o corpo dela (a mesma regra do aplicar.sql).
+  select f.nome,
+         case when f.nome = 'privado.excluir_conta' and exists (select 1 from supabase_migrations.schema_migrations where version = '20261220180000'
+                 and statements = array['aplicada pelo pacote da 20261220180000, sozinha'])
+              then '8ed71b7dc02355d66aade43a21e53c67' else f.antes end as antes,
+         f.depois,
          coalesce((select string_agg(md5(p.prosrc), ',' order by md5(p.prosrc)) from pg_proc p
                     where p.pronamespace = split_part(f.nome, '.', 1)::regnamespace
                       and p.proname = split_part(f.nome, '.', 2)), 'ausente') as agora

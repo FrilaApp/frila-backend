@@ -164,7 +164,11 @@ def conferir():
 with f(nome, antes, depois) as (values
 {linhas}
 ), atual as (
-  select f.nome, f.antes, f.depois,
+  -- Com a {SOZINHA} já aplicada à parte, o "antes" da excluir_conta é o corpo dela (a mesma regra do aplicar.sql).
+  select f.nome,
+         case when f.nome = '{FUNCAO_SOZINHA}' and {MARCA_SOZINHA}
+              then '{md5(corpos_sozinha[FUNCAO_SOZINHA][1])}' else f.antes end as antes,
+         f.depois,
          coalesce((select string_agg(md5(p.prosrc), ',' order by md5(p.prosrc)) from pg_proc p
                     where p.pronamespace = split_part(f.nome, '.', 1)::regnamespace
                       and p.proname = split_part(f.nome, '.', 2)), 'ausente') as agora
