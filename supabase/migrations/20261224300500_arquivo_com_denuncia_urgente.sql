@@ -217,6 +217,9 @@ returns jsonb language sql stable security definer set search_path to '' as $$
             or m.estabelecimento_id in (select e.estabelecimento_id from public.membro_estabelecimento e where e.usuario_id = p_usuario))
        and not exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = m.id)
        and not f.fora_do_arquivo
+       -- O caso pode ser separado depois de o dia já estar anotado.
+       and not exists (select 1 from privado.conteudo_escondido e
+                        where e.conteudo = 'foto_perfil' and e.referencia = m.id and (e.fora_do_arquivo or privado.conteudo_separado(e.id)))
   ), linha (em, texto) as (
     select f.em, format(case
              when f.situacao = 'voltou' then 'Conteúdo voltou a aparecer em %1$s.'

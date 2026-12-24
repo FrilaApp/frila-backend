@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-986';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(81);
+select plan(87);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -248,6 +248,17 @@ update privado.midia set estado = 'ocultada' where id = pg_temp.id(51);
 update privado.midia set estado = 'recusada' where id = pg_temp.id(51);
 select ok(pg_temp.dias(51) = 'retirado false' and pg_temp.marcar('foto'), 'H29 a foto da denúncia urgente, retirada e só depois marcada');
 select is(pg_temp.dias(51), 'retirado true', 'H30 a marca chega a ela pelo conteúdo');
+rollback to savepoint fora;
+-- Retirada, mudada de estado e só depois separada.
+select pg_temp.agora('2027-01-12 13:00:00');
+select ok(pg_temp.retirar_a_foto(), 'H31 a equipe retira a foto');
+update privado.midia set estado = 'recusada' where id = pg_temp.id(51);
+select is(pg_temp.dias(51) || jsonb_array_length(pg_temp.decisoes(11)), 'retirado false1', 'H32 partida: o dia fica anotado sem marca, e a retirada aparece uma vez');
+select ok(pg_temp.tenta(format('select privado.operacao_separar_denuncia(%L, %L, %L, true)', pg_temp.oc('foto'), 'Roteiro próprio, caso sintético', pg_temp.id(8))) like '{%', 'H33 e só depois separa o caso');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H34 a foto do caso separado não aparece');
+select pg_temp.agora('2032-01-11 13:00:01');
+select ok(pg_temp.sai_do_banco('foto'), 'H35 a denúncia sai do banco');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H36 e ela continua sem aparecer');
 rollback to savepoint fora;
 
 -- ── D. Decidido ───────────────────────────────────────────────────────────────
