@@ -78,15 +78,18 @@ $$;
 create function privado.casos_que_prendem(p_origem text, p_id uuid)
 returns uuid[] language sql stable security definer set search_path to '' as $$
   with vagas as (
-    select v.id, v.estabelecimento_id, v.publicado_em, v.fim_em from public.vaga v
-     where (p_origem = 'vaga' and v.id = p_id)
-        or (p_origem = 'chamada' and v.id = (select c.vaga_id from public.chamada c where c.id = p_id))
+    select v.id, v.estabelecimento_id, v.publicado_em, v.fim_em from public.vaga v where p_origem = 'vaga' and v.id = p_id
   )
   select coalesce(array_agg(distinct a.prende order by a.prende), '{}')
     from privado.casos_em_apuracao() a
     join public.ocorrencia o on o.id = a.caso
    where (p_origem = 'ocorrencia' and o.id = p_id)
-      or (p_origem = 'chamada' and o.chamada_id = p_id)
+      -- A chamada denunciada, ou a que levou a pessoa ao turno denunciado.
+      or (p_origem = 'chamada'
+          and (o.chamada_id = p_id
+               or exists (select 1 from public.chamada c join public.posicao p on p.vaga_id = c.vaga_id and p.profissional_id = c.profissional_id
+                                     left join public.turno t on t.posicao_id = p.id
+                           where c.id = p_id and (t.id = o.turno_id or p.id = o.posicao_id))))
       or (p_origem = 'estabelecimento'
           and (o.estabelecimento_id = p_id
                or exists (select 1 from public.turno t join public.posicao p on p.id = t.posicao_id join public.vaga v on v.id = p.vaga_id
@@ -142,7 +145,7 @@ declare
 begin
   begin
     -- Só os campos citados no gatilho, e só os que mudaram e tinham algo que não fosse a marca de "removido".
-    select jsonb_object_agg(c, case when c = 'ponto' then to_jsonb(extensions.st_astext(old.ponto)) else v_velho -> c end) into v_dados
+    select jsonb_object_agg(c, v_velho -> c) into v_dados
       from unnest(tg_argv[1:]) c
      where v_velho -> c is distinct from v_novo -> c and v_velho ->> c is not null
        and v_velho ->> c not in ('[removido por exclusão de conta]', 'Expurgado (LGPD)');
@@ -170,7 +173,8 @@ begin
       null;
     end;
   end;
-  return null;
+  -- Antes de apagar, devolver nulo cancelaria o apagamento.
+  return case when tg_op = 'DELETE' then old else null end;
 end $$;
 
 create trigger vaga_guarda_da_apuracao
@@ -250,11 +254,11 @@ begin
   if p_alvo is null or p_alvo not in ('conta', 'estabelecimento', 'vaga', 'chamada', 'ocorrencia') then
     perform public.erro(422, 'campo_invalido', 'alvo');
   end if;
-  if not case p_alvo when 'conta' then exists (select 1 from public.usuario x where x.id = p_alvo_id)
+  if not (case p_alvo when 'conta' then exists (select 1 from public.usuario x where x.id = p_alvo_id)
                      when 'estabelecimento' then exists (select 1 from public.estabelecimento x where x.id = p_alvo_id)
                      when 'vaga' then exists (select 1 from public.vaga x where x.id = p_alvo_id)
                      when 'chamada' then exists (select 1 from public.chamada x where x.id = p_alvo_id)
-                     else exists (select 1 from public.ocorrencia x where x.id = p_alvo_id) end then
+                     else exists (select 1 from public.ocorrencia x where x.id = p_alvo_id) end) then
     perform public.erro(404, 'nao_encontrado', 'alvo_id');
   end if;
   insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, vale_ate, criada_por)
