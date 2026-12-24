@@ -11,7 +11,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-980';
-select plan(84);
+select plan(85);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -207,27 +207,33 @@ language sql stable security definer set search_path to '' as $$
   select * from (values ('98000000-0000-4000-8000-000000000612'::uuid, 'escondido', '2027-01-16 12:00:00+00'::timestamptz, null),
                         ('98000000-0000-4000-8000-000000000613', 'voltou', '2027-01-16 13:00:00+00', null),
                         ('98000000-0000-4000-8000-000000000612', 'retirado', '2027-01-17 12:00:00+00', 'ofensa'),
-                        ('98000000-0000-4000-8000-000000000613', 'tipo_novo', '2027-01-18 12:00:00+00', null)) x (r, s, e, g)
+                        ('98000000-0000-4000-8000-000000000613', 'tipo_novo', '2027-01-18 12:00:00+00', null),
+                        ('98000000-0000-4000-8000-000000000617', 'retirado', '2027-01-18 13:00:00+00', 'golpe'),
+                        ('98000000-0000-4000-8000-000000000617', 'escondido', '2027-01-19 13:00:00+00', null),
+                        ('98000000-0000-4000-8000-000000000617', 'voltou', '2027-01-20 13:00:00+00', null)) x (r, s, e, g)
    where p_usuario = '98000000-0000-4000-8000-000000000012' $$;
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(612);
-select is(pg_temp.arquivo(12) -> 'decisoes', '["Conteúdo retirado em 17/01/2027, porque as Regras da Comunidade proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa."]'::jsonb, 'H2 a retirada que o encaixe traz sai na mesma frase, a foto sai uma vez só, e o que foi escondido, voltou sem retirada ou não é conhecido não sai');
+select is(pg_temp.arquivo(12) -> 'decisoes', '["Conteúdo retirado em 17/01/2027, porque as Regras da Comunidade proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa.",
+  "Conteúdo retirado em 18/01/2027, porque as Regras da Comunidade proíbem pedir adiantamentos financeiros, códigos de verificação, senhas de acesso, dados bancários ou divulgar vagas falsas.", "Conteúdo voltou a aparecer em 20/01/2027."]'::jsonb, 'H2 a retirada que o encaixe traz sai na mesma frase, a foto sai uma vez só, e o que foi escondido, voltou sem retirada ou não é conhecido não sai');
 select is(pg_temp.arquivo(12) -> 'midias' -> 0 ->> 'estado', 'recusada', 'H2b a foto retirada pelo encaixe sai como recusada');
 select ok(not has_function_privilege('service_role', 'privado.decisoes_da_denuncia(uuid)', 'execute') and not has_table_privilege('service_role', 'privado.regra_da_decisao', 'select')
   and not has_function_privilege('authenticated', 'privado.operacao_gravar_regra(uuid,text,uuid)', 'execute'), 'H3 ninguém do app grava nem lê a regra');
 
 -- ── J. A mesma conta, com e sem denúncia aberta ────────────────────────────────
--- Duas pessoas (15 e 16) e a casa, com foto no ar. O arquivo é tirado antes e depois, no mesmo instante.
+-- Duas pessoas (15 e 16) e quem administra duas casas (3), com foto no ar. O arquivo é tirado antes e depois, no mesmo instante.
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética', 'c980-' || n || '@frila.test', '1990-01-01', '2026-11-13', '2026-12-01 12:00:00+00'
   from unnest(array[3, 15, 16, 17, 18]) n;
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
-values (pg_temp.id(22), 'Casa 980 B', '98000000000122', 'food_service', 'Rua Sintética 980', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
-insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(3), pg_temp.id(22), 'administrador');
+values (pg_temp.id(22), 'Casa 980 B', '98000000000122', 'food_service', 'Rua Sintética 980', 'POINT(-47.8822 -15.7942)', 'Plano Piloto'),
+       (pg_temp.id(23), 'Casa 980 C', '98000000000123', 'food_service', 'Rua Sintética 980', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(3), pg_temp.id(22), 'administrador'), (pg_temp.id(3), pg_temp.id(23), 'administrador');
 insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[15, 16, 17, 18]) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em)
 values (pg_temp.id(715), pg_temp.id(15), null, 'profissional', 'foto_perfil', 'sintetico/980-715.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 12:00:00+00'),
        (pg_temp.id(716), pg_temp.id(16), null, 'profissional', 'foto_perfil', 'sintetico/980-716.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 12:00:00+00'),
-       (pg_temp.id(703), pg_temp.id(3), pg_temp.id(22), 'estabelecimento', 'foto_perfil', 'sintetico/980-703.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 12:00:00+00');
+       (pg_temp.id(703), pg_temp.id(3), pg_temp.id(22), 'estabelecimento', 'foto_perfil', 'sintetico/980-703.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 12:00:00+00'),
+       (pg_temp.id(704), pg_temp.id(3), pg_temp.id(23), 'estabelecimento', 'foto_perfil', 'sintetico/980-704.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 13:00:00+00');
 create temp table j_antes as select n, pg_temp.arquivo(n) as j from unnest(array[3, 15]) n;
 create function pg_temp.igual(conta int) returns boolean language sql as $$ select pg_temp.arquivo(conta) = (select j from j_antes where n = conta) $$;
 select is(pg_temp.denunciar(17, 'profissional', 115, 715) || ', ' || pg_temp.denunciar(17, 'estabelecimento', 22, 703), 'sem erro, sem erro', 'J1 uma denúncia sobre a foto da pessoa e uma sobre a da casa');
@@ -248,6 +254,10 @@ select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_t
 select is((select jsonb_agg(m - 'id') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), (select jsonb_agg(m - 'id') from jsonb_array_elements(pg_temp.arquivo(16) -> 'midias') m), 'J10 igual a quem trocou de foto sem denúncia nenhuma');
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(735);
 select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), 'aprovada,removida', 'J11 com as duas escondidas, também');
+insert into public.ocorrencia (tipo, usuario_id, estabelecimento_id, autor_id, motivo, criada_em, resolvido_em, resultado) values
+  ('suporte', pg_temp.id(3), pg_temp.id(22), pg_temp.id(1), 'Moderação Diretriz 1.2: sintético', '2027-02-08 12:00:00+00', '2027-02-08 12:00:00+00', 'Vaga ocultada em até 24h pela Equipe Frila, sem cancelar os turnos confirmados.'),
+  ('suporte', pg_temp.id(3), pg_temp.id(22), pg_temp.id(1), 'Moderação Reexibir (texto): sintético', '2027-02-08 13:00:00+00', '2027-02-08 13:00:00+00', 'Texto livre da vaga reexibido pela Equipe Frila após análise.');
+select ok(jsonb_array_length(pg_temp.arquivo(3) -> 'decisoes') = 1 and (pg_temp.arquivo(3) -> 'decisoes')::text ~ 'retirado em 08/02/2027', 'J11b o texto que volta sem ter sido retirado não conta, mesmo com uma vaga retirada antes');
 select is(privado.textos_do_arquivo(pg_temp.id(15), '{"a": 1}'), '{"a": 1}'::jsonb, 'J12 o encaixe dos textos ainda não muda nada');
 
 select * from finish();
