@@ -8,9 +8,13 @@
 --
 -- A vaga que a casa fechou não volta ao ar: fica anotada em privado.vaga_fechada_pela_casa. Se quem foi poupado excluir a conta
 -- ou for suspenso, o lugar não reabre e não há despacho; sem mais ninguém, a vaga vai a `cancelada`. Ela também não oferece
--- "republicar restantes". E o reenvio é o da mesma pessoa que a fechou, com a contagem daquela vez.
+-- "republicar restantes". E o reenvio é o da mesma pessoa que a fechou, com a contagem daquela vez. A marca guarda o id dessa
+-- pessoa e sai na higiene diária, 7 dias depois do fim do turno.
 --
--- Só cancelar_vaga poupa. A exclusão e a suspensão da conta continuam cancelando tudo, como antes.
+-- Só cancelar_vaga poupa. A exclusão e a suspensão da conta continuam cancelando tudo, como antes. Quem chama
+-- cancelar_uma_posicao: com `reabrir`, a própria pessoa ou a casa num turno só (cancelar_posicao), e a exclusão e a suspensão de
+-- quem trabalha; sem `reabrir`, cancelar_vaga, a exclusão e a suspensão da casa e o gatilho da vaga cancelada. Estes últimos
+-- cuidam eles mesmos do estado e do texto da vaga.
 
 select set_config('lock_timeout', '2s', true);
 
@@ -21,7 +25,7 @@ create table privado.vaga_fechada_pela_casa (
   fechada_em          timestamptz not null default privado.agora()
 );
 comment on table privado.vaga_fechada_pela_casa is
-  'A vaga que a casa cancelou com gente já no turno: fechada para os outros e `preenchida` até o fim. Não reabre, não republica. Só referências, sem dado pessoal.';
+  'A vaga que a casa cancelou com gente já no turno: fechada para os outros e `preenchida` até o fim. Não reabre, não republica. autor_id é o id da conta de quem fechou: sai 7 dias depois do fim do turno (privado.higienizar_tabelas).';
 alter table privado.vaga_fechada_pela_casa enable row level security;
 revoke all on privado.vaga_fechada_pela_casa from public, anon, authenticated, service_role;
 
@@ -36,6 +40,13 @@ begin
   perform set_config('frila.fechando_vaga', 'off', true);
   return v_saiu;
 end $$;
+create function privado.resposta_da_vaga_fechada(p_vaga uuid, p_autor uuid)
+returns jsonb language sql stable security definer set search_path to '' as $$
+  select jsonb_build_object('vaga_id', g.id, 'estado', g.estado, 'posicoes_canceladas', f.posicoes_canceladas)
+    from privado.vaga_fechada_pela_casa f join public.vaga g on g.id = f.vaga_id
+   where f.vaga_id = p_vaga and f.autor_id = p_autor
+$$;
+revoke all on function privado.resposta_da_vaga_fechada(uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function privado.cancelar_para_fechar_vaga(uuid, uuid, text) from public, anon, authenticated, service_role;
 
 do $troca$
@@ -57,9 +68,10 @@ $a$, $b$      if not reabrir then
 $b$],
     [$a$  if reabrir and v_pos.inicio_em > v_agora
      and v_estado_vaga in ('publicada', 'preenchida') then
-$a$, $b$  if v_pos.inicio_em > v_agora and v_estado_vaga in ('publicada', 'preenchida')
+$a$, $b$  if reabrir and v_pos.inicio_em > v_agora and v_estado_vaga in ('publicada', 'preenchida')
      and exists (select 1 from privado.vaga_fechada_pela_casa f where f.vaga_id = v_pos.vaga_id) then
-    -- A casa já fechou esta vaga: o lugar de quem foi poupado não reabre. Sem mais ninguém, ela acabou.
+    -- A casa já fechou esta vaga, e quem foi poupado excluiu a conta ou foi suspenso: o lugar não reabre. Sem mais ninguém, ela
+    -- acabou.
     update public.vaga g set estado = 'cancelada'
      where g.id = v_pos.vaga_id
        and not exists (select 1 from public.posicao p where p.vaga_id = g.id and p.estado = 'confirmada');
@@ -77,9 +89,9 @@ $b$]] loop
   foreach v_par slice 1 in array array[
     [$a$  -- Curto-circuito idempotente (0.2.35, decisão pVvubZJy): reenvio após queda de rede pelo MESMO autor
 $a$, $b$  -- Reenvio de quem fechou a vaga com gente no turno: a resposta daquela vez, com o estado de agora.
-  if exists (select 1 from privado.vaga_fechada_pela_casa f where f.vaga_id = v.id and f.autor_id = v_uid) then
-    return (select jsonb_build_object('vaga_id', v.id, 'estado', v.estado, 'posicoes_canceladas', f.posicoes_canceladas)
-              from privado.vaga_fechada_pela_casa f where f.vaga_id = v.id);
+  v_fechada := privado.resposta_da_vaga_fechada(v.id, v_uid);
+  if v_fechada is not null then
+    return v_fechada;
   end if;
 
   -- Curto-circuito idempotente (0.2.35, decisão pVvubZJy): reenvio após queda de rede pelo MESMO autor
@@ -89,6 +101,19 @@ $b$],
 $a$, $b$    if privado.cancelar_para_fechar_vaga(v_pos, v_uid, v_motivo) then
       v_confirmadas := v_confirmadas + 1;
     end if;
+$b$],
+    [$a$  v_confirmadas int := 0;
+$a$, $b$  v_confirmadas int := 0;
+  v_fechada     jsonb;
+$b$],
+    [$a$  select * into v from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;
+$a$, $b$  select * into v from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;
+
+  -- Dois envios da mesma pessoa ao mesmo tempo: o outro fechou a vaga enquanto este esperava.
+  v_fechada := privado.resposta_da_vaga_fechada(v.id, v_uid);
+  if v_fechada is not null then
+    return v_fechada;
+  end if;
 $b$],
     [$a$  get diagnostics v_abertas = row_count;
 $a$, $b$  get diagnostics v_abertas = row_count;
@@ -138,6 +163,19 @@ $a$, $b$  if v_vaga.estado = 'cancelada' or exists (select 1 from privado.vaga_f
 $b$];
   if length(v_def) - length(replace(v_def, v_par[1], '')) <> length(v_par[1]) then
     raise exception 'republicacao_da_selecao mudou';
+  end if;
+  execute replace(v_def, v_par[1], v_par[2]);
+
+  v_def := pg_get_functiondef('privado.higienizar_tabelas()'::regprocedure);
+  v_par := array[$a$  return jsonb_build_object(
+    'cron_job_run_details',$a$, $b$  -- A marca da vaga que a casa fechou só serve até o fim do turno.
+  delete from privado.vaga_fechada_pela_casa f using public.vaga g
+   where g.id = f.vaga_id and g.fim_em < privado.agora() - interval '7 days';
+
+  return jsonb_build_object(
+    'cron_job_run_details',$b$];
+  if length(v_def) - length(replace(v_def, v_par[1], '')) <> length(v_par[1]) then
+    raise exception 'higienizar_tabelas mudou';
   end if;
   execute replace(v_def, v_par[1], v_par[2]);
 end $troca$;

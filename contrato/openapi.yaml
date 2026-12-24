@@ -4560,8 +4560,8 @@ paths:
       operationId: cancelarVaga
       summary: Cancelar a vaga inteira
       description: |
-        Cancela as posições abertas e as confirmadas, com motivo registrado (RN12). Profissionais já
-        confirmados são avisados (`cancelamento`, com `reaberta = false`). Cancelamento pelo
+        Cancela as posições abertas e as confirmadas de quem ainda não chegou, com motivo registrado (RN12).
+        Quem sai é avisado (`cancelamento`, com `reaberta = false`). Cancelamento pelo
         contratante não gera falta para ninguém.
 
         **Quem já chegou (0.2.137):** a posição com a presença confirmada, ou com a saída registrada, não
@@ -4576,7 +4576,9 @@ paths:
         A vaga fechada assim não volta ao ar: se quem ficou excluir a conta ou for suspenso antes do início,
         o lugar não reabre, e a vaga vai a `cancelada` quando não resta ninguém. A de seleção não oferece
         republicar (`422 republicacao_indisponivel`, `details: vaga_cancelada`). O reenvio por quem a fechou
-        responde `200` com a contagem da primeira vez e o `estado` de agora; por outro membro da casa, `409`.
+        responde `200` com a contagem da primeira vez e o `estado` de agora, até 7 dias depois do fim do turno.
+        Outro membro da casa recebe `409 posicao_nao_cancelavel` (`details: presenca_confirmada`) enquanto a
+        vaga está `preenchida`, e `409 vaga_encerrada` depois que ela acaba.
 
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
@@ -4603,7 +4605,7 @@ paths:
                   minLength: 3
       responses:
         '200':
-          description: Vaga cancelada.
+          description: Vaga cancelada, ou fechada para os outros (`estado = preenchida`) quando alguém já está no turno.
           content:
             application/json:
               schema:
@@ -6348,7 +6350,8 @@ paths:
         partes, antes ou depois do início. Quem foi não recebe falta, e o turno termina `cumprida`. A
         tela não mostra "Cancelar" nesse caso; se o `409` chegar, ela relê o turno. A chegada com
         `verificacao = pendente` e sem saída ainda pode ser cancelada, com a regra de falta de sempre.
-        `cancelar_vaga`, a exclusão e a suspensão da conta não mudam.
+        `cancelar_vaga` segue a mesma regra (0.2.137). A exclusão e a suspensão da conta não mudam: cancelam
+        também o turno futuro com presença confirmada.
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
         diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`: a tela pede para

@@ -6,12 +6,13 @@
 --   Vaga 32: a 17, confirmada pela casa, e a 16, que não chegou e a casa cancela à parte.   Vaga 33: ninguém chegou.   Vaga 34: a 18, de outra casa: ninguém mexe.
 --   Vaga 35: só a 10, que saiu com a chegada por confirmar.
 --   Antes do início, com a presença já confirmada: vaga 36 (casa 23, de uma pessoa só, que é suspensa); vaga 37 (a 21 exclui a conta);
---   vaga 38 (a 22 é suspensa); vaga 39, de seleção (a casa fecha com a 23 presente).
+--   vaga 38 (a 22 é suspensa); vaga 39, de seleção (a casa fecha com a 23 presente); vagas 44 e 45 (casas de uma pessoa só, que fecha
+--   a vaga com gente presente e depois é excluída, ou suspensa).
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-970';
-select plan(43);
+select plan(51);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -105,6 +106,31 @@ select is(pg_temp.cancelar(1, 37), 'ok cancelada 1', 'E11 o reenvio responde com
 select is((select restantes || ' ' || motivo from privado.republicacao_da_selecao(pg_temp.id(39))), '0 vaga_cancelada', 'E12 a seleção fechada pela casa não oferece republicar');
 select ok(not has_table_privilege('service_role', 'privado.vaga_fechada_pela_casa', 'select') and not has_table_privilege('authenticated', 'privado.vaga_fechada_pela_casa', 'select'), 'E13 ninguém lê a marca direto');
 
+-- A casa fecha a vaga com alguém presente e, ainda antes do início, exclui a conta (44) ou é suspensa (45).
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), case when n < 60 then 'profissional' else 'contratante' end::public.perfil_conta, 'Pessoa Sintética ' || n, 'c970-' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
+  from unnest(array[44, 45, 54, 55, 64, 65]) n;
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+select pg_temp.id(n), 'Casa 970 ' || n, '9700000000' || n || '99', 'food_service', 'Rua Sintética 970', 'POINT(-47.8822 -15.7942)', 'Plano Piloto' from unnest(array[74, 75]) n;
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) select pg_temp.id(60 + n), pg_temp.id(70 + n), 'administrador' from generate_series(4, 5) n;
+insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[44, 45, 54, 55]) n;
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(80 + n), pg_temp.id(70 + n), (select id from public.funcao where nome = 'garçom'), '2027-01-11 21:00+00', '2027-01-12 02:00+00', 'Rua Sintética 970', 'POINT(-47.8822 -15.7942)',
+       'Plano Piloto', 15000, 2, true, false, false, 'Pessoa Sintética', 'Traje sintético', 'Observação sintética', 'urgencia', gen_random_uuid(), pg_temp.id(60 + n), '2027-01-07 21:00+00', 'preenchida' from generate_series(4, 5) n;
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+select pg_temp.id(4000 + k + n), pg_temp.id(80 + n), '2027-01-11 21:00+00', '2027-01-12 02:00+00', 'confirmada', pg_temp.id(100 + k + n), '2027-01-08 21:00+00' from generate_series(4, 5) n, unnest(array[40, 50]) k;
+insert into public.turno (id, posicao_id, valor_acordado_centavos) select pg_temp.id(5000 + k + n), pg_temp.id(4000 + k + n), 15000 from generate_series(4, 5) n, unnest(array[40, 50]) k;
+create temp table chegadas2 as select n, pg_temp.chegar(40 + n) as r from generate_series(4, 5) n;
+select is((select count(*)::int from chegadas2 where r like 'ok%' and pg_temp.confirmar(60 + n, 40 + n) like 'ok%'), 2, 'F0 uma pessoa chega em cada vaga e a casa confirma');
+select is(pg_temp.cancelar(64, 84) || ', ' || pg_temp.cancelar(65, 85), 'ok preenchida 1, ok preenchida 1', 'F1 as duas casas fecham a vaga');
+select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(64)), 'F2 a primeira casa exclui a conta');
+select is((select concat_ws(' | ', estado, local, responsavel_local, traje, observacoes) from public.vaga where id = pg_temp.id(84)), 'cancelada | [removido por exclusão de conta] | [removido por exclusão de conta]',
+          'F3 o endereço, quem recebe, o traje e as observações saem na hora');
+select lives_ok(format('select privado.operacao_suspender_conta(%L, %L, %L)', pg_temp.id(65), 'Motivo sintético', pg_temp.id(5)), 'F4 a segunda é suspensa');
+select is(pg_temp.pos(44) || pg_temp.avisos(44) || ' ' || pg_temp.pos(45) || pg_temp.avisos(45) || ' ' || (select estado from public.vaga where id = pg_temp.id(85)), 'cancelada false1 cancelada false1 cancelada',
+          'F5 nos dois casos a pessoa presente sai com o aviso, e a vaga acaba');
+
 select pg_temp.agora('2027-01-11 22:00:00');
 select is((select count(*)::int from unnest(array[10, 14]) n where pg_temp.como(n, format('select public.fazer_checkout(%L, 30, %L)', pg_temp.id(5000 + n), privado.agora())) like 'ok%'), 2, 'duas saem com a chegada por confirmar');
 
@@ -143,5 +169,11 @@ select is(concat_ws(' ', pg_temp.pos(11), pg_temp.pos(14), pg_temp.pos(17), pg_t
 select is((select string_agg(estado::text, ' ' order by id) from public.vaga where id in (pg_temp.id(31), pg_temp.id(32), pg_temp.id(33))), 'encerrada encerrada cancelada', 'D3 e as vagas deles, encerradas');
 select is((select count(*)::int from public.notificacao where tipo = 'avaliacao_disponivel' and referencia_id = pg_temp.id(5011)), 3, 'D4 a avaliação se abre para a pessoa e para as duas da casa');
 select is((select taxa_comparecimento || ' ' || turnos_realizados from public.profissional where id = pg_temp.id(111)), '1.000 1', 'D5 e o turno conta para a pessoa');
+select pg_temp.agora('2027-01-18 01:59:00');
+do $$ begin perform privado.higienizar_tabelas(); end $$;
+select is((select count(*)::int from privado.vaga_fechada_pela_casa where vaga_id = pg_temp.id(31)), 1, 'D6 a marca fica até 7 dias depois do fim');
+select pg_temp.agora('2027-01-19 02:01:00');
+do $$ begin perform privado.higienizar_tabelas(); end $$;
+select is((select count(*)::int from privado.vaga_fechada_pela_casa), 0, 'D7 e depois sai na higiene diária');
 select * from finish();
 rollback;
