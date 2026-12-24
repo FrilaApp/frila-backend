@@ -55,7 +55,7 @@ select perfil,
 ```
 
 **2.2 Quais categorias de dado pessoal cadastral estão preenchidas (contagem por campo).**
-EXECUTADO em 25/11/2026 (banco local, `develop` em `6225a77`): roda; 1 linha (18 contas sintéticas, todas com nome, e-mail, telefone e nascimento).
+EXECUTADO em 25/11/2026 (banco local, `develop` em `6225a77`): roda; 1 linha (18 contas sintéticas, todas com nome, e-mail, telefone e nascimento). **Nota (contrato 0.2.123):** contas criadas depois da 0.2.123 não têm `telefone` (o cadastro deixou de coletá-lo), portanto `com_telefone` será menor que `contas`.
 
 ```sql
 select count(*) as contas,
@@ -67,7 +67,7 @@ select count(*) as contas,
  where estado <> 'anonimizada';
 ```
 
-Conta `anonimizada` tem nome `Conta encerrada` e e-mail e telefone nulos (`docs/RUNBOOK-INCIDENTES.md`, seção 4): **não dá para avisar essa pessoa por e-mail**. Registre isso na comunicação à ANPD.
+Conta `anonimizada` tem nome `Conta encerrada` e e-mail e telefone nulos (`docs/RUNBOOK-INCIDENTES.md`, seção 4): **não dá para avisar essa pessoa por e-mail**. Contas ativas ou suspensas criadas depois do contrato 0.2.123 também têm `telefone` nulo (`com_telefone` será menor). Registre isso na comunicação à ANPD.
 
 **2.3 Contas criadas ou autenticadas na janela suspeita.** Troque `:'de'` e `:'ate'` pelos limites da janela (psql: `-v de="2026-11-01 00:00+00" -v ate="2026-11-05 00:00+00"`).
 EXECUTADO em 25/11/2026 (banco local, `develop` em `6225a77`): os dois blocos rodam com `-v de="2026-11-01 00:00:00+00" -v ate="2026-11-25 00:00:00+00"`; cada um devolve 1 linha com 0. `auth.users.last_sign_in_at` é coluna do Supabase Auth, não das migrações do repositório, e existe.

@@ -104,6 +104,8 @@ function espiao(
 
   const sql: SqlClient = {
     lerFilaEmail: () => Promise.resolve(pedidos),
+    emailDoAvisoSocial: () => Promise.resolve(null),
+    registrarAvisoSocialEnviado: () => Promise.resolve(),
     dadosDoEmail: () => Promise.resolve(d),
     registrarEnviado: (ocorrencia, destino, prazo) => {
       registrados.push({ ocorrencia, destino, prazo });
@@ -792,6 +794,8 @@ Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou
       vtCapturado = vt;
       return Promise.resolve([]);
     },
+    emailDoAvisoSocial: () => Promise.resolve(null),
+    registrarAvisoSocialEnviado: () => Promise.resolve(),
     dadosDoEmail: () => Promise.resolve(null),
     registrarEnviado: () => Promise.resolve(),
     registrarFalha: () => Promise.resolve(0),
@@ -1902,4 +1906,235 @@ Deno.test("bB0tV5R8: a origem gravada por enviar-email é a que a sonda do banco
   assertEquals(gravada !== null && lida !== null, true);
   assertEquals(gravada![1], lida![1]);
   assertEquals(gravada![1], "enviar_email");
+});
+
+// ── Ramos de arquivamento sem envio: pedido sem ocorrência e nada pendente ────
+
+/** O espião, mais a conta de quantas vezes o banco foi consultado por `dadosDoEmail`. */
+function espiaoContandoConsultas(pedidos: PedidoDaFila[], d: DadosDoEmail | null = dados()) {
+  const e = espiao(pedidos, d);
+  const consultas: string[] = [];
+  const original = e.sql.dadosDoEmail;
+  e.sql.dadosDoEmail = (ocorrenciaId) => {
+    consultas.push(ocorrenciaId);
+    return original(ocorrenciaId);
+  };
+  return { e, consultas };
+}
+
+Deno.test("pedido sem ocorrencia_id, ou com ocorrencia_id que não é texto, é arquivado sem consultar o banco nem enviar", async () => {
+  const mensagens: Array<Record<string, unknown>> = [
+    { tipo: "denuncia" },
+    { tipo: "denuncia", ocorrencia_id: 42 },
+    { tipo: "denuncia", ocorrencia_id: null },
+    { tipo: "denuncia", ocorrencia_id: "" },
+  ];
+  for (const mensagem of mensagens) {
+    const { e, consultas } = espiaoContandoConsultas([pedido({ msg_id: 7, mensagem })]);
+    const res = await chamar(e, sucesso);
+
+    assertEquals(res.status, 200, JSON.stringify(mensagem));
+    const corpo = await res.json();
+    assertEquals(corpo.relatorio[0].status, "arquivado", JSON.stringify(mensagem));
+    assertEquals(corpo.relatorio[0].detalhe, "pedido_sem_ocorrencia", JSON.stringify(mensagem));
+    assertEquals(e.arquivados, [7], JSON.stringify(mensagem));
+    assertEquals(consultas, [], `consultou o banco: ${JSON.stringify(mensagem)}`);
+    assertEquals(e.enviados.length, 0, JSON.stringify(mensagem));
+    assertEquals(e.falhas, [], JSON.stringify(mensagem));
+  }
+});
+
+Deno.test("só o autor pendente, mas sem e-mail do autor: nada_pendente, arquivado sem enviar", async () => {
+  const { e, consultas } = espiaoContandoConsultas(
+    [pedido({ msg_id: 9 })],
+    dados({ equipe_pendente: false, autor_pendente: true, autor_email: null }),
+  );
+  const res = await chamar(e, sucesso);
+
+  assertEquals(res.status, 200);
+  const corpo = await res.json();
+  assertEquals(corpo.relatorio[0].status, "arquivado");
+  assertEquals(corpo.relatorio[0].detalhe, "nada_pendente");
+  assertEquals(e.arquivados, [9]);
+  assertEquals(consultas, [OCORRENCIA], "aqui o banco é consultado uma vez, para saber o que está pendente");
+  assertEquals(e.enviados.length, 0);
+  assertEquals(e.registrados, []);
+  assertEquals(e.falhas, []);
+});
+
+Deno.test("DEF-02: lerConfiguracaoSmtp rejeita credencial parcial e ausência de auth em host não local", () => {
+  const chaves = ["SMTP_HOST", "EMAIL_REMETENTE", "SMTP_SENDER", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASS"];
+  const backup = Object.fromEntries(chaves.map((k) => [k, Deno.env.get(k)]));
+  try {
+    Deno.env.set("EMAIL_REMETENTE", "noreply@frila.test");
+    Deno.env.delete("SMTP_SENDER");
+    Deno.env.set("SMTP_PORT", "587");
+    Deno.env.delete("SMTP_TLS");
+
+    // Host remoto sem usuário e sem senha -> rejeitado (null)
+    Deno.env.set("SMTP_HOST", "smtp.provedor.example");
+    Deno.env.delete("SMTP_USER");
+    Deno.env.delete("SMTP_PASS");
+    assertEquals(lerConfiguracaoSmtp(), null);
+
+    // Host remoto só com usuário -> rejeitado (null)
+    Deno.env.set("SMTP_USER", "user-only");
+    assertEquals(lerConfiguracaoSmtp(), null);
+
+    // Host remoto só com senha -> rejeitado (null)
+    Deno.env.delete("SMTP_USER");
+    Deno.env.set("SMTP_PASS", "pass-only");
+    assertEquals(lerConfiguracaoSmtp(), null);
+
+    // Host local só com usuário (parcial) -> também rejeitado (null)
+    Deno.env.set("SMTP_HOST", "127.0.0.1");
+    Deno.env.set("SMTP_USER", "user-only");
+    Deno.env.delete("SMTP_PASS");
+    assertEquals(lerConfiguracaoSmtp(), null);
+
+    // Host local sem credenciais (Mailpit/Inbucket) -> aceito
+    Deno.env.delete("SMTP_USER");
+    Deno.env.delete("SMTP_PASS");
+    for (const hostLocal of ["127.0.0.1", "localhost", "mailpit", "inbucket", "host.docker.internal"]) {
+      Deno.env.set("SMTP_HOST", hostLocal);
+      const cfgLocal = lerConfiguracaoSmtp();
+      assertEquals(cfgLocal?.host, hostLocal);
+      assertEquals(cfgLocal?.usuario, undefined);
+      assertEquals(cfgLocal?.senha, undefined);
+    }
+
+    // Host remoto com par completo -> aceito
+    Deno.env.set("SMTP_HOST", "smtp.provedor.example");
+    Deno.env.set("SMTP_USER", "usuario");
+    Deno.env.set("SMTP_PASS", "senha");
+    const cfgRemoto = lerConfiguracaoSmtp();
+    assertEquals(cfgRemoto?.host, "smtp.provedor.example");
+    assertEquals(cfgRemoto?.usuario, "usuario");
+    assertEquals(cfgRemoto?.senha, "senha");
+  } finally {
+    for (const [k, v] of Object.entries(backup)) {
+      if (v !== undefined) Deno.env.set(k, v);
+      else Deno.env.delete(k);
+    }
+  }
+});
+
+Deno.test("DEF-02: criarEnvioSmtp recusa envio com credencial parcial ou host remoto sem auth antes da rede", async () => {
+  const emailTeste: Email = {
+    para: "destino@frila.test",
+    assunto: "Teste DEF-02",
+    texto: "Corpo sintético",
+  };
+  const casos = [
+    { host: "smtp.provedor.example", porta: 587, remetente: "noreply@frila.test", tls: false },
+    { host: "smtp.provedor.example", porta: 587, remetente: "noreply@frila.test", tls: false, usuario: "so-user" },
+    { host: "smtp.provedor.example", porta: 587, remetente: "noreply@frila.test", tls: false, senha: "so-pass" },
+    { host: "localhost", porta: 1025, remetente: "noreply@frila.test", tls: false, usuario: "so-user" },
+  ];
+  for (const cfg of casos) {
+    const res = await criarEnvioSmtp(cfg)(emailTeste);
+    assertEquals(res, { ok: false, codigo: "falha_de_autenticacao", transitorio: false });
+  }
+});
+
+function pedidoSocial(read_ct = 1, provedor = "apple"): PedidoDaFila {
+  return pedido({
+    read_ct,
+    mensagem: {
+      tipo: "identidade_social_vinculada",
+      usuario_id: OCORRENCIA,
+      provedor,
+      email: "terceiro@frila.test",
+    },
+  });
+}
+
+Deno.test("aviso social usa só o endereço consultado e grava envio antes de arquivar", async () => {
+  for (const [provedor, nome] of [["apple", "Apple"], ["google", "Google"]]) {
+    const e = espiao([pedidoSocial(1, provedor)]);
+    let pendente = true;
+    e.sql.emailDoAvisoSocial = (usuarioId, recebido) => {
+      assertEquals([usuarioId, recebido], [OCORRENCIA, provedor]);
+      return Promise.resolve(pendente ? "titular@frila.test" : null);
+    };
+    e.sql.dadosDoEmail = () => { throw new Error("Não deve ler ocorrência"); };
+    e.sql.registrarAvisoSocialEnviado = (usuarioId, recebido) => {
+      assertEquals([usuarioId, recebido], [OCORRENCIA, provedor]);
+      pendente = false;
+      e.ordem.push("marcar_enviado");
+      return Promise.resolve();
+    };
+
+    const resposta = await (await chamar(e, sucesso)).json();
+    assertEquals(
+      e.enviados.map(({ para, responderPara }) => ({ para, responderPara })),
+      [{ para: "titular@frila.test", responderPara: undefined }],
+    );
+    assert(e.enviados[0].texto.includes(`Provedor: ${nome}\nE-mail da conta: titular@frila.test`));
+    assert(!e.enviados[0].texto.includes("terceiro@frila.test"));
+    assertEquals(e.ordem, ["marcar_enviado", "concluir:1"]);
+    assertEquals(resposta.relatorio, [{ msg_id: 1, status: "enviado" }]);
+    assertEquals((await (await chamar(e, sucesso)).json()).relatorio[0].status, "arquivado");
+    assertEquals(e.enviados.length, 1);
+  }
+});
+
+Deno.test("aviso social arquiva sem enviar quando a RPC recusa ou o endereço é inválido", async () => {
+  // A RPC responde null para conta anonimizada, e-mail ausente ou aviso já enviado.
+  for (const email of [null, "", "invalido", "titular@frila.test%0d%0a", "<titular@frila.test>", "lista,titular@frila.test"]) {
+    const e = espiao([pedidoSocial()]);
+    e.sql.emailDoAvisoSocial = () => Promise.resolve(email);
+    await chamar(e, sucesso);
+    assertEquals(e.enviados, []);
+    assertEquals(e.arquivados, [1]);
+  }
+});
+
+Deno.test("aviso social rejeita provedor estranho antes da consulta", async () => {
+  const e = espiao([pedidoSocial(1, "externo")]);
+  e.sql.emailDoAvisoSocial = () => { throw new Error("Não deve consultar"); };
+  assertEquals((await (await chamar(e, sucesso)).json()).relatorio, [
+    { msg_id: 1, status: "arquivado", detalhe: "pedido_invalido" },
+  ]);
+  assertEquals(e.enviados, []);
+});
+
+Deno.test("aviso social obedece ao retry, teto e sonda do consumidor", async () => {
+  for (const [readCt, transitorio, codigo, status, sonda] of [
+    [1, true, "smtp_450", "pendente", []],
+    [1, false, "smtp_550", "arquivado", []],
+    [TETO_DE_LEITURAS, true, "falha_de_conexao", "arquivado", ["falha_de_conexao"]],
+  ] as const) {
+    const e = espiao([pedidoSocial(readCt)]);
+    e.sql.emailDoAvisoSocial = () => Promise.resolve("titular@frila.test");
+    const res = await chamar(e, () => Promise.resolve({ ok: false, transitorio, codigo }));
+    assertEquals((await res.json()).relatorio[0].status, status);
+    assertEquals(e.arquivados, status === "arquivado" ? [1] : []);
+    assertEquals(e.falhasOperacionais, [...sonda]);
+    assertEquals(e.falhas, []);
+  }
+});
+
+Deno.test("aviso social descarta erros brutos no relatório, na sonda e nos logs", async () => {
+  const e = espiao([pedidoSocial(TETO_DE_LEITURAS), pedidoSocial()]);
+  const bruto = "titular@frila.test token 654321";
+  e.sql.emailDoAvisoSocial = () => Promise.resolve("titular@frila.test");
+  const logs: unknown[][] = [];
+  const originais = [console.log, console.warn, console.error] as const;
+  console.log = console.warn = console.error = (...args) => { logs.push(args); };
+  let chamadas = 0;
+  try {
+    const res = await chamar(e, () => {
+      if (++chamadas === 1) throw new Error(bruto);
+      return Promise.resolve({ ok: false, transitorio: true, codigo: bruto });
+    });
+    assertEquals((await res.json()).relatorio, [
+      { msg_id: 1, status: "arquivado", detalhe: "falha_processar_aviso_social" },
+      { msg_id: 1, status: "pendente", detalhe: "erro_nao_classificado" },
+    ]);
+    assertEquals(e.falhasOperacionais, ["falha_processar_aviso_social"]);
+    assertEquals(logs, []);
+  } finally {
+    [console.log, console.warn, console.error] = originais;
+  }
 });

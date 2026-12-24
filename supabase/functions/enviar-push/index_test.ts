@@ -1197,7 +1197,8 @@ Deno.test("Lembretes 24h e 3h: caminho de reserva (Opção B) para profissional 
 
   const p3 = titulosECorposPorTipo("lembrete_3h", { turno_id: "f4000000-0000-4000-8000-000000000001" });
   assertEquals(p3.title, "Seu turno começa em 3 horas");
-  assertEquals(p3.body, "Seu turno começa em 3 horas. Toque para ver endereço e contato.");
+  assertEquals(p3.body, "Seu turno começa em 3 horas. Toque para ver horário e local.");
+  assert(!p3.body.toLowerCase().includes("contato"), "lembrete_3h não deve mencionar contato");
 
   // Contratante: usa textos direcionados à casa/painel (Opção B da proposta-textos.md), sem dizer "Seu turno"
   const c24 = titulosECorposPorTipo("lembrete_24h", {

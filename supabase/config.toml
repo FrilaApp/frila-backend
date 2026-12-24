@@ -209,8 +209,8 @@ double_confirm_changes = true
 enable_confirmations = false
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = false
-# Reenvio no mínimo a cada 60 s: mais que isso vira torneira de e-mail para quem
-# insiste no botão, e a caixa de quem tenta entrar não é lugar para isso.
+# Reenvio no mínimo a cada 60 s (default seguro; reduzir para 30 s apenas em conjunto com
+# privado.config_auth.cooldown_reenvio_otp_segundos e Auth DEV/Prod).
 max_frequency = "60s"
 # Código de 6 dígitos, como o contrato promete em /verify.
 otp_length = 6
@@ -255,6 +255,11 @@ content_path = "./supabase/templates/codigo-de-entrada.html"
 # enabled = true
 # subject = "Your password has been changed"
 # content_path = "./templates/password_changed_notification.html"
+
+[auth.email.notification.identity_linked]
+enabled = true
+subject = "Novo método de entrada vinculado à sua conta Frila"
+content_path = "./supabase/templates/identidade-vinculada.html"
 
 [auth.sms]
 # Allow/disallow new user signups via SMS to your project.
@@ -499,7 +504,7 @@ verify_jwt = false
 enabled = true
 verify_jwt = false
 
-# Reenvio de OTP do desafio login_dispositivo mantendo desafio_id, com cooldown 60s e teto de 3 reenvios.
+# Reenvio de OTP do desafio login_dispositivo mantendo desafio_id, com cooldown configurável (default 60s, mín 30s) e teto de 3 reenvios.
 [functions.reenviar-dispositivo-otp]
 enabled = true
 verify_jwt = false

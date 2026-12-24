@@ -10,7 +10,7 @@
 -- Ids próprios, começando em `c5400000`.
 
 begin;
-select plan(2);
+select plan(4);
 
 create function pg_temp.autenticar(conta uuid, email text) returns void
 language plpgsql as $$
@@ -74,6 +74,19 @@ select throws_ok(
        'select public.criar_conta(''profissional'', ''Email Repetido'', ''+5561954000003'', ''1990-01-01'', ''2026-09-22'')') $$,
   'PGRST', pg_temp.erro('conta_existente', 'email_em_uso'),
   'criar_conta com e-mail de outra conta é 409 email_em_uso');
+
+-- 0.2.123: as duas recusas valem igual para o app novo, que não manda telefone.
+select throws_ok(
+  $$ select pg_temp.como('c5400000-0000-4000-8000-0000000000a1',
+       'select public.criar_conta(perfil => ''profissional'', nome => ''Sem Email'', nascimento => ''1990-01-01'', termos_versao => ''2026-09-22'')') $$,
+  'PGRST', pg_temp.erro('nao_autenticado', 'sem_email_confirmado'),
+  'sem telefone: credencial sem e-mail continua 401 sem_email_confirmado');
+
+select throws_ok(
+  $$ select pg_temp.como('c5400000-0000-4000-8000-0000000000b2',
+       'select public.criar_conta(perfil => ''profissional'', nome => ''Email Repetido'', nascimento => ''1990-01-01'', termos_versao => ''2026-09-22'')') $$,
+  'PGRST', pg_temp.erro('conta_existente', 'email_em_uso'),
+  'sem telefone: e-mail de outra conta continua 409 email_em_uso');
 
 select * from finish();
 rollback;
