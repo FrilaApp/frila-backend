@@ -329,7 +329,7 @@ create temp table texto as select pg_temp.texto(32) as t;
 select privado.operacao_moderar_texto(pg_temp.id(32), 'ocultar', 'Teste sintético', pg_temp.id(15));
 insert into g select 'equipe', pg_temp.denunciar(14, pg_temp.casa22(32));
 select is((select v ->> 'conteudo_oculto' from g where k = 'equipe'), 'true', 'I13 texto que a equipe já ocultou: a resposta diz que está fora do ar');
-select ok(privado.devolver_conteudo(pg_temp.escondido('equipe')) and pg_temp.texto(32) = '[removido pela moderação]' and privado.texto_da_vaga_oculto(pg_temp.id(32)), 'I14 devolver não desfaz a decisão da equipe');
+select ok(privado.devolver_conteudo(pg_temp.escondido('equipe')) and pg_temp.texto(32) = 'Texto não disponível' and privado.texto_da_vaga_oculto(pg_temp.id(32)), 'I14 devolver não desfaz a decisão da equipe');
 select privado.operacao_moderar_texto(pg_temp.id(32), 'reexibir', 'Teste sintético', pg_temp.id(15));
 select is(pg_temp.texto(32), (select t from texto), 'I15 e a equipe ainda consegue reexibir');
 
