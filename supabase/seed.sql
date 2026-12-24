@@ -280,3 +280,14 @@ on conflict do nothing;
 -- Semeados e renovados via rotina idempotente e parametrizada (cartão RzllRo3o, item 6).
 select privado.renovar_dados_demonstracao();
 
+-- ── A tabela da convenção, para comparar ao publicar a vaga (contrato 0.2.141) ───────
+--
+-- Os mesmos valores da migração 20261225100000, que num banco novo roda antes de o catálogo existir. O teste 992 confere os dez.
+insert into privado.valor_para_comparar (funcao_id, titulo, valor_no_estabelecimento_centavos, valor_fora_centavos, horas_limite, fonte_url, valido_ate)
+select f.id, 'Para comparar: ' || f.nome || ' em serviço de bufê no DF', v.no_estabelecimento, v.fora, 7,
+       'https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf', '2027-04-30'
+  from (values ('garçom', 17800, 25200), ('garçonete', 17800, 25200), ('chapeiro', 17800, 25200), ('bartender', 17800, 25200),
+               ('auxiliar de cozinha', 14600, 20200), ('auxiliar de bar', 14600, 20200), ('copeiro', 14600, 20200),
+               ('churrasqueiro', 22000, 30500), ('cozinheiro de festa', 22000, 30500), ('maître', 26500, 37500)) v (nome, no_estabelecimento, fora)
+  join public.funcao f on f.nome = v.nome
+on conflict (funcao_id) do nothing;

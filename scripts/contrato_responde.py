@@ -255,6 +255,7 @@ VIGIADAS = {
     ("republicarPosicoesRestantes", "404"): "nao_encontrado",
     ("republicarPosicoesRestantes", "422"): "republicacao_indisponivel",
     # A casa para de procurar gente para a vaga (contrato 0.2.138)
+    ("valoresParaComparar", "401"): "nao_autenticado",
     ("pararDeProcurar", "401"): "nao_autenticado",
     ("pararDeProcurar", "403"): "sem_permissao",
     ("pararDeProcurar", "404"): "nao_encontrado",
