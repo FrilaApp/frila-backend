@@ -3,11 +3,11 @@
 Como subir, o que aparece dentro depois do `db reset`, e para que serve cada cenário.
 
 > **Conferido em 24/12/2026:** só o que este arquivo diz sobre a entrada (a seção "Como entrar
-> com uma conta de teste" e as duas menções nas contas de revisão), contra as Edge Functions
-> e o contrato. A pilha local não foi ligada nessa conferência. A CI roda a cada PR os três
-> comandos abaixo (o `start` com menos serviços) e o `ciclo-completo.sh`; os demais comandos
-> do arquivo **não foram conferidos**. As outras seções (contas, casas, vagas, turnos e
-> contagens) também não foram reconferidas.
+> com uma conta de teste" e as duas menções nas contas de revisão), contra as Edge Functions,
+> o contrato e o Auth da pilha local. A CI roda a cada PR os três comandos abaixo (o `start`
+> com menos serviços) e o `ciclo-completo.sh`; os demais comandos do arquivo **não foram
+> conferidos**. As outras seções (contas, casas, vagas, turnos e contagens) também não foram
+> reconferidas.
 
 ```bash
 supabase start      # sobe Postgres 17, PostgREST, Auth e a caixa de e-mail
@@ -104,9 +104,8 @@ e é a primeira coisa que o script mede.
 **`cenarios.sql` deixa as colunas de token do GoTrue em NULL**, e com NULL o
 `POST /auth/v1/admin/generate_link` responde `500 Database error finding user` — o GoTrue
 lê essas colunas em campos que não aceitam nulo. As contas de revisão no `seed.sql` vão
-com string vazia por causa disso. As do `cenarios.sql` continuam como estão: no local, elas
-entram pelo código pedido direto ao Auth (seção "Como entrar com uma conta de teste"), que
-não passa por esse caminho.
+com string vazia por causa disso. As do `cenarios.sql` continuam com NULL, e por isso também
+não abrem sessão pelo Auth (seção "Como entrar com uma conta de teste").
 
 Os dois entram no `db reset` por `config.toml → db.seed.sql_paths`. Só o primeiro é
 lido por `aplicar-remoto.sh`.
@@ -122,36 +121,39 @@ Quem a escreve é o teste, dentro da transação, e o `rollback` a leva junto.
 ## Como entrar com uma conta de teste
 
 **No app** (iPhone, Android e web), a entrada é por e-mail e senha, pela Edge Function
-`autenticar-senha`; no lugar do e-mail, ela aceita CPF ou CNPJ. Em aparelho novo, ou quando
-o aparelho lembrado por 30 dias venceu, ela responde `desafio_otp` e um código de 6 dígitos
+`autenticar-senha`. Em aparelho que não está lembrado (novo, sem a opção de lembrar,
+revogado ou vencido depois de 30 dias), ela responde `desafio_otp` e um código de 6 dígitos
 sai por e-mail; o app o confirma em `confirmar-dispositivo-otp`. A mesma função confirma o
 código de quem cria a conta e de quem recupera a senha, e `definir-senha` grava a senha. As
 rotas estão em [`contrato/openapi.yaml`](../contrato/openapi.yaml).
 
-**As contas deste cenário não têm senha:** o `cenarios.sql` não grava nenhuma. Para ter
-uma sessão no local, o atalho é pedir o código direto ao Auth e lê-lo na caixa local. Não é
-o caminho que o app faz.
+**As contas deste cenário não abrem sessão pelo Auth.** Elas não têm senha (o
+`cenarios.sql` não grava nenhuma), e o código pedido direto ao Auth também não sai. Medido
+em 24/12/2026 na pilha local (GoTrue 2.197.0): `POST /auth/v1/otp` com `marta@frila.test`
+responde `500 Database error finding user`, pelas colunas de token em NULL descritas acima.
+
+**Para ter uma sessão por HTTP no local, use um e-mail novo.** O Auth local cria a conta
+ao receber o pedido do código:
 
 ```bash
 curl -s -X POST 'http://127.0.0.1:54321/auth/v1/otp' \
   -H "apikey: $(supabase status -o env | sed -n 's/^ANON_KEY="\(.*\)"$/\1/p')" \
   -H 'Content-Type: application/json' \
-  -d '{"email":"ana@frila.test"}'
+  -d '{"email":"conta-nova@frila.test"}'
 ```
 
 O código de 6 dígitos chega em http://127.0.0.1:54324. Troque-o por sessão em
-`POST /auth/v1/verify` com `{"email":…,"token":…,"type":"email"}`.
+`POST /auth/v1/verify` com `{"email":…,"token":…,"type":"email"}`. Medido em 24/12/2026
+com um e-mail novo: `200` no pedido e sessão no `verify`. A conta nasce só no Auth, sem
+cadastro no produto. `scripts/ciclo-completo.sh` faz o caminho inteiro por HTTP, cadastro
+incluído, com uma conta nova a cada execução, e roda na CI.
 
-`scripts/ciclo-completo.sh` faz esse caminho inteiro por HTTP, com uma conta nova a
-cada execução, e roda na CI. O comando acima, com a conta `ana@frila.test`, não foi rodado
-na conferência de 24/12/2026.
-
-O atalho vale enquanto `privado.config_auth.exigir_dispositivo_verificado` estiver em
-`false`, que é como ela nasce no `db reset` (migração
-`20261124235000_autenticacao_dispositivo_confiavel_30d`). Com ela em `true`, o servidor
-recusa com `401 dispositivo_nao_verificado` a sessão tirada direto do Auth, como a deste
-atalho. A entrada por senha no local, pelas Edge Functions, não tem roteiro neste arquivo e
-não foi conferida aqui.
+Esse atalho não é o caminho que o app faz. Ele vale enquanto
+`privado.config_auth.exigir_dispositivo_verificado` estiver em `false`, que é como ela
+nasce no `db reset` (migração `20261124235000_autenticacao_dispositivo_confiavel_30d`). Com
+ela em `true`, o servidor recusa com `401 dispositivo_nao_verificado` a sessão tirada
+direto do Auth. A entrada por senha no local, pelas Edge Functions, não tem roteiro neste
+arquivo e não foi conferida aqui.
 
 ---
 

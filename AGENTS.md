@@ -61,7 +61,7 @@ deno test --allow-all --lock=deno.lock --frozen supabase/functions/ supabase/tem
 - Nada pelo painel do Supabase. Mudança destrutiva vai em duas fases.
 - RPC de escrita: `security definer set search_path = ''`, nome qualificado e erro por `public.erro(status, codigo)`. Nenhuma tabela tem política de escrita.
 - Regra que vale para os três apps mora no banco (CHECK, EXCLUDE, trigger).
-- Fora do produto hoje: pagamento ou carteira, taxa ou comissão, chat, nota de 1 a 5 e patrocínio. A diária é paga por fora, o app é grátis e a avaliação é de sim ou não. Pagamento e chat estão nos planos, mas não no produto: o pagamento existe só em PRs de rascunho, desligado, e o chat está em desenho, sem código neste repositório. Ninguém começa, junta à `develop` ou liga nada desta lista por conta própria: só com decisão dos sócios (item 1 de "O que vale"). PR de rascunho aberto não muda isto.
+- Fora do produto hoje: pagamento ou carteira, taxa ou comissão, chat, nota de 1 a 5 e patrocínio. A diária é paga por fora, o app é grátis e a avaliação é de sim ou não. O pagamento existe só em PRs de rascunho, desligado, e o chat está em desenho, sem código neste repositório. Se e quando algum item desta lista entra é decisão dos sócios (item 1 de "O que vale"). Ninguém começa, continua, junta à `develop`, publica ou liga nada dela por conta própria. PR de rascunho aberto não muda isto.
 - O contrato é `contrato/openapi.yaml`, espelho do `frila-docs`: RPC pública mudou, o contrato muda junto (lá primeiro). Mudança incompatível vira `_v2`.
 
 ### Prod
