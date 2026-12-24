@@ -237,7 +237,9 @@ A lista é a mesma que a rotina usa. Só lê:
 ```sql
 select classe, presa_por, count(*), min(vence_em) as vence_desde from privado.ocorrencias_vencidas() group by 1, 2 order by 1, 2;
 ```
-Sai o que tem `presa_por` vazio ou `sai_com_a_suspensao` (a reativação, que sai na mesma rodada da suspensão dela). O resto está vencido e fica: `apuracao`, `ordem`, `sem_guarda`, `citada` (outro registro ainda aponta para ela, como a vaga oculta) ou `suspensao_guardada`.
+Sai o que tem `presa_por` vazio ou `sai_com_a_suspensao` (a reativação, que sai na mesma rodada da suspensão dela). O resto está vencido e fica: `apuracao`, `ordem`, `sem_guarda`, `citada` (outro registro ainda aponta para ela, como a vaga oculta) ou `suspensao_guardada`. A linha `citada` pode sair no mesmo dia: a limpeza das vagas roda antes, e, quando a vaga dela é limpa, nada mais aponta para o registro. Uma ordem sobre a casa ou a vaga também aparece como `ordem` nos registros do turno e da chamada, mesmo depois que eles saem.
+
+Se `ligacoes_das_ocorrencias` aparecer em `falhas`, as limpezas de chamadas, turnos e vagas não rodaram naquele dia e também aparecem ali. Elas voltam sozinhas quando o passo passar.
 
 **Antes de publicar a rotina no real:** na mesma transação da migração e antes do commit, essa lista tem de vir vazia. Se vier uma linha, volte atrás e leia.
 
