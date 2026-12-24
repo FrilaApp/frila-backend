@@ -183,15 +183,15 @@ select throws_ok(
   '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
   'RF02: CPF de dígitos todos iguais é recusado, mesmo fechando o dígito verificador');
 
--- Pontuação e tamanho errado: o contrato pede só dígitos. Sem esta recusa, o CHECK da
--- tabela levantaria 23514, que o aplicativo não sabe ler.
+-- A máscara é normalizada antes da deduplicação: o documento pertence ao a1.
+-- O a2 recebe o mesmo conflito da forma canônica, sem expor a linha alheia.
 select throws_ok(
   $$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
        $x$ select public.cadastrar_estabelecimento('Teste','11.222.333/0001-81','outro',
              'Algum lugar','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
   'PGRST',
-  '{"code" : "campo_obrigatorio", "message" : "campo_obrigatorio", "details" : "documento", "hint" : null}',
-  'RF02: documento com pontuação é recusado com o código do contrato, não com 23514');
+  '{"code" : "documento_ja_cadastrado", "message" : "documento_ja_cadastrado", "details" : null, "hint" : null}',
+  'RF02: documento com máscara conflita com o cadastro canônico de outra conta');
 
 -- O outro lado do dígito verificador: CPF certo entra. Serviço doméstico também
 -- contrata pelo Frila.

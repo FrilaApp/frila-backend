@@ -4,23 +4,19 @@ import { handler, HandlerDeps, tratarErroBanco } from "./index.ts";
 const MOCK_USER_ID = "a1111111-1111-4000-8000-000000000001";
 const MOCK_URL = "http://127.0.0.1:54321";
 const MOCK_ANON = "anon-key-mock";
-const MOCK_SERVICE_ROLE = "service-role-key-mock";
 const MOCK_DB_URL = "postgresql://mock:mock@localhost:5432/mock";
 
 function mockDeps(opcoes: {
   authOk?: boolean;
   dbErro?: { code: string; message: string; detail?: string };
   dbRetorno?: Record<string, unknown>;
-  adminOk?: boolean;
-  onAdminDelete?: () => void;
   ordem?: string[];
   erroAoRegistrar?: { code: string; message: string };
   timeoutMs?: number;
 }): HandlerDeps {
   const authOk = opcoes.authOk ?? true;
-  const adminOk = opcoes.adminOk ?? true;
 
-  const fetchFn = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const fetchFn = (input: string | URL | Request): Promise<Response> => {
     const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
     if (urlStr.includes("/auth/v1/user")) {
@@ -30,17 +26,9 @@ function mockDeps(opcoes: {
       return Promise.resolve(new Response(JSON.stringify({ id: MOCK_USER_ID }), { status: 200 }));
     }
 
-    if (urlStr.includes(`/auth/v1/admin/users/${MOCK_USER_ID}`)) {
-      if (!adminOk) {
-        return Promise.resolve(new Response(JSON.stringify({ error: "admin_error" }), { status: 500 }));
-      }
-      const authHeader = (init?.headers as Record<string, string>)?.["Authorization"];
-      if (authHeader !== `Bearer ${MOCK_SERVICE_ROLE}`) {
-        return Promise.resolve(new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 }));
-      }
-      opcoes.onAdminDelete?.();
-      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
-    }
+    // A credencial sai pelo banco, na mesma transação dos dados. Voltar à Admin API traria de volta o
+    // segundo passo que podia falhar com a conta já anonimizada.
+    if (urlStr.includes("/auth/v1/admin/")) throw new Error("a exclusão não chama a Admin API");
 
     return Promise.resolve(new Response("Not Found", { status: 404 }));
   };
@@ -68,6 +56,7 @@ function mockDeps(opcoes: {
         },
       });
     },
+    registrarFalhaDaApple: () => Promise.resolve(),
   };
 
   return {
@@ -75,7 +64,6 @@ function mockDeps(opcoes: {
     sqlClient,
     supabaseUrl: MOCK_URL,
     anonKey: MOCK_ANON,
-    serviceRoleKey: MOCK_SERVICE_ROLE,
     dbUrl: MOCK_DB_URL,
     timeoutMs: opcoes.timeoutMs,
   };
@@ -169,12 +157,8 @@ Deno.test("propaga conflito 409 administrador_unico", async () => {
   assertEquals(corpo.code, "administrador_unico");
 });
 
-Deno.test("sucesso: executa exclusão no banco, apaga credencial em auth.users e retorna 202", async () => {
-  let chamouAdminDelete = false;
+Deno.test("sucesso: a exclusão no banco responde 202 com o resumo, sem chamar a Admin API", async () => {
   const deps = mockDeps({
-    onAdminDelete: () => {
-      chamouAdminDelete = true;
-    },
     dbRetorno: {
       perfil_removido_em: "2026-09-26T12:00:00Z",
       dados_apagados_ate: "2026-10-11",
@@ -199,158 +183,10 @@ Deno.test("sucesso: executa exclusão no banco, apaga credencial em auth.users e
   assertEquals(corpo.turnos_cancelados, 2);
   assertEquals(corpo.dados_apagados_ate, "2026-10-11");
   assertEquals(corpo.perfil_removido_em, "2026-09-26T12:00:00Z");
-  assertEquals(chamouAdminDelete, true);
 });
 
-Deno.test("idempotência: segunda chamada após falha 502 no Admin API apaga credencial em auth.users e retorna 202", async () => {
-  let adminTentativas = 0;
-  let apagouNoAuth = false;
-
-  // Primeira chamada: banco ok (anonimiza), mas Admin API falha com 502
-  const deps1 = mockDeps({
-    adminOk: false,
-    dbRetorno: {
-      perfil_removido_em: "2026-09-26T12:00:00Z",
-      dados_apagados_ate: "2026-10-11",
-      turnos_cancelados: 1,
-    },
-  });
-
-  const resposta1 = await handler(
-    new Request("http://localhost", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer token-valido",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ confirmar: true }),
-    }),
-    deps1,
-  );
-  assertEquals(resposta1.status, 502);
-
-  // Segunda chamada (retentativa): banco vê estado anonimizada, não dá erro e retorna turnos_cancelados = 0;
-  // Admin API agora funciona e apaga a credencial com 202.
-  const deps2 = mockDeps({
-    adminOk: true,
-    onAdminDelete: () => {
-      apagouNoAuth = true;
-      adminTentativas++;
-    },
-    dbRetorno: {
-      perfil_removido_em: "2026-09-26T12:00:00Z",
-      dados_apagados_ate: "2026-10-11",
-      turnos_cancelados: 0,
-    },
-  });
-
-  const resposta2 = await handler(
-    new Request("http://localhost", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer token-valido",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ confirmar: true }),
-    }),
-    deps2,
-  );
-  assertEquals(resposta2.status, 202);
-  const corpo2 = await resposta2.json();
-  assertEquals(corpo2.turnos_cancelados, 0);
-  assertEquals(apagouNoAuth, true);
-  assertEquals(adminTentativas, 1);
-});
-
-Deno.test("idempotência: segunda chamada após TIMEOUT na Admin API apaga credencial em auth.users e retorna 202", async () => {
-  let adminTentativas = 0;
-  let apagouNoAuth = false;
-
-  // Primeira chamada: banco ok (anonimiza), mas Admin API sofre timeout real via AbortSignal
-  const deps1 = mockDeps({
-    timeoutMs: 20,
-    dbRetorno: {
-      perfil_removido_em: "2026-09-26T12:00:00Z",
-      dados_apagados_ate: "2026-10-11",
-      turnos_cancelados: 1,
-    },
-  });
-  const fetchOriginal1 = deps1.fetchFn!;
-  deps1.fetchFn = (input, init) => {
-    const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (urlStr.includes(`/auth/v1/admin/users/`)) {
-      return new Promise<Response>((resolve, reject) => {
-        if (!init?.signal) {
-          resolve(new Response(JSON.stringify({}), { status: 200 }));
-          return;
-        }
-        if (init.signal.aborted) {
-          reject(new DOMException("The signal has been aborted due to timeout.", "TimeoutError"));
-          return;
-        }
-        init.signal.addEventListener("abort", () => {
-          reject(new DOMException("The signal has been aborted due to timeout.", "TimeoutError"));
-        });
-      });
-    }
-    return fetchOriginal1(input, init);
-  };
-
-  const resposta1 = await handler(
-    new Request("http://localhost", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer token-valido",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ confirmar: true }),
-    }),
-    deps1,
-  );
-  assertEquals(resposta1.status, 502);
-  const corpo1 = await resposta1.json();
-  assertEquals(corpo1, { code: "erro_interno", message: "erro_interno", details: null });
-
-  // Segunda chamada (retentativa): conta já anonimizada no Postgres, RPC retorna turnos_cancelados = 0;
-  // Admin API agora responde e apaga credencial em auth.users com 202.
-  const deps2 = mockDeps({
-    adminOk: true,
-    onAdminDelete: () => {
-      apagouNoAuth = true;
-      adminTentativas++;
-    },
-    dbRetorno: {
-      perfil_removido_em: "2026-09-26T12:00:00Z",
-      dados_apagados_ate: "2026-10-11",
-      turnos_cancelados: 0,
-    },
-  });
-
-  const resposta2 = await handler(
-    new Request("http://localhost", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer token-valido",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ confirmar: true }),
-    }),
-    deps2,
-  );
-  assertEquals(resposta2.status, 202);
-  const corpo2 = await resposta2.json();
-  assertEquals(corpo2.turnos_cancelados, 0);
-  assertEquals(apagouNoAuth, true);
-  assertEquals(adminTentativas, 1);
-});
-
-Deno.test("idempotência: conta autenticada sem registro em public.usuario apaga credencial em auth.users e retorna 202", async () => {
-  let chamouAdmin = false;
+Deno.test("idempotência: conta autenticada sem registro em public.usuario retorna 202", async () => {
   const deps = mockDeps({
-    adminOk: true,
-    onAdminDelete: () => {
-      chamouAdmin = true;
-    },
     dbRetorno: {
       perfil_removido_em: "2026-09-26T12:00:00Z",
       dados_apagados_ate: "2026-10-11",
@@ -373,25 +209,6 @@ Deno.test("idempotência: conta autenticada sem registro em public.usuario apaga
   assertEquals(resposta.status, 202);
   const corpo = await resposta.json();
   assertEquals(corpo.turnos_cancelados, 0);
-  assertEquals(chamouAdmin, true);
-});
-
-Deno.test("falha no Admin API apagar auth.users devolve 502", async () => {
-  const deps = mockDeps({ adminOk: false });
-  const resposta = await handler(
-    new Request("http://localhost", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer token-valido",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ confirmar: true }),
-    }),
-    deps,
-  );
-  assertEquals(resposta.status, 502);
-  const corpo = await resposta.json();
-  assertEquals(corpo.code, "erro_interno");
 });
 
 Deno.test("falha fechado sem variáveis de ambiente obrigatórias", async () => {
@@ -510,78 +327,7 @@ Deno.test("SHUDSozj: sem conseguir registrar o pedido, a exclusão não é tenta
   assertEquals(ordem, ["registrar"]);
 });
 
-// ── Lacuna 2: Resiliência a timeout e falhas de rede no Auth e Admin API ───────
-
-Deno.test("resiliência: timeout na Admin API (DELETE auth.users) retorna 502 erro_interno sem quebrar processo", async () => {
-  const deps = mockDeps({
-    timeoutMs: 20,
-  });
-  const fetchOriginal = deps.fetchFn!;
-  deps.fetchFn = (input, init) => {
-    const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (urlStr.includes(`/auth/v1/admin/users/`)) {
-      return new Promise<Response>((resolve, reject) => {
-        // Se a mutação remover signal: AbortSignal.timeout(timeoutMs), resolve com 200 fazendo o teste falhar (esperava 502, recebe 202)
-        if (!init?.signal) {
-          resolve(new Response(JSON.stringify({}), { status: 200 }));
-          return;
-        }
-        if (init.signal.aborted) {
-          reject(new DOMException("The signal has been aborted due to timeout.", "TimeoutError"));
-          return;
-        }
-        init.signal.addEventListener("abort", () => {
-          reject(new DOMException("The signal has been aborted due to timeout.", "TimeoutError"));
-        });
-      });
-    }
-    return fetchOriginal(input, init);
-  };
-
-  const resposta = await handler(
-    new Request("http://localhost", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer token-valido",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ confirmar: true }),
-    }),
-    deps,
-  );
-
-  assertEquals(resposta.status, 502);
-  const corpo = await resposta.json();
-  assertEquals(corpo, { code: "erro_interno", message: "erro_interno", details: null });
-});
-
-Deno.test("resiliência: erro de rede na Admin API retorna 502 erro_interno sem vazar detalhes", async () => {
-  const deps = mockDeps({});
-  const fetchOriginal = deps.fetchFn!;
-  deps.fetchFn = (input, init) => {
-    const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (urlStr.includes(`/auth/v1/admin/users/`)) {
-      return Promise.reject(new TypeError("fetch failed: connection reset by peer"));
-    }
-    return fetchOriginal(input, init);
-  };
-
-  const resposta = await handler(
-    new Request("http://localhost", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer token-valido",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ confirmar: true }),
-    }),
-    deps,
-  );
-
-  assertEquals(resposta.status, 502);
-  const corpo = await resposta.json();
-  assertEquals(corpo, { code: "erro_interno", message: "erro_interno", details: null });
-});
+// ── Lacuna 2: Resiliência a timeout e falhas de rede no Auth ───────
 
 Deno.test("resiliência: timeout ao validar token em /auth/v1/user retorna 502 erro_interno", async () => {
   let chamouRegistrar = false;
@@ -612,10 +358,6 @@ Deno.test("resiliência: timeout ao validar token em /auth/v1/user retorna 502 e
           reject(new DOMException("The signal has been aborted due to timeout.", "TimeoutError"));
         });
       });
-    }
-    // Sob mutação (sem signal no /auth/v1/user), o handler avança até o DELETE que responde 200, retornando 202
-    if (urlStr.includes("/auth/v1/admin/users/")) {
-      return Promise.resolve(new Response("{}", { status: 200 }));
     }
     return Promise.resolve(new Response("Not Found", { status: 404 }));
   };
@@ -652,9 +394,6 @@ Deno.test("resiliência: erro de rede ao validar token em /auth/v1/user retorna 
     const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     if (urlStr.includes("/auth/v1/user")) {
       return Promise.reject(new TypeError("fetch failed: DNS lookup failed"));
-    }
-    if (urlStr.includes("/auth/v1/admin/users/")) {
-      return Promise.resolve(new Response("{}", { status: 200 }));
     }
     return Promise.resolve(new Response("Not Found", { status: 404 }));
   };
@@ -784,6 +523,7 @@ Deno.test("porta: validacao estrita do formato Authorization Bearer rejeita malf
         chamouDb = true;
         return Promise.resolve({ dados: {} });
       },
+      registrarFalhaDaApple: () => Promise.resolve(),
     };
 
     const resposta = await handler(
@@ -854,11 +594,10 @@ Deno.test("seguranca CORS / lista vazia: requisicao OPTIONS recebe 405 metodo_na
   assertEquals(res.headers.get("Vary"), null, "lista vazia preserva o comportamento anterior");
 });
 
-Deno.test("cors excluir-conta: preflight de origem na lista devolve 204 com ACAO igual a origem, Vary e sem tocar em Auth, banco nem Admin API", async () => {
+Deno.test("cors excluir-conta: preflight de origem na lista devolve 204 com ACAO igual a origem, Vary e sem tocar em Auth nem banco", async () => {
   const ordem: string[] = [];
-  let chamouAdmin = false;
   let chamouFetch = false;
-  const deps = depsComCors(ORIGEM_PERMITIDA, { ordem, onAdminDelete: () => (chamouAdmin = true) });
+  const deps = depsComCors(ORIGEM_PERMITIDA, { ordem });
   const fetchOriginal = deps.fetchFn!;
   deps.fetchFn = ((...args: Parameters<typeof fetch>) => {
     chamouFetch = true;
@@ -875,7 +614,6 @@ Deno.test("cors excluir-conta: preflight de origem na lista devolve 204 com ACAO
   assertEquals(res.headers.get("Access-Control-Allow-Credentials"), null);
   assertEquals(ordem, [], "preflight nao deve tocar no banco");
   assertEquals(chamouFetch, false, "preflight nao deve chamar Auth");
-  assertEquals(chamouAdmin, false, "preflight nunca pode apagar conta");
 });
 
 Deno.test("cors excluir-conta: preflight de origem fora da lista nao recebe ACAO", async () => {
@@ -979,6 +717,7 @@ Deno.test("excluir-conta: falha em registrarPedido retorna 500 erro_interno", as
   deps.sqlClient = {
     registrarPedido: () => Promise.reject(new Error("Falha no banco ao registrar pedido")),
     query: () => Promise.resolve({ dados: {} }),
+    registrarFalhaDaApple: () => Promise.resolve(),
   };
 
   const req = new Request("http://localhost", {
@@ -995,8 +734,7 @@ Deno.test("excluir-conta: falha em registrarPedido retorna 500 erro_interno", as
   assertEquals(json.code, "erro_interno");
 });
 
-Deno.test("excluir-conta: falha de rede em auth/v1/user ou admin/users retorna 502 erro_interno", async () => {
-  // 1. Falha de rede em auth/v1/user
+Deno.test("excluir-conta: falha de rede em auth/v1/user retorna 502 erro_interno", async () => {
   const depsAuthErro = mockDeps({});
   depsAuthErro.fetchFn = () => Promise.reject(new TypeError("Failed to fetch auth"));
 
@@ -1010,27 +748,4 @@ Deno.test("excluir-conta: falha de rede em auth/v1/user ou admin/users retorna 5
   });
   const resAuthErro = await handler(req, depsAuthErro);
   assertEquals(resAuthErro.status, 502);
-
-  // 2. Falha de rede em admin/users
-  const depsAdminErro = mockDeps({});
-  const fetchOrig = depsAdminErro.fetchFn!;
-  depsAdminErro.fetchFn = (input, init) => {
-    const urlStr = String(input);
-    if (urlStr.includes("admin/users")) {
-      return Promise.reject(new TypeError("Failed to fetch admin"));
-    }
-    return fetchOrig(input, init);
-  };
-  const req2 = new Request("http://localhost", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer token-valido",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ confirmar: true }),
-  });
-  const resAdminErro = await handler(req2, depsAdminErro);
-  assertEquals(resAdminErro.status, 502);
 });
-
-

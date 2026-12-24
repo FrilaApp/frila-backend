@@ -21,7 +21,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
 
-select plan(6);
+select plan(7);
 
 -- Setup de Dados de Teste
 create temp table dados as select
@@ -187,6 +187,15 @@ begin
     'interval ''7 days'''
   );
 end $$;
+
+-- 0.2.122: a função fica no banco (os casos acima seguem), mas o Frila não troca mais contato entre as partes e
+-- nenhuma outra função a chama. Até a 0.2.121 `contato_do_turno`, `candidatar` ou `escolher_candidato` a usavam.
+select is(
+  (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname in ('public', 'privado') and p.proname <> 'contato_do_profissional'
+      and p.prosrc like '%contato_do_profissional(%'),
+  0,
+  '0.2.122: nenhuma função chama privado.contato_do_profissional');
 
 select * from finish();
 
