@@ -1652,6 +1652,34 @@ select pg_temp.guarda('promete:abrirSuporte:429',
     ((select r from cand)->>'turno_id')::uuid)));
 
 
+-- ── Parar de procurar gente para a vaga (contrato 0.2.138): a resposta e as 5 recusas vigiadas ──
+-- Uma vaga só para isto, igual à vaga1 e daqui a três dias, com um lugar vazio.
+create temp table vaga_parar as
+with nova as (
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                           inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+  select gen_random_uuid(), g.estabelecimento_id, g.funcao_id, privado.agora() + interval '3 days', privado.agora() + interval '3 days 6 hours', g.local, g.ponto, g.regiao_administrativa,
+         g.valor_centavos, 1, g.inclui_refeicao, g.inclui_transporte, g.exige_material_proprio, g.responsavel_local, 'urgencia', gen_random_uuid(), g.publicado_por, privado.agora(), 'publicada'
+    from public.vaga g where g.id = ((select r from vaga1)->>'vaga_id')::uuid
+  returning id, inicio_em, fim_em)
+select id from nova;
+insert into public.posicao (vaga_id, inicio_em, fim_em) select g.id, g.inicio_em, g.fim_em from public.vaga g join vaga_parar n on n.id = g.id;
+
+select pg_temp.guarda('pararDeProcurar', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.parar_de_procurar(%L::uuid) $$, (select id from vaga_parar))));
+select pg_temp.guarda('promete:pararDeProcurar:401',
+  pg_temp.observado(null, $$ select public.parar_de_procurar(null) $$));
+update public.usuario set estado = 'suspensa' where id = 'cc000000-0000-4000-8000-000000000001';
+select pg_temp.guarda('promete:pararDeProcurar:403',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', format($$ select public.parar_de_procurar(%L::uuid) $$, (select id from vaga_parar))));
+update public.usuario set estado = 'ativa' where id = 'cc000000-0000-4000-8000-000000000001';
+select pg_temp.guarda('promete:pararDeProcurar:404',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', $$ select public.parar_de_procurar('c0000000-0000-4000-8000-000000000099'::uuid) $$));
+select pg_temp.guarda('promete:pararDeProcurar:409',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', format($$ select public.parar_de_procurar(%L::uuid) $$, ((select r from vaga2)->>'vaga_id')::uuid)));
+select pg_temp.guarda('promete:pararDeProcurar:422',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', $$ select public.parar_de_procurar(null) $$));
+
 -- ── Republicar posições restantes do modo seleção (contrato 0.2.41): 4 recusas vigiadas ──
 
 -- 147. republicarPosicoesRestantes: 401 nao_autenticado (chamador sem sessão / anonimo)

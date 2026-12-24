@@ -248,6 +248,12 @@ VIGIADAS = {
     ("republicarPosicoesRestantes", "403"): "sem_permissao",
     ("republicarPosicoesRestantes", "404"): "nao_encontrado",
     ("republicarPosicoesRestantes", "422"): "republicacao_indisponivel",
+    # A casa para de procurar gente para a vaga (contrato 0.2.138)
+    ("pararDeProcurar", "401"): "nao_autenticado",
+    ("pararDeProcurar", "403"): "sem_permissao",
+    ("pararDeProcurar", "404"): "nao_encontrado",
+    ("pararDeProcurar", "409"): "vaga_encerrada",
+    ("pararDeProcurar", "422"): "campo_obrigatorio",
     # Verificação de identidade (RN14, contrato 0.2.50, cartão 86CC7PW3). As três
     # operações entram vigiadas desde o nascimento, com os dez pares que o contrato
     # declara: nasceram com cenário em `contrato-respostas.sql`, então não há dívida a
