@@ -13,6 +13,12 @@ update privado.recurso set ligado = true where chave = 'valor_sugerido';
 insert into privado.recurso_versao_minima (recurso, plataforma, versao_minima) values ('valor_sugerido', '<ios|android|web>', '<versão que tem a tela>');
 ```
 
+**No iPhone, há uma condição do Jurídico** (24/12/2026):
+
+> "No iPhone, em 'Publicar vaga', no modo 'Por turno', a referência só liga quando o valor for um campo de digitar que começa vazio e aceita qualquer valor em reais, com os mesmos avisos de R$ 50 e de R$ 2.000 das outras plataformas. A barra e os botões de valor pronto saem desse modo em todas as funções, com ou sem referência. Versão do app que ainda tenha a barra ou os botões não mostra a referência."
+
+Então a versão mínima do `ios` é a primeira que já tem o campo de digitar no lugar da barra e dos botões, e não a primeira que tem o texto. Os detalhes estão na parte 5 da [especificação da tela](https://github.com/FrilaApp/frila-docs/blob/main/design/valor-para-comparar-ao-publicar-a-vaga.md#5-onde-aparece). O Android, a web e a escala do iPhone não dependem dessa troca.
+
 ## Desligar tudo na hora
 
 ```sql
@@ -33,4 +39,12 @@ select titulo, valor_no_estabelecimento_centavos, valor_fora_centavos, horas_lim
 commit;
 ```
 
-Se um aditivo mudar a tabela com efeito antes de 01/05/2027, atualize ou desligue no dia em que o valor novo começar a valer. Em 31/03/2027, confira se o aditivo saiu.
+Condição do Jurídico sobre a data (24/12/2026):
+
+> "Se um aditivo mudar a tabela com efeito antes de 01/05/2027, a referência é atualizada ou desligada no dia em que o valor novo começar a valer."
+
+**Em 31/03/2027,** confira se saiu o aditivo com o índice de 2027 e a partir de que dia ele vale. Sem revisão, a referência some sozinha depois de 30/04/2027.
+
+## Voltar a migração
+
+`supabase/operacao/voltar-valores-para-comparar.sql`, como migração nova. Para só tirar da tela, basta desligar a chave.

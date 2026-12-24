@@ -5,7 +5,7 @@
 -- Fonte: convenção coletiva 2026/2028 do setor no DF, cláusula 25ª. O último dia em que a referência aparece é 30/04/2027.
 --
 -- Nasce DESLIGADA. Para ligar, por plataforma, com o ok de um sócio, e para trocar um valor sem versão nova do app:
--- supabase/operacao/valores-para-comparar.md.
+-- supabase/operacao/valores-para-comparar.md. Volta: supabase/operacao/voltar-valores-para-comparar.sql.
 
 select set_config('lock_timeout', '2s', true);
 
