@@ -53,6 +53,7 @@ deno test --allow-all --lock=deno.lock --frozen supabase/functions/ supabase/tem
 ```
 - Lógica nova entra com teste. Corrida (duas pessoas ao mesmo tempo) se testa com várias conexões (`scripts/corrida-*.sh`), não com pgTAP.
 - O banco local é compartilhado entre sessões: veja quem está usando antes de uma bateria longa.
+- **Conferido em 24/12/2026:** o `deno test` rodou na máquina com saída 0. `supabase start && supabase db reset`, `supabase test db`, `./scripts/ciclo-completo.sh` e os `scripts/corrida-*.sh` **não foram rodados na máquina** nesse dia, porque o banco local estava em uso por outra sessão; a CI os roda em todo PR, no job "Migrações e pgTAP". **Não conferidos:** `scripts/desvio.sh` (pede credencial de um projeto remoto), `supabase secrets set` (grava segredo) e `ferramentas/regras-do-time/sincronizar.py` (citado no comentário do topo; não existe neste repositório).
 
 ### Branch e PR
 - Base e destino de todo PR: **`develop`** (`git switch -c <tipo>/<assunto> origin/develop`). A `main` recebe só releases.
