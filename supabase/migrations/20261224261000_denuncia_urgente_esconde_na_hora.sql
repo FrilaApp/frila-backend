@@ -5,8 +5,9 @@
 --   * O que se esconde: foto de perfil, textos do perfil, texto da vaga, recado da chamada e motivo do cancelamento.
 --   * Como: o texto sai da linha e vai para privado.conteudo_escondido, como 20260930171205 já faz com a vaga. Some de toda leitura
 --     ao mesmo tempo, inclusive das que ainda não existem. A foto usa o estado `ocultada`, que nenhuma leitura abre.
---   * NASCE DESLIGADO (privado.denuncia_urgente_chave). Desligado, a denúncia é aceita, nada se esconde, e a equipe recebe um aviso na
---     hora, com o prazo da lei: 2 horas para conteúdo íntimo, 6 para violência.
+--   * NASCE DESLIGADO (privado.denuncia_urgente_chave), e só liga com as condições de privado.denuncia_urgente_condicao cumpridas.
+--     Desligado, a denúncia é aceita, nada se esconde, e a equipe recebe um aviso na hora, com o prazo da lei: 2 horas para conteúdo
+--     íntimo, 6 para violência.
 --   * Falha ao esconder não derruba a denúncia: ela fica gravada, com o aviso e o prazo curto.
 --   * `denunciar` ganha quatro parâmetros opcionais. Quem não os manda recebe a mesma resposta de antes.
 --
@@ -25,6 +26,24 @@ create table privado.denuncia_urgente_chave (
 insert into privado.denuncia_urgente_chave default values;
 comment on table privado.denuncia_urgente_chave is
   'Chave da denúncia urgente, em linha única. Ligada: o conteúdo denunciado por conteudo_intimo ou violencia_mulher sai do ar na hora. Só privado.mudar_denuncia_urgente a muda.';
+
+-- O que o servidor precisa ter antes de a chave ligar (desenho, seção 8). Cada entrega marca a sua linha, na migração dela.
+create table privado.denuncia_urgente_condicao (
+  codigo      text primary key,
+  o_que       text not null,
+  cumprida_em timestamptz
+);
+insert into privado.denuncia_urgente_condicao (codigo, o_que, cumprida_em) values
+  ('decisao',     'A equipe decide, e os dois lados recebem o motivo', null),
+  ('nome',        'O nome denunciado sai do ar', null),
+  ('reenvio',     'O conteúdo retirado não entra de novo', null),
+  ('copias',      'As cópias do mesmo texto saem junto', null),
+  ('guarda',      'O original tem prazo e acesso restrito, também com a conta excluída', null),
+  ('crianca',     'O caso com criança ou adolescente segue separado', null),
+  ('contestacao', 'Os dois lados acompanham e contestam', null),
+  ('sem_conta',   'Quem não tem conta denuncia', null);
+comment on table privado.denuncia_urgente_condicao is
+  'Condições que o servidor confere antes de ligar a denúncia urgente. As que dependem de gente (quem abre a fila, a caixa de suporte, os textos públicos) estão no desenho, seção 8.';
 
 create table privado.conteudo_escondido (
   id           uuid primary key default gen_random_uuid(),
@@ -56,16 +75,28 @@ comment on table privado.denuncia_detalhe is
   'O que a denúncia diz além do motivo: qual conteúdo, qual vaga, quem avisa e o que saiu do ar por causa dela. O denunciado nunca lê: papel diz se quem denuncia é a pessoa exposta.';
 
 alter table privado.denuncia_urgente_chave enable row level security;
+alter table privado.denuncia_urgente_condicao enable row level security;
 alter table privado.conteudo_escondido enable row level security;
 alter table privado.denuncia_detalhe enable row level security;
-revoke all on privado.denuncia_urgente_chave, privado.conteudo_escondido, privado.denuncia_detalhe
+revoke all on privado.denuncia_urgente_chave, privado.denuncia_urgente_condicao, privado.conteudo_escondido, privado.denuncia_detalhe
   from public, anon, authenticated, service_role;
+
+create function privado.falta_para_ligar_denuncia_urgente()
+returns text[] language sql stable security definer set search_path to '' as $$
+  select coalesce(array_agg(c.codigo order by c.codigo), '{}') from privado.denuncia_urgente_condicao c where c.cumprida_em is null
+$$;
 
 create function privado.mudar_denuncia_urgente(p_ligar boolean, p_motivo text)
 returns boolean language plpgsql security definer set search_path to '' as $$
+declare
+  v_falta text[] := privado.falta_para_ligar_denuncia_urgente();
 begin
   if p_ligar is null or p_motivo is null or length(btrim(p_motivo)) not between 5 and 200 then
     raise exception 'motivo_obrigatorio' using errcode = '22023', hint = 'De 5 a 200 letras, sem dado pessoal.';
+  end if;
+  if p_ligar and cardinality(v_falta) > 0 then
+    raise exception 'condicoes_em_falta' using errcode = '55000', detail = array_to_string(v_falta, ', '),
+      hint = 'Desenho da denúncia urgente, seção 8. Desligar é sempre possível.';
   end if;
   update privado.denuncia_urgente_chave
      set ligada = p_ligar, mudada_em = privado.agora(), motivo = btrim(p_motivo)
@@ -73,7 +104,7 @@ begin
   return p_ligar;
 end $$;
 comment on function privado.mudar_denuncia_urgente(boolean, text) is
-  'Liga ou desliga o esconder na hora da denúncia urgente. Desligar não devolve o que já saiu do ar. Só o service_role executa.';
+  'Liga ou desliga o esconder na hora da denúncia urgente. Não liga enquanto faltar condição em privado.denuncia_urgente_condicao; desliga sempre. Desligar não devolve o que já saiu do ar. Só o service_role executa.';
 
 create function privado.motivo_urgente(p_motivo text)
 returns boolean language sql immutable set search_path to '' as $$
@@ -82,7 +113,9 @@ $$;
 
 -- ── 2. Esconder ───────────────────────────────────────────────────────────────
 -- Devolve o registro do que saiu do ar, ou nulo quando não há o que esconder. A linha do conteúdo é travada antes de ler: duas
--- denúncias juntas do mesmo conteúdo geram um registro só. Escondido antes e sem nada novo à vista, vale o registro que já existe.
+-- denúncias juntas do mesmo conteúdo geram um registro só. A trava é `no key`: a denúncia que acabou de entrar já segura a foto, a
+-- vaga e a chamada pela chave estrangeira, e uma trava mais forte poria duas denúncias a esperar uma pela outra. Escondido antes e sem
+-- nada novo à vista, vale o registro que já existe.
 
 create function privado.esconder_conteudo(p_ocorrencia uuid)
 returns uuid language plpgsql security definer set search_path to '' as $$
@@ -112,7 +145,7 @@ begin
                      or (m.estabelecimento_id is null and m.dono_usuario_id = v_o.usuario_id))))
      order by (m.estado = 'aprovada') desc, m.atualizado_em desc
      limit 1
-       for update;
+       for no key update;
     update privado.midia m set estado = 'ocultada', atualizado_em = privado.agora()
      where m.id = v_ref and m.estado = 'aprovada';
     if found then
@@ -129,7 +162,7 @@ begin
       into v_ref, v_original
       from public.profissional p
      where p.usuario_id = v_o.usuario_id
-       for update;
+       for no key update;
     if v_original is not null then
       update public.profissional p set apresentacao = null, onde_trabalhei = null, cursos = null where p.id = v_ref;
       update public.profissional_servico s set descricao_pacote = null, inclui = null
@@ -138,7 +171,7 @@ begin
 
   elsif v_d.conteudo = 'texto_vaga' then
     v_ref := v_d.vaga_id;
-    select * into v_vaga from public.vaga v where v.id = v_ref for update;
+    select * into v_vaga from public.vaga v where v.id = v_ref for no key update;
     insert into privado.texto_da_vaga_ocultado (vaga_id, ocorrencia_id, oculto_em, responsavel_local, traje, observacoes)
     values (v_ref, p_ocorrencia, privado.agora(), v_vaga.responsavel_local, v_vaga.traje, v_vaga.observacoes)
     on conflict (vaga_id) do nothing;
@@ -148,7 +181,7 @@ begin
     end if;
     if v_vaga.evento_id is not null then
       select jsonb_build_object('evento_id', e.id, 'evento_nome', e.nome) into v_evento
-        from public.evento e where e.id = v_vaga.evento_id and e.nome <> c_evento for update;
+        from public.evento e where e.id = v_vaga.evento_id and e.nome <> c_evento for no key update;
       if found then
         update public.evento e set nome = c_evento where e.id = v_vaga.evento_id;
         v_original := coalesce(v_original, '{}') || v_evento;
@@ -157,7 +190,7 @@ begin
 
   elsif v_d.conteudo = 'recado_chamada' then
     select c.id, case when c.recado is not null then jsonb_build_object('recado', c.recado) end into v_ref, v_original
-      from public.chamada c where c.id = v_o.chamada_id for update;
+      from public.chamada c where c.id = v_o.chamada_id for no key update;
     if v_original is not null then
       update public.chamada c set recado = null where c.id = v_ref;
     end if;
@@ -174,7 +207,7 @@ begin
                         where m.estabelecimento_id = v_o.estabelecimento_id and m.usuario_id = c.autor_id))
      order by c.criada_em desc
      limit 1
-       for update of c;
+       for no key update of c;
     if v_original is not null then
       -- A ocorrência é imutável (RNF13); a passagem é a mesma da retenção, só para esta linha.
       v_retencao := coalesce(current_setting('privado.retencao', true), '');
@@ -190,9 +223,11 @@ begin
      where e.conteudo = v_d.conteudo and e.referencia = v_ref and e.devolvido_em is null
      order by e.escondido_em desc
      limit 1;
-    -- Já fora do ar por outra regra (duas denúncias da foto, texto que a equipe ocultou): registra, sem nada a devolver.
-    if v_id is null and (exists (select 1 from privado.midia m where v_d.conteudo = 'foto_perfil' and m.id = v_ref and m.estado = 'ocultada')
-                         or (v_d.conteudo = 'texto_vaga' and privado.texto_da_vaga_oculto(v_ref))) then
+    -- Já fora do ar por outra regra. A foto que duas denúncias comuns ocultaram volta pela decisão desta. O texto que a equipe
+    -- ocultou à mão é decisão dela: registra, sem nada a devolver.
+    if v_id is null and v_d.conteudo = 'foto_perfil' and v_ref is not null then
+      v_original := '{}';
+    elsif v_id is null and v_d.conteudo = 'texto_vaga' and privado.texto_da_vaga_oculto(v_ref) then
       v_original := jsonb_build_object('ja_escondido', true);
     end if;
   end if;
@@ -207,8 +242,9 @@ comment on function privado.esconder_conteudo(uuid) is
   'Tira do ar o conteúdo que a denúncia indica e guarda o original em privado.conteudo_escondido. Nulo: não há o que esconder. Não confere a chave nem o motivo: quem chama é denunciar.';
 
 -- ── 3. Devolver ───────────────────────────────────────────────────────────────
--- Repõe só o que continua vazio: o que o dono escreveu depois não se perde. Devolvido, o original sai da guarda. Conta excluída não
--- recebe nada de volta.
+-- Repõe só o que continua vazio: o que o dono escreveu depois não se perde, e o texto da vaga que a exclusão ou a limpeza apagou não
+-- volta. Devolvido, o original sai da guarda. Conta excluída não recebe nada de volta; o texto da vaga é da casa, e volta mesmo que
+-- quem publicou tenha saído.
 
 create function privado.devolver_conteudo(p_id uuid)
 returns boolean language plpgsql security definer set search_path to '' as $$
@@ -227,11 +263,11 @@ begin
   select case v_e.conteudo
            when 'foto_perfil'         then (select m.dono_usuario_id from privado.midia m where m.id = v_e.referencia)
            when 'texto_perfil'        then (select p.usuario_id from public.profissional p where p.id = v_e.referencia)
-           when 'texto_vaga'          then (select v.publicado_por from public.vaga v where v.id = v_e.referencia)
            when 'recado_chamada'      then (select c.criada_por from public.chamada c where c.id = v_e.referencia)
            when 'motivo_cancelamento' then (select o.autor_id from public.ocorrencia o where o.id = v_e.referencia)
          end into v_dono;
-  v_ativo := exists (select 1 from public.usuario u where u.id = v_dono and u.estado <> 'anonimizada');
+  v_ativo := v_e.conteudo = 'texto_vaga'
+             or exists (select 1 from public.usuario u where u.id = v_dono and u.estado <> 'anonimizada');
 
   if v_ativo and not (v_e.original ? 'ja_escondido') then
     if v_e.conteudo = 'foto_perfil' then
@@ -268,7 +304,7 @@ begin
         with guardado as (delete from privado.texto_da_vaga_ocultado t where t.vaga_id = v_e.referencia returning t.*)
         update public.vaga v
            set responsavel_local = g.responsavel_local, traje = g.traje, observacoes = g.observacoes
-          from guardado g where v.id = g.vaga_id;
+          from guardado g where v.id = g.vaga_id and v.responsavel_local = '[removido pela moderação]';
       end if;
       update public.evento e set nome = v_e.original ->> 'evento_nome'
        where e.id = (v_e.original ->> 'evento_id')::uuid and e.nome = 'Evento em análise';
@@ -292,10 +328,18 @@ comment on function privado.devolver_conteudo(uuid) is
 
 -- ── 4. O prazo e a resposta ───────────────────────────────────────────────────
 
+-- Se o que a denúncia indica está fora do ar agora. Devolvido com a denúncia ainda aberta, volta a valer o prazo curto.
+create function privado.denuncia_esconde(p_ocorrencia uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.denuncia_detalhe d
+                   join privado.conteudo_escondido e on e.id = d.escondido_id
+                  where d.ocorrencia_id = p_ocorrencia and e.devolvido_em is null)
+$$;
+
 create function privado.denuncia_decidir_ate(p_ocorrencia uuid, p_prazo interval default interval '24 hours')
 returns timestamptz language sql stable security definer set search_path to '' as $$
   select case
-           when privado.motivo_urgente(o.motivo) and d.escondido_id is null and d.conteudo is distinct from 'nenhum'
+           when privado.motivo_urgente(o.motivo) and d.conteudo is distinct from 'nenhum' and not privado.denuncia_esconde(o.id)
              then least(o.criada_em + case o.motivo when 'conteudo_intimo' then interval '2 hours' else interval '6 hours' end,
                         o.criada_em + p_prazo)
            else privado.denuncia_prazo_ate(o.motivo, o.midia_id, o.criada_em, p_prazo)
@@ -316,10 +360,9 @@ returns jsonb language sql stable security definer set search_path to '' as $$
            'prazo_resposta_ate', case when privado.motivo_urgente(o.motivo) then (x.ate at time zone 'America/Sao_Paulo')::date
                                       else privado.prazo_de_resposta(o.criada_em) end)
          || case when privado.motivo_urgente(o.motivo)
-                 then jsonb_build_object('conteudo_oculto', d.escondido_id is not null, 'decidir_ate', x.ate)
+                 then jsonb_build_object('conteudo_oculto', privado.denuncia_esconde(o.id), 'decidir_ate', x.ate)
                  else '{}'::jsonb end
     from public.ocorrencia o
-    left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
    cross join lateral (select privado.denuncia_decidir_ate(o.id) as ate) x
    where o.id = p_ocorrencia
 $$;
@@ -576,7 +619,7 @@ begin
     end if;
   end if;
 
-  -- Muitas denúncias urgentes da mesma conta no dia só avisam a equipe; nenhuma deixa de valer.
+  -- O volume por conta vira aviso à equipe.
   if v_urgente then
     select count(*) into v_hoje from public.ocorrencia o
      where o.autor_id = v_uid and o.tipo = 'denuncia' and privado.motivo_urgente(o.motivo)
@@ -595,7 +638,8 @@ revoke execute on function public.denunciar(text, uuid, text, text, uuid, uuid, 
 grant  execute on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text) to authenticated, service_role;
 
 revoke execute on function privado.mudar_denuncia_urgente(boolean, text), privado.motivo_urgente(text), privado.esconder_conteudo(uuid),
-  privado.devolver_conteudo(uuid), privado.denuncia_decidir_ate(uuid, interval), privado.protocolo_da_denuncia(uuid)
+  privado.devolver_conteudo(uuid), privado.denuncia_esconde(uuid), privado.denuncia_decidir_ate(uuid, interval), privado.protocolo_da_denuncia(uuid),
+  privado.falta_para_ligar_denuncia_urgente()
   from public, anon, authenticated;
 grant execute on function privado.mudar_denuncia_urgente(boolean, text), privado.devolver_conteudo(uuid), privado.denuncia_decidir_ate(uuid, interval)
   to service_role;
@@ -637,6 +681,20 @@ begin
   for v_alvo in
     select *
       from (values
+        -- O e-mail da denúncia urgente leva o prazo dela e se o conteúdo já saiu do ar.
+        ('privado.dados_do_email(uuid)'::regprocedure, E'  v_prazo  date;\n', E'  v_prazo  date;\n  v_decidir timestamptz;\n'),
+        ('privado.dados_do_email(uuid)'::regprocedure,
+         'v_prazo := coalesce(v_o.email_prazo_ate, privado.prazo_de_resposta(v_o.criada_em));',
+$b$if v_o.tipo = 'denuncia' and privado.motivo_urgente(v_o.motivo) then
+    v_decidir := privado.denuncia_decidir_ate(v_o.id);
+    v_prazo   := (v_decidir at time zone 'America/Sao_Paulo')::date;
+  else
+    v_prazo := coalesce(v_o.email_prazo_ate, privado.prazo_de_resposta(v_o.criada_em));
+  end if;$b$),
+        ('privado.dados_do_email(uuid)'::regprocedure, E'    ''tentativas'',         v_o.email_tentativas\n  );',
+$b$    'tentativas',         v_o.email_tentativas
+  ) || case when v_decidir is null then '{}'::jsonb
+            else jsonb_build_object('decidir_ate', v_decidir, 'conteudo_oculto', privado.denuncia_esconde(v_o.id)) end;$b$),
         ('privado.verificar_saude()'::regprocedure,
          'and v_agora > privado.denuncia_prazo_ate(motivo, midia_id, criada_em);',
          'and v_agora > privado.denuncia_decidir_ate(id);'),
@@ -649,8 +707,8 @@ $b$  -- 7b. Denúncia urgente aberta com o conteúdo ainda no ar: repete a cada 
    where o.tipo = 'denuncia'
      and o.resolvido_em is null
      and privado.motivo_urgente(o.motivo)
-     and d.escondido_id is null
-     and d.conteudo <> 'nenhum';
+     and d.conteudo <> 'nenhum'
+     and not privado.denuncia_esconde(o.id);
   if v_moderacoes_vencidas > 0 then
     if privado.emitir_alerta('denuncia_urgente_aberta', v_moderacoes_vencidas) then
       v_alertas := v_alertas + 1;

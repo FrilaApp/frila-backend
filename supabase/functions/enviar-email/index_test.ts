@@ -813,6 +813,41 @@ Deno.test("denúncia, para a equipe: o prazo do tipo no assunto e no corpo, sem 
   }
 });
 
+// Motivo com prazo em lei (0.2.139): o banco manda decidir_ate e conteudo_oculto (`privado.dados_do_email`).
+Deno.test("denúncia com prazo em lei: categoria, horas certas e o que saiu do ar, para os dois lados", async () => {
+  const casos = [
+    { motivo: "conteudo_intimo", categoria: "Imagem ou texto íntimo sem autorização", decidir_ate: "2026-09-29T16:00:00+00:00", horas: 2, oculto: false },
+    { motivo: "violencia_mulher", categoria: "Violência contra a mulher", decidir_ate: "2026-09-29T20:00:00+00:00", horas: 6, oculto: false },
+    { motivo: "conteudo_intimo", categoria: "Imagem ou texto íntimo sem autorização", decidir_ate: "2026-09-30T14:00:00+00:00", horas: 24, oculto: true },
+  ];
+  for (const c of casos) {
+    const d = dados({ motivo: c.motivo, decidir_ate: c.decidir_ate, conteudo_oculto: c.oculto });
+    const equipe = denunciaParaEquipe(d);
+    assertEquals(equipe.assunto, `[Frila] Denúncia 3F2A1B9C · responder em até ${c.horas} horas`);
+    assertStringIncludes(equipe.texto, `Categoria: ${c.categoria}`);
+    assertStringIncludes(equipe.texto, `Prazo: até ${c.horas} horas da abertura (`);
+    assertStringIncludes(equipe.texto, c.oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho.");
+
+    const autor = denunciaParaAutor(d);
+    assertStringIncludes(
+      autor.texto,
+      `Recebemos a sua denúncia, protocolo ${OCORRENCIA}. ` +
+        (c.oculto
+          ? "O conteúdo já saiu do ar, e uma pessoa da equipe decide em até 24 horas."
+          : `A equipe já foi avisada e responde em até ${c.horas} horas.`) +
+        " Não contamos a quem publicou quem fez a denúncia.",
+    );
+    assertStringIncludes(autor.texto, "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.");
+    for (const m of [equipe, autor]) {
+      assert(!m.texto.includes("5 dias úteis") && !m.texto.includes("Não classificado"), `${c.motivo}: nem o prazo nem a categoria dos outros`);
+    }
+  }
+  // Pela fila, o que o banco manda chega ao texto.
+  const e = espiao([pedido()], dados({ motivo: "conteudo_intimo", decidir_ate: "2026-09-29T16:00:00+00:00", conteudo_oculto: false }));
+  assertEquals((await chamar(e, sucesso)).status, 200);
+  assert(e.enviados.every((m) => m.texto.includes("2 horas")) && e.enviados.length === 2, "os dois e-mails dizem 2 horas");
+});
+
 Deno.test("denúncia, para a equipe: a hora é a de Brasília, também na virada do dia e do ano", () => {
   const virada = denunciaParaEquipe(dados({ criada_em: "2027-01-01T02:30:00.123456+00:00" }));
   assertStringIncludes(virada.texto, "Aberta em: 31/12/2026 às 23:30 (horário de Brasília)");

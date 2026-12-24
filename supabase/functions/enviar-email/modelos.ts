@@ -24,6 +24,9 @@ export interface DadosDaOcorrencia {
   criada_em: string;
   prazo_resposta_ate: string;
   alvo_tipo?: string | null;
+  // Só na denúncia de motivo com prazo em lei (0.2.139): até quando decidir, e se o conteúdo já saiu do ar.
+  decidir_ate?: string;
+  conteudo_oculto?: boolean;
 }
 
 export interface Mensagem {
@@ -71,6 +74,8 @@ const CATEGORIAS: Record<string, string> = {
   discriminacao: "Discriminação",
   risco_seguranca: "Risco à segurança",
   outro: "Outro",
+  conteudo_intimo: "Imagem ou texto íntimo sem autorização",
+  violencia_mulher: "Violência contra a mulher",
 };
 
 // A categoria é um valor do enum `motivo_denuncia`. Um motivo que não seja do enum — a
@@ -84,12 +89,20 @@ const ASSINATURA = "Equipe Frila\nfrilabr.com";
 
 // ── Denúncia (RF26, RN13) ─────────────────────────────────────────────────────
 
-// O prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que tem 5 dias úteis. O modelo não sabe
-// se há foto; em `outro`, diz os dois. Motivo desconhecido vale 24 horas.
+// O prazo de `privado.denuncia_decidir_ate`, em horas desde a abertura: 2, 6 ou 24. Nulo nos motivos sem prazo em lei.
+function horasDoPrazoEmLei(d: DadosDaOcorrencia): number | null {
+  if (!d.decidir_ate) return null;
+  const horas = Math.round((Date.parse(d.decidir_ate) - Date.parse(d.criada_em)) / 3_600_000);
+  return Number.isFinite(horas) ? horas : null;
+}
+
+// Fora dos motivos com prazo em lei, o prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que
+// tem 5 dias úteis. O modelo não sabe se há foto; em `outro`, diz os dois. Motivo desconhecido vale 24 horas.
 export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
   const dependeDaFoto = d.motivo === "outro";
-  const limite = formatarInstante(d.criada_em, 24);
+  const horas = horasDoPrazoEmLei(d) ?? 24;
+  const limite = formatarInstante(d.criada_em, horas);
   const alvo = d.alvo_tipo === "estabelecimento"
     ? "um estabelecimento"
     : d.alvo_tipo === "profissional"
@@ -99,7 +112,7 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   return {
     assunto: dependeDaFoto
       ? `[Frila] Denúncia ${curto} · até 24 horas com foto, 5 dias úteis sem foto`
-      : `[Frila] Denúncia ${curto} · responder em até 24 horas`,
+      : `[Frila] Denúncia ${curto} · responder em até ${horas} horas`,
     texto: [
       `Uma denúncia foi registrada contra ${alvo}.`,
       "",
@@ -111,7 +124,8 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
           `Prazo: com foto, até 24 horas da abertura (${limite}); sem foto, até 5 dias úteis`,
           "Abra a ocorrência hoje para ver se há foto.",
         ]
-        : [`Prazo: até 24 horas da abertura (${limite})`]),
+        : [`Prazo: até ${horas} horas da abertura (${limite})`]),
+      ...(d.conteudo_oculto === undefined ? [] : [d.conteudo_oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho."]),
       "",
       "O relato não vai por e-mail. Abra a ocorrência pelo protocolo para lê-lo.",
       "",
@@ -123,6 +137,25 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
 // Sem data de resposta: o prazo é de 24 horas ou de 5 dias úteis conforme o motivo e a foto, e o modelo não sabe se há foto.
 export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
+  const horas = horasDoPrazoEmLei(d);
+
+  // Motivo com prazo em lei: o texto T11 de frila-docs, juridico/textos-da-denuncia-urgente.md. O link para acompanhar entra com a página dele.
+  if (horas !== null) {
+    return {
+      assunto: `Recebemos sua denúncia · protocolo ${curto}`,
+      texto: [
+        `Recebemos a sua denúncia, protocolo ${d.ocorrencia_id}. ` +
+        (d.conteudo_oculto
+          ? `O conteúdo já saiu do ar, e uma pessoa da equipe decide em até ${horas} horas. `
+          : `A equipe já foi avisada e responde em até ${horas} horas. `) +
+        "Não contamos a quem publicou quem fez a denúncia.",
+        "",
+        "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
+        "",
+        ASSINATURA,
+      ].join("\n"),
+    };
+  }
 
   return {
     assunto: `Recebemos sua denúncia · protocolo ${curto}`,

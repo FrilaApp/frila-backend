@@ -10,7 +10,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-979';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(94);
+select plan(124);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -159,7 +159,14 @@ update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analis
 
 -- ── D. Ligada: cada conteúdo some de toda leitura, e volta igual ──────────────
 select throws_ok('select privado.mudar_denuncia_urgente(true, null)', '22023', null, 'D1 ligar pede o motivo');
-select ok(privado.mudar_denuncia_urgente(true, 'Teste sintético'), 'D2 liga');
+select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1b com condição por cumprir, não liga');
+select is(privado.falta_para_ligar_denuncia_urgente(), array['contestacao', 'copias', 'crianca', 'decisao', 'guarda', 'nome', 'reenvio', 'sem_conta'], 'D1c e diz quais faltam');
+update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'nome';
+select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1d basta uma');
+select ok(not privado.mudar_denuncia_urgente(false, 'Teste sintético'), 'D1e desligar não depende delas');
+update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo = 'nome';
+select privado.mudar_denuncia_urgente(true, 'Teste sintético');
+select ok((select ligada from privado.denuncia_urgente_chave), 'D2 com todas, liga');
 select pg_temp.agora('2027-01-11 15:00:00');
 delete from pgmq.q_email;
 create temp table link as select substring(pg_temp.perfil(1, 111) ->> 'foto_url' from 'token=([0-9a-f]{64})$') as t;
@@ -250,22 +257,118 @@ select is(pg_temp.como(14, format('select public.cancelar_posicao(%L, %L)', pg_t
 select ok(privado.falta_suspensa(pg_temp.id(314)), 'G6 a falta fica suspensa, como no assédio');
 
 -- ── H. Quem pode o quê ────────────────────────────────────────────────────────
-select ok(not bool_or(has_table_privilege(r, t, 'select,insert,update,delete')), 'H1 nenhum papel lê nem escreve as três tabelas')
-  from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['privado.denuncia_urgente_chave', 'privado.conteudo_escondido', 'privado.denuncia_detalhe']) t;
+select ok(not bool_or(has_table_privilege(r, t, 'select,insert,update,delete')), 'H1 nenhum papel lê nem escreve as quatro tabelas')
+  from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['privado.denuncia_urgente_chave', 'privado.denuncia_urgente_condicao', 'privado.conteudo_escondido', 'privado.denuncia_detalhe']) t;
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'H2 o app não executa as funções internas')
   from unnest(array['anon', 'authenticated']) r,
        unnest(array['privado.mudar_denuncia_urgente(boolean,text)', 'privado.motivo_urgente(text)', 'privado.esconder_conteudo(uuid)', 'privado.devolver_conteudo(uuid)',
-                    'privado.denuncia_decidir_ate(uuid,interval)', 'privado.protocolo_da_denuncia(uuid)']) f;
+                    'privado.denuncia_decidir_ate(uuid,interval)', 'privado.protocolo_da_denuncia(uuid)',
+                    'privado.denuncia_esconde(uuid)', 'privado.falta_para_ligar_denuncia_urgente()']) f;
 select ok(has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'), 'H3 denunciar: só com login')
   from (select 'public.denunciar(text,uuid,text,text,uuid,uuid,uuid,uuid,text,uuid,text,text)' as f) x;
 select is((select count(*)::int from pg_proc where proname = 'denunciar' and pronamespace = 'public'::regnamespace), 1, 'H4 uma função só, sem a assinatura antiga ao lado');
-select is((select count(*)::int from pg_class where oid in ('privado.denuncia_urgente_chave'::regclass, 'privado.conteudo_escondido'::regclass, 'privado.denuncia_detalhe'::regclass) and relrowsecurity), 3, 'H5 RLS ligada nas três');
+select is((select count(*)::int from pg_class where oid in ('privado.denuncia_urgente_chave'::regclass, 'privado.denuncia_urgente_condicao'::regclass, 'privado.conteudo_escondido'::regclass, 'privado.denuncia_detalhe'::regclass)
+             and relrowsecurity), 4, 'H5 RLS ligada nas quatro');
 select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original) values ('nome', gen_random_uuid(), '{}') $$, '23514', null, 'H6 conteudo_escondido_tipo');
 select throws_ok(format($$ insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, papel, representacao) values (%L, %L, %L, %L) $$, (select v ->> 'ocorrencia_id' from g where k = 'comum'), x.c, x.p, x.r), '23514', null, 'H7 ' || x.nome)
   from (values ('denuncia_detalhe_conteudo', 'video', null, null), ('denuncia_detalhe_papel', 'nome', 'amigo', null),
                ('denuncia_detalhe_representacao', 'nome', 'representante', 'primo'), ('denuncia_detalhe_representante', 'nome', 'vitima', 'advogado')) x (nome, c, p, r);
 select throws_ok($$ insert into privado.denuncia_urgente_chave (unica) values (false) $$, '23514', null, 'H8 denuncia_urgente_chave_unica');
 select throws_ok($$ insert into privado.denuncia_urgente_chave default values $$, '23505', null, 'H9 uma linha só');
+
+-- ── I. O que já estava fora do ar, o que mudou no meio, e de quem é cada coisa ─
+-- Pessoa 12 (fotos 53 e 54) e casa 22 (vagas 32, publicada por 2, e 33, publicada por 3).
+create function pg_temp.escondido(k text) returns uuid language sql as
+  $$ select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = (select (v ->> 'ocorrencia_id')::uuid from g where g.k = escondido.k) $$;
+create function pg_temp.email(k text) returns jsonb language sql as $$ select privado.dados_do_email((select (v ->> 'ocorrencia_id')::uuid from g where g.k = email.k)) $$;
+create function pg_temp.casa22(vaga int) returns jsonb language sql as
+  $$ select pg_temp.casa21(jsonb_build_object('alvo_id', pg_temp.id(22), 'conteudo', 'texto_vaga', 'vaga_id', pg_temp.id(vaga))) $$;
+create function pg_temp.texto(vaga int) returns text language sql as
+  $$ select concat_ws('|', v.responsavel_local, v.traje, v.observacoes) from public.vaga v where v.id = pg_temp.id(vaga) $$;
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(3), 'contratante', 'Pessoa Sintética 3', 'c979-3@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(3), pg_temp.id(22), 'administrador');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(33), v.estabelecimento_id, v.funcao_id, v.inicio_em, v.fim_em, v.local, v.ponto, v.regiao_administrativa, v.valor_centavos, v.posicoes, v.inclui_refeicao,
+       v.inclui_transporte, v.exige_material_proprio, v.responsavel_local, v.traje, v.observacoes, v.modo, gen_random_uuid(), pg_temp.id(3), v.publicado_em, v.estado
+  from public.vaga v where v.id = pg_temp.id(32);
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values (pg_temp.id(53), pg_temp.id(12), 'profissional', 'foto_perfil', 'perfil/979-53.jpg', 'image/jpeg', 1000, 'aprovada');
+insert into public.equipe_confianca (estabelecimento_id, profissional_id) values (pg_temp.id(21), pg_temp.id(112));
+-- A foto que duas denúncias comuns ocultaram: a urgente assume, e a devolução a põe no ar.
+select pg_temp.denunciar(c, pg_temp.pessoa(12, jsonb_build_object('motivo', 'assedio', 'midia_id', pg_temp.id(53))) - 'papel') from unnest(array[1, 2]) c;
+select is((select estado from privado.midia where id = pg_temp.id(53)), 'ocultada', 'I1 partida: duas denúncias comuns ocultaram a foto');
+insert into g select 'oculta', pg_temp.denunciar(1, pg_temp.pessoa(12, jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(53), 'chave', pg_temp.id(72))));
+select is((select v ->> 'conteudo_oculto' from g where k = 'oculta'), 'true', 'I2 a denúncia urgente diz que está fora do ar');
+select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.email('oculta')) k where k in ('decidir_ate', 'conteudo_oculto')), array['conteudo_oculto', 'decidir_ate'], 'I3 o e-mail recebe o prazo e a situação');
+select is((select row((e ->> 'decidir_ate')::timestamptz, e ->> 'conteudo_oculto', e ->> 'prazo_resposta_ate')::text from pg_temp.email('oculta') e), row('2027-01-13 10:00+00'::timestamptz, 'true', '2027-01-13')::text, 'I4 fora do ar: 24 horas');
+select ok(privado.devolver_conteudo(pg_temp.escondido('oculta')) and pg_temp.perfil(1, 112) ->> 'foto_id' = pg_temp.id(53)::text, 'I5 devolvida, a foto volta ao perfil');
+select is((select row(r ->> 'conteudo_oculto', (r ->> 'decidir_ate')::timestamptz)::text
+             from pg_temp.denunciar(1, pg_temp.pessoa(12, jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(53), 'chave', pg_temp.id(72)))) r),
+          row('false', '2027-01-12 12:00+00'::timestamptz)::text, 'I6 com a denúncia aberta, a mesma chave responde que está no ar, com o prazo curto');
+select is((select row((e ->> 'decidir_ate')::timestamptz, e ->> 'conteudo_oculto')::text from pg_temp.email('oculta') e), row('2027-01-12 12:00+00'::timestamptz, 'false')::text, 'I7 e o e-mail também');
+select ok(not (pg_temp.email('comum') ?| array['decidir_ate', 'conteudo_oculto']) and pg_temp.email('comum') ->> 'prazo_resposta_ate' = '2027-01-18', 'I8 motivo comum: o e-mail de sempre');
+
+-- A foto da casa que a pessoa enviou não é a foto dela.
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado, atualizado_em)
+values (pg_temp.id(55), pg_temp.id(12), pg_temp.id(22), 'estabelecimento', 'foto_perfil', 'perfil/979-55.jpg', 'image/jpeg', 1000, 'aprovada', privado.agora() + interval '1 minute');
+insert into g select 'pessoal', pg_temp.denunciar(1, pg_temp.pessoa(12, '{"conteudo": "foto_perfil"}'));
+select is((select array_agg(estado order by id) from privado.midia where id in (pg_temp.id(53), pg_temp.id(55))), array['ocultada', 'aprovada'], 'I9 sem dizer qual, some a foto da pessoa, e a da casa fica');
+
+-- Devolver com outra foto já no ar: a nova fica, a antiga sai como em qualquer troca.
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values (pg_temp.id(54), pg_temp.id(12), 'profissional', 'foto_perfil', 'perfil/979-54.jpg', 'image/jpeg', 1000, 'aprovada');
+delete from pgmq.q_expurgo_midia;
+select ok(privado.devolver_conteudo(pg_temp.escondido('pessoal')), 'I10 a decisão se registra');
+select is((select array_agg(estado order by id) from privado.midia where id in (pg_temp.id(53), pg_temp.id(54))), array['removida', 'aprovada'], 'I11 a foto nova fica no ar, a antiga não volta');
+select is((select array_agg(message -> 'caminhos') from pgmq.q_expurgo_midia), array['["perfil/979-53.jpg", "perfil/979-53_thumb.jpg"]'::jsonb], 'I12 e o arquivo antigo vai para o expurgo');
+
+-- O texto que a equipe ocultou continua oculto.
+create temp table texto as select pg_temp.texto(32) as t;
+select privado.operacao_moderar_texto(pg_temp.id(32), 'ocultar', 'Teste sintético', pg_temp.id(15));
+insert into g select 'equipe', pg_temp.denunciar(14, pg_temp.casa22(32));
+select is((select v ->> 'conteudo_oculto' from g where k = 'equipe'), 'true', 'I13 texto que a equipe já ocultou: a resposta diz que está fora do ar');
+select ok(privado.devolver_conteudo(pg_temp.escondido('equipe')) and pg_temp.texto(32) = '[removido pela moderação]' and privado.texto_da_vaga_oculto(pg_temp.id(32)), 'I14 devolver não desfaz a decisão da equipe');
+select privado.operacao_moderar_texto(pg_temp.id(32), 'reexibir', 'Teste sintético', pg_temp.id(15));
+select is(pg_temp.texto(32), (select t from texto), 'I15 e a equipe ainda consegue reexibir');
+
+-- O texto da vaga é da casa: volta mesmo que quem publicou tenha saído.
+insert into g select 'saiu', pg_temp.denunciar(14, pg_temp.casa22(33));
+select is(pg_temp.texto(33), '[removido pela moderação]', 'I16 partida: o texto saiu do ar');
+update public.usuario set estado = 'anonimizada', anonimizado_em = privado.agora(), nome = 'Conta encerrada', email = null where id = pg_temp.id(3);
+select ok(privado.devolver_conteudo(pg_temp.escondido('saiu')), 'I17 quem publicou encerrou a conta');
+select is(pg_temp.texto(33), (select t from texto), 'I18 e o texto volta para a casa');
+-- O que a exclusão ou a limpeza apagou enquanto estava escondido não volta, e sai da guarda.
+insert into g select 'apagado', pg_temp.denunciar(14, pg_temp.casa22(33));
+update public.vaga set responsavel_local = '[removido por exclusão de conta]' where id = pg_temp.id(33);
+select ok(privado.devolver_conteudo(pg_temp.escondido('apagado')) and pg_temp.texto(33) = '[removido por exclusão de conta]', 'I19 texto apagado no meio não volta');
+select ok(not exists (select 1 from privado.texto_da_vaga_ocultado t where t.vaga_id = pg_temp.id(33)), 'I20 e a cópia sai da guarda');
+
+-- O motivo que a própria pessoa escreveu não é conteúdo da casa que ela denuncia.
+insert into g select 'proprio', pg_temp.denunciar(13, pg_temp.casa21(jsonb_build_object('conteudo', 'motivo_cancelamento', 'turno_id', pg_temp.id(413))));
+select is((select v ->> 'conteudo_oculto' from g where k = 'proprio'), 'false', 'I21 motivo escrito por quem denuncia: nada a esconder');
+select is((select c.motivo from public.ocorrencia c where c.tipo = 'cancelamento' and c.posicao_id = pg_temp.id(313)), 'Motivo sintético da desistência', 'I22 e o texto fica');
+
+-- O vigia conta só a denúncia aberta.
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada'
+ where tipo = 'denuncia' and resolvido_em is null and id <> (select (v ->> 'ocorrencia_id')::uuid from g where k = 'proprio');
+delete from pgmq.q_email;
+select privado.verificar_saude();
+select is((select array_agg((message ->> 'valor')::int) from pgmq.q_email where message ->> 'codigo' = 'denuncia_urgente_aberta'), array[1], 'I23 o vigia não conta denúncia encerrada');
+
+-- O dia do volume é o de Brasília: 3 às 23h e 3 à 0h30 são dias diferentes, no mesmo dia em UTC.
+delete from pgmq.q_email;
+select pg_temp.agora('2027-01-20 02:00:00');
+select pg_temp.denunciar(12, pg_temp.casa21('{"conteudo": "nenhum"}')) from generate_series(1, 3);
+select pg_temp.agora('2027-01-20 03:30:00');
+select pg_temp.denunciar(12, pg_temp.casa21('{"conteudo": "nenhum"}')) from generate_series(1, 3);
+select is(pg_temp.avisos('denuncias\_urgentes\_em\_volume'), 0, 'I24 a meia-noite de Brasília zera a conta');
+select pg_temp.denunciar(12, pg_temp.casa21('{"conteudo": "nenhum"}')) from generate_series(1, 3);
+select is(pg_temp.avisos('denuncias\_urgentes\_em\_volume'), 1, 'I25 e a sexta do mesmo dia avisa');
+
+-- Duas denúncias juntas: a trava não pode ser mais forte que a da chave estrangeira. A disputa em si está em scripts/corrida-denuncia-urgente.sh.
+select ok(pg_get_functiondef('privado.esconder_conteudo(uuid)'::regprocedure) !~* 'for\s+update', 'I26 esconder não pede trava que espere outra denúncia');
 
 select * from finish();
 rollback;

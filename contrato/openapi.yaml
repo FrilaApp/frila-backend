@@ -6826,8 +6826,6 @@ paths:
                     $ref: '#/components/schemas/Instante'
         '422':
           $ref: '#/components/responses/RegraRecusou'
-        '429':
-          $ref: '#/components/responses/LimiteExcedido'
 
   /rpc/acompanhar_denuncia:
     post:
