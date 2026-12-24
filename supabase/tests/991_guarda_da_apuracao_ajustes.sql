@@ -1,6 +1,6 @@
--- 976_guarda_da_apuracao_ajustes.sql
+-- 991_guarda_da_apuracao_ajustes.sql
 --
--- A guarda da apuração (20261224243000): a vaga que a triagem identifica, as peças da ordem de autoridade e a conferência semanal.
+-- A guarda da apuração (20261224254000): a vaga que a triagem identifica, as peças da ordem de autoridade e a conferência semanal.
 --   Casa 21, conta 1. Denúncia 61, da 11, contra a casa, sem dizer a vaga. Denúncia 62, da 12, igual.
 --   31  antiga, com um turno da 11       32  antiga, com uma chamada direta à 11       33  no ar na hora das denúncias
 --   34  antiga, sem nada com a 11        35  de outra casa

@@ -371,8 +371,8 @@ create temp table turnos_antes as
     format($$select public.meus_turnos(null, null, %L)$$, (select id from public.estabelecimento where nome = 'Bar do Vinculo'))) as r;
 select is(
   ((select r from turnos_antes) -> 0 -> 'contraparte' ? 'apresentacao'),
-  true,
-  'Baseline com vinculo: contraparte no turno possui apresentacao F2'
+  false,
+  'Baseline com vinculo: contraparte no turno nao traz apresentacao F2 (0.2.134: sempre o cartao basico)'
 );
 
 -- Cenário A: Profissional bloqueia o estabelecimento

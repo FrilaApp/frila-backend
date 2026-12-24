@@ -41,15 +41,15 @@ $$;
 -- Total de rotinas existentes em public (80 RPCs + 1 event trigger + 3 helpers)
 select is(
   (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace),
-  85::bigint,
-  'censo de catalogo: schema public contem exatamente 85 rotinas catalogadas (inclui informar_documento, 0.2.124)'
+  86::bigint,
+  'censo de catalogo: schema public contem exatamente 86 rotinas catalogadas (inclui parar_de_procurar, 0.2.138)'
 );
 
 -- Total de rotinas declaradas como SECURITY DEFINER (80 RPCs + 1 event trigger rls_auto_enable)
 select is(
   (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef = true),
-  82::bigint,
-  'seguranca de privilegios: exatamente 82 rotinas sao SECURITY DEFINER (81 RPCs + rls_auto_enable)'
+  83::bigint,
+  'seguranca de privilegios: exatamente 83 rotinas sao SECURITY DEFINER (82 RPCs + rls_auto_enable)'
 );
 
 -- 100% das rotinas de public possuem search_path="" estrito configurado em proconfig
@@ -57,8 +57,8 @@ select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proconfig @> array['search_path=""']),
-  85::bigint,
-  'mitigacao de sequestro de schema: 100% das rotinas (85 de 85) possuem search_path="" estrito'
+  86::bigint,
+  'mitigacao de sequestro de schema: 100% das rotinas (86 de 86) possuem search_path="" estrito'
 );
 
 -- Apenas 2 funções possuem privilégio de execução concedido ao papel anon
@@ -85,8 +85,8 @@ select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and not has_function_privilege('anon', p.oid, 'execute')),
-  83::bigint,
-  'superficie anonima blindada: 83 de 85 rotinas negam execucao para o papel anon'
+  84::bigint,
+  'superficie anonima blindada: 84 de 86 rotinas negam execucao para o papel anon'
 );
 
 -- Papel authenticated possui EXECUTE concedido em exatamente 80 RPCs
@@ -94,8 +94,8 @@ select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and has_function_privilege('authenticated', p.oid, 'execute')),
-  81::bigint,
-  'superficie autenticada: exatamente 81 RPCs publicas concedem execucao a authenticated'
+  82::bigint,
+  'superficie autenticada: exatamente 82 RPCs publicas concedem execucao a authenticated'
 );
 
 -- Papel authenticated NÃO possui privilégio em rotinas internas (erro, conta_em_json, perfil_profissional_em_json, rls_auto_enable)

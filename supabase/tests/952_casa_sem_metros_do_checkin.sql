@@ -11,7 +11,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste';
 select set_config('frila.agora', '2027-01-11 21:30:00+00', true);
-select plan(17);
+select plan(19);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('95200000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -67,6 +67,10 @@ create temp table confirma as select pg_temp.como(1, format('select public.confi
 select is((select r->>'verificacao' from confirma), 'verificado', 'B6 a casa confirma a chegada');
 select ok((select r ? 'distancia_m' and r->'distancia_m' = 'null'::jsonb from confirma), 'B7 e a resposta traz distancia_m nula');
 select is((select count(*)::int from lido, confirma where da_casa::text || r::text ~ '4321|8765'), 0, 'B8 o número não aparece em nenhum outro campo');
+-- Confirmar de novo passa por outro ramo da função, o da presença já confirmada.
+create temp table repete as select pg_temp.como(1, format('select public.confirmar_checkin_manual(%L)', pg_temp.id(24))) as r;
+select ok((select r ? 'distancia_m' and r->'distancia_m' = 'null'::jsonb and r::text !~ '4321|8765' from repete), 'B9 confirmar de novo também traz distancia_m nula');
+select is((select r.r from repete r), (select c.r from confirma c), 'B10 e a mesma resposta da primeira vez');
 
 -- ── C. A tabela ────────────────────────────────────────────────────────────────
 select throws_ok(format($$ select pg_temp.como(1, 'select to_jsonb(t.checkin_distancia_m) from public.turno t where t.id = ''%s''') $$, pg_temp.id(24)), '42501', null, 'C1 a casa não lê a coluna da chegada');

@@ -3,7 +3,7 @@
 -- validar_codigo_checkin (contrato 0.2.68, `validarCodigoCheckin`; migração 20261111201000). Cobre:
 --   · as recusas que não gravam nem contam: 401 (sem sessão e conta que não existe mais), 403
 --     conta_suspensa, 422 perfil_incompativel, 422 de formato (turno_id, codigo e distancia_m), 404
---     (turno inexistente, de outro profissional e bloqueio) e 403 recurso_desligado;
+--     (turno inexistente e de outro profissional) e 403 recurso_desligado;
 --   · o estado: 409 checkin_pendente, 409 checkin_ja_confirmado (o código já usado inclusive, leitura
 --     7), 422 fora_da_janela, que a conta de demonstração atravessa (D9), 409 codigo_bloqueado durante o
 --     bloqueio e depois de encerrado, sem contar;
@@ -176,7 +176,8 @@ select is(pg_temp.validar(pg_temp.u('a'), 'c8330000-0000-4000-8000-0000000000ee'
   'turno que não existe: 404');
 select is(pg_temp.validar(pg_temp.u('sem_posicao'), pg_temp.t('a'), '123456', 40), '404:nao_encontrado',
   'turno de outro profissional: 404, como o que não existe');
-select is(pg_temp.v('bloqueado', '123456', 40), '404:nao_encontrado', 'bloqueio entre o profissional e a casa: 404');
+select is(pg_temp.v('bloqueado', '123456', 40), pg_temp.v('a', '123456', 40),
+  'bloqueio entre o profissional e a casa: a resposta é a do turno sem bloqueio (0.2.133; o ciclo inteiro está no 955)');
 select is(pg_temp.v('a', '123456', 40), '403:sem_permissao:recurso_desligado', 'chave desligada no global: 403 recurso_desligado');
 update privado.recurso set ligado = true where chave = 'checkin_por_codigo';
 -- Ligada, a casa fora da lista passa pela chave (vale para todas, 20261112230000). Não se chama validar aqui:

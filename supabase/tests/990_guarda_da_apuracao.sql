@@ -1,14 +1,14 @@
--- 971_guarda_da_apuracao.sql
+-- 990_guarda_da_apuracao.sql
 --
--- O texto ligado a um caso aberto some do app no prazo de sempre e fica numa guarda restrita até o caso acabar (20261224243000).
+-- O texto ligado a um caso aberto some do app no prazo de sempre e fica numa guarda restrita até o caso acabar (20261224254000).
 --   Casa 21 (CPF), conta 1, única pessoa. Vaga 31: turno da 11, denunciado por ela. Vaga 32: da mesma casa, sem caso, depois da denúncia.
 --   Vaga 33: no ar e futura, denunciada pela 12 sem turno.   Casa 22, conta 2: vaga 34, com ordem de autoridade sobre a conta.
 --   Chamada 41, da vaga 31 para a 11, denunciada. Chamada 42, da vaga 32 para a 13, e 43, da vaga 31 para a 13, sem caso.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-set local frila.agendador_secret = 'segredo-de-teste-971';
-select plan(53);
+set local frila.agendador_secret = 'segredo-de-teste-990';
+select plan(55);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -63,7 +63,10 @@ select is((select count(*)::int from privado.ordem_de_autoridade where alvo_id =
 select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(1)), 'B1 a casa denunciada exclui a conta');
 select is((select estado::text || ' ' || nome || ' ' || coalesce(email, 'sem e-mail') from public.usuario where id = pg_temp.id(1)), 'anonimizada Conta encerrada sem e-mail', 'B2 a conta sai na hora');
 select is((select concat_ws('|', local, responsavel_local, traje, observacoes) from public.vaga where id = pg_temp.id(33)), '[removido por exclusão de conta]|[removido por exclusão de conta]', 'B3 e o texto da vaga no ar some do app na hora');
-select is(pg_temp.g('vaga', 33) - 'ponto' || jsonb_build_object('tem_ponto', pg_temp.g('vaga', 33) ? 'ponto'), '{"local": "Rua Sintética 33", "traje": "Traje 33", "observacoes": "Observação 33", "responsavel_local": "Pessoa Sintética", "tem_ponto": false}'::jsonb, 'B4 a cópia da vaga ligada ao caso fica na guarda');
+select is(pg_temp.g('vaga', 33) - 'ponto', '{"local": "Rua Sintética 33", "traje": "Traje 33", "observacoes": "Observação 33", "responsavel_local": "Pessoa Sintética"}'::jsonb, 'B4 a cópia da vaga ligada ao caso fica na guarda');
+-- O ponto no mapa sai do app junto com o endereço (20261224210000), e a cópia leva os dois.
+select ok((select ponto operator(extensions.=) privado.ponto_expurgado() from public.vaga where id = pg_temp.id(33))
+          and pg_temp.g('vaga', 33) -> 'ponto' = to_jsonb('POINT(-47.8822 -15.7942)'::extensions.geography), 'B4b com o ponto no mapa igual ao original, que já saiu da vaga');
 select is(pg_temp.casos('vaga', 33), '63', 'B5 presa pela denúncia feita com ela no ar');
 select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(2)), 'B6 a conta com ordem de autoridade também sai na hora');
 select is(pg_temp.g('vaga', 34) ->> 'local', 'Rua Sintética 34', 'B7 e o texto da vaga dela vai para a guarda');
@@ -81,6 +84,8 @@ select is((select string_agg(local || responsavel_local || coalesce(traje, '') |
 select is((select count(*)::int from public.chamada where recado is not null and id in (pg_temp.id(41), pg_temp.id(42))), 0, 'C4 o recado das chamadas também');
 select is((select string_agg(motivo || coalesce(relato, ''), '' order by id) from public.ocorrencia where id in (pg_temp.id(61), pg_temp.id(62), pg_temp.id(64))), repeat('[removido por exclusão de conta]', 3), 'C5 e o motivo e o relato de quem denunciou');
 select is(pg_temp.g('vaga', 31) ->> 'local' || ' ' || pg_temp.casos('vaga', 31), 'Rua Sintética 31 61,62', 'C6 a vaga do turno denunciado fica na guarda');
+select ok(pg_temp.g('vaga', 33) -> 'ponto' = to_jsonb('POINT(-47.8822 -15.7942)'::extensions.geography) and pg_temp.g('vaga', 31) -> 'ponto' = to_jsonb('POINT(-47.8822 -15.7942)'::extensions.geography),
+  'C6b com o ponto original das duas: a limpeza não troca o que já estava guardado');
 select is(pg_temp.g('vaga', 32), null, 'C7 a outra vaga da mesma casa, sem caso, não fica');
 select is(pg_temp.g('chamada', 41) ->> 'recado', 'Recado sintético 41', 'C8 o recado da chamada denunciada fica');
 select is(pg_temp.casos('chamada', 41), '61,62', 'C8b preso pela denúncia dela e pela do turno a que ela levou');
