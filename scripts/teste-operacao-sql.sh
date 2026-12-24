@@ -7,6 +7,7 @@
 #   - supabase/operacao/moderar-conteudo.sql
 #   - supabase/operacao/reativar-conta.sql
 #   - supabase/operacao/suspender-conta.sql
+#   - supabase/operacao/contas-de-teste/*.sql e a página semanal (em scripts/teste-contas-de-teste.sh)
 #
 # Cria fixtures controladas e isoladas, executa cada ferramenta via psql com as
 # variáveis requeridas e valida os efeitos no banco. Ao final, limpa todas as fixtures.
@@ -444,3 +445,9 @@ fi
 echo "  ✓ moderar-conteudo.sql: reexibiu vaga e gravou ocorrência"
 
 echo "✓ Todos os 5 scripts de supabase/operacao/ foram testados com sucesso."
+
+# As contas de teste usam arquivos .sql que leem outros arquivos, e o psql delas roda na máquina.
+# Na mutação deste teste (--sem-mutar) não entram: ela mede só as ferramentas de cima.
+if [ "${1:-}" != "--sem-mutar" ]; then
+  DB_CONTAINER="$DB" ./scripts/teste-contas-de-teste.sh
+fi
