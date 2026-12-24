@@ -6,6 +6,8 @@
 --   Na exclusão da conta, a pessoa não espera: a conta fecha na hora, e o que ficou pendente já não aparece no app.
 --   Na rotina, se nem a pendência se grava, o passo para sem apagar nada e volta no dia seguinte.
 --   Entram: a foto e os convites da casa com CPF que tem um caso aberto, e o nome e o local do evento com uma vaga no caso.
+-- E quem tem relação com o caso não lê a guarda dele nem diz de que vaga a denúncia trata (privado.tem_relacao_com_a_denuncia).
+-- Volta: supabase/operacao/voltar-guarda-nada-se-perde.sql. Recusa enquanto houver pendência.
 
 select set_config('lock_timeout', '2s', true);
 
@@ -258,8 +260,33 @@ begin
   return v_total;
 end $$;
 
+-- ── 5. Quem tem relação com o caso ────────────────────────────────────────────
+
+-- O caso é a denúncia, a contestação (e as denúncias de que ela trata) ou a ordem de autoridade.
+create function privado.tem_relacao_com_o_caso(p_caso uuid, p_usuario uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select privado.tem_relacao_com_a_denuncia(p_caso, p_usuario)
+      or exists (select 1 from privado.casos_em_apuracao() a where a.prende = p_caso and privado.tem_relacao_com_a_denuncia(a.caso, p_usuario))
+      or exists (
+        select 1 from privado.ordem_de_autoridade m
+         where m.id = p_caso
+           and case m.alvo
+                 when 'conta' then m.alvo_id = p_usuario
+                                   or exists (select 1 from public.membro_estabelecimento x join public.membro_estabelecimento y on y.estabelecimento_id = x.estabelecimento_id
+                                               where x.usuario_id = m.alvo_id and y.usuario_id = p_usuario)
+                 when 'ocorrencia' then privado.tem_relacao_com_a_denuncia(m.alvo_id, p_usuario)
+                 when 'chamada' then exists (select 1 from public.chamada c join public.profissional r on r.id = c.profissional_id where c.id = m.alvo_id and r.usuario_id = p_usuario)
+                                     or exists (select 1 from public.chamada c join public.membro_estabelecimento x on x.estabelecimento_id = c.estabelecimento_id where c.id = m.alvo_id and x.usuario_id = p_usuario)
+                 else exists (select 1 from public.membro_estabelecimento x
+                               where x.usuario_id = p_usuario
+                                 and x.estabelecimento_id = coalesce((select v.estabelecimento_id from public.vaga v where m.alvo = 'vaga' and v.id = m.alvo_id), m.alvo_id))
+               end)
+$$;
+
 do $passo$
 declare
+  c_ler    constant text := E'  if p_motivo is null or length(btrim(p_motivo)) < 3 then\n';
+  c_vaga   constant text := E'  -- A que veio de um turno ou de uma chamada já diz a vaga.\n';
   c_rotina constant text := E'  c_passos constant text[][] := array[\n';
   c_triag  constant text := E'where g.origem in (\'vaga\', \'chamada\')';
   v_def    text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
@@ -274,8 +301,19 @@ begin
   if length(v_def) - length(replace(v_def, c_triag, '')) <> length(c_triag) then
     raise exception 'operacao_identificar_vaga mudou: confira onde entra o evento';
   end if;
-  execute replace(v_def, c_triag, E'where g.origem in (\'vaga\', \'chamada\', \'evento\')');
+  if length(v_def) - length(replace(v_def, c_vaga, '')) <> length(c_vaga) then
+    raise exception 'operacao_identificar_vaga mudou: confira onde entra a relação com o caso';
+  end if;
+  v_def := replace(v_def, c_triag, E'where g.origem in (\'vaga\', \'chamada\', \'evento\')');
+  execute replace(v_def, c_vaga, E'  if privado.tem_relacao_com_a_denuncia(p_denuncia, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n' || c_vaga);
+
+  v_def := pg_get_functiondef('privado.operacao_ler_guarda(uuid,text,uuid)'::regprocedure);
+  if length(v_def) - length(replace(v_def, c_ler, '')) <> length(c_ler) then
+    raise exception 'operacao_ler_guarda mudou: confira onde entra a relação com o caso';
+  end if;
+  execute replace(v_def, c_ler, E'  if privado.tem_relacao_com_o_caso(p_caso, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n' || c_ler);
 end $passo$;
 
-revoke all on function privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz), privado.avisar_guarda_nao_gravada(text, text), privado.concluir_guarda_pendente()
+revoke all on function privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz), privado.avisar_guarda_nao_gravada(text, text), privado.concluir_guarda_pendente(),
+  privado.tem_relacao_com_o_caso(uuid, uuid)
   from public, anon, authenticated, service_role;

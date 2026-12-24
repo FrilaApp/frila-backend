@@ -1,0 +1,146 @@
+-- 993_guarda_nada_se_perde.sql
+--
+-- A cópia que falha não deixa o original se perder, e entram na guarda a foto e os convites da casa e o evento (20261224255000).
+--   Casa 21 (CPF), conta 1: vagas 31 e 32, do evento 51, e vaga 33, do evento 52. A 11 denuncia o turno da vaga 31 (denúncia 61).
+--   Casa 22 (CPF), conta 2: vaga 34, sem caso.   Casa 23 (CNPJ), conta 3: denúncia 62 contra ela.   9 e 8: equipe; a 8 é da casa 23.
+-- Só dados sintéticos.
+begin;
+insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
+set local frila.agendador_secret = 'segredo-de-teste-993';
+select plan(43);
+alter table public.ocorrencia alter column criada_em set default privado.agora();
+create function pg_temp.id(n int) returns uuid language sql immutable as
+  $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
+select pg_temp.agora('2027-01-11 12:00:00');
+delete from privado.falha_execucao;
+update privado.configuracao_app set foto_de_perfil = true;
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética ' || n, 'c993-' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
+  from unnest(array[1, 2, 3, 4, 8, 9, 11, 12]) n;
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(8)), (pg_temp.id(9));
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+select pg_temp.id(n), 'Casa 993 ' || n, doc, 'evento', 'Rua Sintética ' || n, 'POINT(-47.8822 -15.7942)', 'Plano Piloto' from (values (21, '99300000121'), (22, '99300000122'), (23, '99300000000123'), (24, '99300000124')) v(n, doc);
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador'), (pg_temp.id(2), pg_temp.id(22), 'administrador'),
+  (pg_temp.id(3), pg_temp.id(23), 'administrador'), (pg_temp.id(8), pg_temp.id(23), 'operador'), (pg_temp.id(4), pg_temp.id(24), 'administrador');
+insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 12) n;
+insert into public.evento (id, estabelecimento_id, nome, data, local, vagas)
+values (pg_temp.id(51), pg_temp.id(21), 'Evento Sintético 51', '2027-01-01', 'Salão Sintético 51', array[pg_temp.id(31), pg_temp.id(32)]),
+       (pg_temp.id(52), pg_temp.id(21), 'Evento Sintético 52', '2027-01-03', 'Salão Sintético 52', array[pg_temp.id(33)]);
+insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(n), pg_temp.id(casa), case when ev is not null then pg_temp.id(ev) end, (select id from public.funcao where nome = 'garçom'), ini::timestamptz, ini::timestamptz + interval '5 hours', 'Rua Sintética ' || n,
+       'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Responsável ' || n, 'Traje ' || n, 'Observação ' || n, 'urgencia', gen_random_uuid(), pg_temp.id(dono), ini::timestamptz - interval '3 days', 'encerrada'
+  from (values (31, 21, 51, 1, '2027-01-01 21:00+00'), (32, 21, 51, 1, '2027-01-01 22:00+00'), (33, 21, 52, 1, '2027-01-03 21:00+00'), (34, 22, null, 2, '2027-01-02 21:00+00'), (35, 24, null, 4, '2027-01-02 21:00+00')) v(n, casa, ev, dono, ini);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+select pg_temp.id(4000 + n), g.id, g.inicio_em, g.fim_em, 'cancelada', pg_temp.id(111), g.publicado_em from (values (31), (35)) v(n) join public.vaga g on g.id = pg_temp.id(v.n);
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) select pg_temp.id(5000 + n), pg_temp.id(4000 + n), 15000, 'nao_verificado' from (values (31), (35)) v(n);
+insert into public.ocorrencia (id, tipo, turno_id, estabelecimento_id, autor_id, motivo, relato, criada_em)
+values (pg_temp.id(61), 'denuncia', pg_temp.id(5031), pg_temp.id(21), pg_temp.id(11), 'assedio', 'Relato sintético 61', '2027-01-02 12:00+00'),
+       (pg_temp.id(62), 'denuncia', null, pg_temp.id(23), pg_temp.id(12), 'outro', 'Relato sintético 62', '2027-01-10 12:00+00');
+insert into privado.convite_membro (id, estabelecimento_id, email, papel, convidado_por, token_hash, expira_em, criado_em)
+select pg_temp.id(70 + n), pg_temp.id(20 + n), 'convidada-' || n || '@frila.test', 'operador', pg_temp.id(n), repeat(n::text, 64), '2027-01-17 12:00+00', '2027-01-10 12:00+00' from generate_series(1, 4) n;
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+select pg_temp.id(80 + n), pg_temp.id(n), pg_temp.id(20 + n), 'estabelecimento', 'foto_perfil', 'sintetica/993-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada' from generate_series(1, 4) n;
+create function pg_temp.g(o text, n int) returns jsonb language sql as $$ select dados from privado.guarda_da_apuracao where origem = o and origem_id = pg_temp.id(n) $$;
+create function pg_temp.guardadas() returns text language sql as $$ select string_agg(origem || right(origem_id::text, 2), ' ' order by origem, origem_id) from privado.guarda_da_apuracao $$;
+create function pg_temp.pendentes() returns text language sql as $$ select string_agg(origem || right(origem_id::text, 2), ' ' order by origem, origem_id) from privado.guarda_pendente $$;
+create function pg_temp.erro(sql text) returns text language plpgsql as $$
+begin execute sql; return 'ok'; exception when sqlstate 'PGRST' then return (sqlerrm::jsonb ->> 'code') || ' ' || coalesce(sqlerrm::jsonb ->> 'details', '-'); when others then return sqlstate; end $$;
+create function pg_temp.rotina() returns jsonb language sql as $$ select privado.executar_retencao_diaria() -> 'falhas' $$;
+create function pg_temp.textos(n int) returns text language sql as $$ select concat_ws('|', local, responsavel_local, traje, observacoes) from public.vaga where id = pg_temp.id(n) $$;
+create function pg_temp.token(n int) returns text language sql as $$ select substring(privado.cunhar_link_leitura_midia(pg_temp.id(n), pg_temp.id(11)) from 'token=(.*)$') $$;
+create temp table links as select pg_temp.token(81) as antigo;
+
+-- ── A. No prazo, tudo some do app, e a cópia fica completa ─────────────────────
+create temp table antes as select (select to_jsonb(v) from public.vaga v where v.id = pg_temp.id(31)) as vaga, (select to_jsonb(e) from public.evento e where e.id = pg_temp.id(51)) as evento;
+select ok(privado.resolver_link_leitura_midia(pg_temp.id(81), (select antigo from links)) is not null, 'A1 (antes, o link da foto da casa abre)');
+select lives_ok(format('select privado.excluir_conta(%L), privado.excluir_conta(%L)', pg_temp.id(1), pg_temp.id(2)), 'A2 as duas casas com CPF excluem a conta');
+select is(privado.resolver_link_leitura_midia(pg_temp.id(81), (select antigo from links)), null, 'A3 a foto some para todos, também pelo link antigo');
+select pg_temp.agora('2027-01-27 06:30:00');
+select is(pg_temp.rotina(), '[]'::jsonb, 'A4 a rotina de 15 dias roda sem falha');
+select is(pg_temp.textos(31) || ' ' || pg_temp.textos(34), '[removido por exclusão de conta]|[removido por exclusão de conta] [removido por exclusão de conta]|[removido por exclusão de conta]', 'A5 o texto das vagas sai');
+select is((select string_agg(nome || '|' || local, ' ' order by id) from public.evento where id in (pg_temp.id(51), pg_temp.id(52))), repeat('[removido por exclusão de conta]|[removido por exclusão de conta]', 1) || ' ' || '[removido por exclusão de conta]|[removido por exclusão de conta]', 'A6 o nome e o local dos eventos também');
+select is((select count(*)::int from privado.convite_membro where estabelecimento_id in (pg_temp.id(21), pg_temp.id(22))), 0, 'A7 e os convites');
+select is((select string_agg(estado, ' ' order by id) from privado.midia where id in (pg_temp.id(81), pg_temp.id(82))), 'removida removida', 'A8 as duas fotos saem');
+select is(pg_temp.g('vaga', 31), (select jsonb_build_object('local', vaga -> 'local', 'ponto', vaga -> 'ponto', 'responsavel_local', vaga -> 'responsavel_local', 'traje', vaga -> 'traje', 'observacoes', vaga -> 'observacoes') from antes), 'A9 a cópia da vaga do caso é igual ao original');
+select is(pg_temp.g('evento', 51), (select jsonb_build_object('nome', evento -> 'nome', 'local', evento -> 'local') from antes), 'A10 a do evento com uma vaga no caso, também');
+select is(pg_temp.g('convite', 71) - 'criado_em', jsonb_build_object('email', 'convidada-1@frila.test', 'papel', 'operador', 'convidado_por', pg_temp.id(1)), 'A11 e a do convite da casa do caso, sem o código de acesso dele');
+select is(privado.validar_expurgo_midia_perfil(pg_temp.id(81), 'midia-perfil', null), false, 'A12 o arquivo da foto da casa do caso não se apaga');
+select is(privado.validar_expurgo_midia_perfil(pg_temp.id(82), 'midia-perfil', null), true, 'A13 o da casa sem caso, sim');
+select is(pg_temp.guardadas(), 'convite71 estabelecimento21 evento51 foto81 vaga31', 'A14 e nada além do que está ligado ao caso: nem o evento 52, nem a casa sem caso');
+select is(privado.casos_que_prendem('foto', pg_temp.id(83)) || privado.casos_que_prendem('convite', pg_temp.id(73)), '{}'::uuid[], 'A15 a casa em uso, ou com CNPJ, não tem foto nem convite presos');
+
+-- ── B. Quem lê ─────────────────────────────────────────────────────────────────
+select is((select count(*)::int from privado.operacao_ler_guarda(pg_temp.id(61), 'Apuração sintética', pg_temp.id(9))), 5, 'B1 a equipe lê as cinco peças do caso');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(9), pg_temp.id(23), 'operador');
+select is(pg_temp.erro(format('select * from privado.operacao_ler_guarda(%L, %L, %L)', pg_temp.id(62), 'Apuração', pg_temp.id(8))), 'sem_permissao operador_id', 'B2 quem é da casa denunciada não lê');
+select is(pg_temp.erro(format('select privado.operacao_identificar_vaga(%L, %L, %L)', pg_temp.id(62), pg_temp.id(31), pg_temp.id(8))), 'sem_permissao operador_id', 'B3 nem diz de que vaga a denúncia trata');
+delete from public.membro_estabelecimento where usuario_id = pg_temp.id(9);
+insert into public.ocorrencia (id, tipo, usuario_id, autor_id, motivo, criada_em) values (pg_temp.id(63), 'contestacao', pg_temp.id(3), pg_temp.id(3), 'Contestação de suspensão', '2027-01-20 12:00+00');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(36), pg_temp.id(23), g.funcao_id, g.inicio_em, g.fim_em, 'Rua Sintética 36', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Responsável 36', 'urgencia', gen_random_uuid(), pg_temp.id(3), g.publicado_em, 'encerrada' from public.vaga g where g.id = pg_temp.id(34);
+select is(privado.tem_relacao_com_o_caso(pg_temp.id(63), pg_temp.id(8)), true, 'B4 a contestação leva a relação das denúncias de que trata');
+create temp table ordens as select a.alvo, privado.operacao_marcar_ordem(a.alvo, pg_temp.id(a.n), 'Ofício sintético', null, pg_temp.id(9)) as id from (values ('conta', 3), ('estabelecimento', 23), ('vaga', 36), ('ocorrencia', 62)) a(alvo, n);
+select is((select string_agg(alvo, ' ' order by alvo) from ordens where privado.tem_relacao_com_o_caso(id, pg_temp.id(8))), 'conta estabelecimento ocorrencia vaga', 'B5 e a ordem de autoridade, a de quem ela alcança');
+select is((select count(*)::int from ordens where privado.tem_relacao_com_o_caso(id, pg_temp.id(9))), 0, 'B6 quem não tem relação lê todas');
+delete from privado.ordem_de_autoridade;
+delete from public.ocorrencia where id = pg_temp.id(63);
+
+-- ── C. Quando sai ──────────────────────────────────────────────────────────────
+create temp table ordem as select privado.operacao_marcar_ordem('vaga', pg_temp.id(31), 'Ofício sintético 31', null, pg_temp.id(9)) as id;
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where id = pg_temp.id(61);
+select pg_temp.agora('2027-01-28 06:30:00');
+select is(pg_temp.rotina(), '[]'::jsonb, 'C1 encerrado o caso, a rotina seguinte');
+select is(pg_temp.guardadas(), 'evento51 vaga31', 'C2 tira a foto, os convites e a casa; a ordem sobre a vaga segura a vaga e o evento dela');
+select is(privado.validar_expurgo_midia_perfil(pg_temp.id(81), 'midia-perfil', null), true, 'C3 e o arquivo da foto já pode ser apagado');
+select privado.operacao_encerrar_ordem((select id from ordem), pg_temp.id(9));
+select pg_temp.rotina();
+select is(pg_temp.guardadas(), null, 'C4 acabada a ordem, a guarda se esvazia');
+
+-- ── D. A cópia falha na exclusão da conta ──────────────────────────────────────
+insert into public.ocorrencia (id, tipo, turno_id, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(64), 'denuncia', pg_temp.id(5035), pg_temp.id(24), pg_temp.id(11), 'assedio', 'Relato sintético 64', '2027-01-20 12:00+00');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(37), pg_temp.id(24), g.funcao_id, '2027-02-10 21:00+00', '2027-02-11 02:00+00', 'Rua Sintética 37', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Responsável 37', 'urgencia', gen_random_uuid(), pg_temp.id(4), '2027-01-19 12:00+00', 'publicada' from public.vaga g where g.id = pg_temp.id(34);
+insert into privado.vaga_ocultada (vaga_id, ocorrencia_id) select pg_temp.id(37), pg_temp.id(64);
+alter table privado.guarda_da_apuracao add constraint falha_sintetica check (false) not valid;
+select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(4)), 'D1 a cópia falha, e a conta fecha na hora');
+select is(pg_temp.textos(37), '[removido por exclusão de conta]|[removido por exclusão de conta]', 'D2 o texto já não aparece no app');
+select is((select dados ->> 'local' || ' ' || (dados ->> 'responsavel_local') || ' ' || tentativas from privado.guarda_pendente where origem_id = pg_temp.id(37)), 'Rua Sintética 37 Responsável 37 0', 'D3 e o original fica pendente');
+select is((select detalhes from privado.falha_execucao where codigo = 'guarda_nao_gravada'), '{"origem": "vaga", "sqlstate": "23514"}'::jsonb, 'D4 a equipe é avisada, sem dado pessoal');
+
+-- ── E. A cópia falha na rotina de 15 dias ──────────────────────────────────────
+update public.usuario set anonimizado_em = '2027-01-12 12:00+00' where id = pg_temp.id(4);
+update public.estabelecimento set sem_membros_em = '2027-01-12 12:00+00' where id = pg_temp.id(24);
+select pg_temp.agora('2027-01-29 06:30:00');
+select is(pg_temp.rotina(), '[]'::jsonb, 'E1 a rotina não para: as outras peças seguem');
+select is(pg_temp.textos(35) || ' ' || (select nome from public.estabelecimento where id = pg_temp.id(24)), '[removido por exclusão de conta]|[removido por exclusão de conta] Conta encerrada', 'E2 o texto sai do app no prazo');
+select is(pg_temp.pendentes() || ' / ' || (select max(tentativas) from privado.guarda_pendente), 'estabelecimento24 vaga35 vaga37 / 1', 'E3 o que não se copiou fica pendente, e a tentativa de hoje foi contada');
+select is((select count(*)::int from privado.convite_membro where id = pg_temp.id(74)), 1, 'E4 o convite que não se copiou não se apaga');
+select is(privado.validar_expurgo_midia_perfil(pg_temp.id(84), 'midia-perfil', null), false, 'E5 nem o arquivo da foto');
+alter table privado.guarda_da_apuracao drop constraint falha_sintetica;
+select pg_temp.agora('2027-01-30 06:30:00');
+select pg_temp.rotina(), privado.validar_expurgo_midia_perfil(pg_temp.id(84), 'midia-perfil', null);
+select is(coalesce(pg_temp.pendentes(), '-') || ' / ' || pg_temp.guardadas(), '- / convite74 estabelecimento24 foto84 vaga35 vaga37', 'E6 no dia seguinte, com a guarda boa, tudo vai para ela');
+select is((select nunca_antes_de from privado.guarda_da_apuracao where origem_id = pg_temp.id(37)), '2027-02-12 06:30+00'::timestamptz, 'E7 com o prazo contado da exclusão, e não da nova tentativa');
+
+-- ── F. Não dá para saber se há caso; e nem a pendência se grava ────────────────
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where id in (pg_temp.id(62), pg_temp.id(64));
+insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, recado, expira_em, criada_em, respondida_em, chave, estado)
+values (pg_temp.id(41), pg_temp.id(36), pg_temp.id(112), pg_temp.id(23), pg_temp.id(3), 'Recado sintético 41', '2026-10-02 12:00+00', '2026-10-01 12:00+00', '2026-10-01 13:00+00', gen_random_uuid(), 'recusada');
+alter table public.ocorrencia rename column chamada_id to chamada_id_993;
+select lives_ok('select privado.limpar_chamadas_expurgadas(90)', 'F1 sem dar para saber se há caso, a rotina das chamadas segue');
+select is((select coalesce(recado, 'sem recado') from public.chamada where id = pg_temp.id(41)) || ' / ' || pg_temp.pendentes(), 'sem recado / chamada41', 'F2 o recado sai do app, fica pendente, e a chamada espera por ele');
+create or replace function pg_temp.quebra() returns trigger language plpgsql as $$ begin raise exception 'falha sintética'; end $$;
+create trigger quebra before insert on privado.guarda_pendente for each row execute function pg_temp.quebra();
+update public.chamada set recado = null where false;
+select throws_ok(format('update public.vaga set local = %L where id = %L', '[removido por exclusão de conta]', pg_temp.id(36)), null, null, 'F3 se nem a pendência se grava, a rotina para sem apagar');
+drop trigger quebra on privado.guarda_pendente;
+alter table public.ocorrencia rename column chamada_id_993 to chamada_id;
+select is(pg_temp.rotina(), '[]'::jsonb, 'F4 na rotina seguinte, dá para saber');
+select is(coalesce(pg_temp.pendentes(), '-') || ' ' || (select count(*) from privado.guarda_da_apuracao where origem = 'chamada') || ' ' || (select count(*) from public.chamada where id = pg_temp.id(41)), '- 0 0', 'F5 não há caso: o recado se apaga, e a chamada também');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) p, unnest(array['select', 'insert', 'update', 'delete']) x where has_table_privilege(p, 'privado.guarda_pendente', x))
+        + (select count(*)::int from pg_proc f, unnest(array['anon', 'authenticated', 'service_role']) p where f.pronamespace = 'privado'::regnamespace
+             and f.proname in ('guardar_peca', 'avisar_guarda_nao_gravada', 'concluir_guarda_pendente', 'tem_relacao_com_o_caso') and has_function_privilege(p, f.oid, 'execute')), 0, 'F6 nenhum papel do app nem do serviço alcança a pendência');
+select * from finish();
+rollback;
