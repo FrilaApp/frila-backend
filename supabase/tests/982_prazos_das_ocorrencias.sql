@@ -253,9 +253,9 @@ select is((select presa_por from privado.ocorrencias_vencidas(pg_temp.id(585))),
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select pg_temp.id(n), pg_temp.id(23), 'profissional', 'foto_perfil', 'sintetico/982-' || n || '.jpg', 'image/jpeg', 1000, 'recusada' from unnest(array[701, 702]) n;
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, criada_em, motivo) values (pg_temp.id(703), 'denuncia', pg_temp.id(12), pg_temp.id(23), pg_temp.id(702), '2032-06-01', 'outro');
-insert into privado.decisao_da_foto (midia_id, situacao, em) values (pg_temp.id(701), 'escondido', '2032-06-16 12:00:00+00'), (pg_temp.id(701), 'retirado', '2032-06-16 12:00:01+00'), (pg_temp.id(702), 'escondido', '2032-06-01');
+insert into privado.decisao_da_foto (midia_id, situacao, em) values (pg_temp.id(701), 'retirado', '2032-06-16 12:00:00+00'), (pg_temp.id(701), 'voltou', '2032-06-16 12:00:01+00'), (pg_temp.id(702), 'retirado', '2032-06-01');
 select is(privado.apagar_decisoes_da_foto_vencidas(), 1, 'J1 sai uma');
-select is((select string_agg(right(midia_id::text, 3) || ' ' || situacao, ', ' order by id) from privado.decisao_da_foto), '701 retirado, 702 escondido', 'J2 a de 5 anos; ficam a de 5 anos menos 1 s e a da foto com denúncia aberta');
+select is((select string_agg(right(midia_id::text, 3) || ' ' || situacao, ', ' order by id) from privado.decisao_da_foto), '701 voltou, 702 retirado', 'J2 a de 5 anos; ficam a de 5 anos menos 1 s e a da foto com denúncia aberta');
 
 -- ── G. Quem pode ───────────────────────────────────────────────────────────────
 select ok((select privado.executar_retencao_diaria()) ? 'ocorrencias_vencidas', 'G1 o passo está na rotina diária');
