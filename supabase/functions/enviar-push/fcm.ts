@@ -153,10 +153,23 @@ const MARGEM_PADRAO_MS = 300_000; // 5 min antes de expirar: não usa um token q
 interface TokenGuardado {
   token: string;
   expiraEmMs: number;
+  // Ressalva 4: o token guardado leva junto a conta (e-mail + projeto) a que pertence, para a segunda
+  // conta na mesma instância não usar o token da primeira. Só em memória, nunca em corpo nem log.
+  conta: string;
 }
 
 let tokenGuardado: TokenGuardado | null = null;
+// Ressalva 3: a busca em andamento, por conta. Duas invocações juntas numa instância nova esperam a mesma
+// ida ao Google em vez de abrir duas. Uma busca que falha não fica presa (é limpa no finally).
+let buscaEmAndamento:
+  | { conta: string; promessa: Promise<{ token: string; validoPorSegundos: number }> }
+  | null = null;
 let instanciaFria = true;
+
+// Identidade da conta de serviço, só para casar o cache (memória; nunca sai em corpo nem log).
+function chaveDaConta(sa: FcmServiceAccount): string {
+  return `${sa.client_email}\u0000${sa.project_id}`;
+}
 
 /** Devolve true na primeira vez na instância (partida fria) e false nas seguintes. */
 export function marcarUsoDaInstancia(): boolean {
@@ -168,11 +181,13 @@ export function marcarUsoDaInstancia(): boolean {
 /** Esquece o token guardado (ao renovar depois de um 401). */
 export function invalidarTokenDeAcesso(): void {
   tokenGuardado = null;
+  buscaEmAndamento = null;
 }
 
 /** Zera o cache e a marca de instância fria. Só para os testes simularem uma instância nova. */
 export function reiniciarCacheDeToken(): void {
   tokenGuardado = null;
+  buscaEmAndamento = null;
   instanciaFria = true;
 }
 
@@ -186,12 +201,26 @@ export async function obterTokenDeAcesso(
   agoraMs: number = Date.now(),
   margemMs: number = MARGEM_PADRAO_MS,
 ): Promise<string> {
-  if (tokenGuardado && tokenGuardado.expiraEmMs - margemMs > agoraMs) {
+  const conta = chaveDaConta(sa);
+  // Cache válido só se for da MESMA conta (ressalva 4).
+  if (tokenGuardado && tokenGuardado.conta === conta && tokenGuardado.expiraEmMs - margemMs > agoraMs) {
     return tokenGuardado.token;
   }
-  const { token, validoPorSegundos } = await trocarJwtPorToken(sa, fetchFn);
-  tokenGuardado = { token, expiraEmMs: agoraMs + validoPorSegundos * 1000 };
-  return token;
+  // Já há uma busca em andamento para esta conta: espera por ela em vez de abrir outra (ressalva 3).
+  if (buscaEmAndamento && buscaEmAndamento.conta === conta) {
+    return (await buscaEmAndamento.promessa).token;
+  }
+  const promessa = trocarJwtPorToken(sa, fetchFn);
+  buscaEmAndamento = { conta, promessa };
+  let resultado: { token: string; validoPorSegundos: number };
+  try {
+    resultado = await promessa;
+  } finally {
+    // Some com a busca em andamento desta conta, dê certo ou falhe: falha não fica presa na memória.
+    if (buscaEmAndamento && buscaEmAndamento.promessa === promessa) buscaEmAndamento = null;
+  }
+  tokenGuardado = { token: resultado.token, expiraEmMs: agoraMs + resultado.validoPorSegundos * 1000, conta };
+  return resultado.token;
 }
 
 export async function sendFcmMessage(

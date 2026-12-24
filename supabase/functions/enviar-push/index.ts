@@ -1082,11 +1082,26 @@ export async function processarEnvioPush(
           { apiUrl: deps.fcmApiUrl, fetchFn },
         );
       // Busca o token só agora (há aparelho capaz). O FCM recusa com 401 um token vencido no meio do uso:
-      // descarta o do cache, renova UMA vez na invocação e tenta de novo (sem laço).
+      // descarta o do cache, renova UMA vez na invocação e tenta de novo (sem laço). Dois cuidados:
+      //  - nem todo 401 é do token: THIRD_PARTY_AUTH_ERROR é a chave do iPhone errada no Firebase; renovar
+      //    aí só joga fora um token bom a cada invocação e a lentidão volta. Não renova nesse caso.
+      //  - se a renovação falhar, trata SÓ este aparelho como falha e segue, sem derrubar a invocação:
+      //    um aparelho que já aceitou nesta rodada não pode ser reenviado na próxima (sem push repetido).
       let resultado: FcmSendResult = await enviarPara(await garantirToken());
-      if (resultado.status === 401 && !renovouToken) {
+      if (
+        resultado.status === 401 && !renovouToken &&
+        resultado.error !== "THIRD_PARTY_AUTH_ERROR"
+      ) {
         renovouToken = true;
-        resultado = await enviarPara(await garantirToken(true));
+        try {
+          resultado = await enviarPara(await garantirToken(true));
+        } catch (err) {
+          if (err instanceof FalhaOAuth) {
+            resultado = { ok: false, status: 0, transient: true, error: "renovacao_oauth_falhou" };
+          } else {
+            throw err;
+          }
+        }
       }
 
       if (resultado.ok) {

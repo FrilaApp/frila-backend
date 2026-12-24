@@ -24,7 +24,7 @@ import {
   GravarAceitePushParams,
   VariaveisDoTexto,
 } from "./index.ts";
-import { FcmServiceAccount, FcmMessagePayload, sendFcmMessage, getAccessToken, reiniciarCacheDeToken } from "./fcm.ts";
+import { FcmServiceAccount, FcmMessagePayload, sendFcmMessage, getAccessToken, obterTokenDeAcesso, reiniciarCacheDeToken } from "./fcm.ts";
 
 const SEGREDO_TESTE = "frila-teste-segredo-agendador-local";
 
@@ -4441,4 +4441,152 @@ Deno.test("push lazy 5/5: o corpo traz só os números e a marca, sem token, e-m
   assert(!corpo.includes("access-token-NAO-DEVE-VAZAR"), "o token do FCM não pode aparecer no corpo");
   assert(!corpo.includes("device-token-NAO-DEVE-VAZAR"), "o token do aparelho não pode aparecer no corpo");
   assert(!corpo.includes(sa.client_email), "o e-mail da conta de serviço não pode aparecer no corpo");
+});
+
+// ── Ressalvas do Revisor no #845 (um teste por ressalva; cada um cai sem o respectivo conserto) ──
+
+Deno.test("push ressalva 1/4: renovação do token que falha não derruba a invocação nem reenvia o aparelho que já aceitou", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  let tokenCalls = 0;
+  const fcmTokens: string[] = [];
+  // 1º aparelho (tokA) aceita; 2º (tokB) devolve 401; a renovação (2ª ida ao OAuth) falha.
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url.includes("/rest/v1/notificacao")) {
+      return Promise.resolve(new Response(JSON.stringify([{
+        id: "b1000000-0000-4000-8000-000000000001", usuario_id: "u1000000-0000-4000-8000-000000000001",
+        tipo: "confirmacao", referencia_id: "r1000000-0000-4000-8000-000000000001", payload: {},
+        tentativas: 0, estado_entrega: "pendente", proxima_tentativa_em: null,
+      }]), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url.includes("/rest/v1/dispositivo")) {
+      return Promise.resolve(new Response(JSON.stringify([
+        { id: "a1000000-0000-4000-8000-00000000000a", token_fcm: "tokA", plataforma: "ios" },
+        { id: "a1000000-0000-4000-8000-00000000000b", token_fcm: "tokB", plataforma: "ios" },
+      ]), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url === "http://mock-oauth/token") {
+      tokenCalls++;
+      if (tokenCalls === 1) {
+        return Promise.resolve(new Response(JSON.stringify({ access_token: "tok-1", expires_in: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } }));
+      }
+      return Promise.reject(new Error("renovação falhou"));
+    }
+    if (url.includes("messages:send")) {
+      const tok = JSON.parse(String(init?.body ?? "{}"))?.message?.token;
+      fcmTokens.push(tok);
+      if (tok === "tokA") {
+        return Promise.resolve(new Response(JSON.stringify({ name: "projects/p/messages/m1" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ error: { status: "UNAUTHENTICATED" } }), { status: 401, headers: { "Content-Type": "application/json" } }));
+    }
+    return Promise.reject(new Error(`URL não tratada: ${url}`));
+  };
+
+  const chamadasAceite: GravarAceitePushParams[] = [];
+  const res = await processarEnvioPush(reqPush(), {
+    serviceAccount: sa, fetchFn: mockFetch, sqlClient: criarMockSqlClient({ chamadasAceite }), agendadorSecret: SEGREDO_TESTE,
+  });
+
+  // Sem o conserto: a renovação lança e a invocação sai 500 sem gravar nada (notificação volta e o tokA é reenviado).
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json.relatorio[0].status, "enviada", "o aparelho que aceitou grava a notificação como enviada");
+  assertEquals(chamadasAceite.length, 1, "o aceite foi gravado, então a notificação não volta pela fila");
+  // tokA é enviado uma vez só (sem reenvio na próxima rodada).
+  assertEquals(fcmTokens.filter((t) => t === "tokA").length, 1);
+});
+
+Deno.test("push ressalva 2/4: 401 THIRD_PARTY_AUTH_ERROR (chave do iPhone errada) não renova o token", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  let tokenCalls = 0;
+  const mockFetch: typeof fetch = (input: RequestInfo | URL) => {
+    const url = input.toString();
+    if (url.includes("/rest/v1/notificacao")) {
+      return Promise.resolve(new Response(JSON.stringify([{
+        id: "b1000000-0000-4000-8000-000000000001", usuario_id: "u1000000-0000-4000-8000-000000000001",
+        tipo: "confirmacao", referencia_id: "r1000000-0000-4000-8000-000000000001", payload: {},
+        tentativas: 0, estado_entrega: "pendente", proxima_tentativa_em: null,
+      }]), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url.includes("/rest/v1/dispositivo")) {
+      return Promise.resolve(new Response(JSON.stringify([
+        { id: "a1000000-0000-4000-8000-00000000000a", token_fcm: "tokA", plataforma: "ios" },
+      ]), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url === "http://mock-oauth/token") {
+      tokenCalls++;
+      return Promise.resolve(new Response(JSON.stringify({ access_token: "tok-1", expires_in: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url.includes("messages:send")) {
+      // 401 do FCM porque a chave APNs do Firebase está errada — não é token vencido.
+      return Promise.resolve(new Response(JSON.stringify({ error: { status: "UNAUTHENTICATED", details: [{ errorCode: "THIRD_PARTY_AUTH_ERROR" }] } }), { status: 401, headers: { "Content-Type": "application/json" } }));
+    }
+    return Promise.reject(new Error(`URL não tratada: ${url}`));
+  };
+
+  const res = await processarEnvioPush(reqPush(), {
+    serviceAccount: sa, fetchFn: mockFetch, sqlClient: criarMockSqlClient(), agendadorSecret: SEGREDO_TESTE,
+  });
+
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json.relatorio[0].detalhe, "THIRD_PARTY_AUTH_ERROR");
+  // Sem o conserto: cada 401 desses renova e joga fora um token bom (tokenCalls viraria 2).
+  assertEquals(tokenCalls, 1, "não renova o token num 401 que não é de token vencido");
+});
+
+Deno.test("push ressalva 3/4: duas buscas juntas na instância fria fazem uma ida só ao Google (e falha não fica presa)", async () => {
+  const sa = await gerarContaDeServicoTeste();
+
+  // (a) dedup: duas chamadas concorrentes, uma ida só.
+  reiniciarCacheDeToken();
+  let n = 0;
+  const fetchLento: typeof fetch = (input: RequestInfo | URL) => {
+    if (input.toString() === "http://mock-oauth/token") {
+      n++;
+      const atual = n;
+      return new Promise((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ access_token: `tok-${atual}`, expires_in: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } })), 20));
+    }
+    return Promise.reject(new Error("só token"));
+  };
+  const [a, b] = await Promise.all([obterTokenDeAcesso(sa, fetchLento), obterTokenDeAcesso(sa, fetchLento)]);
+  assertEquals(n, 1, "sem o conserto, as duas concorrentes abririam duas idas ao Google");
+  assertEquals(a, b);
+
+  // (b) a busca que falha não fica presa: a próxima tenta de novo e vai.
+  reiniciarCacheDeToken();
+  let falhar = true;
+  const fetchFalha: typeof fetch = (input: RequestInfo | URL) => {
+    if (input.toString() === "http://mock-oauth/token") {
+      if (falhar) return Promise.reject(new Error("rede caiu"));
+      return Promise.resolve(new Response(JSON.stringify({ access_token: "tok-ok", expires_in: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return Promise.reject(new Error("só token"));
+  };
+  await assertRejects(() => obterTokenDeAcesso(sa, fetchFalha));
+  falhar = false;
+  assertEquals(await obterTokenDeAcesso(sa, fetchFalha), "tok-ok", "uma busca falha não deixa a próxima presa");
+});
+
+Deno.test("push ressalva 4/4: o token guardado é por conta — a segunda conta não usa o token da primeira", async () => {
+  reiniciarCacheDeToken();
+  const saA = await gerarContaDeServicoTeste();
+  const saB: FcmServiceAccount = { ...saA, client_email: "outra@conta.iam.gserviceaccount.com", project_id: "outro-projeto" };
+  let n = 0;
+  const f: typeof fetch = (input: RequestInfo | URL) => {
+    if (input.toString() === "http://mock-oauth/token") {
+      n++;
+      return Promise.resolve(new Response(JSON.stringify({ access_token: `tok-${n}`, expires_in: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return Promise.reject(new Error("só token"));
+  };
+  const a = await obterTokenDeAcesso(saA, f);
+  const b = await obterTokenDeAcesso(saB, f);
+  // Sem o conserto: o cache ignora a conta, a 2ª volta com o token da 1ª e n fica em 1.
+  assertEquals(n, 2, "conta diferente força nova busca");
+  assertEquals(a, "tok-1");
+  assertEquals(b, "tok-2");
 });
