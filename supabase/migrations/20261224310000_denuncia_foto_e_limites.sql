@@ -421,29 +421,42 @@ $b$),
 $b$
     || substr(v_antes, v_fim);
 
-  -- A mesma lista de regras no arquivo dos dados, se ele já estiver neste banco (20261224290000).
-  v_antes := pg_get_functiondef(to_regprocedure('privado.regra_da_comunidade(text)'));
-  if v_antes not like '%''crianca''%' then
-    if regexp_count(v_antes, E'\n +end\n') <> 1 then
-      raise exception 'regra_da_comunidade: a lista não está como esperado';
-    end if;
-    execute regexp_replace(v_antes, E'\n( +)end\n', E'\n\\1  when ''crianca''          then ''proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes''\n\\1end\n');
+  -- As frases da má-fé no arquivo dos dados (20261224300500).
+  v_antes := pg_get_functiondef('privado.decisoes_sobre_conteudo(uuid)'::regprocedure);
+  if regexp_count(v_antes, 'from linha l\M') <> 1 then
+    raise exception 'decisoes_sobre_conteudo: o fim não está como esperado';
   end if;
+  execute regexp_replace(v_antes, 'from linha l\M', 'from (select x.em, x.texto from linha x union all select m.em, m.texto from privado.ma_fe_no_arquivo(p_usuario) m) l');
 
-  -- E as frases da má-fé, no mesmo arquivo.
-  v_antes := pg_get_functiondef(to_regprocedure('privado.decisoes_sobre_conteudo(uuid)'));
-  if v_antes not like '%ma_fe_no_arquivo%' then
-    if regexp_count(v_antes, 'from linha l\M') <> 1 then
-      raise exception 'decisoes_sobre_conteudo: o fim não está como esperado';
-    end if;
-    execute regexp_replace(v_antes, 'from linha l\M', 'from (select x.em, x.texto from linha x union all select m.em, m.texto from privado.ma_fe_no_arquivo(p_usuario) m) l');
+  -- A regra de crianças e adolescentes só entra pela decisão, que confere se alguém olhou o caso. Gravada à parte, ela pularia essa conferência.
+  v_antes := pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure);
+  if regexp_count(v_antes, 'if privado\.regra_da_comunidade\(operacao_gravar_regra\.regra\) is null then') <> 1 then
+    raise exception 'operacao_gravar_regra: a conferência da regra não está como esperado';
   end if;
+  execute replace(v_antes, 'if privado.regra_da_comunidade(operacao_gravar_regra.regra) is null then', 'if operacao_gravar_regra.regra = ''crianca'' or privado.regra_da_comunidade(operacao_gravar_regra.regra) is null then');
 end $troca$;
+
+-- A lista das regras no arquivo dos dados (20261224290000), com a de crianças e adolescentes.
+create or replace function privado.regra_da_comunidade(p_chave text)
+returns text language sql immutable set search_path to '' as $$
+  select case p_chave
+           when 'conteudo_intimo'  then 'proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização'
+           when 'ofensa'           then 'proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa'
+           when 'discriminacao'    then 'proíbem discriminar por sexo, origem, raça, cor, idade, deficiência, estado civil, situação familiar, religião, orientação sexual ou aparência física'
+           when 'violencia'        then 'proíbem publicar atos de violência'
+           when 'contato'          then 'proíbem inserir dados de contato direto em textos livres'
+           when 'golpe'            then 'proíbem pedir adiantamentos financeiros, códigos de verificação, senhas de acesso, dados bancários ou divulgar vagas falsas'
+           when 'dado_de_terceiro' then 'proíbem divulgar fotos, documentos ou dados de terceiros sem a expressa e comprovada autorização do titular'
+           when 'crianca'          then 'proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes'
+         end
+$$;
 
 -- ── 6. Quem executa ────────────────────────────────────────────────────────────
 
 comment on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) is
   'Registra denúncia contra a outra parte (RF26, RN13, RN15, UC17), opcionalmente ligada a turno, foto, chamada ou vaga, e enfileira o e-mail à Equipe Frila só com o id (RN15). Com a chave ligada, esconde na hora o conteúdo indicado nos motivos conteudo_intimo e violencia_mulher (0.2.139), e a foto de perfil em qualquer motivo, dentro do limite do dia. parece_menor (0.2.141): sim separa o caso. Idempotente pela chave do app. Devolve o Protocolo.';
+comment on function privado.operacao_gravar_regra(uuid, text, uuid) is
+  'Grava, ou corrige, a regra que a equipe aplicou ao retirar um conteúdo. As chaves são as de privado.regra_da_comunidade, menos crianca, que só entra por privado.operacao_decidir_denuncia. Só o service_role executa.';
 comment on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text, boolean, text) is
   'A Equipe Frila decide o conteúdo de uma denúncia urgente, ou a foto de perfil denunciada por qualquer motivo: retirar ou manter, com o motivo concreto que vai aos dois lados, ou fora_do_frila, só nos motivos com prazo em lei, quando não há o que esconder (aí o motivo é só a justificativa interna). Exige operador da equipe sem relação com o caso. outras_ids são as outras denúncias abertas do mesmo conteúdo que a decisão também responde; se faltar alguma, recusa e diz quais. motivo_publico, ao manter: quem decide conferiu que o motivo pode ser lido por quem denunciar o mesmo depois. regra, obrigatória ao retirar: o item da seção 1 das Regras da Comunidade que o conteúdo descumpre, escolhido por quem decide; vai a quem publicou. A regra crianca só depois de o caso ser liberado por privado.operacao_separar_denuncia. Sem confirmacao, nada muda: a resposta traz os e-mails que sairiam e o código que confirma aquele resultado. Com ele, encerra as denúncias e enfileira os e-mails. Repetir não muda nada.';
 

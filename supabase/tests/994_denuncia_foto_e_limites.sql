@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-994';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(168);
+select plan(171);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99400000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -426,26 +426,17 @@ select is((select dados ->> 'regra' from carta where para = 58 and tipo = 'retir
 select pg_temp.f('h8', 14, 59);
 select is(array(select left(pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L, regra => %L)', pg_temp.oc('h8'), 'retirar', 'A foto mostra o salão vazio', pg_temp.id(8), r)), 1)
                   from unnest(array['ofensa', 'discriminacao', 'conteudo_intimo', 'violencia', 'contato', 'golpe', 'dado_de_terceiro']) r), array_fill('{'::text, array[7]), 'H8 as outras sete continuam');
-do $$ begin
-  if to_regprocedure('privado.decisoes_sobre_conteudo(uuid)') is not null then
-    execute 'create function pg_temp.decisoes(uuid) returns jsonb language sql as ''select privado.decisoes_sobre_conteudo($1)''';
-  else
-    execute 'create function pg_temp.decisoes(uuid) returns jsonb language sql as ''select coalesce(jsonb_agg(m.texto order by m.em, m.texto), ''''[]'''') from privado.ma_fe_no_arquivo($1) m''';
-  end if;
-  if to_regprocedure('privado.regra_da_comunidade(text)') is not null then
-    execute 'create function pg_temp.no_arquivo() returns text language sql as ''select privado.regra_da_comunidade(''''crianca'''')''';
-  else
-    execute 'create function pg_temp.no_arquivo() returns text language sql as ''select ''''proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes''''''';
-  end if;
-end $$;
-select is(pg_temp.no_arquivo(), 'proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes', 'H9 o arquivo dos dados, quando já existe a lista dele, diz a mesma frase');
+select is(privado.regra_da_comunidade('crianca'), 'proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes', 'H9 o arquivo dos dados diz a mesma frase');
+select ok(privado.decisoes_sobre_conteudo(pg_temp.id(58))::text like '%porque as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes.%', 'H9b e ela chega a quem publicou');
+select is(pg_temp.tenta(format('select to_jsonb(privado.operacao_gravar_regra(%L, %L, %L))', pg_temp.oc('h1'), r, pg_temp.id(8))), quer, 'H9c gravada à parte, a regra ' || r || ': ' || quer)
+  from (values ('crianca', 'campo_invalido regra'), ('ofensa', 'true')) x (r, quer);
 
 select pg_temp.agora('2027-05-10 12:00:00');
-select is((select array_agg(x order by n) from jsonb_array_elements_text(pg_temp.decisoes(pg_temp.id(1))) with ordinality e (x, n) where x like '%má-fé%' or x like 'Até %'),
+select is((select array_agg(x order by n) from jsonb_array_elements_text(privado.decisoes_sobre_conteudo(pg_temp.id(1))) with ordinality e (x, n) where x like '%má-fé%' or x like 'Até %'),
   array(select format('Em %s, a equipe concluiu que a sua denúncia de protocolo %s foi feita de má-fé. Motivo: O relato descreve um fato que não aconteceu.', dia, upper(left(pg_temp.oc(k)::text, 8)))
           from (values (1, '02/02/2027', 'nc41'), (2, '05/02/2027', 'nc43'), (3, '03/05/2027', 'nc44'), (4, '04/05/2027', 'nc45')) x (n, dia, k) order by n)
   || 'Até 01/08/2027, as fotos que você denunciar por motivo comum esperam a análise da equipe antes de sair do ar.'::text, 'H10 o arquivo dos dados de quem denunciou diz a decisão e até quando; a desfeita não aparece');
-select is((select count(*)::int from jsonb_array_elements_text(pg_temp.decisoes(pg_temp.id(12))) x where x like '%má-fé%'), 0, 'H11 e o de quem não teve má-fé, nada');
+select is((select count(*)::int from jsonb_array_elements_text(privado.decisoes_sobre_conteudo(pg_temp.id(12))) x where x like '%má-fé%'), 0, 'H11 e o de quem não teve má-fé, nada');
 
 -- ── I. Sigilo e permissões ────────────────────────────────────────────────────
 select ok((select string_agg(privado.meus_dados(pg_temp.id(n))::text || pg_temp.como(n, 'select public.situacao_da_conta()')::text || pg_temp.como(n, 'select public.minhas_midias()')::text, ' ') from unnest(array[11, 31, 46, 58]) n)
