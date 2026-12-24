@@ -37,7 +37,7 @@ no `frila-dev` é dívida que alguém descobre no pior momento.
 
 ### A exceção: as contas de revisão em produção
 
-As duas contas de demonstração (cartão `7gpPBgTH`, do quadro antigo do Trello, já apagado)
+As duas contas de demonstração
 são a **única** exceção à frase acima, e elas vão para o `frila-prod` de propósito. A App
 Store exige que o revisor use o app inteiro (diretriz 2.1). A entrada do Frila é por e-mail
 e senha e, em aparelho novo, pede um código que chega por e-mail; o revisor não tem a caixa
@@ -277,7 +277,7 @@ transação) antes de chamar a regra.
 | Ana na `d…07` | geolocalizado, 45 m | `verificado` | O caminho feliz. Guarda a **distância**, nunca a coordenada |
 | João na `d…03` | geolocalizado, 80 m | `verificado` | Check-out a 120 m: sai do local e encerra assim mesmo |
 | Heitor na `d…03` | manual, confirmado pelo contratante | `verificado` | Sem GPS, com prova |
-| Carla na `d…03` | manual, sem confirmação | `nao_verificado` | O contratante não respondeu até o fim. Não vira presença por decurso de prazo: vira `nao_verificado` (decisão do cartão `8zLfn0mt`, critério 1; quadro antigo do Trello, já apagado) |
+| Carla na `d…03` | manual, sem confirmação | `nao_verificado` | O contratante não respondeu até o fim. Não vira presença por decurso de prazo: vira `nao_verificado` |
 | Heitor na `d…08` | manual, sem confirmação | `pendente` | O turno está acontecendo e a casa ainda pode confirmar |
 | Bruno na `d…03` | nenhum | `nao_verificado` | **O turno que aconteceu e não tem prova.** É o que costuma faltar num cenário montado às pressas |
 | Léo na `d…03` | — | — | Posição cancelada com `falta = true`. Sem turno |
@@ -312,7 +312,6 @@ A suspensão da Elisa **não tem ocorrência**, e não é esquecimento:
 `ocorrencia.autor_id` é `not null` e referencia `usuario`, e não existe conta de
 plataforma para assinar uma suspensão decidida pela Equipe Frila. Ou o modelo ganha
 essa conta, ou `autor_id` passa a aceitar nulo para os tipos decididos pela plataforma.
-Estava comentado no cartão `Cc2XYCi0`, do quadro antigo do Trello, já apagado.
 
 ---
 
