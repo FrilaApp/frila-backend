@@ -14,6 +14,7 @@ A caixa oficial (`suporte@frilabr.com`) e a fila de ocorrências do banco de dad
 |---|---|---|
 | **Denúncia de conteúdo (vagas)** | **Até 24 horas** | Diretriz 1.2 da App Store |
 | **Denúncia entre partes com foto (`midia_id`) ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`** | **Até 24 horas** | Regra do Cauê, 24/11/2026 (alerta `moderacao_vencida`) |
+| **Denúncia de motivo `conteudo_intimo` ou `violencia_mulher`** | **2 ou 6 horas com o conteúdo no ar; 24 horas depois de escondido** | Decreto 12.976/2026, arts. 7º e 12 (`privado.denuncia_decidir_ate`, contrato 0.2.139) |
 | **Denúncia entre partes de motivo `outro` sem foto** | **Até 5 dias úteis** | RN13 / RF26 / UC17 |
 | **Contestação de suspensão** | **Até 5 dias úteis** | RN13 / UC15 |
 | **Revisão de despacho ("Por que recebo vagas")** | **Até 5 dias úteis** | RF27 / LGPD art. 20 |
@@ -31,7 +32,7 @@ Os operadores devem executar o script `consultar-ocorrencias.sql` via console ou
 psql -f supabase/operacao/consultar-ocorrencias.sql
 ```
 
-A consulta classifica por prioridade, destacando chamados com prazo crítico de 24h (Diretriz 1.2 e denúncia com foto ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`) antes dos demais prazos regulamentares de 5 dias úteis (suporte, LGPD e denúncia de motivo `outro` sem foto). O `prioridade_sla` de denúncia usa a mesma regra do alerta `moderacao_vencida` e de `privado.moderacao_pendente` (`privado.denuncia_prazo_ate`).
+A consulta classifica por prioridade, destacando chamados com prazo crítico de 24h (Diretriz 1.2 e denúncia com foto ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`) antes dos demais prazos regulamentares de 5 dias úteis (suporte, LGPD e denúncia de motivo `outro` sem foto). O `prioridade_sla` de denúncia usa a mesma regra do alerta `moderacao_vencida` e de `privado.moderacao_pendente` (`privado.denuncia_decidir_ate`).
 
 Campos retornados na consulta:
 - `ocorrencia_id`: identificador UUID único da ocorrência no banco.
@@ -56,6 +57,29 @@ psql -c "select * from (...) where tipo = 'suporte' and origem = 'app'"
 ```
 
 > 🔒 **Sigilo e LGPD (RN15):** Os relatos dos usuários contêm dados pessoais e confidenciais. É expressamente vedado compartilhar prints ou textos de relatos fora do ambiente operacional seguro.
+
+### Decidir uma denúncia de imagem íntima ou de violência contra a mulher
+
+Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retirar` ou `manter`.
+
+```bash
+./scripts/moderar.sh retirar <protocolo> <operador> "<motivo concreto>"
+./scripts/moderar.sh manter  <protocolo> <operador> "<motivo concreto>"
+```
+
+- **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
+- **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
+- **Ao retirar, escolha a regra.** O comando mostra os itens da seção 1 das Regras da Comunidade e pede o número. Quem publicou lê essa regra no e-mail e no arquivo dos dados. Escolha pelo que o conteúdo mostra, e nunca pelo motivo marcado na denúncia.
+- **Outras denúncias do mesmo conteúdo:** a recusa `outras_denuncias_abertas` lista os protocolos. Leia cada uma e repita com todos, separados por vírgula.
+- **Encerrar não decide.** Com o conteúdo escondido, `encerrar` é recusado (`conteudo_sem_decisao`).
+- **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila por 24 horas. O e-mail da equipe diz se quem denunciou já recebeu o motivo da decisão anterior. **Recebeu:** leia; se houver fato novo, decida, e o motivo novo vai por e-mail; se não houver, encerre. **Não recebeu:** decida, para a pessoa ter resposta.
+- **O motivo pode ser reaproveitado?** Ao manter, o comando pergunta se ele cita alguém, ou algo que só aquela denúncia contou. Na dúvida, responda `s`: quem repetir recebe só o recebimento.
+- **Quem publicou apagou ou trocou antes:** `manter` vale do mesmo jeito. Cada lado recebe o texto próprio para esse caso, sem dizer quem apagou.
+- **Não está no Frila:** `./scripts/moderar.sh fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder.
+- **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> "<justificativa>"`.
+- **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
+- **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar` e `moderar.sh liberar`, com protocolo, operador e justificativa. Se a resposta trouxer `ATENCAO`, nada foi escondido: tire à mão com `ocultar` ou `ocultar-texto`. A denúncia separada continua aberta e na fila (coluna `separada`) até alguém rodar `liberar`; antes disso, `encerrar` é recusado (`caso_separado`).
+- **Publicação.** A condição `decisao` se cumpre quando a função `enviar-email` desta versão roda. Se for preciso voltar a uma versão anterior dela, desligue antes a chave da denúncia urgente.
 
 ---
 
