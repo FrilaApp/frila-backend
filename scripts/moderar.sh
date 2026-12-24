@@ -6,6 +6,7 @@
 #   ./scripts/moderar.sh reexibir       <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -14,6 +15,9 @@
 #
 # As duas gravam `ocorrencia` de `suporte` assinada pelo **operador**, e não pelo alvo. As
 # duas são reversíveis, e a reexibição devolve o texto inteiro.
+#
+# `encerrar` termina a análise que não pediu nenhuma dessas ações. Não avisa ninguém, e a falta que a denúncia
+# suspendia volta a contar. Para tirar a falta de vez, `privado.anular_falta`, que também encerra a denúncia.
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -70,5 +74,11 @@ SQL
   ocultar-texto)  acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" ocultar  "${*:4}" ;;
   reexibir-texto) acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
 
-  *) sed -n '2,30p' "$0"; exit 2 ;;
+  encerrar)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
+select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid));
+SQL
+    ;;
+
+  *) sed -n '2,34p' "$0"; exit 2 ;;
 esac
