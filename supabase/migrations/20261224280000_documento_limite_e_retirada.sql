@@ -41,7 +41,7 @@ revoke all on function privado.exigir_resposta_inteira() from public, anon, auth
 grant execute on function privado.exigir_resposta_inteira() to service_role;
 
 create function privado.rede_da_requisicao(p_uid uuid)
-returns text language plpgsql stable security definer set search_path = '' as $$
+returns text language plpgsql security definer set search_path = '' as $$
 declare
   v_cabecalhos text := nullif(current_setting('request.headers', true), '');
   v_ip         text;
