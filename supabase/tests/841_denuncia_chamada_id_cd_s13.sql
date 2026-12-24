@@ -84,16 +84,16 @@ values
 
 -- ── 2. Assinatura e permissões ────────────────────────────────────────────────
 
-select has_function('public', 'denunciar', array['text', 'uuid', 'text', 'text', 'uuid', 'uuid', 'uuid', 'uuid'],
-  'public.denunciar aceita 8 parâmetros incluindo chamada_id');
+select has_function('public', 'denunciar', array['text', 'uuid', 'text', 'text', 'uuid', 'uuid', 'uuid', 'uuid', 'text', 'uuid', 'text', 'text'],
+  'public.denunciar aceita 12 parâmetros, com chamada_id (0.2.71) e os quatro da 0.2.139');
 
 select is(
-  has_function_privilege('anon', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid)', 'execute'),
+  has_function_privilege('anon', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text)', 'execute'),
   false,
   'anon não chama denunciar');
 
 select is(
-  has_function_privilege('authenticated', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid)', 'execute'),
+  has_function_privilege('authenticated', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text)', 'execute'),
   true,
   'authenticated chama denunciar');
 

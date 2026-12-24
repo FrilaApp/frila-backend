@@ -14,6 +14,7 @@ A caixa oficial (`suporte@frilabr.com`) e a fila de ocorrências do banco de dad
 |---|---|---|
 | **Denúncia de conteúdo (vagas)** | **Até 24 horas** | Diretriz 1.2 da App Store |
 | **Denúncia entre partes com foto (`midia_id`) ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`** | **Até 24 horas** | Regra do Cauê, 24/11/2026 (alerta `moderacao_vencida`) |
+| **Denúncia de motivo `conteudo_intimo` ou `violencia_mulher`** | **2 ou 6 horas com o conteúdo no ar; 24 horas depois de escondido** | Decreto 12.976/2026, arts. 7º e 12 (`privado.denuncia_decidir_ate`, contrato 0.2.139) |
 | **Denúncia entre partes de motivo `outro` sem foto** | **Até 5 dias úteis** | RN13 / RF26 / UC17 |
 | **Contestação de suspensão** | **Até 5 dias úteis** | RN13 / UC15 |
 | **Revisão de despacho ("Por que recebo vagas")** | **Até 5 dias úteis** | RF27 / LGPD art. 20 |
@@ -31,7 +32,7 @@ Os operadores devem executar o script `consultar-ocorrencias.sql` via console ou
 psql -f supabase/operacao/consultar-ocorrencias.sql
 ```
 
-A consulta classifica por prioridade, destacando chamados com prazo crítico de 24h (Diretriz 1.2 e denúncia com foto ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`) antes dos demais prazos regulamentares de 5 dias úteis (suporte, LGPD e denúncia de motivo `outro` sem foto). O `prioridade_sla` de denúncia usa a mesma regra do alerta `moderacao_vencida` e de `privado.moderacao_pendente` (`privado.denuncia_prazo_ate`).
+A consulta classifica por prioridade, destacando chamados com prazo crítico de 24h (Diretriz 1.2 e denúncia com foto ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`) antes dos demais prazos regulamentares de 5 dias úteis (suporte, LGPD e denúncia de motivo `outro` sem foto). O `prioridade_sla` de denúncia usa a mesma regra do alerta `moderacao_vencida` e de `privado.moderacao_pendente` (`privado.denuncia_decidir_ate`).
 
 Campos retornados na consulta:
 - `ocorrencia_id`: identificador UUID único da ocorrência no banco.
