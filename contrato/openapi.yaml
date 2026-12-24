@@ -4570,13 +4570,17 @@ paths:
 
         **Quando a vaga não se cancela (0.2.137):** com a presença confirmada ou a saída registrada em qualquer
         turno dela, `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. A casa ainda pode cancelar, um a
-        um, quem não teve a presença confirmada (`cancelar_posicao`). Depois de `inicio_em`, `409 vaga_encerrada`: quem
-        não veio segue por `reabrir_por_atraso`. Nos dois casos nada muda e ninguém é avisado.
+        um, quem não teve a presença confirmada (`cancelar_posicao`), mas antes do início cada lugar cancelado assim
+        **reabre** e volta a ser oferecido. Depois de `inicio_em`, `409 vaga_encerrada`: quem não veio segue por
+        `reabrir_por_atraso`, que também reabre o lugar. Nos dois casos nada muda e ninguém é avisado.
+
+        **Para o lugar não reabrir (0.2.138):** a casa usa `parar_de_procurar` antes. Ela fecha os lugares vazios, inclusive
+        o reaberto por atraso, e depois disso quem for cancelado um a um não deixa lugar aberto.
 
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
-        cancelamentos nem disparar notificações repetidas. Continua sendo `409 vaga_encerrada` se a
-        vaga já começou, ou se foi cancelada por outro autor (outro membro da casa ou moderação).
+        cancelamentos nem disparar notificações repetidas, mesmo depois do início. É `409 vaga_encerrada` se a
+        vaga foi cancelada por outro autor (outro membro da casa ou moderação).
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
         diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`. Vaga que não
@@ -4636,8 +4640,8 @@ paths:
         de sempre. Com alguém confirmado, a vaga fica `preenchida`; sem ninguém, `encerrada`.
 
         Depois disso **nenhum lugar reabre**, saia quem sair: nem em `cancelar_posicao`, nem em `reabrir_por_atraso`, nem na
-        exclusão ou na suspensão da conta de quem trabalha. A vaga sai de `vagas_abertas` na mesma hora. Se a última pessoa sair antes do início, a vaga vira
-        `encerrada`. A vaga de seleção deixa de oferecer `republicar_posicoes_restantes` (`sem_posicoes_restantes`).
+        exclusão ou na suspensão da conta de quem trabalha. A vaga sai de `vagas_abertas` na mesma hora. Se a
+        última pessoa sair antes do início, a vaga vira `encerrada`. A vaga de seleção deixa de oferecer `republicar_posicoes_restantes` (`sem_posicoes_restantes`).
 
         Idempotente: repetir, por qualquer pessoa da casa, devolve `200` com o estado de agora e a hora da primeira vez, sem
         avisar de novo. Vaga cancelada, encerrada ou que já terminou, sem a busca encerrada antes, é `409 vaga_encerrada`.
