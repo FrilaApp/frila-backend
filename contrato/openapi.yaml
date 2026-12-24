@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.134
+  version: 0.2.138
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -72,7 +72,7 @@ info:
     | 409 | `checkin_pendente` | Check-out ou confirmação de um turno que ainda não teve check-in. O código diz qual é o passo que falta |
     | 409 | `checkin_ja_confirmado` | Confirmação de um check-in geolocalizado, que já nasceu verificado. Desde a 0.2.68, também o código pedido ou lido num turno com a presença já verificada; desde a 0.2.69, a confirmação manual de turno verificado pelo código |
     | 409 | `codigo_bloqueado` | Check-in por código bloqueado no turno (0.2.68); `details`: `temporario` (3 tentativas erradas: espere o bloqueio) ou `encerrado` (2 bloqueios: o código fecha para o turno e vale a confirmação manual) |
-    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
+    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Com `details: presenca_confirmada` (0.2.136), a presença já foi confirmada ou a saída já foi registrada; em `cancelar_vaga` (0.2.137), em qualquer turno da vaga. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
     | 409 | `candidatura_indisponivel` | A candidatura foi retirada, expirou ou já foi escolhida |
     | 409 | `avaliacao_ja_registrada` | Já existe avaliação **deste lado** do turno, com outra resposta — de quem chama ou de outro membro do mesmo estabelecimento |
     | 409 | `conta_existente`, `documento_ja_cadastrado` | Cadastro repetido |
@@ -120,6 +120,25 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.138, de 24/12/2026.** Operação nova `parar_de_procurar`: a casa fecha só os lugares vazios da vaga, com as
+    candidaturas e as chamadas, antes ou depois do início. Quem já aceitou não muda, e nenhum lugar reabre depois. Com isso,
+    `reabrir_por_atraso` e `cancelar_posicao` podem responder `reaberta: false` também nessa vaga. O painel ganha
+    `busca_encerrada_em` e `posicoes_abertas` em cada vaga. Nenhum código de erro novo.
+
+    **Versão 0.2.137, de 24/12/2026.** `cancelar_vaga` recusa quando alguém da vaga já tem a presença confirmada ou a
+    saída registrada: `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, e nada muda. Depois do início, a
+    resposta é `409 vaga_encerrada`, como já estava escrito. Nenhum campo e nenhum código de erro novos.
+
+    **Versão 0.2.136, de 24/12/2026.** Com a presença confirmada, ou com a saída registrada, o turno não se cancela
+    mais: `cancelar_posicao` responde `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, para o
+    profissional e para a casa. A chegada que a casa ainda não confirmou continua cancelável. Nenhum campo e nenhum
+    código de erro novos; o `details` é novo.
+
+    **Versão 0.2.135, de 24/12/2026.** A vaga que acabou só abre para quem tem ligação com ela. `detalhe_vaga` de vaga
+    `encerrada` ou `cancelada` responde `404 nao_encontrado` ao profissional que não se candidatou nem ocupou posição
+    nela. Quem se candidatou, em qualquer estado da candidatura, ou teve o turno recebe `200`, como antes. Nenhum campo
+    e nenhum código de erro novos.
 
     **Versão 0.2.134, de 24/12/2026.** O cartão da pessoa em `meus_turnos` (`Turno.contraparte`, para a casa) e em
     `painel_estabelecimento` (`profissional` de cada posição) traz sempre `id`, `tipo`, `nome`, `funcoes` e `reputacao`,
@@ -4549,10 +4568,19 @@ paths:
         confirmados são avisados (`cancelamento`, com `reaberta = false`). Cancelamento pelo
         contratante não gera falta para ninguém.
 
+        **Quando a vaga não se cancela (0.2.137):** com a presença confirmada ou a saída registrada em qualquer
+        turno dela, `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. A casa ainda pode cancelar, um a
+        um, quem não teve a presença confirmada (`cancelar_posicao`), mas antes do início cada lugar cancelado assim
+        **reabre** e volta a ser oferecido. Depois de `inicio_em`, `409 vaga_encerrada`: quem não veio segue por
+        `reabrir_por_atraso`, que também reabre o lugar. Nos dois casos nada muda e ninguém é avisado.
+
+        **Para o lugar não reabrir (0.2.138):** a casa usa `parar_de_procurar` antes. Ela fecha os lugares vazios, inclusive
+        o reaberto por atraso, e depois disso quem for cancelado um a um não deixa lugar aberto.
+
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
-        cancelamentos nem disparar notificações repetidas. Continua sendo `409 vaga_encerrada` se a
-        vaga já começou, ou se foi cancelada por outro autor (outro membro da casa ou moderação).
+        cancelamentos nem disparar notificações repetidas, mesmo depois do início. É `409 vaga_encerrada` se a
+        vaga foi cancelada por outro autor (outro membro da casa ou moderação).
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
         diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`. Vaga que não
@@ -4587,6 +4615,64 @@ paths:
                     $ref: '#/components/schemas/EstadoVaga'
                   posicoes_canceladas:
                     type: integer
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/parar_de_procurar:
+    post:
+      tags: [Vagas]
+      operationId: pararDeProcurar
+      summary: Parar de procurar gente para a vaga
+      description: |
+        A casa desiste de preencher o que falta (0.2.138). Fecham-se só os lugares vazios, com as candidaturas pendentes
+        (aviso `selecao_encerrada`) e as chamadas abertas (aviso `chamada_cancelada`). Vale antes e depois do início, até o
+        fim do turno.
+
+        Quem já aceitou não muda e não recebe aviso: segue no turno e, se não vier, vale `reabrir_por_atraso`, com a falta
+        de sempre. Com alguém confirmado, a vaga fica `preenchida`; sem ninguém, `encerrada`.
+
+        Depois disso **nenhum lugar reabre**, saia quem sair: nem em `cancelar_posicao`, nem em `reabrir_por_atraso`, nem na
+        exclusão ou na suspensão da conta de quem trabalha. A vaga sai de `vagas_abertas` na mesma hora. Se a
+        última pessoa sair antes do início, a vaga vira `encerrada`. A vaga de seleção deixa de oferecer `republicar_posicoes_restantes` (`sem_posicoes_restantes`).
+
+        Idempotente: repetir, por qualquer pessoa da casa, devolve `200` com o estado de agora e a hora da primeira vez, sem
+        avisar de novo. Vaga cancelada, encerrada ou que já terminou, sem a busca encerrada antes, é `409 vaga_encerrada`.
+        Vaga que não existe, ou de outra casa, é `404 nao_encontrado`. Conta de profissional recebe `422 perfil_incompativel`.
+      x-requisitos: [RF14]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vaga_id]
+              properties:
+                vaga_id:
+                  $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: A vaga não procura mais ninguém.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vaga_id, estado, busca_encerrada_em]
+                properties:
+                  vaga_id:
+                    $ref: '#/components/schemas/Uuid'
+                  estado:
+                    $ref: '#/components/schemas/EstadoVaga'
+                  busca_encerrada_em:
+                    type: string
+                    format: date-time
         '401':
           $ref: '#/components/responses/NaoAutenticado'
         '403':
@@ -4719,9 +4805,13 @@ paths:
         **Depois do início**, o detalhe continua respondendo `200`, com o `estado` real (o início
         não muda o estado da vaga: a `publicada` segue `publicada` até o fim). `posicoes_abertas` conta só as posições reabertas por atraso
         (`reabrir_por_atraso`) ainda antes de `fim_em - 1 h` (decisão 8zLfn0mt, item 5); fora
-        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário: o toque numa notificação
-        antiga abre a vaga. A tela mostra o botão de candidatura só com `estado = publicada` e
+        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário. A tela mostra o botão de candidatura só com `estado = publicada` e
         `posicoes_abertas > 0`, nunca pelo relógio do aparelho.
+
+        **Vaga que acabou (0.2.135):** com `estado` `encerrada` ou `cancelada`, a vaga responde `200` só ao
+        profissional que se candidatou a ela, em qualquer estado da candidatura, ou que ocupa ou ocupou posição
+        nela. Aos outros, `404 nao_encontrado`: o toque numa notificação antiga mostra que a vaga não está mais
+        disponível.
       x-requisitos: [RF04, RF16, RN02, UC03]
       parameters:
         - name: vaga_id
@@ -6307,8 +6397,16 @@ paths:
         objeto `ResultadoCancelamento`, sem duplicar penalidade na taxa de comparecimento, ocorrências,
         notificações ou abertura de posições substitutas. Continua sendo `409 posicao_nao_cancelavel`
         se a posição está aberta sem confirmação, se já foi cumprida, ou se foi cancelada pela outra
-        parte. O que decide é o estado da posição, e não o relógio: depois de `inicio_em`, a posição
-        `confirmada` ainda pode ser cancelada, sem posição nova e sem despacho novo (0.2.48).
+        parte. O relógio não decide: depois de `inicio_em`, a posição `confirmada` ainda pode ser
+        cancelada, sem posição nova e sem despacho novo (0.2.48), se ninguém confirmou a presença.
+
+        **Presença confirmada (0.2.136):** com o turno `verificado`, ou com a saída registrada, a
+        resposta é `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, para qualquer das
+        partes, antes ou depois do início. Quem foi não recebe falta, e o turno termina `cumprida`. A
+        tela não mostra "Cancelar" nesse caso; se o `409` chegar, ela relê o turno. A chegada com
+        `verificacao = pendente` e sem saída ainda pode ser cancelada, com a regra de falta de sempre.
+        `cancelar_vaga` recusa no mesmo caso (0.2.137). A exclusão e a suspensão da conta não mudam: cancelam
+        também o turno futuro com presença confirmada.
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
         diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`: a tela pede para
@@ -6360,6 +6458,9 @@ paths:
         Após `greatest(inicio_em, confirmado_em) + 15 min`, sem check-in, o contratante decide esperar ou
         reabrir (D06). Reabrir abre uma nova posição, que é notificada de novo. **Regra 4 (0.2.107):** confirmado em
         `inicio_em − 15 min` ou depois encerra sem falta; confirmado antes mantém a falta normal. Antes dos 15 minutos: `422 reabertura_antes_da_tolerancia`. Com check-in já feito: `409`.
+
+        **Busca encerrada (0.2.138):** depois de `parar_de_procurar`, a falta é marcada do mesmo jeito, mas o lugar
+        não reabre: `reaberta: false` e `nova_posicao_id: null`.
       x-requisitos: [RF13, RF14, RN12, UC05, UC08]
       requestBody:
         required: true
@@ -10545,6 +10646,22 @@ components:
           $ref: '#/components/schemas/ModoPreenchimento'
         estado:
           $ref: '#/components/schemas/EstadoVaga'
+        posicoes_abertas:
+          type: integer
+          minimum: 0
+          description: |
+            0.2.138. Quantos lugares ainda estão em oferta agora, pela mesma regra de `Vaga.posicoes_abertas`: o lugar
+            comum vale até o início, e o reaberto por atraso, até `fim_em - 1 h`. A tela usa este número, e não o relógio
+            do aparelho nem o `estado` de cada posição, para dizer que a vaga está aberta e para mostrar "Parar de
+            procurar" (só quando é maior que zero). Ausente: servidor anterior à 0.2.138.
+        busca_encerrada_em:
+          description: |
+            0.2.138. Quando a casa parou de procurar gente para esta vaga (`parar_de_procurar`), ou nulo. Preenchido,
+            nenhum lugar reabre: a tela não oferece parar de novo, e o caminho do atraso só marca a falta. Os lugares
+            fechados assim vêm em `posicoes` com `estado: cancelada` e `profissional: null`. Ausente vale nulo.
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
         oculta:
           type: boolean
           description: |
