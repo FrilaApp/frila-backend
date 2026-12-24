@@ -645,10 +645,16 @@ select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-0
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.avaliar(''78600000-0000-4000-8000-000000000301''::uuid, true)'), 'AUTORIZADO', 'avaliar [dono]: dono avalia o profissional do turno');
 
 -- --- cancelar_posicao ---
+-- Com a presença confirmada o turno não se cancela (20261224240000): aqui, e só aqui, ninguém chegou ainda.
+create temp table turno_da_matriz as select * from public.turno where id = '78600000-0000-4000-8000-000000000301';
+update public.turno set checkin_em = null, checkin_tipo = null, checkin_distancia_m = null, checkout_em = null, checkout_distancia_m = null, verificacao = 'pendente'
+ where id = '78600000-0000-4000-8000-000000000301';
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.cancelar_posicao(''78600000-0000-4000-8000-000000000101''::uuid, ''Motivo de cancelamento'')'), '42501_SEM_EXECUTE', 'cancelar_posicao [anon]: anon nao possui EXECUTE em cancelar_posicao');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.cancelar_posicao(''78600000-0000-4000-8000-000000000101''::uuid, ''Motivo de cancelamento'')'), 'AUTORIZADO', 'cancelar_posicao [profissional]: profissional alocado cancela a propria posicao');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.cancelar_posicao(''78600000-0000-4000-8000-000000000101''::uuid, ''Motivo de cancelamento'')'), '404_NAO_ENCONTRADO', 'cancelar_posicao [outro contratante]: outro contratante toma 404 em posicao alheia');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.cancelar_posicao(''78600000-0000-4000-8000-000000000101''::uuid, ''Motivo de cancelamento'')'), 'AUTORIZADO', 'cancelar_posicao [dono]: dono da vaga cancela posicao do seu estabelecimento');
+update public.turno t set checkin_em = m.checkin_em, checkin_tipo = m.checkin_tipo, checkin_distancia_m = m.checkin_distancia_m, checkout_em = m.checkout_em,
+       checkout_distancia_m = m.checkout_distancia_m, verificacao = m.verificacao from turno_da_matriz m where t.id = m.id;
 
 -- --- abrir_suporte ---
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.abrir_suporte(''78600000-0000-4000-8000-000000000301''::uuid, ''outro'', gen_random_uuid())'), '42501_SEM_EXECUTE', 'abrir_suporte [anon]: anon nao possui EXECUTE em abrir_suporte');
