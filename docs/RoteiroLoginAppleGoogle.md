@@ -401,12 +401,13 @@ real**. Com o mesmo e-mail, o Auth liga sozinho na conta que já existe, e o tes
 
 1. **Política 1.8 e Termos 1.2.3 no ar**, com o texto exato e a data do dia (condições provadas).
    **Antes de trocar a
-   data e publicar, confira os dois arquivos** do Jurídico (`equipe/juridico`, no Mac do Cauê):
+   data e publicar, confira os dois arquivos** aprovados, na pasta `juridico/` do `frila-docs`, na `main` (frila-docs #384).
+   Antes de publicar, conferir se há versão mais nova da 1.8 aprovada pelo Jurídico.
 
    ```bash
-   (cd <pasta do Jurídico> && shasum -a 256 -c <<'FIM'
-   de7ebc224352f02c8f4d84c50a08347db3fbd9dc43da09f54275675818b1cc2d  politica-1.8-final.md
-   6c4fcaed5f6402101943965fb9b3180b8c11736342ef8f301094bec3b234b67d  termos-1.2.3-final.html
+   (cd <pasta do frila-docs>/juridico && shasum -a 256 -c <<'FIM'
+   de7ebc224352f02c8f4d84c50a08347db3fbd9dc43da09f54275675818b1cc2d  politica-privacidade-v1.8.md
+   6c4fcaed5f6402101943965fb9b3180b8c11736342ef8f301094bec3b234b67d  termos-de-uso-v1.2.3.html
    FIM
    )
    ```
