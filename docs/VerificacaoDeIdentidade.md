@@ -12,7 +12,7 @@ Cartão `aEqry9vB` · RN14, RN13.
 
 ## 1. Antes de qualquer envio real: o segredo
 
-Este guia não manda criar segredo nenhum: a verificação está dormente (seção 6).
+A verificação está dormente e não pede segredo novo (seção 6). O `documento_pepper` é da entrada com CPF ou CNPJ.
 
 Sem o segredo `documento_pepper` no Vault, `privado.documento_hmac` levanta `pepper_ausente`
 (`P0002`) e a verificação não grava linha. **É intencional:** gravar sem hash seria
