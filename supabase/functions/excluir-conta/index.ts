@@ -59,6 +59,9 @@ function abrirPrazo(ms: number): Prazo {
   };
 }
 
+/** A resposta saiu pelo teto, e a tarefa continua: ela ainda pode se concluir. */
+class SemRespostaDoBanco extends Error {}
+
 // O banco já tem o prazo dele (`statement_timeout`); isto cobre a conexão que parou de responder, em que
 // nem o erro do banco chega.
 async function comTeto<T>(tarefa: Promise<T>, prazo: Prazo): Promise<T> {
@@ -66,7 +69,7 @@ async function comTeto<T>(tarefa: Promise<T>, prazo: Prazo): Promise<T> {
   const teto = new Promise<never>((_, recusar) => {
     relogio = setTimeout(() => {
       console.error("excluir-conta: o banco não respondeu dentro do prazo");
-      recusar(new Error("sem resposta do banco"));
+      recusar(new SemRespostaDoBanco());
     }, prazo.restanteMs() + FOLGA_DO_COMMIT_MS);
   });
   try {
@@ -288,39 +291,46 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return resposta(500, { code: "erro_interno", message: "erro_interno", details: null });
   }
 
+  // A ligação com a Apple é desfeita depois da exclusão, que é o ponto sem volta: exclusão que falhou ou foi
+  // recusada (409) não gasta o código nem revoga. Nunca lança (ver apple.ts).
+  const desfazerApple = () =>
+    revogarApple(
+      {
+        codigo: corpo.apple_authorization_code,
+        origem: corpo.apple_origem,
+        identidades: identidadesApple(usuario.identities),
+      },
+      { fetchFn, config: deps?.apple, prazoMs: deps?.prazoAppleMs ?? PRAZO_APPLE_MS },
+    ).then(async (falha) => {
+      if (!falha || !pedeAlerta(falha)) return;
+      try {
+        await sqlClient.registrarFalhaDaApple(falha);
+      } catch {
+        // Sem detalhe: a mensagem do driver pode trazer a URL do banco.
+        console.error("excluir-conta: não gravei o rastro da falha da Apple");
+      }
+    }).catch(() => {
+      // Rede de segurança: a promessa em segundo plano não pode rejeitar.
+      console.error("excluir-conta: a revogação da Apple parou num erro inesperado");
+    });
+  const runtime = (globalThis as ComEdgeRuntime).EdgeRuntime;
+
   // 3. Anonimiza os dados e apaga a credencial, tudo ou nada. Erro daqui quer dizer conta intacta, com uma
-  // exceção que o servidor não elimina: o COMMIT que valeu e cuja confirmação se perdeu no caminho.
+  // exceção que o servidor não elimina: o COMMIT que valeu e cuja confirmação se perdeu ou passou do teto.
+  const exclusao = sqlClient.query(userId, prazo);
   let dadosExclusao: Record<string, unknown>;
   try {
-    const res = await comTeto(sqlClient.query(userId, prazo), prazo);
+    const res = await comTeto(exclusao, prazo);
     dadosExclusao = res.dados;
   } catch (err: unknown) {
+    // Passou do teto, mas ainda pode se concluir: se a conta sair, a ligação com a Apple sai também.
+    if (err instanceof SemRespostaDoBanco) runtime?.waitUntil(exclusao.then(desfazerApple, () => {}));
     return tratarErroBanco(err);
   }
 
-  // 4. Desfaz a ligação com a Apple. Vem depois da exclusão, que é o ponto sem volta: exclusão que falhou
-  // ou foi recusada (409) não gasta o código nem revoga. Não é esperada: a Apple não disputa tempo com a
-  // exclusão. Depois da resposta, o `waitUntil` segura o worker até ela terminar. Nunca lança (ver apple.ts).
-  const revogacao = revogarApple(
-    {
-      codigo: corpo.apple_authorization_code,
-      origem: corpo.apple_origem,
-      identidades: identidadesApple(usuario.identities),
-    },
-    { fetchFn, config: deps?.apple, prazoMs: deps?.prazoAppleMs ?? PRAZO_APPLE_MS },
-  ).then(async (falha) => {
-    if (!falha || !pedeAlerta(falha)) return;
-    try {
-      await sqlClient.registrarFalhaDaApple(falha);
-    } catch {
-      // Sem detalhe: a mensagem do driver pode trazer a URL do banco.
-      console.error("excluir-conta: não gravei o rastro da falha da Apple");
-    }
-  }).catch(() => {
-    // Rede de segurança: a promessa em segundo plano não pode rejeitar.
-    console.error("excluir-conta: a revogação da Apple parou num erro inesperado");
-  });
-  const runtime = (globalThis as ComEdgeRuntime).EdgeRuntime;
+  // 4. Não é esperada: a Apple não disputa tempo com a exclusão. Depois da resposta, o `waitUntil` segura o
+  // worker até ela terminar.
+  const revogacao = desfazerApple();
   runtime?.waitUntil(revogacao);
 
   // Sem `EdgeRuntime` não há segundo plano: espera, para a revogação não ficar pela metade.
