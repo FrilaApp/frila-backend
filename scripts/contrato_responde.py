@@ -475,6 +475,15 @@ ISENTAS = {
     ("autenticarSocial", "410"): "transação OAuth PKCE expirada é tratada pela Edge Function autenticar-social (Deno + pgTAP 902)",
     ("autenticarSocial", "422"): "validação de provedor, fluxo, plataforma e credenciais é feita pela Edge Function autenticar-social (Deno)",
     ("autenticarSocial", "429"): "rate limit por IP de login social é aplicado pela Edge Function autenticar-social (Deno)",
+    # Denúncia e moderação (contrato 0.2.139–0.2.141, FrilaApp/frila-docs): operações declaradas à frente
+    # da implementação no backend; ainda não há RPC para colher a recusa. A isenção sai e a recusa entra
+    # pela colheita no mesmo PR que criar cada função.
+    ("acompanharDenuncia", "404"): "contrato 0.2.139 antecipado: situação de denúncia ainda sem RPC no backend",
+    ("acompanharDenuncia", "422"): "contrato 0.2.139 antecipado: situação de denúncia ainda sem RPC no backend",
+    ("contestarDecisao", "404"): "contrato 0.2.139 antecipado: contestação de decisão ainda sem RPC no backend",
+    ("contestarDecisao", "409"): "contrato 0.2.139 antecipado: contestação de decisão ainda sem RPC no backend",
+    ("contestarDecisao", "422"): "contrato 0.2.139 antecipado: contestação de decisão ainda sem RPC no backend",
+    ("notificarConteudo", "422"): "contrato 0.2.139 antecipado: aviso público de conteúdo (sem conta) ainda sem RPC no backend",
 }
 
 
