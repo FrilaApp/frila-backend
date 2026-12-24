@@ -48,8 +48,8 @@ trap limpar EXIT
 
 # Uma conta fictícia por caminho da regra, e três de verdade que não podem ser pegas.
 sql -c "
-  insert into public.usuario (perfil, nome, email, nascimento, termos_versao, termos_aceite_em, criado_em)
-  select p::public.perfil_conta, n, e, '1990-01-01', '2026-09-22', now(), c
+  insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em, criado_em)
+  select gen_random_uuid(), p::public.perfil_conta, n, e, '1990-01-01', '2026-09-22', now(), c
     from (values
       ('profissional', 'Antiga Fixa',            'antiga-$FIM@frila.test',    timestamptz '2026-11-01 12:00-03'),
       ('profissional', 'Lista Email',            'Lis.ta+x$FIM@gmail.com',    now()),
