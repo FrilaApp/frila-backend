@@ -4,11 +4,11 @@
 -- 12/11/2026). A chave global manda; a lista por casa (privado.recurso_estabelecimento) não é mais lida.
 -- Este teste NÃO liga a chave nem insere casa na lista: o estado de partida é o que a migração deixou.
 -- Cobre:
---   1. A migração: chave ligada, nenhuma casa na lista, versão mínima 1.2.0 no iOS e no Android (20261224140000);
+--   1. A migração: chave ligada, nenhuma casa na lista, versão mínima do iOS em 1.2.0 e nada no Android;
 --   2. recurso_ligado_para é true para qualquer casa (na lista ou não, e até para uma casa que não existe);
 --   3. fazer_checkin do app 1.1 (150 m, sem sinais) numa casa FORA da lista: manual, pendente, código exigido;
 --   4. gerar_codigo_checkin e validar_codigo_checkin funcionam numa casa FORA da lista (sem 403 recurso_desligado);
---   5. configuracao_do_app: ios 1.2.0 → true; ios 1.1 → false; android 1.2.0 → true, 1.1 → false;
+--   5. configuracao_do_app: ios 1.2.0 → true; ios 1.1 → false; android → false;
 --   6. A volta: com a chave desligada, tudo recua (403 recurso_desligado; 150 m → geolocalizado e verificado);
 --   7. A tabela da lista continua lá, comentada como "não é mais lida" (nada destrutivo).
 -- Massa sintética; o arquivo desfaz tudo no rollback.
@@ -134,9 +134,9 @@ select is((select count(*)::int from privado.recurso_estabelecimento
 select is((select versao_minima from privado.recurso_versao_minima
             where recurso = 'checkin_por_codigo' and plataforma = 'ios'), '1.2.0',
           '1.3 migração: versão mínima do iOS é 1.2.0');
-select is((select versao_minima from privado.recurso_versao_minima
-            where recurso = 'checkin_por_codigo' and plataforma = 'android'), '1.2.0',
-          '1.4 migração: versão mínima do Android é 1.2.0 (20261224140000)');
+select is((select count(*)::int from privado.recurso_versao_minima
+            where recurso = 'checkin_por_codigo' and plataforma = 'android'), 0,
+          '1.4 migração: nenhuma linha de versão mínima no Android (liga à mão, 20261224244000)');
 
 -- ── 2. recurso_ligado_para olha só a chave global ─────────────────────────────
 
@@ -182,7 +182,7 @@ select is(pg_temp.config('ios', '1.2.0'), 'true'::jsonb, '5.1 configuracao_do_ap
 select is(pg_temp.config('ios', '1.3'),   'true'::jsonb, '5.2 configuracao_do_app: ios 1.3 → true');
 select is(pg_temp.config('ios', '1.1'),   'false'::jsonb, '5.3 configuracao_do_app: ios 1.1 → false');
 select is(pg_temp.config('ios', null),    'false'::jsonb, '5.4 configuracao_do_app: ios sem versão → false');
-select is(jsonb_build_array(pg_temp.config('android', '1.2.0'), pg_temp.config('android', '1.1')), '[true, false]'::jsonb, '5.5 configuracao_do_app: android 1.2.0 → true; 1.1 → false');
+select is(pg_temp.config('android', '9.9.9'), 'false'::jsonb, '5.5 configuracao_do_app: android, qualquer versão → false');
 
 -- ── 6. A volta: chave desligada, tudo recua ───────────────────────────────────
 

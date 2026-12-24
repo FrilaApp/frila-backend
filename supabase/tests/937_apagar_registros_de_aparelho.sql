@@ -1,18 +1,18 @@
 -- 937_apagar_registros_de_aparelho.sql
 --
--- Retenção dos registros de aparelho da entrada (migração 20261219234000):
+-- Retenção dos registros de aparelho da entrada (migrações 20261219234000 e 20261224270000):
 --   · aparelho: sai 30 dias depois de vencer ou de ser revogado, o que vier primeiro;
 --   · pedido de confirmação: sai 30 dias depois de vencer ou de ser usado;
---   · aparelho com sessão viva em auth.sessions ligada a ele fica: a FK é `on delete set null` e
---     sessao_tem_dispositivo_verificado trata dispositivo_id nulo como verificado. A sessão não verificada segue
---     não verificada depois da limpeza, e o aparelho sai na primeira rodada depois que a sessão acaba;
+--   · a sessão aberta não segura o aparelho: a marca dela tem prazo próprio (sessoes_verificadas.vale_ate), e a
+--     sessão não verificada segue não verificada depois que o registro do aparelho sai;
+--   · vencer, revogar ou estender o aparelho muda o prazo da marca; marca ligada a aparelho tem de ter prazo;
 --   · conta, sessão e marca de sessão não são apagadas.
 -- Massa sintética; o arquivo desfaz tudo no rollback.
 
 begin;
 insert into privado.ambiente (eh_teste) values (true) on conflict do nothing;
 select set_config('frila.agora', '2027-06-01 12:00:00+00', true);
-select plan(30);
+select plan(42);
 
 insert into auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
                         created_at, updated_at, is_sso_user, is_anonymous)
@@ -45,8 +45,9 @@ create function pg_temp.sessao(n integer) returns void language sql as $$
   values (pg_temp.id('003', n), 'c9370000-0000-4000-8000-000000000001', '2027-01-01 12:00:00+00', '2027-01-01 12:00:00+00');
 $$;
 create function pg_temp.marca(sessao integer, aparelho integer) returns void language sql as $$
-  insert into privado.sessoes_verificadas (session_id, usuario_id, dispositivo_id)
-  values (pg_temp.id('003', sessao), 'c9370000-0000-4000-8000-000000000001', pg_temp.id('001', aparelho));
+  insert into privado.sessoes_verificadas (session_id, usuario_id, dispositivo_id, vale_ate)
+  select pg_temp.id('003', sessao), d.usuario_id, d.id, least(d.expira_em, d.revogado_em)
+    from privado.dispositivos_confiaveis d where d.id = pg_temp.id('001', aparelho);
 $$;
 create function pg_temp.aparelhos_que_ficaram() returns integer[] language sql as $$
   select coalesce(array_agg(right(id::text, 12)::integer order by id), '{}')
@@ -97,11 +98,11 @@ select pg_temp.aparelho(6, interval '10 days', interval '-31 days');
 select pg_temp.aparelho(7, interval '10 days', interval '-29 days');
 select pg_temp.aparelho(8, interval '-31 days', interval '-29 days');
 select pg_temp.aparelho(9, interval '-29 days', interval '-31 days');
--- 10 vencido há 40 dias, sessão VIVA                     → fica
--- 11 vencido há 40 dias, sessão já encerrada             → sai (a marca órfã fica, sem o aparelho)
--- 12 vencido há 40 dias, uma sessão viva e uma encerrada → fica
+-- 10 vencido há 40 dias, sessão VIVA                     → sai
+-- 11 vencido há 40 dias, sessão já encerrada             → sai
+-- 12 vencido há 40 dias, uma sessão viva e uma encerrada → sai
 -- 13 ativo, sessão viva                                  → fica
--- 14 revogado há 40 dias, sessão VIVA                    → fica
+-- 14 revogado há 40 dias, venceria em 10, sessão VIVA    → sai
 select pg_temp.aparelho(10, interval '-40 days');
 select pg_temp.aparelho(11, interval '-40 days');
 select pg_temp.aparelho(12, interval '-40 days');
@@ -141,47 +142,73 @@ select is(pg_temp.verificada(13), true, '2.5 antes: a sessão do aparelho ativo 
 -- ── 3. A limpeza ──────────────────────────────────────────────────────────────
 
 select is(privado.apagar_registros_de_aparelho_vencidos(),
-          '{"dispositivos_apagados": 6, "desafios_apagados": 4, "dispositivos_mantidos_por_sessao": 3}'::jsonb,
-          '3.1 devolve as três contagens');
-select is(pg_temp.aparelhos_que_ficaram(), array[2, 4, 5, 7, 10, 12, 13, 14],
-          '3.2 saem os de 30 dias ou mais (vencido ou revogado); ficam o de 29, o ativo e os com sessão viva');
+          '{"dispositivos_apagados": 9, "desafios_apagados": 4}'::jsonb, '3.1 devolve as duas contagens');
+select is(pg_temp.aparelhos_que_ficaram(), array[2, 4, 5, 7, 13],
+          '3.2 saem todos os de 30 dias ou mais (vencido ou revogado), com ou sem sessão aberta');
 select is(pg_temp.pedidos_que_ficaram(), array[2, 3, 5, 8], '3.3 saem os vencidos ou usados há 30 dias ou mais');
-select is(pg_temp.verificada(10), false, '3.4 a sessão não verificada do aparelho vencido segue não verificada');
-select is(pg_temp.verificada(14), false, '3.5 a sessão não verificada do aparelho revogado segue não verificada');
+select is(pg_temp.verificada(10), false, '3.4 sem o aparelho vencido, a sessão aberta segue não verificada');
+select is(pg_temp.verificada(14), false, '3.5 sem o aparelho revogado, a sessão aberta segue não verificada');
 select is(pg_temp.verificada(13), true, '3.6 a sessão do aparelho ativo segue verificada');
-select is(pg_temp.marca_de(10), 10, '3.7 a marca da sessão viva segue ligada ao aparelho');
-select is(pg_temp.marca_de(11), null::integer, '3.8 a marca da sessão já encerrada fica sem o aparelho (set null)');
+select is(pg_temp.marca_de(10), null::integer, '3.7 a marca da sessão aberta fica sem o aparelho');
+select is(pg_temp.marca_de(13), 13, '3.8 a marca do aparelho ativo segue ligada a ele');
 select is((select count(*) from auth.users), (select contas from antes), '3.9 nenhuma conta apagada');
 select is((select count(*) from auth.sessions), (select sessoes from antes), '3.10 nenhuma sessão apagada');
 select is((select count(*) from privado.sessoes_verificadas), (select marcas from antes), '3.11 nenhuma marca apagada');
 select is(privado.apagar_registros_de_aparelho_vencidos(),
-          '{"dispositivos_apagados": 0, "desafios_apagados": 0, "dispositivos_mantidos_por_sessao": 3}'::jsonb,
-          '3.12 repetir não apaga mais nada');
+          '{"dispositivos_apagados": 0, "desafios_apagados": 0}'::jsonb, '3.12 repetir não apaga mais nada');
 
--- ── 4. A sessão acaba e o aparelho sai na rodada seguinte ─────────────────────
+-- ── 4. O prazo da marca ───────────────────────────────────────────────────────
+-- O mesmo aparelho 13 vence, volta a valer e é revogado: a sessão dele acompanha.
+update privado.dispositivos_confiaveis set expira_em = privado.agora() where id = pg_temp.id('001', 13);
+select is(pg_temp.verificada(13), false, '4.1 aparelho vencido agora: a sessão deixa de ser verificada');
+update privado.dispositivos_confiaveis set expira_em = privado.agora() + interval '10 days' where id = pg_temp.id('001', 13);
+select is(pg_temp.verificada(13), true, '4.2 prazo estendido: a sessão volta a ser verificada');
+select is(pg_temp.verificada(10), false, '4.2b e a marca de outro aparelho não muda');
+update privado.dispositivos_confiaveis set revogado_em = privado.agora() where id = pg_temp.id('001', 13);
+select is(pg_temp.verificada(13), false, '4.3 aparelho revogado: a sessão deixa de ser verificada');
+delete from privado.dispositivos_confiaveis where id = pg_temp.id('001', 13);
+select is(pg_temp.verificada(13), false, '4.4 apagar o aparelho revogado não devolve a verificação');
 
-delete from auth.sessions where id = pg_temp.id('003', 10);
-select is(privado.apagar_registros_de_aparelho_vencidos(),
-          '{"dispositivos_apagados": 1, "desafios_apagados": 0, "dispositivos_mantidos_por_sessao": 2}'::jsonb,
-          '4.1 a primeira rodada depois do fim da sessão apaga o aparelho dela');
-select is(pg_temp.aparelhos_que_ficaram(), array[2, 4, 5, 7, 12, 13, 14], '4.2 só o 10 saiu');
+select throws_ok(
+  $$ insert into privado.sessoes_verificadas (session_id, usuario_id, dispositivo_id)
+     values (pg_temp.id('003', 93), 'c9370000-0000-4000-8000-000000000001', pg_temp.id('001', 5)) $$,
+  '23514', null, '4.5 marca ligada a aparelho sem prazo é recusada');
+
+-- Quem grava a marca grava o prazo do aparelho; sem aparelho, sem prazo.
+select pg_temp.sessao(n) from unnest(array[30, 31]) n;
+select is((privado.validar_e_marcar_dispositivo('c9370000-0000-4000-8000-000000000001', pg_temp.id('003', 30), 'hash937-5')
+           ->> 'valido')::boolean, true, '4.6 a entrada com o aparelho lembrado passa');
+select is((select vale_ate from privado.sessoes_verificadas where session_id = pg_temp.id('003', 30)),
+          privado.agora() + interval '10 days', '4.7 e a marca leva o vencimento do aparelho');
+select is((privado.concluir_desafio_e_registrar_sessao(null, 'c9370000-0000-4000-8000-000000000001', pg_temp.id('003', 31),
+           'ios', 'hash937-novo') ->> 'ok')::boolean, true, '4.8 a confirmação que lembra o aparelho passa');
+select is((select vale_ate from privado.sessoes_verificadas where session_id = pg_temp.id('003', 31)),
+          privado.agora() + interval '30 days', '4.9 e a marca vale 30 dias');
+select is((privado.concluir_desafio_e_registrar_sessao(null, 'c9370000-0000-4000-8000-000000000001', pg_temp.id('003', 31),
+           'ios') ->> 'ok')::boolean, true, '4.10 a confirmação sem lembrar o aparelho passa');
+select is((select row(dispositivo_id, vale_ate)::text from privado.sessoes_verificadas where session_id = pg_temp.id('003', 31)),
+          '(,)', '4.11 e a marca fica sem aparelho e sem prazo');
+select is(pg_temp.verificada(31), true, '4.12 a sessão confirmada sem lembrar o aparelho é verificada');
+select privado.validar_e_marcar_dispositivo('c9370000-0000-4000-8000-000000000001', pg_temp.id('003', 31), 'hash937-5');
+select is((select vale_ate from privado.sessoes_verificadas where session_id = pg_temp.id('003', 31)),
+          privado.agora() + interval '10 days', '4.12b a mesma sessão, agora com o aparelho lembrado, leva o prazo dele');
+
+-- A troca de senha que não mantém nenhum aparelho revoga o da sessão atual: a marca dela acompanha.
+select privado.concluir_definicao_senha('c9370000-0000-4000-8000-000000000001', pg_temp.id('003', 30), null);
+select is(pg_temp.verificada(30), false, '4.13 trocar a senha sem manter o aparelho tira a verificação da sessão atual');
 
 -- ── 5. Lotes ──────────────────────────────────────────────────────────────────
--- 12 e 14 (mantidos) venceram antes dos novos 20 e 21: não podem ocupar o lote.
 select pg_temp.aparelho(20, interval '-35 days');
 select pg_temp.aparelho(21, interval '-34 days');
 select pg_temp.pedido(20, interval '-35 days');
 select pg_temp.pedido(21, interval '-34 days');
 
 select is(privado.apagar_registros_de_aparelho_vencidos(1),
-          '{"dispositivos_apagados": 1, "desafios_apagados": 1, "dispositivos_mantidos_por_sessao": 2}'::jsonb,
-          '5.1 lote de 1: sai um de cada tabela');
-select is(pg_temp.aparelhos_que_ficaram(), array[2, 4, 5, 7, 12, 13, 14, 21],
-          '5.2 sai o mais antigo que pode sair, e o mantido não ocupa o lote');
+          '{"dispositivos_apagados": 1, "desafios_apagados": 1}'::jsonb, '5.1 lote de 1: sai um de cada tabela');
+select is(pg_temp.id('001', 21) in (select id from privado.dispositivos_confiaveis)
+          and pg_temp.id('001', 20) not in (select id from privado.dispositivos_confiaveis), true, '5.2 sai o mais antigo');
 select is(privado.apagar_registros_de_aparelho_vencidos(1),
-          '{"dispositivos_apagados": 1, "desafios_apagados": 1, "dispositivos_mantidos_por_sessao": 2}'::jsonb,
-          '5.3 a rodada seguinte leva o resto');
-select is(pg_temp.aparelhos_que_ficaram(), array[2, 4, 5, 7, 12, 13, 14], '5.4 antes e depois: ficam os 7 esperados');
+          '{"dispositivos_apagados": 1, "desafios_apagados": 1}'::jsonb, '5.3 a rodada seguinte leva o resto');
 
 select * from finish();
 rollback;
