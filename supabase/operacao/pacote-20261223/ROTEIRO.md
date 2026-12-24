@@ -9,7 +9,7 @@ Apple ou Google, publicar site ou Política, religar moderação, mexer no Auth.
 ## O que entra
 - Banco: `aplicar.sql` (as 18, byte a byte, em ordem, numa transação).
 - Funções: `autenticar-senha`, `definir-senha`, `enviar-email`, `enviar-midia`, `exportar-meus-dados`,
-  `exportar-turnos`, `reenviar-dispositivo-otp`, do commit da `develop` usado no ensaio.
+  `exportar-turnos`, `reenviar-dispositivo-otp`, **do commit `e32fd64de699766391958c0009f5f4d9d0b48cab` da `develop`**.
 - **Fora: `excluir-conta`** (é o passo 1a do #738, do Cauê). A da `main` continua no ar.
 
 ## Antes (todos)
@@ -54,7 +54,7 @@ rodar `select privado.reindexar_documentos_estabelecimento();`.
 ## Publicar as funções
 O `supabase` do brew (3.6) só acha o login quando chamado de dentro de `o checkout `frila-backend` de quem tem o login`, e recusa
 o `config.toml` do repositório (chave `inbucket`). Então: pasta temporária `$W` com `supabase/functions` copiado do
-commit ensaiado da `develop` e um `supabase/config.toml` só com `project_id` e os sete blocos `[functions.*]` do
+commit `e32fd64d` da `develop` e um `supabase/config.toml` só com `project_id` e os sete blocos `[functions.*]` do
 repositório (são eles que dizem o `verify_jwt`: `true` em `definir-senha`, `exportar-meus-dados` e
 `exportar-turnos`; `false` nas outras quatro). Depois, uma por uma, **com o nome sempre escrito**:
 ```bash
@@ -74,12 +74,16 @@ O Prod está atrás da `main` em `exportar-meus-dados`, `exportar-turnos` e `_co
 | `enviar-email` | alerta para a equipe ganha o ambiente fora do Prod; SMTP remoto sem usuário e senha é recusado (no Prod os dois segredos existem) |
 | `enviar-midia` | aceita o token de envio também no cabeçalho `x-upload-token` |
 | `reenviar-dispositivo-otp` | o tempo de reenvio vem do banco (30 ou 60 s), antes fixo em 60 s |
-| `exportar-meus-dados` | **passa a conferir se a sessão é de aparelho autorizado**; a web passa a poder chamar (CORS) |
-| `exportar-turnos` | recusa data que não existe no calendário; a web passa a poder chamar (CORS) |
+| `exportar-meus-dados` | **passa a conferir se a sessão é de aparelho autorizado**; ganha CORS, sem efeito sem o segredo `CORS_ORIGENS_PERMITIDAS` |
+| `exportar-turnos` | recusa data que não existe no calendário; ganha CORS, sem efeito sem o segredo |
 | as que usam `dispositivo_auth.ts` | chamada ao Auth com prazo de 10 s |
 
 O código no ar antes do pacote fica salvo fora do repositório (`funcoes-prod-antes/`, na pasta de backup do pacote).
-**Provar o voltar das funções** (republicar essa cópia sobre o banco voltado) é parte do ensaio e ainda não foi feito.
+A web chama as exportações e a exclusão pelo servidor (Worker), então o CORS não muda o que ela consegue fazer.
+
+**Voltar das funções, o que foi provado:** as cópias do ar, servidas sobre o banco voltado, responderam a login por
+e-mail, `definir-senha`, `reenviar-dispositivo-otp` e às exportações. `enviar-midia` só subiu e recusou o método;
+`enviar-email` não foi exercitada. A republicação em si, pela CLI, não foi tentada.
 
 ## Voltar
 `voltar.sql` (banco) e republicar as sete funções **a partir de `funcoes-prod-antes/`** (não da `main`). Recusa se já houver casa anonimizada, CNPJ
