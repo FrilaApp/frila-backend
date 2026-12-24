@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-993';
-select plan(58);
+select plan(71);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -84,6 +84,15 @@ select is(array[privado.tem_relacao_com_a_denuncia(pg_temp.id(63), pg_temp.id(12
 create temp table ordens as select a.alvo, privado.operacao_marcar_ordem(a.alvo, pg_temp.id(a.n), 'Ofício sintético', null, pg_temp.id(9)) as id from (values ('conta', 3), ('estabelecimento', 23), ('vaga', 36), ('ocorrencia', 62)) a(alvo, n);
 select is((select string_agg(alvo, ' ' order by alvo) from ordens where privado.tem_relacao_com_o_caso(id, pg_temp.id(8))), 'conta estabelecimento ocorrencia vaga', 'B5 e a ordem de autoridade, a de quem ela alcança');
 select is((select count(*)::int from ordens where privado.tem_relacao_com_o_caso(id, pg_temp.id(9))), 0, 'B6 quem não tem relação lê todas');
+select is((select string_agg(pg_temp.erro(format('select privado.operacao_encerrar_ordem(%L, %L)', id, pg_temp.id(8))), ', ') from ordens) || ' / ' || (select count(*) from privado.ordem_de_autoridade where encerrada_em is null), repeat('sem_permissao operador_id, ', 3) || 'sem_permissao operador_id / 4', 'B7 quem a ordem alcança não a encerra');
+select is((select string_agg(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L)', a.alvo, pg_temp.id(a.n), 'Ofício sintético 8', pg_temp.id(8))), ', ') from (values ('conta', 3), ('conta', 8), ('estabelecimento', 23), ('vaga', 36), ('ocorrencia', 62)) a(alvo, n)) || ' / ' || (select count(*) from privado.ordem_de_autoridade), repeat('sem_permissao operador_id, ', 4) || 'sem_permissao operador_id / 4', 'B8 nem marca, e nada fica gravado');
+select is((select string_agg(right(caso_id::text, 2), ' ' order by caso_id) from privado.operacao_casos_da_guarda(pg_temp.id(9)) where caso_id::text like '993%') || ' / ' || (select string_agg(right(caso_id::text, 2), ' ' order by caso_id) from privado.operacao_casos_da_guarda(pg_temp.id(8)) where caso_id::text like '993%'), '61 62 63 / 61', 'B9 o caso com que o operador tem relação não aparece na lista dele');
+insert into privado.guarda_da_apuracao (origem, origem_id, dados, ordens, nunca_antes_de) select 'nome', pg_temp.id(3), '{"nome": "Pessoa Sintética 3"}', array[id], privado.agora() from ordens where alvo = 'conta';
+create temp table conferidas as select n, privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(n))), pg_temp.id(n)) as c from unnest(array[8, 9]) n;
+select is((select string_agg(concat_ws(' ', n, c ->> 'ordens_em_vigor', (c ->> 'casos_abertos')::int - (select count(*) from privado.operacao_casos_da_guarda(pg_temp.id(n)))), ', ' order by n) from conferidas), '8 0 0, 9 4 0', 'B10 nem entra nas contagens da conferência dele');
+select is((select (b.c ->> 'copias')::int - (a.c ->> 'copias')::int from conferidas a, conferidas b where a.n = 8 and b.n = 9) || ' ' || (select c ->> 'copias' from conferidas where n = 8), '1 5', 'B11 as cópias do caso 61 contam para os dois, e a da ordem que alcança o operador, só para o outro');
+delete from privado.guarda_da_apuracao where origem = 'nome';
+select is((select count(*)::int from ordens where privado.operacao_encerrar_ordem(id, pg_temp.id(9))), 4, 'B12 quem não tem relação encerra');
 delete from privado.ordem_de_autoridade;
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where id = pg_temp.id(63);
 
@@ -140,11 +149,40 @@ end $$;
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where id in (pg_temp.id(62), pg_temp.id(64));
 insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, recado, expira_em, criada_em, respondida_em, chave, estado)
 values (pg_temp.id(41), pg_temp.id(36), pg_temp.id(112), pg_temp.id(23), pg_temp.id(3), 'Recado sintético 41', '2026-10-02 12:00+00', '2026-10-01 12:00+00', '2026-10-01 13:00+00', gen_random_uuid(), 'recusada');
+update privado.recurso set ligado = true where chave = 'chamada_direta';
+-- O que a pessoa n vê da chamada c: quantas vezes na lista, e o detalhe.
+create function pg_temp.ve(n int, c int) returns text language plpgsql as $$
+declare v text;
+begin
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(n), 'role', 'authenticated')::text, true);
+  v := (select count(*) from jsonb_array_elements(public.minhas_chamadas() -> 'itens') i where i ->> 'id' = pg_temp.id(c)::text) || ' ' || pg_temp.erro(format('select public.detalhe_chamada(%L)', pg_temp.id(c)));
+  perform set_config('request.jwt.claims', '', true);
+  return v;
+end $$;
+select is(pg_temp.ve(12, 41) || ', ' || pg_temp.ve(3, 41), '1 ok, 1 ok', 'F0 (antes, os dois lados veem a chamada)');
 alter table public.ocorrencia rename column chamada_id to chamada_id_993;
+update public.chamada set recado = null where id = pg_temp.id(41);
+select is(pg_temp.pendentes() || ' ' || pg_temp.ve(12, 41) || ', ' || pg_temp.ve(3, 41), 'chamada41 1 ok, 1 ok', 'F0b a que só perdeu o recado, e não ia ser apagada, continua na lista');
+delete from privado.guarda_pendente;
+update public.chamada set recado = 'Recado sintético 41' where id = pg_temp.id(41);
 select lives_ok('select privado.limpar_chamadas_expurgadas(90)', 'F1 sem dar para saber se há caso, a rotina das chamadas segue');
 select is((select coalesce(recado, 'sem recado') from public.chamada where id = pg_temp.id(41)) || ' / ' || pg_temp.pendentes(), 'sem recado / chamada41', 'F2 o recado sai do app, fica pendente, e a chamada espera por ele');
+select is(pg_temp.ve(12, 41) || ', ' || pg_temp.ve(3, 41), '0 nao_encontrado -, 0 nao_encontrado -', 'F2a e, enquanto espera, não aparece para nenhum dos dois lados');
 select privado.limpar_chamadas_expurgadas(90);
 select is((select count(*)::int from public.chamada where id = pg_temp.id(41)), 1, 'F2b outra passada da rotina também não apaga a chamada que espera');
+alter table public.ocorrencia rename column chamada_id_993 to chamada_id;
+-- A conferência semanal conta a pendência com mais de 3 dias e avisa.
+create function pg_temp.antigas() returns text language sql as $$
+  select (privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(9))), pg_temp.id(9)) ->> 'pendentes_antigas') $$;
+create function pg_temp.avisos() returns int language sql as $$ select count(*)::int from privado.alerta_emitido where codigo = 'guarda_pendente_antiga' $$;
+update privado.guarda_pendente set criada_em = privado.agora() - interval '3 days';
+select is(pg_temp.antigas() || ' ' || pg_temp.avisos(), '0 0', 'F2c com 3 dias certos, a conferência semanal ainda não avisa');
+update privado.guarda_pendente set criada_em = privado.agora() - interval '3 days 1 minute';
+select pg_temp.antigas();
+select is((select pendentes_antigas from privado.guarda_da_apuracao_conferencia order by id desc limit 1) || ' ' || pg_temp.avisos(), '1 1', 'F2d passados os 3 dias, conta, anota e avisa a equipe');
+select is((select q.message from pgmq.q_email q where q.message ->> 'codigo' = 'guarda_pendente_antiga'), '{"tipo": "alerta", "codigo": "guarda_pendente_antiga", "valor": 1}'::jsonb, 'F2e o aviso só leva a contagem');
+select is(pg_temp.pendentes(), 'chamada41', 'F2f e nada se apaga sozinho');
+alter table public.ocorrencia rename column chamada_id to chamada_id_993;
 create or replace function pg_temp.quebra() returns trigger language plpgsql as $$ begin raise exception 'falha sintética'; end $$;
 create trigger quebra before insert on privado.guarda_pendente for each row execute function pg_temp.quebra();
 select throws_ok(format('update public.vaga set local = %L where id = %L', '[removido por exclusão de conta]', pg_temp.id(36)), 'P0001', 'falha sintética', 'F3 se nem a pendência se grava, a rotina para sem apagar');

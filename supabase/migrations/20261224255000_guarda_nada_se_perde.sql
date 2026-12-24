@@ -8,7 +8,9 @@
 --   a um caso ou a uma ordem (pedido 38), a exclusão inteira volta atrás. Quem avisa a equipe é a Edge Function excluir-conta, por
 --   fora do banco. Depois de 24 horas, a equipe conclui: supabase/operacao/concluir-exclusao-que-nao-se-concluiu.md.
 --   Entram: a foto e os convites da casa com CPF que tem um caso aberto, e o nome e o local do evento com uma vaga no caso.
--- E quem tem relação com o caso não lê a guarda dele nem diz de que vaga a denúncia trata (privado.tem_relacao_com_a_denuncia).
+-- E quem tem relação com o caso não lê a guarda dele, não diz de que vaga a denúncia trata, não marca nem encerra a ordem, e não o vê
+-- na lista nem na conferência (privado.tem_relacao_com_a_denuncia).
+-- A conferência semanal conta as pendências com mais de 3 dias e avisa. Nenhuma se apaga sozinha.
 -- Volta: supabase/operacao/voltar-guarda-nada-se-perde.sql. Recusa enquanto houver pendência.
 
 select set_config('lock_timeout', '2s', true);
@@ -23,10 +25,12 @@ create table privado.guarda_pendente (
   dados          jsonb not null,
   nunca_antes_de timestamptz not null,
   criada_em      timestamptz not null default privado.agora(),
-  tentativas     integer not null default 0
+  tentativas     integer not null default 0,
+  apagando       boolean not null default false
 );
 comment on table privado.guarda_pendente is
   'O texto que saiu do app sem que a cópia para a guarda da apuração desse certo. Ninguém lê. privado.concluir_guarda_pendente tenta de novo todo dia: guarda, se há caso ou ordem, ou apaga.';
+comment on column privado.guarda_pendente.apagando is 'A chamada que já devia ter sido apagada e só espera esta pendência. As listas do app não a mostram.';
 create index guarda_pendente_peca on privado.guarda_pendente (origem, origem_id);
 alter table privado.guarda_pendente enable row level security;
 revoke all on table privado.guarda_pendente from public, anon, authenticated, service_role;
@@ -169,9 +173,11 @@ declare
   v_ligada   boolean;
 begin
   -- A chamada cujo recado ainda está pendente não se apaga: sem ela, não dá mais para saber de que caso o recado é.
-  if tg_op = 'DELETE' and pg_trigger_depth() = 1
-     and exists (select 1 from privado.guarda_pendente x where x.origem = v_origem and x.origem_id = old.id) then
-    return null;
+  if tg_op = 'DELETE' and pg_trigger_depth() = 1 then
+    update privado.guarda_pendente x set apagando = true where x.origem = v_origem and x.origem_id = old.id;
+    if found then
+      return null;
+    end if;
   end if;
 
   -- Só os campos citados no gatilho, e só os que mudaram e tinham algo que não fosse a marca de "removido".
@@ -192,7 +198,7 @@ begin
         return null;
       end if;
       begin
-        insert into privado.guarda_pendente (origem, origem_id, vaga_id, dados, nunca_antes_de) values (v_origem, old.id, v_vaga, v_dados, v_ate);
+        insert into privado.guarda_pendente (origem, origem_id, vaga_id, dados, nunca_antes_de, apagando) values (v_origem, old.id, v_vaga, v_dados, v_ate, tg_op = 'DELETE');
       exception when others then
         -- Nem a pendência se grava. A rotina para aqui, sem apagar. O nome e o e-mail só saem na exclusão da conta.
         if not v_exclusao and v_origem not in ('nome', 'email') then
@@ -297,12 +303,66 @@ returns boolean language sql stable security definer set search_path to '' as $$
                end)
 $$;
 
+-- O caso com que o operador tem relação não aparece para ele. Recusar a lista inteira diria que existe um.
+create or replace function privado.operacao_casos_da_guarda(p_operador uuid)
+returns table (caso_id uuid, tipo text, aberto_em timestamptz, dias integer, copias integer)
+language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.operacao_exigir_operador(p_operador, null);
+  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  return query
+    select o.id, o.tipo::text, o.criada_em, floor(extract(epoch from privado.agora() - o.criada_em) / 86400)::int,
+           (select count(*)::int from privado.guarda_da_apuracao g where o.id = any (g.casos))
+      from public.ocorrencia o where o.tipo in ('denuncia', 'contestacao') and o.resolvido_em is null and not privado.tem_relacao_com_o_caso(o.id, p_operador)
+     order by o.criada_em, o.id;
+end $$;
+
+alter table privado.guarda_da_apuracao_conferencia add column pendentes_antigas integer not null default 0;
+comment on column privado.guarda_da_apuracao_conferencia.pendentes_antigas is 'Pendências com mais de 3 dias na hora da conferência: três tentativas diárias que não deram certo.';
+
+-- As contagens são as do que o operador pode ver, pelo mesmo motivo da lista.
+create or replace function privado.operacao_conferir_guarda(p_motivos jsonb, p_operador uuid)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_abertos   integer;
+  v_antigos   jsonb;
+  v_pendentes integer;
+  v_c         privado.guarda_da_apuracao_conferencia%rowtype;
+begin
+  select count(*), coalesce(jsonb_object_agg(c.caso_id::text, btrim(p_motivos ->> c.caso_id::text)) filter (where c.dias > 30), '{}')
+    into v_abertos, v_antigos from privado.operacao_casos_da_guarda(p_operador) c;
+  if exists (select 1 from jsonb_each_text(v_antigos) m where m.value is null or length(m.value) < 3) then
+    perform public.erro(422, 'campo_obrigatorio', 'motivos');
+  end if;
+  select count(*) into v_pendentes from privado.guarda_pendente x where x.criada_em < privado.agora() - interval '3 days';
+  insert into privado.guarda_da_apuracao_conferencia (operador_id, casos_abertos, ordens_em_vigor, copias, casos_antigos, pendentes_antigas)
+  values (p_operador, v_abertos,
+          (select count(*) from privado.ordem_de_autoridade m where m.encerrada_em is null and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)
+                                                                and not privado.tem_relacao_com_o_caso(m.id, p_operador)),
+          (select count(*) from privado.guarda_da_apuracao g where not exists (select 1 from unnest(g.casos || g.ordens) x where privado.tem_relacao_com_o_caso(x, p_operador))),
+          v_antigos, v_pendentes)
+  returning * into v_c;
+  if v_pendentes > 0 then
+    perform privado.emitir_alerta('guarda_pendente_antiga', v_pendentes::numeric);
+  end if;
+  return jsonb_build_object('conferida_em', v_c.conferida_em, 'casos_abertos', v_c.casos_abertos, 'ordens_em_vigor', v_c.ordens_em_vigor,
+                            'copias', v_c.copias, 'casos_antigos', v_c.casos_antigos, 'pendentes_antigas', v_c.pendentes_antigas);
+end $$;
+
 do $passo$
 declare
   c_ler    constant text := E'  if p_motivo is null or length(btrim(p_motivo)) < 3 then\n';
   c_vaga   constant text := E'  -- A que veio de um turno ou de uma chamada já diz a vaga.\n';
   c_rotina constant text := E'  c_passos constant text[][] := array[\n';
   c_triag  constant text := E'where g.origem in (\'vaga\', \'chamada\')';
+  c_marca  constant text := E' returning id into v_id;\n';
+  c_encer  constant text := E'  update privado.ordem_de_autoridade set encerrada_em';
+  c_prof   constant text := E'       where c.profissional_id = v_prof_id\n';
+  c_casa   constant text := E'       where me.usuario_id = v_uid\n';
+  c_acha   constant text := E'where id = detalhe_chamada.chamada_id;\n  if not found then';
+  c_saiu   constant text := E'exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = c.id and x.apagando)';
   v_def    text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
 begin
   if length(v_def) - length(replace(v_def, c_rotina, '')) <> length(c_rotina) then
@@ -326,6 +386,32 @@ begin
     raise exception 'operacao_ler_guarda mudou: confira onde entra a relação com o caso';
   end if;
   execute replace(v_def, c_ler, E'  if privado.tem_relacao_com_o_caso(p_caso, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n' || c_ler);
+
+  -- Quem é alcançado pela ordem não a marca nem a encerra. Na marcação, a recusa desfaz a linha recém-criada.
+  v_def := pg_get_functiondef('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])'::regprocedure);
+  if length(v_def) - length(replace(v_def, c_marca, '')) <> length(c_marca) then
+    raise exception 'operacao_marcar_ordem mudou: confira onde entra a relação com a ordem';
+  end if;
+  execute replace(v_def, c_marca, c_marca || E'  if privado.tem_relacao_com_o_caso(v_id, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n');
+
+  v_def := pg_get_functiondef('privado.operacao_encerrar_ordem(uuid,uuid)'::regprocedure);
+  if length(v_def) - length(replace(v_def, c_encer, '')) <> length(c_encer) then
+    raise exception 'operacao_encerrar_ordem mudou: confira onde entra a relação com a ordem';
+  end if;
+  execute replace(v_def, c_encer, E'  if privado.tem_relacao_com_o_caso(p_ordem, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n' || c_encer);
+
+  -- A chamada que só espera a pendência já saiu do app.
+  v_def := pg_get_functiondef('public.minhas_chamadas(text,text,integer)'::regprocedure);
+  if length(v_def) - length(replace(v_def, c_prof, '')) <> length(c_prof) or length(v_def) - length(replace(v_def, c_casa, '')) <> length(c_casa) then
+    raise exception 'minhas_chamadas mudou: confira onde entra a chamada que espera a pendência';
+  end if;
+  execute replace(replace(v_def, c_prof, c_prof || E'         and not ' || c_saiu || E'\n'), c_casa, c_casa || E'         and not ' || c_saiu || E'\n');
+
+  v_def := pg_get_functiondef('public.detalhe_chamada(uuid)'::regprocedure);
+  if length(v_def) - length(replace(v_def, c_acha, '')) <> length(c_acha) then
+    raise exception 'detalhe_chamada mudou: confira onde entra a chamada que espera a pendência';
+  end if;
+  execute replace(v_def, c_acha, replace(c_acha, 'if not found', 'if not found or ' || replace(c_saiu, 'c.id', 'v_c.id')));
 end $passo$;
 
 revoke all on function privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz), privado.avisar_guarda_nao_gravada(text, text), privado.concluir_guarda_pendente(),

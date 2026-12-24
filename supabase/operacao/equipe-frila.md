@@ -212,6 +212,13 @@ O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art
    - O acesso à caixa `suporte@frilabr.com` é restrito a operadores autorizados, com autenticação em dois fatores (2FA/MFA) habilitada obrigatoriamente.
    - É terminantemente proibido encaminhar mensagens de suporte contendo relatos ou dados de usuários para e-mails pessoais.
 
+### 6.1. Guarda da apuração: quem opera
+
+- **Declare as suas contas pessoais.** Quem opera a guarda informa aos sócios todas as contas que tem no Frila, além da conta de equipe, e as casas de que participa. O banco compara só o código do operador: caso ou ordem que alcance uma conta pessoal sua fica com outra pessoa da equipe, desde o início.
+- Quem tem relação com o caso ou com a ordem não lê a guarda, não diz de que vaga a denúncia trata, não marca nem encerra a ordem, e não vê o caso na lista.
+- **A conferência semanal é feita por duas pessoas, cada uma com a sua conta de equipe.** Cada uma confere só o que pode ver.
+- `pendentes_antigas` maior que zero: há texto esperando cópia há mais de 3 dias. Siga o alerta `guarda_pendente_antiga` em `docs/RUNBOOK-INCIDENTES.md`. Nada se apaga sozinho.
+
 ---
 
 ## 7. Modelos Oficiais de Resposta por E-mail
