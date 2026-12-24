@@ -16,7 +16,7 @@
 # Ambiente:
 #   DATABASE_URL             banco a ler (sem --real)
 #   FRILA_PROD_DB_URL_FILE   arquivo com a conexão do real (padrão: ~/.config/frila/prod-db-url)
-#   FRILA_CONTAS_DO_TIME     arquivo com as contas do time, para achar conta de teste sem marca
+#   FRILA_CONTAS_DO_TIME     arquivo com as contas do time, para deixá-las fora da página
 set -euo pipefail
 
 ORIGEM="$PWD"
@@ -91,7 +91,7 @@ fi
 exec_psql() {
   if [ -n "${DATABASE_URL:-}" ]; then
     psql_url "$DATABASE_URL" -X -q -t -A -v ON_ERROR_STOP=1 -f -
-  elif docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${DB_CONTAINER}$"; then
+  elif grep -qx "$DB_CONTAINER" <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"; then
     docker exec -i "$DB_CONTAINER" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 -f -
   else
     psql -h localhost -p 54322 -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 -f -
@@ -100,6 +100,7 @@ exec_psql() {
 
 # 1. As colunas que as visões têm hoje
 COLUNAS_JSON=$(exec_psql <<'SQL'
+begin transaction read only;
 select json_object_agg(table_name, colunas)
 from (
   select table_name, json_agg(column_name order by ordinal_position) as colunas
@@ -107,6 +108,7 @@ from (
   where table_schema = 'metrica'
   group by table_name
 ) s;
+rollback;
 SQL
 )
 

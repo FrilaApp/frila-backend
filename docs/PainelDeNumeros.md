@@ -54,6 +54,7 @@ também diz onde a página fica, quem gera e em que dia.
 
 ```bash
 # Toda segunda, no servidor real (só leitura). Numa pasta, o nome do arquivo sai da semana lida.
+# A lista de contas do time é obrigatória na prática: sem ela, conta do time conta como gente de verdade.
 FRILA_CONTAS_DO_TIME=/caminho/da/lista.txt ./scripts/gerar-painel.sh --real -o /pasta/privada/do/time/
 
 # Banco local, ou o de DATABASE_URL
@@ -69,8 +70,8 @@ FRILA_CONTAS_DO_TIME=/caminho/da/lista.txt ./scripts/gerar-painel.sh --real -o /
 - **Confere antes de gerar.** As colunas das 7 visões e 11 totais delas contra uma contagem à parte, feita direto nas
   tabelas. Se algo não bater, sai com erro e não grava página.
 - **Contas de teste ficam fora.** Além das marcadas (`usuario.demonstracao` e `privado.conta_equipe`), saem as que a
-  regra de [`contas-de-teste`](../supabase/operacao/contas-de-teste/ROTEIRO.md) acha e ninguém marcou. A página diz
-  quantas são: as visões ainda as contam, até alguém rodar o roteiro.
+  [regra das contas de teste](../supabase/operacao/contas-de-teste/LEIA-ME.md) acha. A página diz quantas são. Nada é
+  gravado, e as visões `metrica.*` continuam a contá-las. Por isso o quadro "Conferência" inclui contas de teste.
 - **`--real`** lê a conexão de `~/.config/frila/prod-db-url` (ou de `FRILA_PROD_DB_URL_FILE`), exige `-o` e recusa pasta
   que o git enxergue: este repositório é público.
 

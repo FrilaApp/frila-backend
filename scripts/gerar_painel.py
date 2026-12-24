@@ -8,6 +8,9 @@ import sys
 from datetime import date
 from html import escape
 
+# A mesma data de corte do supabase/operacao/contas-de-teste/regra.sql.
+CORTE = date(2026, 11, 4)
+
 EVENTOS = {
     "app_aberto": "Abriu o app",
     "cadastro_concluido": "Terminou o cadastro",
@@ -30,10 +33,10 @@ def conferir(d):
     """Devolve (o que foi contado, total da visão, total contado à mão)."""
     g, v, m = d["geral"], d["visoes"], d["mao"]
     return [
-        ("Vagas publicadas", g["vagas_publicadas"], m["vagas_publicadas"]),
-        ("Vagas publicadas, somando os dias", v["dia_vagas"], m["vagas_publicadas"]),
-        ("Vagas publicadas, uma linha por vaga", v["vaga_linhas"], m["vagas_publicadas"]),
-        ("Vagas publicadas, somando as casas", v["casa_vagas"], v["casa_vagas_de_casa_real"]),
+        ("Vagas publicadas e chamadas diretas", g["vagas_publicadas"], m["vagas_publicadas"]),
+        ("As mesmas, somando os dias", v["dia_vagas"], m["vagas_publicadas"]),
+        ("As mesmas, uma linha por vaga", v["vaga_linhas"], m["vagas_publicadas"]),
+        ("As mesmas, somando as casas", v["casa_vagas"], v["casa_vagas_de_casa_real"]),
         ("Candidaturas", g["candidaturas"], m["candidaturas"]),
         ("Turnos combinados", g["confirmacoes"], m["confirmacoes"]),
         ("Turnos combinados, uma linha por turno", v["confirmacoes_linhas"], m["confirmacoes"]),
@@ -85,12 +88,11 @@ def cartao(numero, rotulo):
 
 def avisos(d):
     m, saida = d["marcas"], []
-    if m["pendentes"]:
+    if m["pela_regra"]:
         saida.append(
-            f'<div class="aviso"><b>{m["pendentes"]} conta(s) de teste ainda fora da lista da equipe.</b> '
-            f'Elas não entram nos números desta página, mas ainda aparecem nas visões do banco, com '
-            f'{m["vagas_nas_visoes"]} vaga(s) e {m["turnos_nas_visoes"]} turno(s) combinado(s). '
-            "Para marcar: supabase/operacao/contas-de-teste/ROTEIRO.md, no frila-backend.</div>"
+            f'<div class="aviso"><b>{m["pela_regra"]} conta(s) de teste ficam fora desta página pela regra.</b> '
+            f'As visões do banco ainda as contam, com {m["vagas_nas_visoes"]} vaga(s) e '
+            f'{m["turnos_nas_visoes"]} turno(s) combinado(s).</div>'
         )
     if not m["lista_informada"]:
         saida.append(
@@ -107,21 +109,30 @@ def pagina(d, fonte, conferencia):
     perfis = (("Profissionais", "profissional"), ("Contratantes", "contratante"))
     modos = (("Urgência", "urgencia"), ("Seleção", "selecao"))
     origens = (("Vaga publicada", "publicacao"), ("Chamada direta", "chamada_direta"))
+    # A regra tira toda conta criada antes do corte: as semanas dali parecem mais fracas do que foram.
+    nota_do_corte = (
+        f'<p class="nota">Contas criadas antes de {CORTE.strftime("%d/%m/%Y")} ficam fora pela regra das contas de '
+        "teste. Por isso as semanas até essa data aparecem vazias ou incompletas.</p>"
+        if any(date.fromisoformat(c["segunda"]) < CORTE for c in d["chegada"]) else ""
+    )
     funcoes = [[f["funcao"], f["prontos"]] for f in d["p2_funcoes"]]
     maior = max([c["profissionais"] for c in d["chegada"]] + [1])
 
     secoes = [
         bloco(
             "1. Quem chegou, usou e voltou",
-            "Contas ativas. Usou: mandou algum passo de uso, publicou, chamou ou se candidatou. Voltou: usou e já "
-            "tinha conta antes da semana. Quem só abriu a web pode não aparecer, porque ela ainda não registra a entrada.",
+            "Contas ativas. Usou: mandou algum passo de uso além de terminar o cadastro, publicou, chamou ou se "
+            "candidatou. Voltou: usou e já tinha conta antes da semana. Quem só abriu a web pode não aparecer, porque "
+            "ela ainda não registra a entrada. Excluíram a conta: não conta quem criou e excluiu em até 15 minutos, que "
+            "pode ser prova do time.",
             tabela(
                 ["", "Contas ativas até domingo", "Chegaram", "Usaram", "Voltaram", "Excluíram a conta"],
                 [[n, *(p1[k][c] for c in ("ativas", "chegaram", "usaram", "voltaram", "excluiram"))] for n, k in perfis],
             )
             + "<h3>Profissionais novos por semana (contas ainda ativas)</h3>"
             + barras([(f'a partir de {dia(c["segunda"])}', c["profissionais"], str(c["profissionais"]))
-                      for c in d["chegada"]], maior),
+                      for c in d["chegada"]], maior)
+            + nota_do_corte,
             "em parte",
         ),
         bloco(
@@ -212,17 +223,17 @@ def pagina(d, fonte, conferencia):
             "Desde o começo",
             "Tudo o que já aconteceu entre gente de verdade.",
             tabela(["Etapa", "Total"], [
-                ["Vagas publicadas", total["vagas"]], ["Candidaturas", total["candidaturas"]],
+                ["Vagas publicadas e chamadas diretas", total["vagas_e_chamadas"]], ["Candidaturas", total["candidaturas"]],
                 ["Turnos combinados", total["combinados"]],
                 ["Turnos feitos com presença comprovada", total["feitos"]]]),
         ),
         bloco(
             "Conferência",
-            "Cada total das visões do banco ao lado da contagem feita direto nas tabelas. Se um par não batesse, a "
-            "página não seria gerada. Aqui só ficam de fora as contas já marcadas.",
+            "Inclui contas de teste. Os números de cima não passam por esta conferência. Ela compara cada total das "
+            "visões do banco com a contagem feita direto nas tabelas: se um par não batesse, a página não seria gerada.",
             tabela(["O que", "Visão", "Contagem à parte"], conferencia)
-            + f'<p class="nota">Fora dos números: {marcas["demonstracao"]} conta(s) de demonstração e '
-            f'{marcas["equipe"]} na lista da equipe. Contas de teste que faltam marcar: {marcas["pendentes"]}.</p>',
+            + f'<p class="nota">Fora dos números de cima: {marcas["demonstracao"]} conta(s) de demonstração, '
+            f'{marcas["equipe"]} na lista da equipe e {marcas["pela_regra"]} pela regra.</p>',
         ),
     ]
     return f"""<!DOCTYPE html>
@@ -305,7 +316,7 @@ def main():
         print(f"  {sinal} {nome}: visão {visao}, contagem à parte {mao}", file=sys.stderr)
     if erradas:
         sys.exit("✗ As visões não batem com a contagem direta nas tabelas. Página não gerada.")
-    print(f"  Contas de teste que faltam marcar: {d['marcas']['pendentes']}", file=sys.stderr)
+    print(f"  Contas de teste fora pela regra: {d['marcas']['pela_regra']}", file=sys.stderr)
     print(pagina(d, sys.argv[2], conferencia))
 
 

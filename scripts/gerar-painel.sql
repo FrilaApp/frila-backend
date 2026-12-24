@@ -25,8 +25,8 @@ marcadas as (
    where coalesce(u.demonstracao, false)
       or u.id in (select ce.usuario_id from privado.conta_equipe ce)
 ),
--- Conta de teste que a regra acha e ninguém marcou ainda: as visões contam, a página não.
-pendentes as (
+-- Conta de teste que só a regra acha: as visões contam, a página não.
+pela_regra as (
   select u.id as usuario_id, u.perfil::text as perfil, u.estado::text as estado, g.motivo
     from regra g join public.usuario u on u.id = g.usuario_id
    where u.id not in (select id from marcadas)
@@ -35,7 +35,7 @@ reais as (
   select u.id, u.perfil::text as perfil, u.estado::text as estado, u.criado_em, u.anonimizado_em
     from public.usuario u
    where u.id not in (select id from marcadas)
-     and u.id not in (select usuario_id from pendentes)
+     and u.id not in (select usuario_id from pela_regra)
 ),
 prof_reais as (
   select p.id, p.usuario_id, p.ponto_base
@@ -46,9 +46,11 @@ vagas_reais as (
     from public.vaga v where v.publicado_por in (select id from reais)
 ),
 -- ── pergunta 1 ───────────────────────────────────────────────────────────────
+-- Terminar o cadastro não é usar: quem só fez isso chegou, e mais nada.
 usos as (
   select ea.usuario_id from public.evento_app ea, semana s
    where ea.ocorrido_em >= s.de and ea.ocorrido_em < s.ate
+     and ea.evento::text <> 'cadastro_concluido'
   union
   select v.publicado_por from public.vaga v, semana s
    where v.publicado_em >= s.de and v.publicado_em < s.ate
@@ -192,14 +194,12 @@ p6 as (
    group by o.origem
 ),
 -- ── pergunta 7 ───────────────────────────────────────────────────────────────
+-- Basta um administrador de verdade: alguém do time ajudando na casa não a transforma em teste.
 casas_reais as (
   select e.id
     from public.estabelecimento e
    where exists (select 1 from public.membro_estabelecimento m join reais r on r.id = m.usuario_id
                   where m.estabelecimento_id = e.id and m.papel::text = 'administrador' and r.estado = 'ativa')
-     and not exists (select 1 from public.membro_estabelecimento m
-                      where m.estabelecimento_id = e.id and m.papel::text = 'administrador'
-                        and m.usuario_id not in (select id from reais))
 ),
 por_casa as (
   select ca.id,
@@ -235,7 +235,7 @@ passos_da_semana as (
    group by ea.evento
 ),
 desde_o_comeco as (
-  select (select count(*) from vagas_reais)                                        as vagas,
+  select (select count(*) from vagas_reais)                                        as vagas_e_chamadas,
          (select count(*) from public.candidatura ca
             join public.posicao p  on p.id = ca.posicao_id
             join vagas_reais v     on v.id = p.vaga_id
@@ -244,7 +244,7 @@ desde_o_comeco as (
          (select count(*) from combinados where estado = 'cumprida' and verificado) as feitos
 ),
 -- ── contagem à parte, direto das tabelas, para bater com as visões ────────────
--- As visões só tiram conta marcada. Aqui também, senão a comparação não valeria antes de marcar as pendentes.
+-- As visões só tiram conta marcada. Aqui também, senão a comparação não valeria.
 sem_marca as (
   select u.id from public.usuario u where u.id not in (select id from marcadas)
 ),
@@ -291,9 +291,7 @@ select json_build_object(
     'demonstracao', (select count(*) from public.usuario where demonstracao),
     'equipe', (select count(*) from privado.conta_equipe),
     'lista_informada', btrim(:'lista', '; ') <> '',
-    'pendentes', (select count(*) from pendentes),
-    'pendentes_prof_ativos', (select count(*) from pendentes where perfil = 'profissional' and estado = 'ativa'),
-    'pendentes_excluidas', (select count(*) from pendentes where estado <> 'ativa'),
+    'pela_regra', (select count(*) from pela_regra),
     'vagas_nas_visoes', (select count(*) from vagas_sem_marca)
                       - (select count(*) from vagas_reais),
     'turnos_nas_visoes', (select confirmacoes from mao) - (select count(*) from combinados)),

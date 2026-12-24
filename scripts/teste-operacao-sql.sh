@@ -7,7 +7,7 @@
 #   - supabase/operacao/moderar-conteudo.sql
 #   - supabase/operacao/reativar-conta.sql
 #   - supabase/operacao/suspender-conta.sql
-#   - supabase/operacao/contas-de-teste/*.sql (em scripts/teste-contas-de-teste.sh)
+#   - supabase/operacao/contas-de-teste/*.sql e a página semanal (em scripts/teste-contas-de-teste.sh)
 #
 # Cria fixtures controladas e isoladas, executa cada ferramenta via psql com as
 # variáveis requeridas e valida os efeitos no banco. Ao final, limpa todas as fixtures.

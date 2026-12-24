@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Prova as contas de teste fora dos números: supabase/operacao/contas-de-teste/*.sql e scripts/gerar-painel.sh.
+# Prova a página semanal de números e a regra que deixa as contas de teste fora dela:
+# supabase/operacao/contas-de-teste/*.sql, scripts/gerar-painel.sh, .sql e gerar_painel.py.
 #
-# Cria contas fictícias, confere a regra, aplica, gera a página, desfaz e compara com o começo. Mexe em
-# privado.conta_equipe do banco: só roda em banco local. Precisa do psql na máquina (o cat dos arquivos .sql
-# acontece nela, não no contêiner). Chamado pelo scripts/teste-operacao-sql.sh, que a CI roda.
+# As contas fictícias entram e saem na mesma transação, desfeita no fim: nada delas fica no banco. O passo 4 troca uma
+# visão por alguns segundos e a devolve, por isso só roda em banco local. Precisa do psql na máquina (o cat dos
+# arquivos .sql acontece nela, não no contêiner). Chamado pelo scripts/teste-operacao-sql.sh, que a CI roda.
 #
 # Uso: ./scripts/teste-contas-de-teste.sh
 #      DB_CONTAINER=supabase_db_outro ./scripts/teste-contas-de-teste.sh
@@ -11,131 +12,191 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
-PORTA=$(docker port "$DB" 5432/tcp | head -n 1 | sed 's/.*://')
+PORTA=$(docker port "$DB" 5432/tcp | sed -n '1s/.*://p')
 [[ "$PORTA" =~ ^[0-9]+$ ]] || { echo "✗ não achei a porta do banco local $DB" >&2; exit 1; }
-# Sempre 127.0.0.1: este teste grava, e nunca pode apontar para fora da máquina.
+# Sempre 127.0.0.1: este teste mexe numa visão, e nunca pode apontar para fora da máquina.
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:$PORTA/postgres"
 # shellcheck source=/dev/null
 . scripts/pg-sem-senha.sh
 P=supabase/operacao/contas-de-teste
 TMP=$(mktemp -d)
+VISAO_TROCADA=0
 
 falha() { echo "  ✗ $1" >&2; exit 1; }
 ok() { echo "  ✓ $1"; }
 sql() { psql_url "$DATABASE_URL" -X -q -tA -v ON_ERROR_STOP=1 "$@"; }
 igual() { [ "$2" = "$3" ] || falha "$1: esperado '$3', veio '$2'"; ok "$1"; }
 
-FIM=$(python3 -c 'import secrets; print(secrets.token_hex(5))')
+devolver_visao() {
+  awk '/^create or replace view metrica.eventos_app_por_dia/,/;$/' \
+    supabase/migrations/20260930180000_telemetria_evento_app.sql | sql -f - >/dev/null
+  VISAO_TROCADA=0
+}
 limpar() {
   local codigo=$?
   trap - EXIT
+  [ "$VISAO_TROCADA" -eq 0 ] || devolver_visao || codigo=1
   rm -rf "$TMP"
-  # Se o teste morrer no meio, o lote inteiro sai da lista, e não só as contas fictícias.
-  if [ -n "${marcado_em:-}" ]; then
-    sql -c "delete from privado.conta_equipe where criado_em = '$marcado_em'::timestamptz;" >/dev/null || codigo=1
-  fi
-  sql -c "
-    begin;
-    set local privado.retencao = 'on';
-    delete from public.despacho where vaga_id in (select id from public.vaga where local = 'Local $FIM');
-    delete from public.posicao where vaga_id in (select id from public.vaga where local = 'Local $FIM');
-    delete from public.vaga where local = 'Local $FIM';
-    delete from public.usuario where email::text like '%$FIM%';
-    commit;" >/dev/null || codigo=1
   exit "$codigo"
 }
 trap limpar EXIT
 
-# Uma conta fictícia por caminho da regra, e três de verdade que não podem ser pegas.
-sql -c "
-  insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em, criado_em)
-  select gen_random_uuid(), p::public.perfil_conta, n, e, '1990-01-01', '2026-09-22', now(), c
-    from (values
-      ('profissional', 'Antiga Fixa',            'antiga-$FIM@frila.test',    timestamptz '2026-11-01 12:00-03'),
-      ('profissional', 'Lista Email',            'Lis.ta+x$FIM@gmail.com',    now()),
-      ('profissional', 'Lísta Nome $FIM Silva',  'nome-$FIM@frila.test',      now()),
-      ('contratante',  'Casa Antiga',            'casa-antiga-$FIM@frila.test', now()),
-      ('profissional', 'Pessoa Verdadeira',      'verdade-$FIM@frila.test',   now()),
-      ('profissional', 'Lista Outra Pessoa',     'listax$FIM@gmail.com',      now()),
-      ('contratante',  'Casa Verdadeira',        'casa-verdade-$FIM@frila.test', now())
-    ) f(p, n, e, c);
-  insert into public.vaga (estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, valor_centavos, posicoes,
-                           inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo,
-                           estado, chave_cliente, publicado_por, publicado_em)
-  select (select id from public.estabelecimento order by id limit 1), (select id from public.funcao order by id limit 1),
-         now() + interval '2 days', now() + interval '2 days 6 hours', 'Local $FIM',
-         'POINT(-47.8825 -15.7942)'::extensions.geography, 15000, 1, true, false, false, 'Gerente', 'urgencia',
-         'cancelada', gen_random_uuid(), u.id,
-         case when u.nome = 'Casa Antiga' then timestamptz '2026-12-16 23:59-03' else timestamptz '2026-12-17 00:01-03' end
-    from public.usuario u where u.email::text like 'casa-%$FIM%';" >/dev/null
-printf '# comentário\nlista@gmail.com\nnome: Lista Nome %s\n' "$FIM" > "$TMP/time.txt"
+printf '# comentário\nlista@gmail.com\nnome: Lista Nome\nnome:\n' > "$TMP/time.txt"
 export FRILA_CONTAS_DO_TIME="$TMP/time.txt"
 
-echo "▸ 1. conferir.sql"
-psql_url "$DATABASE_URL" -X -f $P/conferir.sql > "$TMP/antes"
-faltam=$(grep -A 2 'faltam_marcar' "$TMP/antes" | tail -n 1 | tr -d ' ')
-[[ "$faltam" =~ ^[0-9]+$ ]] || falha "conferir.sql não disse quantas faltam"
-ok "conferir.sql achou $faltam conta(s) por marcar"
-! grep -q "$FIM" "$TMP/antes" || falha "conferir.sql mostrou dado de conta"
-ok "conferir.sql não mostra dado de conta"
+echo "▸ 1. a regra pega as contas de teste e deixa as de verdade"
+# Um par por limite: a conta do lado de dentro e a do lado de fora.
+sql -f - > "$TMP/pegas" <<'SQL'
+\set regra `cat supabase/operacao/contas-de-teste/regra.sql`
+\set lista `grep -v '^#' "$FRILA_CONTAS_DO_TIME" | tr '\n' ';'`
+begin;
+set local session_replication_role = replica;
+create temp table f on commit drop as
+select *, gen_random_uuid() as id from (values
+  ('sai: antes do corte',          'profissional', 'Fulana A',           'a@frila.test',        timestamptz '2026-11-03 23:59-03', null::interval),
+  ('fica: depois do corte',        'profissional', 'Fulana B',           'b@frila.test',        timestamptz '2026-11-04 00:01-03', null),
+  ('sai: vaga antes do corte',     'contratante',  'Fulana C',           'c@frila.test',        timestamptz '2026-12-20 12:00-03', null),
+  ('fica: vaga depois do corte',   'contratante',  'Fulana D',           'd@frila.test',        timestamptz '2026-12-20 12:00-03', null),
+  ('sai: casa antes do corte',     'contratante',  'Fulana E',           'e@frila.test',        timestamptz '2026-12-20 12:00-03', null),
+  ('fica: casa depois do corte',   'contratante',  'Fulana F',           'f@frila.test',        timestamptz '2026-12-20 12:00-03', null),
+  ('sai: e-mail da lista',         'profissional', 'Fulana G',           'Lis.ta+x@gmail.com',  timestamptz '2026-12-20 12:00-03', null),
+  ('fica: e-mail parecido',        'profissional', 'Fulana H',           'listax@gmail.com',    timestamptz '2026-12-20 12:00-03', null),
+  ('sai: nome da lista',           'profissional', 'Lísta da Nome',      'i@frila.test',        timestamptz '2026-12-20 12:00-03', null),
+  ('fica: só o primeiro nome',     'profissional', 'Lista Outra',        'j@frila.test',        timestamptz '2026-12-20 12:00-03', null),
+  ('sai: excluída em 15 minutos',  'profissional', 'Fulana K',           'k@frila.test',        timestamptz '2026-12-20 12:00-03', interval '15 minutes'),
+  ('fica: excluída em 16 minutos', 'profissional', 'Fulana L',           'l@frila.test',        timestamptz '2026-12-20 12:00-03', interval '16 minutes'),
+  ('fica: candidata na vaga do time', 'profissional', 'Fulana M',        'm@frila.test',        timestamptz '2026-12-20 12:00-03', null)
+) x(caso, perfil, nome, email, criada, durou);
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em, criado_em, estado, anonimizado_em)
+select id, perfil::public.perfil_conta, nome, email, '1990-01-01', '2026-09-22', criada, criada,
+       (case when durou is null then 'ativa' else 'anonimizada' end)::public.estado_conta, criada + durou from f;
+insert into public.membro_estabelecimento (id, estabelecimento_id, usuario_id, papel, criado_em)
+select gen_random_uuid(), (select id from public.estabelecimento order by id limit 1), id, 'operador',
+       case when caso like 'sai:%' then timestamptz '2026-12-16 23:59-03' else timestamptz '2026-12-17 00:01-03' end
+  from f where caso like '%: casa %';
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, ponto_publico, mostra_endereco,
+                         valor_centavos, posicoes,
+                         inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, estado,
+                         chave_cliente, publicado_por, publicado_em)
+select gen_random_uuid(), (select id from public.estabelecimento order by id limit 1),
+       (select id from public.funcao order by id limit 1), now(), now() + interval '6 hours', 'Local da regra',
+       'POINT(-47.8825 -15.7942)'::extensions.geography,
+       'POINT(-47.8825 -15.7942)'::extensions.geography, true, 15000, 1, true, false, false, 'Gerente', 'urgencia',
+       'encerrada', gen_random_uuid(), id,
+       case when caso like 'sai:%' then timestamptz '2026-12-16 23:59-03' else timestamptz '2026-12-17 00:01-03' end
+  from f where caso like '%: vaga %';
+with prof as (
+  insert into public.profissional (id, usuario_id) select gen_random_uuid(), id from f where caso like 'fica: candidata%'
+  returning id
+), pos as (
+  insert into public.posicao (id, vaga_id, estado, profissional_id, confirmado_em, falta, inicio_em, fim_em)
+  select gen_random_uuid(), v.id, 'cumprida', prof.id, now(), false, now(), now() + interval '6 hours'
+    from prof cross join public.vaga v join f on f.id = v.publicado_por where f.caso = 'sai: vaga antes do corte'
+  returning id, profissional_id
+)
+insert into public.candidatura (id, posicao_id, profissional_id, estado)
+select gen_random_uuid(), id, profissional_id, 'aceita' from pos;
+with regra as (:regra)
+select caso || case when id in (select usuario_id from regra) then ' = saiu' else ' = ficou' end from f order by caso collate "C";
+rollback;
+SQL
+[ "$(wc -l < "$TMP/pegas" | tr -d ' ')" = 13 ] || falha "esperava 13 casos: $(cat "$TMP/pegas")"
+erradas=$(grep -v -E '^(sai: .* = saiu|fica: .* = ficou)$' "$TMP/pegas" || true)
+[ -z "$erradas" ] || falha "a regra errou: $erradas"
+while IFS= read -r linha; do ok "$linha"; done < "$TMP/pegas"
 
-echo "▸ 2. aplicar.sql recusa sem gravar"
-lista_antes=$(sql -c "select md5(coalesce(string_agg(usuario_id::text || criado_em::text, ',' order by usuario_id), '')) from privado.conta_equipe")
-recusa() { # recusa <nome> <pedaço do erro> <comando...>
-  local nome=$1 erro=$2
-  shift 2
-  if "$@" > "$TMP/saida" 2>&1; then falha "$nome: devia ter recusado"; fi
-  grep -q "$erro" "$TMP/saida" || falha "$nome: erro diferente do esperado: $(head -c 300 "$TMP/saida")"
-  igual "$nome" "$(sql -c "select md5(coalesce(string_agg(usuario_id::text || criado_em::text, ',' order by usuario_id), '')) from privado.conta_equipe")" "$lista_antes"
+echo "▸ 2. cada pergunta num cenário de resultado conhecido"
+{
+  echo "\\set regra \`cat $P/regra.sql\`"
+  echo "\\set lista 'cenario-time@frila.test'"
+  echo "begin;"
+  cat scripts/fixtures/cenario-numeros-da-semana.sql
+  # O corpo do gerar-painel.sql, sem a transação dele: aqui quem abre e desfaz é o teste.
+  sed -e '/^begin transaction/d' -e '/^rollback;/d' scripts/gerar-painel.sql
+  echo "rollback;"
+} | sql -f - > "$TMP/cenario.json"
+python3 - "$TMP/cenario.json" <<'PY'
+import json
+import sys
+
+d = json.load(open(sys.argv[1]))
+ESPERADO = {
+    "topo: profissionais, contratantes e casas de verdade": (
+        [d["profissionais"], d["contratantes"], d["casas"]], [3, 2, 2]),
+    "fora pela regra: a do time e a de 10 minutos": (d["marcas"]["pela_regra"], 2),
+    "1. profissionais: ativas, chegaram, usaram, voltaram, excluíram": (
+        [d["p1"]["profissional"][k] for k in ("ativas", "chegaram", "usaram", "voltaram", "excluiram")], [3, 1, 2, 2, 1]),
+    "1. contratantes": (
+        [d["p1"]["contratante"][k] for k in ("ativas", "chegaram", "usaram", "voltaram", "excluiram")], [2, 0, 1, 1, 0]),
+    "2. prontos para receber vaga": (d["p2"], {
+        "profissionais": 3, "com_perfil": 3, "com_ponto": 2, "com_funcao": 2, "com_horario": 1, "prontos": 1,
+        "prontos_com_aparelho": 1, "aceitam_chamadas": 1}),
+    "2. função com menos de 5 prontos não aparece": (d["p2_funcoes"], []),
+    "3. onde o profissional para": (d["p3"], {"abriram": 2, "viram_vaga": 1, "abriram_detalhe": 1, "candidataram": 1}),
+    "4. urgência": (d["p4"]["urgencia"], {
+        "modo": "urgencia", "vagas": 1, "sem_candidato": 0, "com_confirmado": 1, "posicoes": 2, "preenchidas": 1,
+        "horas": 2.0}),
+    "4. seleção": (d["p4"]["selecao"], {
+        "modo": "selecao", "vagas": 1, "sem_candidato": 1, "com_confirmado": 0, "posicoes": 1, "preenchidas": 0,
+        "horas": None}),
+    "5. da chamada ao turno": (d["p5"], {
+        "chamadas": 3, "combinadas": 1, "recusadas": 1, "sem_resposta": 1, "feitas": 0, "trabalhos": 1,
+        "trabalhos_com_aceite": 1}),
+    "6. vaga publicada": (d["p6"]["publicacao"], {
+        "origem": "publicacao", "combinados": 2, "feitos": 1, "sem_comprovacao": 0, "faltas": 1, "cancelados": 0}),
+    "6. chamada direta": (d["p6"]["chamada_direta"], {
+        "origem": "chamada_direta", "combinados": 1, "feitos": 0, "sem_comprovacao": 1, "faltas": 0, "cancelados": 0}),
+    "7. casas que pedem e que voltam": (d["p7"], {
+        "casas": 2, "ja_pediram": 1, "pediram_na_semana": 1, "tiveram_turno": 1, "voltaram": 1}),
+    "7. respostas": (d["p7_respostas"], {"casa_total": 1, "casa_sim": 1, "prof_total": 1, "prof_sim": 0}),
+    "passos de uso: pessoas e vezes": (
+        {p["evento"]: [p["pessoas"], p["vezes"]] for p in d["passos"]},
+        {"app_aberto": [2, 3], "vaga_vista": [1, 1], "vaga_detalhe_aberto": [1, 1], "candidatura_enviada": [1, 1],
+         "cadastro_concluido": [1, 1]}),
+    "desde o começo": (d["desde_o_comeco"], {"vagas_e_chamadas": 4, "candidaturas": 2, "combinados": 4, "feitos": 2}),
 }
-recusa "número errado" "a regra achou" psql_url "$DATABASE_URL" -X -v esperadas=$((faltam + 1)) -f $P/aplicar.sql
-recusa "sem o número" "passe -v esperadas" psql_url "$DATABASE_URL" -X -f $P/aplicar.sql
-sem_lista() { FRILA_CONTAS_DO_TIME='' psql_url "$DATABASE_URL" -X -v esperadas="$faltam" -f $P/aplicar.sql; }
-recusa "sem a lista do time" "não aponta para a lista" sem_lista
+erros = 0
+for nome, (veio, esperado) in ESPERADO.items():
+    if veio == esperado:
+        print(f"  ✓ {nome}")
+    else:
+        erros += 1
+        print(f"  ✗ {nome}: esperado {esperado}, veio {veio}", file=sys.stderr)
+sys.exit(1 if erros else 0)
+PY
+python3 scripts/gerar_painel.py "$(cat "$TMP/cenario.json")" "cenário" > "$TMP/cenario.html" 2>/dev/null \
+  || falha "a conferência não bateu no cenário"
+ok "os totais das visões batem no cenário"
 
-echo "▸ 3. a página antes de marcar"
-./scripts/gerar-painel.sh -o "$TMP/antes.html" 2> "$TMP/conf"
-grep -q "Contas de teste que faltam marcar: $faltam\$" "$TMP/conf" || falha "a página não conta as mesmas $faltam pendentes"
-grep -q 'ainda fora da lista da equipe' "$TMP/antes.html" || falha "a página não avisa das pendentes"
-ok "a página avisa das $faltam pendentes"
-
-echo "▸ 4. aplicar.sql marca só o que a regra achou"
-psql_url "$DATABASE_URL" -X -v esperadas="$faltam" -f $P/aplicar.sql > "$TMP/aplicado"
-marcado_em=$(grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z' "$TMP/aplicado" | tail -n 1)
-[ -n "$marcado_em" ] || falha "aplicar.sql não mostrou o marcado_em"
-igual "marcadas: a antiga, a casa antiga e as duas da lista; as três de verdade não" \
-  "$(sql -c "select string_agg(replace(u.nome, ' $FIM', ''), '|' order by u.nome collate \"C\") from public.usuario u join privado.conta_equipe ce on ce.usuario_id = u.id where u.email::text like '%$FIM%'")" \
-  "Antiga Fixa|Casa Antiga|Lista Email|Lísta Nome Silva"
-psql_url "$DATABASE_URL" -X -f $P/conferir.sql > "$TMP/depois"
-igual "conferir.sql: não falta nenhuma" "$(grep -A 2 'faltam_marcar' "$TMP/depois" | tail -n 1 | tr -d ' ')" 0
-
-echo "▸ 5. a página depois de marcar"
-./scripts/gerar-painel.sh -o "$TMP/depois.html" 2> "$TMP/conf"
-grep -q 'Contas de teste que faltam marcar: 0$' "$TMP/conf" || falha "a página ainda vê conta pendente"
-if grep -q 'ainda fora da lista da equipe' "$TMP/depois.html"; then falha "a página ainda avisa de pendentes"; fi
-ok "a página não avisa mais"
-cartao() { grep -Eo "<b>[0-9]+</b><span>$2" "$1" | grep -Eo '[0-9]+' | head -n 1; }
-igual "marcar não muda o número de profissionais de verdade" \
-  "$(cartao "$TMP/depois.html" 'profissionais de verdade')" "$(cartao "$TMP/antes.html" 'profissionais de verdade')"
-grep -q 'Dados lidos do banco local ou de teste em <b>[0-9/]* às [0-9:]*</b>' "$TMP/depois.html" || falha "sem a data dos dados no topo"
+echo "▸ 3. a página do banco local"
+./scripts/gerar-painel.sh -o "$TMP/pagina.html" 2> "$TMP/conf"
+psql_url "$DATABASE_URL" -X -f $P/conferir.sql > "$TMP/conferir"
+topo=$(sed -n 's/.*<b>\([0-9]*\)<\/b><span>profissionais de verdade.*/\1/p' "$TMP/pagina.html")
+igual "conferir.sql e a página dão o mesmo número de profissionais de verdade" \
+  "$(awk -F'|' '$1 ~ /^ profissional/ && NF == 6 {gsub(/ /, "", $6); print $6}' "$TMP/conferir")" "$topo"
+grep -q 'Dados lidos do banco local ou de teste em <b>[0-9/]* às [0-9:]*</b>' "$TMP/pagina.html" || falha "sem a data dos dados no topo"
 ok "a data dos dados está no topo"
-if grep -qi 'piloto' "$TMP/depois.html"; then falha "o rótulo antigo voltou"; fi
+if grep -qi 'piloto' "$TMP/pagina.html"; then falha "o rótulo antigo voltou"; fi
 ok "sem o rótulo antigo"
-if grep -Eq "$FIM|@[a-z]+[.]|[0-9a-f]{8}-[0-9a-f]{4}-" "$TMP/depois.html"; then falha "a página tem dado de conta"; fi
-sql -c "select nome from public.estabelecimento" > "$TMP/casas"
-if grep -F -q -f "$TMP/casas" "$TMP/depois.html"; then falha "a página tem nome de casa"; fi
-ok "a página não tem nome, e-mail nem identificador"
+grep -q 'ficam fora desta página pela regra' "$TMP/pagina.html" || falha "não diz quantas contas ficam fora"
+grep -q 'Inclui contas de teste. Os números de cima não passam por esta conferência.' "$TMP/pagina.html" \
+  || falha "o quadro de conferência não avisa que inclui contas de teste"
+ok "avisa das contas de teste no topo e na conferência"
+# Nome vazio ou curto casaria com qualquer texto da página.
+sql -c "select nome from public.estabelecimento where length(btrim(nome)) >= 5
+        union select nome from public.usuario where length(btrim(nome)) >= 5 and estado <> 'anonimizada'" > "$TMP/nomes"
+[ -s "$TMP/nomes" ] || falha "o banco local não tem nomes para procurar"
+for arquivo in pagina.html conferir; do
+  if grep -Eq '@[a-z]+[.]|[0-9a-f]{8}-[0-9a-f]{4}-' "$TMP/$arquivo"; then falha "$arquivo tem e-mail ou identificador"; fi
+  if grep -F -q -f "$TMP/nomes" "$TMP/$arquivo"; then falha "$arquivo tem nome de pessoa ou de casa"; fi
+done
+ok "a página e o conferir.sql não têm nome, e-mail nem identificador"
 
-echo "▸ 6. a conferência derruba a página quando a visão diverge"
-sql -c "begin;
-  create or replace view metrica.eventos_app_por_dia as
-    select current_date as dia, 'app_aberto'::text as evento, 987654321::bigint as total;
-  commit;"
-devolver_visao() {
-  awk '/^create or replace view metrica.eventos_app_por_dia/,/;$/' supabase/migrations/20260930180000_telemetria_evento_app.sql \
-    | psql_url "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -f - >/dev/null
-}
-if ./scripts/gerar-painel.sh -o "$TMP/errada.html" 2> "$TMP/conf"; then devolver_visao; falha "gerou com a visão errada"; fi
+echo "▸ 4. a conferência derruba a página quando a visão diverge"
+VISAO_TROCADA=1
+sql -c "create or replace view metrica.eventos_app_por_dia as
+          select current_date as dia, 'app_aberto'::text as evento, 987654321::bigint as total;"
+if ./scripts/gerar-painel.sh -o "$TMP/errada.html" 2> "$TMP/conf"; then falha "gerou com a visão errada"; fi
 devolver_visao
 [ ! -e "$TMP/errada.html" ] || falha "deixou uma página errada no disco"
 grep -q '✗ Passos de uso' "$TMP/conf" || falha "não disse qual total divergiu"
@@ -143,7 +204,7 @@ ok "visão divergente: erro, e nenhuma página"
 ./scripts/gerar-painel.sh --teste 2>/dev/null || falha "a visão não voltou"
 ok "visão devolvida"
 
-echo "▸ 7. --real não grava onde o git enxerga"
+echo "▸ 5. --real não grava onde o git enxerga"
 printf 'postgresql://ninguem@127.0.0.1:1/nada\n' > "$TMP/url"
 if FRILA_PROD_DB_URL_FILE="$TMP/url" ./scripts/gerar-painel.sh --real -o docs/ > "$TMP/saida" 2>&1; then falha "aceitou docs/"; fi
 grep -q 'não é ignorada pelo git' "$TMP/saida" || falha "recusou docs/ por outro motivo"
@@ -151,12 +212,4 @@ if FRILA_PROD_DB_URL_FILE="$TMP/url" ./scripts/gerar-painel.sh --real > "$TMP/sa
 grep -q 'precisa de -o' "$TMP/saida" || falha "recusou a falta do -o por outro motivo"
 ok "recusa pasta do repositório e recusa a tela"
 
-echo "▸ 8. voltar.sql"
-if psql_url "$DATABASE_URL" -X -v marcado_em="$marcado_em" -v esperadas=$((faltam + 1)) -f $P/voltar.sql > "$TMP/saida" 2>&1
-then falha "voltar.sql aceitou número errado"; fi
-grep -q 'o lote tem' "$TMP/saida" || falha "voltar.sql recusou por outro motivo"
-psql_url "$DATABASE_URL" -X -v marcado_em="$marcado_em" -v esperadas="$faltam" -f $P/voltar.sql >/dev/null
-igual "a lista da equipe voltou a ser a de antes" \
-  "$(sql -c "select md5(coalesce(string_agg(usuario_id::text || criado_em::text, ',' order by usuario_id), '')) from privado.conta_equipe")" "$lista_antes"
-
-echo "✓ Contas de teste e página semanal: tudo passou."
+echo "✓ Página semanal e contas de teste: tudo passou."
