@@ -296,9 +296,11 @@ select pg_temp.id(33), v.estabelecimento_id, v.funcao_id, v.inicio_em, v.fim_em,
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 values (pg_temp.id(53), pg_temp.id(12), 'profissional', 'foto_perfil', 'perfil/979-53.jpg', 'image/jpeg', 1000, 'aprovada');
 insert into public.equipe_confianca (estabelecimento_id, profissional_id) values (pg_temp.id(21), pg_temp.id(112));
--- A foto que duas denúncias comuns ocultaram: a urgente assume, e a devolução a põe no ar.
+-- A foto que duas denúncias comuns ocultaram, com a chave desligada: a urgente assume, e a devolução a põe no ar.
+select privado.mudar_denuncia_urgente(false, 'Teste sintético');
 select pg_temp.denunciar(c, pg_temp.pessoa(12, jsonb_build_object('motivo', 'assedio', 'midia_id', pg_temp.id(53))) - 'papel') from unnest(array[1, 2]) c;
 select is((select estado from privado.midia where id = pg_temp.id(53)), 'ocultada', 'I1 partida: duas denúncias comuns ocultaram a foto');
+select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 insert into g select 'oculta', pg_temp.denunciar(1, pg_temp.pessoa(12, jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(53), 'chave', pg_temp.id(72))));
 select is((select v ->> 'conteudo_oculto' from g where k = 'oculta'), 'true', 'I2 a denúncia urgente diz que está fora do ar');
 select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.email('oculta')) k where k in ('decidir_ate', 'conteudo_oculto')), array['conteudo_oculto', 'decidir_ate'], 'I3 o e-mail recebe o prazo e a situação');

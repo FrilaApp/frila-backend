@@ -14,6 +14,7 @@ A caixa oficial (`suporte@frilabr.com`) e a fila de ocorrências do banco de dad
 |---|---|---|
 | **Denúncia de conteúdo (vagas)** | **Até 24 horas** | Diretriz 1.2 da App Store |
 | **Denúncia entre partes com foto (`midia_id`) ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`** | **Até 24 horas** | Regra do Cauê, 24/11/2026 (alerta `moderacao_vencida`) |
+| **Foto de perfil denunciada por qualquer motivo, com o esconder ligado** | **Até 24 horas** | A foto some na 1ª denúncia e volta se ela não se confirmar (Cauê, 24/12/2026) |
 | **Denúncia de motivo `conteudo_intimo` ou `violencia_mulher`** | **2 ou 6 horas com o conteúdo no ar; 24 horas depois de escondido** | Decreto 12.976/2026, arts. 7º e 12 (`privado.denuncia_decidir_ate`, contrato 0.2.139) |
 | **Denúncia entre partes de motivo `outro` sem foto** | **Até 5 dias úteis** | RN13 / RF26 / UC17 |
 | **Contestação de suspensão** | **Até 5 dias úteis** | RN13 / UC15 |
@@ -58,9 +59,9 @@ psql -c "select * from (...) where tipo = 'suporte' and origem = 'app'"
 
 > 🔒 **Sigilo e LGPD (RN15):** Os relatos dos usuários contêm dados pessoais e confidenciais. É expressamente vedado compartilhar prints ou textos de relatos fora do ambiente operacional seguro.
 
-### Decidir uma denúncia de imagem íntima ou de violência contra a mulher
+### Decidir uma denúncia de imagem íntima, de violência contra a mulher ou de foto de perfil
 
-Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retirar` ou `manter`.
+Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retirar` ou `manter`. Com o esconder ligado, vale também para a foto de perfil denunciada por qualquer motivo.
 
 ```bash
 ./scripts/moderar.sh retirar <protocolo> <operador> "<motivo concreto>"
@@ -70,15 +71,18 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
 - **Ao retirar, escolha a regra.** O comando mostra os itens da seção 1 das Regras da Comunidade e pede o número. Quem publicou lê essa regra no e-mail e no arquivo dos dados. Escolha pelo que o conteúdo mostra, e nunca pelo motivo marcado na denúncia.
+- **A regra de crianças e adolescentes** é para a foto comum que alguém já olhou. Rode `separar` e depois `liberar`, mesmo que o caso não esteja separado; sem isso, o servidor recusa (`falta_liberar_o_caso`). Motivo: "aparece na foto uma criança ou um adolescente", sem falar em crime. Na dúvida, o caso fica separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não use esta regra: a regra é a dos 18 anos.
 - **Outras denúncias do mesmo conteúdo:** a recusa `outras_denuncias_abertas` lista os protocolos. Leia cada uma e repita com todos, separados por vírgula.
 - **Encerrar não decide.** Com o conteúdo escondido, `encerrar` é recusado (`conteudo_sem_decisao`).
 - **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila por 24 horas. O e-mail da equipe diz se quem denunciou já recebeu o motivo da decisão anterior. **Recebeu:** leia; se houver fato novo, decida, e o motivo novo vai por e-mail; se não houver, encerre. **Não recebeu:** decida, para a pessoa ter resposta.
 - **O motivo pode ser reaproveitado?** Ao manter, o comando pergunta se ele cita alguém, ou algo que só aquela denúncia contou. Na dúvida, responda `s`: quem repetir recebe só o recebimento.
 - **Quem publicou apagou ou trocou antes:** `manter` vale do mesmo jeito. Cada lado recebe o texto próprio para esse caso, sem dizer quem apagou.
-- **Não está no Frila:** `./scripts/moderar.sh fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder.
+- **Não está no Frila:** `./scripts/moderar.sh fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder, e na foto denunciada por motivo comum: se ela já saiu do perfil, use `encerrar`.
 - **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> "<justificativa>"`.
 - **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
 - **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar` e `moderar.sh liberar`, com protocolo, operador e justificativa. Se a resposta trouxer `ATENCAO`, nada foi escondido: tire à mão com `ocultar` ou `ocultar-texto`. A denúncia separada continua aberta e na fila (coluna `separada`) até alguém rodar `liberar`; antes disso, `encerrar` é recusado (`caso_separado`).
+- **A foto que ficou no ar.** Cada conta esconde até 5 conteúdos por dia, no horário de Brasília. Passou disso, a foto denunciada por motivo comum não some sozinha, o e-mail da denúncia diz por quê, e o alerta `denuncias_de_foto_em_volume` sai no máximo uma vez por hora. Veja a foto e decida. Imagem íntima e violência contra a mulher continuam sumindo, com o alerta `denuncias_urgentes_em_volume`. `./scripts/moderar.sh volume` mostra de que contas vem. O alerta `denuncias_em_massa` diz que muitos conteúdos saíram do ar no mesmo dia, mesmo sem nenhuma conta passar do limite.
+- **Má-fé.** Só uma pessoa da equipe a reconhece, depois de analisar, e com o motivo: `./scripts/moderar.sh ma-fe <protocolo> <operador> "<motivo>"`. Denúncia que não se confirmou, ou que se repetiu, não é má-fé por isso. O motivo vai por e-mail a quem denunciou, que pode contestar em até 5 dias úteis: escreva para essa pessoa, sem citar quem foi denunciado. O comando mostra o e-mail e só registra depois de `CONFIRMO`. O servidor recusa a denúncia que levou a equipe a agir: retirar, ocultar a vaga ou o texto, ou anular a falta. Também recusa com o esconder desligado. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sumir sozinha, até 90 dias depois da mais antiga das duas; nos dois motivos com prazo em lei, nada muda. Contestação aceita: `desfazer-ma-fe`, que também avisa a pessoa. Suspender é outra decisão, com `suspender-conta.sql`: a pessoa é avisada e pode contestar.
 - **Publicação.** A condição `decisao` se cumpre quando a função `enviar-email` desta versão roda. Se for preciso voltar a uma versão anterior dela, desligue antes a chave da denúncia urgente.
 
 ---
@@ -217,6 +221,8 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 | `contato` | proíbem inserir dados de contato direto em textos livres |
 | `golpe` | proíbem pedir adiantamentos, códigos, senhas ou dados bancários, ou divulgar vagas falsas |
 | `dado_de_terceiro` | proíbem divulgar fotos, documentos ou dados de terceiros sem autorização |
+
+A de crianças e adolescentes não se grava por aqui: ela só entra por `retirar`, depois de `liberar`.
 
 Sem regra gravada, o arquivo cita a seção 8 dos Termos de Uso, que não fala de nudez nem de dado de contato: nesses casos, gravar é obrigatório. Se a pessoa perguntar a regra de uma retirada antiga, leia o motivo guardado no registro; se ele não disser, responda que não há esse detalhe, sem deduzir.
 
