@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-986';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(41);
+select plan(81);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -110,7 +110,22 @@ select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select pg_temp.agora('2027-01-11 13:00:00');
 update public.profissional_servico set descricao_pacote = null, inclui = 'Inclui sintético' where profissional_id = pg_temp.id(111);
 
-create temp table antes as select n, privado.meus_dados(pg_temp.id(n)) as j from unnest(array[1, 4, 11, 13]) n;
+-- A casa cancela o turno da 14 e escreve um motivo, que a 14 não lê.
+select pg_temp.como(1, format('select public.cancelar_posicao(%L, %L)', pg_temp.id(314), 'Motivo que a casa escreveu'));
+create temp table antes as select n, privado.meus_dados(pg_temp.id(n)) as j from unnest(array[1, 4, 11, 12, 13, 14]) n;
+create function pg_temp.cancelamento(n int) returns jsonb language sql as $$
+  select o from jsonb_array_elements(privado.meus_dados(pg_temp.id(n)) -> 'ocorrencias') o where o ->> 'tipo' = 'cancelamento' $$;
+-- A denúncia vence aos 5 anos e sai do banco: pela rotina de 20261224291000, se ela já existe, ou à mão.
+create function pg_temp.sai_do_banco(k text) returns boolean language plpgsql as $$ begin
+  perform set_config('privado.retencao', 'on', true);
+  if to_regprocedure('privado.apagar_ocorrencias_vencidas(integer)') is not null then
+    execute 'select privado.apagar_ocorrencias_vencidas(5000)';
+  else
+    delete from public.ocorrencia where id = pg_temp.oc(k);
+  end if;
+  perform set_config('privado.retencao', 'off', true);
+  return not exists (select 1 from public.ocorrencia where id = pg_temp.oc(k));
+end $$;
 create function pg_temp.igual(n int) returns boolean language sql as $$ select privado.meus_dados(pg_temp.id(n)) = (select j from antes a where a.n = igual.n) $$;
 create function pg_temp.decisoes(n int) returns jsonb language sql as $$ select privado.meus_dados(pg_temp.id(n)) -> 'decisoes' $$;
 select ok((select j::text from antes where n = 11) like all (array['%Sobre mim sintético%', '%Lugares sintéticos%', '%Curso dois%', '%Inclui sintético%', '%"aprovada"%'])
@@ -129,6 +144,8 @@ select is(privado.meus_dados(pg_temp.id(4)), (select j from antes where n = 4), 
 select is(privado.meus_dados(pg_temp.id(13)), (select j from antes where n = 13), 'A10 e o de quem desistiu');
 select is(privado.meus_dados(pg_temp.id(1)) - 'ocorrencias', (select j - 'ocorrencias' from antes where n = 1), 'A11 quem administra e denunciou outra pessoa só tem a mais a denúncia que abriu');
 select ok((select bool_and(privado.meus_dados(pg_temp.id(n))::text !~* 'em análise|não disponível|removido pela|ocultada') from unnest(array[1, 4, 11, 13]) n), 'A12 e nenhum traz a marca de que algo saiu do ar');
+select ok((select j -> 'chamadas' -> 0 ->> 'recado' from antes where n = 12) = 'Recado sintético' and privado.meus_dados(pg_temp.id(12)) -> 'chamadas' -> 0 -> 'recado' = 'null'
+  and privado.meus_dados(pg_temp.id(12))::text !~ 'Recado sintético', 'A13 quem recebeu a chamada vê no arquivo o mesmo que no app: o recado escondido não sai para ele');
 
 -- ── B. O que a pessoa muda durante a análise ──────────────────────────────────
 savepoint muda;
@@ -137,6 +154,11 @@ select ok(privado.meus_dados(pg_temp.id(11)) -> 'perfil_profissional' ->> 'apres
   and privado.meus_dados(pg_temp.id(11)) -> 'perfil_profissional' ->> 'onde_trabalhei' = 'Lugares sintéticos', 'B1 vale o texto novo, e o resto continua como ela escreveu');
 select privado.marcar_texto_apagado(pg_temp.id(111), array['onde_trabalhei']);
 select is(privado.meus_dados(pg_temp.id(11)) -> 'perfil_profissional' -> 'onde_trabalhei', 'null'::jsonb, 'B2 o que ela apagou não volta no arquivo');
+-- Salvar os serviços de novo, sem o texto, também é apagar.
+select pg_temp.agora('2027-01-11 14:00:00');
+select is(privado.meus_dados(pg_temp.id(11)) -> 'perfil_profissional' -> 'servicos' -> 0 ->> 'inclui', 'Inclui sintético', 'B3 partida: o serviço sai com o texto de antes');
+select ok(pg_temp.como(11, format('select public.definir_servicos(%L::jsonb)', jsonb_build_array(jsonb_build_object('funcao_id', (select id from public.funcao where nome = 'garçom'), 'unidade', 'hora', 'valor_centavos', 6000)))) ? 'servicos', 'B4 a pessoa salva o serviço sem o texto');
+select ok(not (privado.meus_dados(pg_temp.id(11)) -> 'perfil_profissional' -> 'servicos' -> 0) ? 'inclui' and privado.meus_dados(pg_temp.id(11)) -> 'perfil_profissional' ->> 'onde_trabalhei' is null, 'B5 e o arquivo não mostra o texto antigo');
 rollback to savepoint muda;
 
 -- ── C. O caso com roteiro próprio ─────────────────────────────────────────────
@@ -144,6 +166,89 @@ savepoint separa;
 select ok(pg_temp.tenta(format('select privado.operacao_separar_denuncia(%L, %L, %L, true)', pg_temp.oc('foto'), 'Roteiro próprio, caso sintético', pg_temp.id(8))) like '{%', 'C1 a equipe separa o caso');
 select ok(pg_temp.igual(11), 'C2 e o arquivo continua idêntico');
 rollback to savepoint separa;
+
+-- ── G. O motivo do cancelamento é só de quem o escreveu ───────────────────────
+savepoint motivo;
+select is(pg_temp.cancelamento(14) - 'id' - 'criada_em' - 'resolvido_em', '{"tipo": "cancelamento", "papel": "alvo", "motivo": null}'::jsonb, 'G1 partida: a 14 sabe do cancelamento, sem o texto da casa');
+select is(pg_temp.denunciar('motivo_casa', 14, pg_temp.casa(jsonb_build_object('conteudo', 'motivo_cancelamento', 'turno_id', pg_temp.id(414)))), 'true', 'G2 ela denuncia o motivo, e ele sai do ar');
+select ok(pg_temp.cancelamento(14) -> 'motivo' = 'null' and privado.meus_dados(pg_temp.id(14))::text !~ 'Motivo que a casa escreveu', 'G3 o texto não aparece no arquivo dela');
+select is(pg_temp.cancelamento(1) ->> 'motivo', 'Motivo que a casa escreveu', 'G4 e continua no de quem o escreveu');
+rollback to savepoint motivo;
+
+-- ── H. O que não sai no arquivo, na denúncia urgente ──────────────────────────
+-- A denúncia é de 11/01/2027, 13:00, e a decisão, do dia seguinte: aos 5 anos, a denúncia sai do banco um dia antes de a decisão sair do arquivo.
+create function pg_temp.retirar_a_foto() returns boolean language sql as $$
+  select pg_temp.decidir('foto', 'retirar', motivo => 'A imagem mostra nudez e não pode ficar no perfil', regra => 'conteudo_intimo') like '%"decisao": "retirar"%' $$;
+create function pg_temp.marcar(k text) returns boolean language sql as $$ select privado.operacao_tirar_do_arquivo(pg_temp.oc(k), pg_temp.id(8)) $$;
+create function pg_temp.dias(m int) returns text language sql as $$ select string_agg(situacao || ' ' || fora_do_arquivo, ', ' order by id) from privado.decisao_da_foto where midia_id = pg_temp.id(m) $$;
+savepoint fora;
+select pg_temp.agora('2027-01-12 13:00:00');
+select ok(pg_temp.retirar_a_foto(), 'H1 a equipe retira a foto');
+savepoint decidida;
+select is(jsonb_array_length(pg_temp.decisoes(11)), 1, 'H2 sem marca, a retirada aparece');
+select pg_temp.agora('2032-01-11 13:00:01');
+select ok(pg_temp.sai_do_banco('foto'), 'H3 aos 5 anos, a denúncia sai do banco');
+select is(jsonb_array_length(pg_temp.decisoes(11)), 1, 'H4 e a decisão, que ainda não fez 5 anos, continua');
+select pg_temp.agora('2032-01-12 13:00:00');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H5 aos 5 anos dela, sai do arquivo');
+rollback to savepoint decidida;
+select ok(pg_temp.marcar('foto'), 'H6 a equipe marca o caso depois da decisão');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H7 e ele não aparece');
+select pg_temp.agora('2032-01-11 13:00:01');
+select ok(pg_temp.sai_do_banco('foto'), 'H8 a denúncia sai do banco, e a marca dela junto');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H9 o caso marcado não reaparece');
+rollback to savepoint decidida;
+select ok(pg_temp.tenta(format('select privado.operacao_separar_denuncia(%L, %L, %L, true)', pg_temp.oc('foto'), 'Roteiro próprio, caso sintético', pg_temp.id(8))) like '{%', 'H10 a equipe separa o caso já decidido');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H11 o caso separado não aparece na lista');
+select pg_temp.agora('2032-01-11 13:00:01');
+select ok(pg_temp.sai_do_banco('foto'), 'H12 a denúncia sai do banco');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H13 e o caso separado também não reaparece');
+rollback to savepoint fora;
+select pg_temp.agora('2027-01-12 13:00:00');
+select ok(pg_temp.marcar('foto'), 'H14 marcada antes da decisão');
+select ok(pg_temp.retirar_a_foto(), 'H15 e retirada depois');
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H16 também não aparece');
+update privado.midia set estado = 'recusada' where id = pg_temp.id(51);
+select is(pg_temp.decisoes(11), '[]'::jsonb, 'H17 nem quando a foto muda de estado');
+select pg_temp.agora('2032-01-11 13:00:01');
+select ok(pg_temp.sai_do_banco('foto'), 'H18 a denúncia sai do banco');
+update privado.midia set estado = 'aprovada' where id = pg_temp.id(51);
+select is((select string_agg(situacao || ' ' || fora_do_arquivo, ', ' order by id) from privado.decisao_da_foto where midia_id = pg_temp.id(51)) || pg_temp.decisoes(11)::text, 'retirado true, voltou true[]', 'H19 e nem a retirada nem a volta da foto aparecem');
+rollback to savepoint fora;
+-- A denúncia marcada enquanto o conteúdo ainda está no ar: o vínculo com o conteúdo só nasce depois.
+update privado.denuncia_detalhe set escondido_id = null where ocorrencia_id = pg_temp.oc('foto');
+select ok(pg_temp.marcar('foto') and not (select bool_or(fora_do_arquivo) from privado.conteudo_escondido), 'H20 marcada sem conteúdo ligado');
+update privado.denuncia_detalhe set escondido_id = (select id from privado.conteudo_escondido where referencia = pg_temp.id(51)) where ocorrencia_id = pg_temp.oc('foto');
+select ok((select fora_do_arquivo from privado.conteudo_escondido where referencia = pg_temp.id(51)), 'H21 a marca chega ao conteúdo quando o vínculo nasce');
+rollback to savepoint fora;
+-- A foto da casa é de todos os que a administram.
+select ok(pg_temp.decidir('foto_casa', 'retirar', motivo => 'A imagem mostra nudez e não pode ficar no perfil', regra => 'conteudo_intimo') like '%"decisao": "retirar"%', 'H22 a equipe retira a foto da casa, enviada pela 1');
+select is(jsonb_array_length(pg_temp.decisoes(4)) || ' ' || jsonb_array_length(pg_temp.decisoes(1)) || ' ' || jsonb_array_length(pg_temp.decisoes(2)), '1 1 0', 'H23 a retirada sai para quem enviou e para a outra que administra, e não para outra casa');
+rollback to savepoint fora;
+
+-- A foto retirada por denúncia comum, que aponta a foto: 53 marcada depois de retirada, 54 antes. E a da denúncia urgente, já retirada.
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+select pg_temp.id(n), pg_temp.id(n - 40), 'profissional', 'foto_perfil', 'perfil/986-' || n || '.jpg', 'image/jpeg', 1000, 'ocultada' from unnest(array[53, 54]) n;
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, criada_em, resolvido_em, motivo)
+select pg_temp.id(800 + n), 'denuncia', pg_temp.id(15), pg_temp.id(n - 40), pg_temp.id(n), privado.agora(), privado.agora(), 'outro' from unnest(array[53, 54]) n;
+insert into g select 'comum' || n, jsonb_build_object('ocorrencia_id', pg_temp.id(800 + n)) from unnest(array[53, 54]) n;
+select pg_temp.agora('2027-01-12 13:00:00');
+update privado.midia set estado = 'recusada' where id = pg_temp.id(53);
+select is(pg_temp.dias(53) || jsonb_array_length(pg_temp.decisoes(13)), 'retirado false1', 'H24 partida: a retirada da foto aparece');
+select ok(pg_temp.marcar('comum53') and pg_temp.marcar('comum54'), 'H25 a equipe marca as duas denúncias');
+update privado.midia set estado = 'recusada' where id = pg_temp.id(54);
+select is(pg_temp.dias(53) || ', ' || pg_temp.dias(54), 'retirado true, retirado true', 'H26 a marca chega à retirada que já havia e à que vem depois');
+select pg_temp.agora('2032-01-11 13:00:01');
+select ok(pg_temp.sai_do_banco('comum53') and pg_temp.sai_do_banco('comum54'), 'H27 as duas denúncias saem do banco');
+update privado.midia set estado = 'aprovada' where id = pg_temp.id(53);
+select is(pg_temp.dias(53) || pg_temp.decisoes(13)::text || pg_temp.decisoes(14)::text, 'retirado true, voltou true[][]', 'H28 e nem a retirada nem a volta reaparecem');
+rollback to savepoint fora;
+select pg_temp.agora('2027-01-12 13:00:00');
+update privado.midia set estado = 'ocultada' where id = pg_temp.id(51);
+update privado.midia set estado = 'recusada' where id = pg_temp.id(51);
+select ok(pg_temp.dias(51) = 'retirado false' and pg_temp.marcar('foto'), 'H29 a foto da denúncia urgente, retirada e só depois marcada');
+select is(pg_temp.dias(51), 'retirado true', 'H30 a marca chega a ela pelo conteúdo');
+rollback to savepoint fora;
 
 -- ── D. Decidido ───────────────────────────────────────────────────────────────
 select ok(pg_temp.decidir('foto_casa', 'manter') like '%"decisao": "manter"%', 'D1 a equipe mantém a foto da casa');
@@ -171,8 +276,13 @@ select is(pg_temp.decisoes(1), '["Conteúdo retirado em 12/01/2027, com base na 
 select isnt(pg_temp.moderar('conteudo', 32, 'reexibir'), null, 'E4 a A volta');
 select is(jsonb_array_length(pg_temp.decisoes(1)), 1, 'E5 e o arquivo não diz que algo voltou');
 select pg_temp.agora('2027-01-13 13:00:00');
-select isnt(pg_temp.moderar('conteudo', 33, 'reexibir'), null, 'E6 a B volta');
+create temp table mv as select pg_temp.moderar('conteudo', 33, 'reexibir') as v;
+select isnt((select v from mv), null, 'E6 a B volta');
 select is(pg_temp.decisoes(1) ->> 1, 'Conteúdo voltou a aparecer em 13/01/2027.', 'E7 e essa volta aparece');
+savepoint volta;
+select ok(privado.operacao_tirar_do_arquivo((select v from mv), pg_temp.id(8)), 'E7b a equipe marca só a volta');
+select ok(jsonb_array_length(pg_temp.decisoes(1)) = 1 and (pg_temp.decisoes(1) ->> 0) like 'Conteúdo retirado em 12/01/2027%', 'E7c a retirada continua, e a volta não aparece');
+rollback to savepoint volta;
 create temp table mt as select pg_temp.moderar('texto', 33, 'ocultar') as a;
 select ok((select a from mt) is not null and pg_temp.moderar('texto', 33, 'reexibir') is not null, 'E8 o texto da B sai e volta');
 select is(jsonb_array_length(pg_temp.decisoes(1)), 4, 'E9 com o texto, a mesma coisa: a retirada e a volta dele');

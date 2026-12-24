@@ -4,14 +4,76 @@
 -- Vem depois de 20261224290000 e de 20261224300000, e cumpre a condição `arquivo` para ligar a chave da denúncia urgente. Parecer do
 -- Jurídico de 24/12/2026 (J23).
 -- Volta: recriar privado.decisoes_da_denuncia, privado.textos_do_arquivo e privado.decisoes_sobre_conteudo com os corpos de 20261224290000
--- e tirar o cumprimento da condição `arquivo`. privado.devolucao_da_retirada e o que a preenche podem ficar.
+-- e tirar o cumprimento da condição `arquivo`. privado.devolucao_da_retirada, a coluna fora_do_arquivo e o que as preenche podem ficar.
 
 select set_config('lock_timeout', '2s', true);
 
--- ── 1. Os encaixes ────────────────────────────────────────────────────────────
+-- ── 1. O que não sai no arquivo ───────────────────────────────────────────────
+-- A marca de privado.operacao_tirar_do_arquivo está na ocorrência, e o caso separado, no detalhe da denúncia. A denúncia sai do banco aos 5
+-- anos, e a decisão sobre o conteúdo fica: por isso a marca passa também para o conteúdo e para o dia da decisão sobre a foto.
+
+alter table privado.conteudo_escondido add column fora_do_arquivo boolean not null default false;
+alter table privado.decisao_da_foto    add column fora_do_arquivo boolean not null default false;
+comment on column privado.conteudo_escondido.fora_do_arquivo is 'A decisão não sai em "Exportar meus dados". Vem da marca de uma das denúncias, ou do caso separado, e continua depois que a denúncia sai do banco.';
+comment on column privado.decisao_da_foto.fora_do_arquivo is 'Este dia não sai em "Exportar meus dados". Vem da marca de uma denúncia da foto e continua depois que a denúncia sai do banco.';
+
+create function privado.marcar_fora_do_arquivo(p_ocorrencia uuid)
+returns void language sql security definer set search_path to '' as $$
+  update privado.conteudo_escondido e set fora_do_arquivo = true
+    from privado.denuncia_detalhe d where d.ocorrencia_id = p_ocorrencia and e.id = d.escondido_id and not e.fora_do_arquivo;
+  update privado.decisao_da_foto f set fora_do_arquivo = true
+   where not f.fora_do_arquivo
+     and f.midia_id in (select o.midia_id from public.ocorrencia o where o.id = p_ocorrencia
+                        union all
+                        select e.referencia from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id
+                         where d.ocorrencia_id = p_ocorrencia and e.conteudo = 'foto_perfil');
+$$;
+
+create function privado.levar_marca_ao_conteudo()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  if tg_op = 'DELETE' then
+    -- O caso separado que sai do banco: o conteúdo guarda que não aparece.
+    update privado.conteudo_escondido e set fora_do_arquivo = true where e.id = old.escondido_id and old.separada_em is not null;
+    return old;
+  end if;
+  if exists (select 1 from privado.ocorrencia_fora_do_arquivo f where f.ocorrencia_id = new.ocorrencia_id) then
+    perform privado.marcar_fora_do_arquivo(new.ocorrencia_id);
+  end if;
+  return null;
+end $$;
+create trigger fora_do_arquivo_marca_conteudo after insert on privado.ocorrencia_fora_do_arquivo
+  for each row execute function privado.levar_marca_ao_conteudo();
+create trigger denuncia_detalhe_marca_conteudo after insert or update of escondido_id on privado.denuncia_detalhe
+  for each row when (new.escondido_id is not null) execute function privado.levar_marca_ao_conteudo();
+create trigger denuncia_detalhe_separada_sai before delete on privado.denuncia_detalhe
+  for each row when (old.separada_em is not null) execute function privado.levar_marca_ao_conteudo();
+
+select privado.marcar_fora_do_arquivo(f.ocorrencia_id) from privado.ocorrencia_fora_do_arquivo f;
+
+create or replace function privado.anotar_decisao_da_foto()
+returns trigger language plpgsql security definer set search_path to '' as $$
+declare
+  v_antes privado.decisao_da_foto%rowtype;
+  v_fora  boolean;
+begin
+  select * into v_antes from privado.decisao_da_foto f where f.midia_id = new.id order by f.id desc limit 1;
+  v_fora := coalesce(v_antes.fora_do_arquivo, false)
+            or exists (select 1 from public.ocorrencia d join privado.ocorrencia_fora_do_arquivo x on x.ocorrencia_id = d.id where d.midia_id = new.id)
+            or exists (select 1 from privado.conteudo_escondido e
+                        where e.conteudo = 'foto_perfil' and e.referencia = new.id and (e.fora_do_arquivo or privado.conteudo_separado(e.id)));
+  if new.estado <> 'aprovada' then
+    insert into privado.decisao_da_foto (midia_id, situacao, fora_do_arquivo) values (new.id, 'retirado', v_fora);
+  elsif v_antes.situacao = 'retirado' then
+    insert into privado.decisao_da_foto (midia_id, situacao, fora_do_arquivo) values (new.id, 'voltou', v_fora);
+  end if;
+  return null;
+end $$;
+
+-- ── 2. Os encaixes ────────────────────────────────────────────────────────────
 
 -- A decisão de retirar, com a regra que a equipe escolheu. A de manter não entra: o conteúdo nunca foi retirado. O caso com roteiro próprio
--- também não. A foto da casa é de todos os que a administram.
+-- também não, nem a de 5 anos atrás. A foto da casa é de todos os que a administram.
 create or replace function privado.decisoes_da_denuncia(p_usuario uuid)
 returns table (referencia uuid, situacao text, em timestamptz, regra text)
 language sql stable security definer set search_path to '' as $$
@@ -23,10 +85,11 @@ language sql stable security definer set search_path to '' as $$
               and exists (select 1 from privado.midia m join public.membro_estabelecimento x on x.estabelecimento_id = m.estabelecimento_id
                            where m.id = e.referencia and x.usuario_id = p_usuario)))
      and not privado.conteudo_separado(e.id)
-     and not exists (select 1 from privado.denuncia_detalhe d join privado.ocorrencia_fora_do_arquivo f on f.ocorrencia_id = d.ocorrencia_id where d.escondido_id = e.id)
+     and not e.fora_do_arquivo and e.decidido_em > privado.agora() - interval '5 years'
 $$;
 
--- Os textos saem no arquivo como a pessoa os escreveu, até haver decisão. O que ela escreveu depois vale, e o que ela apagou não volta.
+-- Os textos saem no arquivo como a pessoa os escreveu, até haver decisão. O que ela escreveu depois vale, e o que ela apagou não volta:
+-- o serviço que ela salvou de novo durante a análise sai como ela o salvou.
 -- O recado é da casa: quem o recebeu vê no arquivo o mesmo que no app.
 create or replace function privado.textos_do_arquivo(p_usuario uuid, p_arquivo jsonb)
 returns jsonb language plpgsql stable security definer set search_path to '' as $$
@@ -37,7 +100,7 @@ declare
 begin
   if jsonb_typeof(v_perfil) = 'object' then
     for v_guarda in
-      select e.original - e.apagado as original from privado.conteudo_escondido e
+      select e.original - e.apagado as original, e.escondido_em from privado.conteudo_escondido e
        where e.conteudo = 'texto_perfil' and e.referencia = (v_perfil ->> 'id')::uuid and e.devolvido_em is null and e.decisao is null
        order by e.escondido_em desc
     loop
@@ -45,8 +108,9 @@ begin
         'apresentacao',   coalesce(v_perfil ->> 'apresentacao', v_guarda.original ->> 'apresentacao'),
         'onde_trabalhei', coalesce(v_perfil ->> 'onde_trabalhei', v_guarda.original ->> 'onde_trabalhei'),
         'cursos',         case when v_perfil -> 'cursos' = '[]' then coalesce(v_guarda.original -> 'cursos', '[]') else v_perfil -> 'cursos' end,
-        'servicos',       (select coalesce(jsonb_agg(coalesce(v_guarda.original -> 'servicos' -> (s.o -> 'funcao' ->> 'id'), '{}') || s.o order by s.n), '[]')
-                             from jsonb_array_elements(v_perfil -> 'servicos') with ordinality s (o, n)));
+        'servicos',       (select coalesce(jsonb_agg(case when p.atualizado_em <= v_guarda.escondido_em then coalesce(v_guarda.original -> 'servicos' -> p.funcao_id::text, '{}') else '{}' end || s.o order by s.n), '[]')
+                             from jsonb_array_elements(v_perfil -> 'servicos') with ordinality s (o, n)
+                             join public.profissional_servico p on p.profissional_id = (v_perfil ->> 'id')::uuid and p.funcao_id = (s.o -> 'funcao' ->> 'id')::uuid));
     end loop;
     v_arquivo := v_arquivo || jsonb_build_object('perfil_profissional', v_perfil);
   end if;
@@ -69,7 +133,7 @@ begin
       from jsonb_array_elements(v_arquivo -> 'ocorrencias') with ordinality o (o, n)));
 end $$;
 
--- ── 2. A volta de cada retirada ───────────────────────────────────────────────
+-- ── 3. A volta de cada retirada ───────────────────────────────────────────────
 -- Ao devolver a vaga ou o texto, o servidor anota qual retirada se desfez. Sem isso, a volta de um conteúdo que não sai no arquivo
 -- pareceria a volta de outro.
 
@@ -152,7 +216,7 @@ returns jsonb language sql stable security definer set search_path to '' as $$
      where (m.estabelecimento_id is null and m.dono_usuario_id = p_usuario
             or m.estabelecimento_id in (select e.estabelecimento_id from public.membro_estabelecimento e where e.usuario_id = p_usuario))
        and not exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = m.id)
-       and not exists (select 1 from public.ocorrencia d join privado.ocorrencia_fora_do_arquivo x on x.ocorrencia_id = d.id where d.midia_id = m.id)
+       and not f.fora_do_arquivo
   ), linha (em, texto) as (
     select f.em, format(case
              when f.situacao = 'voltou' then 'Conteúdo voltou a aparecer em %1$s.'
@@ -166,6 +230,8 @@ returns jsonb language sql stable security definer set search_path to '' as $$
   select coalesce(jsonb_agg(l.texto order by l.em, l.texto), '[]'::jsonb) from linha l
 $$;
 
--- ── 3. A condição ─────────────────────────────────────────────────────────────
+-- ── 4. A condição ─────────────────────────────────────────────────────────────
 
 update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo = 'arquivo';
+
+revoke all on function privado.marcar_fora_do_arquivo(uuid), privado.levar_marca_ao_conteudo() from public, anon, authenticated, service_role;
