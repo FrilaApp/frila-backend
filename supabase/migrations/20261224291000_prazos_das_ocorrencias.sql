@@ -77,15 +77,15 @@ create function privado.ligacoes_das_ocorrencias()
 returns table (ocorrencia_id uuid, caso_id uuid)
 language sql stable security definer set search_path to '' as $$
   with caso as (
-    select a.id, a.turno_id, a.chamada_id, coalesce(a.posicao_id, t.posicao_id) as posicao_id
+    select a.id, a.chamada_id, coalesce(a.posicao_id, t.posicao_id) as posicao_id
       from public.ocorrencia a left join public.turno t on t.id = a.turno_id
      where a.tipo in ('denuncia', 'contestacao') and a.resolvido_em is null
   ), alvo as (
-    select o.id, o.turno_id, o.chamada_id, coalesce(o.posicao_id, t.posicao_id) as posicao_id
+    select o.id, o.chamada_id, coalesce(o.posicao_id, t.posicao_id) as posicao_id
       from public.ocorrencia o left join public.turno t on t.id = o.turno_id
   )
-  select o.id, a.id from alvo o join caso a on a.turno_id = o.turno_id where a.id <> o.id
-  union select o.id, a.id from alvo o join caso a on a.posicao_id = o.posicao_id where a.id <> o.id
+  -- O mesmo turno é a mesma posição: cada turno tem a sua.
+  select o.id, a.id from alvo o join caso a on a.posicao_id = o.posicao_id where a.id <> o.id
   union select o.id, a.id from alvo o join caso a on a.chamada_id = o.chamada_id where a.id <> o.id
 $$;
 
@@ -306,9 +306,9 @@ begin
          join public.ocorrencia a on a.id <> o.id and a.tipo in ('denuncia', 'contestacao') and a.resolvido_em is null
          left join public.turno ta on ta.id = a.turno_id
         where o.id = p_ocorrencia
-          and (a.turno_id = o.turno_id
+          -- O mesmo turno é a mesma posição: cada turno tem a sua.
+          and (coalesce(a.posicao_id, ta.posicao_id) = coalesce(o.posicao_id, t.posicao_id)
                or a.chamada_id = o.chamada_id
-               or coalesce(a.posicao_id, ta.posicao_id) = coalesce(o.posicao_id, t.posicao_id)
                or (a.tipo = 'contestacao' and a.usuario_id in (o.usuario_id, o.autor_id)))) then
     return 'apuracao';
   end if;
