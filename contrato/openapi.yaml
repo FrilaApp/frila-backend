@@ -4565,13 +4565,14 @@ paths:
 
         **Quando a vaga não se cancela (0.2.137):** com a presença confirmada ou a saída registrada em qualquer
         turno dela, `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. A casa ainda pode cancelar, um a
-        um, quem não teve a presença confirmada (`cancelar_posicao`). Depois de `inicio_em`, `409 vaga_encerrada`: quem
-        não veio segue por `reabrir_por_atraso`. Nos dois casos nada muda e ninguém é avisado.
+        um, quem não teve a presença confirmada (`cancelar_posicao`), mas antes do início cada lugar cancelado assim
+        **reabre** e volta a ser oferecido. Depois de `inicio_em`, `409 vaga_encerrada`: quem não veio segue por
+        `reabrir_por_atraso`, que também reabre o lugar. Nos dois casos nada muda e ninguém é avisado.
 
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
-        cancelamentos nem disparar notificações repetidas. Continua sendo `409 vaga_encerrada` se a
-        vaga já começou, ou se foi cancelada por outro autor (outro membro da casa ou moderação).
+        cancelamentos nem disparar notificações repetidas, mesmo depois do início. É `409 vaga_encerrada` se a
+        vaga foi cancelada por outro autor (outro membro da casa ou moderação).
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
         diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`. Vaga que não
