@@ -3,8 +3,8 @@
 Onde o trabalho parou e o que a próxima sessão precisa saber. As regras duráveis estão
 no [`AGENTS.md`](../AGENTS.md); aqui fica o que muda. O que o produto é hoje, e o que fica fora
 da versão em andamento, está em
-[`produto/AGORA.md`](https://github.com/FrilaApp/frila-documentacao/blob/main/produto/AGORA.md)
-do `frila-documentacao`: este arquivo não repete esse escopo.
+[`produto/AGORA.md`](https://github.com/FrilaApp/frila-docs/blob/main/produto/AGORA.md)
+do `frila-docs`: este arquivo não repete esse escopo.
 
 > **Como ler as datas deste arquivo.** Os números da seção "Em uma linha", da tabela de portões e do
 > contrato foram remedidos em **23/11/2026** na `develop` em `e625e7e`, com o comando ao lado de cada
@@ -58,7 +58,7 @@ linha diz "não remedido em 23/11/2026":
 | Edge Functions | **13** (14 diretórios, com `_compartilhado`): `despachar`, `entrar-demonstracao`, `enviar-email`, `enviar-midia`, `enviar-push`, `excluir-conta`, `exportar-meus-dados`, `exportar-turnos`, `expurgar-midias`, `ler-midia`, `limpar-contas-orfas`, `moderar-midia`, `saude` | `git ls-tree -d --name-only origin/develop:supabase/functions \| wc -l` |
 | Testes unitários em `exportar-turnos` | **55**, verde | `deno test --allow-all --no-check --lock=deno.lock --frozen supabase/functions/exportar-turnos/index_test.ts` |
 | Scripts em `scripts/` | **94** arquivos `.sh` (113 arquivos no total, `find scripts -type f`) | `git ls-tree -r --name-only origin/develop -- scripts \| grep -c '\.sh$'` |
-| Contrato espelhado | **0.2.107**, byte a byte igual ao canônico do `frila-documentacao` (`api/openapi.yaml` na `main`, `87eeb69`, 23/11/2026) | `sed -n 's/^  version: *//p' contrato/openapi.yaml` |
+| Contrato espelhado | **0.2.107**, byte a byte igual ao canônico do `frila-docs` (`api/openapi.yaml` na `main`, `87eeb69`, 23/11/2026) | `sed -n 's/^  version: *//p' contrato/openapi.yaml` |
 
 Um aviso sobre a contagem de pgTAP: `supabase/tests/*.sql` tem **304** arquivos de teste de regras,
 e alcança **306** com `supabase/tests/carga/gerar_df.sql` e `supabase/tests/carga/gerar_casa_pesada.sql`, que são geradores de carga e não testes de regra.
@@ -66,16 +66,16 @@ e alcança **306** com `supabase/tests/carga/gerar_df.sql` e `supabase/tests/car
 > ## 🟢 O espelho do contrato está em dia com o canônico (0.2.107)
 >
 > Medido em 23/11/2026: o contrato espelhado em `contrato/openapi.yaml` na `develop` está na versão
-> **0.2.107** (`info.version`) e o arquivo é idêntico ao canônico do frila-documentacao
+> **0.2.107** (`info.version`) e o arquivo é idêntico ao canônico do frila-docs
 > (mesmo SHA-256; o espelho tem 512.461 bytes). Em 18/11/2026 o espelho estava na 0.2.105.
 >
 > | | Versão | Origem | SHA-256 |
 > |---|---|---|---|
 > | espelho, `contrato/openapi.yaml` na `develop` (`e625e7e`) | **0.2.107** | `frila-backend` | `17297b13eb2d656c159de57c6d0a61cf6491de32b50e7634d8b612932af21c0a` |
-> | canônico, `FrilaApp/frila-documentacao · api/openapi.yaml` na `main` (`87eeb69`) | **0.2.107** | `frila-documentacao` | `17297b13eb2d656c159de57c6d0a61cf6491de32b50e7634d8b612932af21c0a` |
+> | canônico, `FrilaApp/frila-docs · api/openapi.yaml` na `main` (`87eeb69`) | **0.2.107** | `frila-docs` | `17297b13eb2d656c159de57c6d0a61cf6491de32b50e7634d8b612932af21c0a` |
 >
 > Comandos: `shasum -a 256 contrato/openapi.yaml` e, para o canônico,
-> `gh api repos/FrilaApp/frila-documentacao/contents/api/openapi.yaml -H 'Accept: application/vnd.github.raw' | shasum -a 256`.
+> `gh api repos/FrilaApp/frila-docs/contents/api/openapi.yaml -H 'Accept: application/vnd.github.raw' | shasum -a 256`.
 > Em 23/11/2026 há um PR de espelho aberto, o #515 (Draft), cujo título cita o contrato 0.2.98, anterior à
 > 0.2.107 que o espelho já tem. Os #513 (espelho 0.2.106) e #516 (espelho 0.2.107) foram mesclados em 23/11/2026
 > (`gh pr view <n> --json state,mergedAt`).
@@ -155,7 +155,7 @@ O repositório conta com mais de 180 PRs mergeados (183 em 16/10, ref develop `7
 2. **PR #339 (E-mail Operacional da Equipe Frila · merge em 31/10):**
    Unificação do endereço de contato operacional para `suporte@frilabr.com` e saneamento das referências documentais e operacionais.
 3. **PR #342 (Espelho do Contrato 0.2.46 · merge em 31/10):**
-   Espelhamento do contrato canônico 0.2.46 do `frila-documentacao` em `contrato/openapi.yaml` (SHA-256 `8aa49e0c39e87824a00b0d66b6f98846d92f8ce0866a000a12399933fec24e10`), cobrindo push FCM data-only para Android e canais por tipo (RN15).
+   Espelhamento do contrato canônico 0.2.46 do `frila-docs` em `contrato/openapi.yaml` (SHA-256 `8aa49e0c39e87824a00b0d66b6f98846d92f8ce0866a000a12399933fec24e10`), cobrindo push FCM data-only para Android e canais por tipo (RN15).
 4. **PR #350 (Expansão pgTAP para Funções Auxiliares do Schema Privado · merge em 31/10):**
    Novas suítes cobrindo preservação de dígito 9 na normalização alfanumérica, rejeição de documento cercado por espaços, máscara de valor em reais e validação de status HTTP 422 em campos obrigatórios.
 5. **PR #351 (CI de Autenticação Remota · merge em 31/10):**
@@ -200,7 +200,7 @@ Medida com `gh pr list --state open` em 23/11/2026 (depois da mescla do #586 e d
 | #585 | `jotape12-Dev` | `fix/smtp-rejeitar-credencial-parcial` | `enviar-email` rejeita credencial SMTP parcial e relay remoto sem autenticação (DEF-02) |
 | #591 | `jotape12-Dev` | `fix/disparar-email-sufixo-e-header-new01` | `disparar_email` troca só o sufixo `/despachar` e tira o `Authorization` redundante (NEW-01) |
 | #592 | `jotape12-Dev` | `docs/ordem-canonica-travas-be07` | ordem canônica de travas e teste executável (BE-07) |
-| #593 | `jotape12-Dev` | `feat/contrato-espelho-0.2.108-limites-diaria` | espelho do contrato 0.2.108, limites de valor da diária por posição (BE-02); a soma do `.sha256` não foi regravada e o `frila-documentacao#305` (0.2.108) segue em rascunho |
+| #593 | `jotape12-Dev` | `feat/contrato-espelho-0.2.108-limites-diaria` | espelho do contrato 0.2.108, limites de valor da diária por posição (BE-02); a soma do `.sha256` não foi regravada e o `frila-docs#305` (0.2.108) segue em rascunho |
 
 Issues abertas: #519 (`meus_dados` do contratante, nome curto da contraparte), #396 (contato fora do app, Fase 2),
 #352 (infra do Prod, 4 entregas) e #297 (proteção ativa em `main` e `develop`). O estado de CI de cada PR não foi
@@ -229,7 +229,7 @@ Medida com `gh pr list --state open` em 16/10:
 |---|---|
 | local | `supabase start` · Postgres 17 (`major_version = 17` em `supabase/config.toml`) · **241** migrações na `develop` (veja `scripts/migracoes-sem-colisao.sh`), **236** no `main` (23/11/2026, as do Prod) |
 | `frila-dev` | `jcobftbhbqdikratzizz` · `sa-east-1` · **não remedido em 23/11/2026.** Em 01/11: SMTP próprio ativo (`smtp.gmail.com:465`, código de 6 dígitos) e entrega bloqueada por `frila.agendador_secret` (vide abaixo, onde o repositório hoje contradiz o bloqueio) |
-| `frila-prod` | `hbjkkcenbudiezmamiak` · `sa-east-1` · criado em 24/09, **em uso** · **pacote 28 aplicado em 26/11/2026: topo `20261125160000`, 249 versões** (bullet dos pacotes acima; a Regra 4 `20261122190000`, a `20261125120000` (B-119), a `20261125140000` (B-123) e a `20261125160000` (B-124) estão dentro; o #620 do JP segue fora) · seção seguinte, medida em 23/11 (pacote 23, defasada):  último estado completo medido neste arquivo: pacote v1.1 aplicado em **08/11/2026** (topo `20261107370000`, 11 Edge Functions; detalhe abaixo). O `produto/AGORA.md` (frila-documentacao) registra pacotes posteriores no Prod, entre eles os pacotes 14 e 15 de 17/11/2026; esses não foram medidos contra o Prod por esta atualização · entrega só pela tag `backend-v*` (workflow Entrega) ou por roteiro combinado (`AGENTS.md`) |
+| `frila-prod` | `hbjkkcenbudiezmamiak` · `sa-east-1` · criado em 24/09, **em uso** · **pacote 28 aplicado em 26/11/2026: topo `20261125160000`, 249 versões** (bullet dos pacotes acima; a Regra 4 `20261122190000`, a `20261125120000` (B-119), a `20261125140000` (B-123) e a `20261125160000` (B-124) estão dentro; o #620 do JP segue fora) · seção seguinte, medida em 23/11 (pacote 23, defasada):  último estado completo medido neste arquivo: pacote v1.1 aplicado em **08/11/2026** (topo `20261107370000`, 11 Edge Functions; detalhe abaixo). O `produto/AGORA.md` (frila-docs) registra pacotes posteriores no Prod, entre eles os pacotes 14 e 15 de 17/11/2026; esses não foram medidos contra o Prod por esta atualização · entrega só pela tag `backend-v*` (workflow Entrega) ou por roteiro combinado (`AGENTS.md`) |
 
 ### O `frila-prod` em 23/11/2026 (medido logo após o pacote 23)
 
@@ -297,7 +297,7 @@ PR configurou naquela data; o estado atual do `frila-dev` **não foi remedido em
 
 ## O contrato em detalhes
 
-Versão espelhada: **0.2.107** em `contrato/openapi.yaml`, igual ao canônico em `FrilaApp/frila-documentacao · api/openapi.yaml` na `main` (`87eeb69`, 23/11/2026; SHA-256 `17297b13eb2d656c159de57c6d0a61cf6491de32b50e7634d8b612932af21c0a`). Medido em 23/11/2026; veja o quadro acima para os comandos.
+Versão espelhada: **0.2.107** em `contrato/openapi.yaml`, igual ao canônico em `FrilaApp/frila-docs · api/openapi.yaml` na `main` (`87eeb69`, 23/11/2026; SHA-256 `17297b13eb2d656c159de57c6d0a61cf6491de32b50e7634d8b612932af21c0a`). Medido em 23/11/2026; veja o quadro acima para os comandos.
 
 Histórico das versões integradas no backend até a 0.2.46 (**as versões 0.2.47 a 0.2.107 não foram detalhadas aqui**; 80 commits tocam `contrato/openapi.yaml`, `git log --oneline origin/develop -- contrato/openapi.yaml | wc -l`):
 
@@ -494,7 +494,7 @@ loja, de pessoa ou de decisão fora do repositório **não foi remedido em 23/11
 
 ## Por onde continuar
 
-1. **O que o produto pede agora:** `produto/AGORA.md` e `produto/modulos/` no `frila-documentacao`. Este arquivo
+1. **O que o produto pede agora:** `produto/AGORA.md` e `produto/modulos/` no `frila-docs`. Este arquivo
    deixou de listar o escopo.
 2. **O que está em voo no backend:** a fila de 6 PRs abertos e as 4 issues abertas de 23/11/2026, na seção "Onde cada
    coisa parou". `gh pr list --state open` e `gh issue list --state open` dão a lista de hoje.
