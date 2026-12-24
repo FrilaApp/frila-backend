@@ -9,7 +9,7 @@
 --      no novo nunca é adotada como conta de demonstração; sem o canônico, a conta avulsa faz falhar fechado.
 
 begin;
-select plan(41);
+select plan(44);
 
 create function pg_temp.como(conta uuid, sql text) returns jsonb
 language plpgsql as $$
@@ -215,19 +215,33 @@ begin
 end $$;
 
 select ok(
-  (select inicio_em >= privado.agora() + interval '64 days' from public.vaga where id = 'de000000-0000-4000-8000-000000000020'),
-  'vaga aberta reposicionada 5 dias à frente da data futura parametrizada (+60 dias)'
+  (select inicio_em >= privado.agora() + interval '76 days' from public.vaga where id = 'de000000-0000-4000-8000-000000000020'),
+  'vaga aberta reposicionada 17 dias à frente da data futura parametrizada (+60 dias)'
 );
 
 select ok(
-  (select inicio_em >= privado.agora() + interval '61 days' from public.vaga where id = 'de000000-0000-4000-8000-000000000021'),
-  'vaga preenchida reposicionada 2 dias à frente da data futura parametrizada (+60 dias)'
+  (select inicio_em >= privado.agora() + interval '73 days' from public.vaga where id = 'de000000-0000-4000-8000-000000000021'),
+  'vaga preenchida reposicionada 14 dias à frente da data futura parametrizada (+60 dias)'
 );
 
 select ok(
-  (select inicio_em >= privado.agora() + interval '61 days' from public.posicao where id = 'de000000-0000-4000-8000-000000000031'),
-  'posição do turno confirmada reposicionada 2 dias à frente da data futura parametrizada (+60 dias)'
+  (select inicio_em >= privado.agora() + interval '73 days' from public.posicao where id = 'de000000-0000-4000-8000-000000000031'),
+  'posição do turno confirmada reposicionada 14 dias à frente da data futura parametrizada (+60 dias)'
 );
+
+-- ── 4b. A renovação vale por 14 dias ───────────────────────────────────────────
+-- Um minuto antes de completar 14 dias, o turno ainda não começou e a vaga aberta ainda aceita candidatura.
+select privado.renovar_dados_demonstracao();
+create temp table relogio_231 as select current_setting('frila.agora', true) as antes, privado.agora() as agora;
+insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
+select set_config('frila.agora', (agora + interval '14 days' - interval '1 minute')::text, true) from relogio_231;
+select ok((select inicio_em > privado.agora() from public.posicao where id = 'de000000-0000-4000-8000-000000000031'),
+  'perto de completar 14 dias, o turno confirmado ainda está à frente');
+select ok((pg_temp.como('de000000-0000-4000-8000-000000000002', $$ select public.vagas_abertas() $$)) @> '[{"id": "de000000-0000-4000-8000-000000000020"}]',
+  'e a vaga aberta ainda aparece na lista');
+select is(pg_temp.como('de000000-0000-4000-8000-000000000002', $$ select public.candidatar('de000000-0000-4000-8000-000000000020') $$) ->> 'estado', 'confirmada',
+  'e aceita a candidatura da conta de revisão');
+select set_config('frila.agora', coalesce(antes, ''), true) from relogio_231;
 
 -- ── 5. Tomada de conta (B-DEMO) ────────────────────────────────────────────────
 --
