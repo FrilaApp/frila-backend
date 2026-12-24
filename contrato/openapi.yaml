@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.120
+  version: 0.2.127
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -19,7 +19,7 @@ info:
       de leitura, e nenhuma tem política de escrita para os clientes. As duas tabelas de operação,
       `entrada_demonstracao` e `pedido_de_exclusao`, não têm política nenhuma: ninguém as lê pela API. As funções que gravam são `SECURITY DEFINER`:
       conferem por dentro quem chama, o perfil (RN25) e o papel, e só então escrevem. O que é da outra
-      parte (perfil público, contato) também sai por função, só com as colunas permitidas. As políticas
+      parte (perfil público) também sai por função, só com as colunas permitidas. As políticas
       estão na Modelagem de Banco de Dados.
     - **Três portas.** `rest/v1` (tabelas e RPC), `auth/v1` (Supabase Auth, pelo SDK) e `functions/v1`
       (Edge Functions, só onde o Postgres não basta: arquivos de exportação, exclusão de conta e os
@@ -66,7 +66,6 @@ info:
     |---|---|---|
     | 401 | `nao_autenticado`, `PGRST301` e afins | Token ausente, expirado, inválido ou de conta já encerrada/anonimizada (RF25) |
     | 403 | `sem_permissao` | Autenticado, mas sem papel para a ação (RF21); ou profissional sem turno verificado prévio na casa ao incluir na equipe (UC11). `details`: `conta_suspensa` quando a conta está suspensa e a ação exige conta ativa (RN13), ou `sem_turno_cumprido` (UC11) |
-    | 403 | `contato_expirado` | Contato pedido depois de 7 dias do fim do turno (RN10) |
     | 404 | `nao_encontrado` | O recurso não existe ou não é visível para quem pede (inclui bloqueio, RF26, e vaga ocultada pela moderação da Equipe Frila, diretriz 1.2) |
     | 409 | `posicao_ja_preenchida` | Alguém chegou antes (RN19). **Funcionamento normal no modo urgência** |
     | 409 | `vaga_encerrada` | A vaga fechou, já começou ou foi cancelada por outro autor. Reenvio pelo mesmo contratante autor do cancelamento devolve 200 (0.2.35). Posição reaberta por atraso: a partir de `fim_em - 1 h` |
@@ -77,11 +76,14 @@ info:
     | 409 | `candidatura_indisponivel` | A candidatura foi retirada, expirou ou já foi escolhida |
     | 409 | `avaliacao_ja_registrada` | Já existe avaliação **deste lado** do turno, com outra resposta — de quem chama ou de outro membro do mesmo estabelecimento |
     | 409 | `conta_existente`, `documento_ja_cadastrado` | Cadastro repetido |
+    | 409 | `documento_ja_em_uso` | O documento já está associado a outra conta do mesmo perfil; orienta procurar o suporte, sem revelar dados de outra conta |
+    | 409 | `documento_ja_informado` | A conta já tem documento diferente; a operação não sobrescreve o dado |
     | 409 | `administrador_unico` | Exclusão de conta de quem é o único administrador (UC16) |
     | 409 | `perfil_ja_existe` | `criar_perfil_profissional` numa conta que já tem perfil. Conflito, e não sobrescrita: sobrescrever apagaria a grade de quem tocasse duas vezes no botão |
     | 409 | `verificacao_indisponivel` | A verificação de identidade não aceita a ação agora; `details`: `em_analise` ou `aprovada` (pedir upload), `aprovada` ou `sem_envio_solicitado` (confirmar envio) (RN14) |
     | 409 | `contestacao_ja_aberta` | Já existe contestação para a suspensão em vigor ou para o despacho, em análise ou já respondida (RF24, RF27) |
-    | 422 | `campo_obrigatorio` | Falta campo exigido; `details` diz qual (na vaga, RN02) |
+    | 422 | `campo_obrigatorio` | Falta campo exigido; `details` diz qual (na vaga, RN02; inclui `documento` quando o recurso por versão exige CPF no cadastro profissional; no legado `cadastrar_estabelecimento`, inclui documento recusado pelo validador) |
+    | 422 | `documento_invalido` | CPF/CNPJ malformado ou com dígito verificador inválido após normalização nas operações novas de conta; não muda o erro legado de `cadastrar_estabelecimento` |
     | 422 | `cursor_invalido` | Cursor de outra lista, vencido ou adulterado (0.2.56) |
     | 409 | `chamada_ja_aberta` | O par estabelecimento e profissional já tem chamada aberta (0.2.55, RN34) |
     | 409 | `trabalho_ja_aberto` | `chamar_profissional`: a casa já tem vaga direta com chamada aberta para o mesmo trabalho (mesma função, mesmo início e mesmo fim). `details` traz o `vaga_id` dela, e o app repete a chamada com esse `vaga_id` (0.2.95) |
@@ -92,12 +94,13 @@ info:
     | 403 | `sem_permissao` + `recurso_desligado` | O recurso está desligado no servidor (`ConfiguracaoDoApp.recursos`, 0.2.54, RN46) |
     | 403 | `sem_permissao` + `termos_pendentes` | A busca de profissionais (e o caminho da busca em `chamar_profissional`) exige os Termos 1.1 ou mais novos aceitos; o app pede o aceite em `aceitar_termos` (0.2.90) |
     | 409 | `midia_indisponivel` | `pedir_nova_analise_midia` em mídia que não está `recusada` nem `nao_publicada`; `details: estado_invalido` ou `expurgada` (0.2.54) |
+    | 410 | `contato_descontinuado` | `contato_do_turno`, desativada na 0.2.122: o Frila não troca contato entre as partes |
     | 422 | `midia_invalida` | Mídia recusada na entrada; `details`: `formato`, `tamanho`, `metadados` (tipo pelo cabeçalho ou EXIF presente), `limite_atingido` ou `tipo_indisponivel` (0.2.54) |
     | 422 | `funcao_nao_marcada` | `definir_servicos` com função que o profissional não marcou no perfil (0.2.53, RN27) |
     | 422 | `campo_invalido` | O campo veio, e o valor é recusado pela regra; `details` diz qual campo. Distinto de `campo_obrigatorio`, que é ausência — a tela destaca o mesmo campo, com texto diferente. Em `publicar_escala`, `details` é o caminho do campo (0.2.96) |
     | 422 | `intervalo_maximo_excedido` | Intervalo entre `de` e `ate` maior que 30 dias na exportação de turnos (pd7zOS5P) |
     | 422 | `menor_de_idade` | Nascimento com menos de 18 anos (RN20) |
-    | 422 | `perfil_incompativel` | A ação é do outro perfil: conta de contratante criando perfil de profissional, ou conta de profissional cadastrando estabelecimento (RN25) |
+    | 422 | `perfil_incompativel` | A ação é incompatível com o perfil; inclui operador de casa tentando informar documento pessoal (`informar_documento`, checagem explícita de `membro_estabelecimento.papel = operador`) |
     | 422 | `selecao_sem_antecedencia` | Modo seleção em vaga que começa em menos de 24 h (RN24) |
     | 422 | `republicacao_indisponivel` | `republicar_posicoes_restantes` não pode republicar; `details` diz o motivo: `nao_e_selecao`, `selecao_em_curso`, `vaga_cancelada`, `ja_comecou`, `sem_posicoes_restantes` ou `ja_republicada` (0.2.41) |
     | 422 | `vaga_oculta` | A vaga foi ocultada pela moderação da Equipe Frila (diretriz 1.2): não se escolhe candidato nela nem se republica a partir dela até ser reexibida |
@@ -114,8 +117,186 @@ info:
     | 422 | `sem_suspensao_ativa` | Contestação sem suspensão em vigor (RF24) |
     | 422 | `evidencia_incompleta` | `confirmar_envio_verificacao` sem todas as partes no bucket; `details`: `frente`, `verso` ou `selfie`, a primeira que falta (RN14) |
     | 429 | `limite_excedido` | Limite de requisições |
+    | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.127, de 24/12/2026.** `MeusDados` ganha duas coleções **opcionais**, os registros da entrada
+    na conta que a Política 1.7.7 descreve e que hoje a pessoa só recebe pedindo ao suporte:
+    `aparelhos_lembrados` e `pedidos_de_confirmacao`. Nada quebra: os apps entregam o arquivo como ele vem.
+    O código do aparelho, o do e-mail e as versões embaralhadas deles nunca saem. Este PR muda só o contrato; o
+    servidor tem o seu PR, e a frase da Política que manda pedir ao suporte só muda depois de ele estar no ar.
+
+    **Versão 0.2.126, de 20/12/2026.** Só a descrição de `excluirConta`: a revogação da Apple passa a terminar em
+    segundo plano, com prazo próprio. Pedido e resposta não mudam.
+
+    **Versão 0.2.125, de 19/12/2026.** `POST /functions/v1/excluir-conta` ganha dois campos opcionais,
+    `apple_authorization_code` e `apple_origem`, para o servidor revogar os tokens do "Entrar com a
+    Apple" quando a conta é excluída (App Review 5.1.1(v)). Nada quebra: sem os campos, o pedido e a
+    resposta seguem iguais, e nenhuma falha ligada à Apple muda o resultado da exclusão. Este PR muda
+    só o contrato; o backend, o iPhone e a web têm os seus próprios PRs.
+
+    **Versão 0.2.124, de 16/12/2026.** Contrato para login por CPF/CNPJ ou e-mail e coleta de documento
+    em conta nova ou antiga. As opções B e HMAC abaixo são **opções adotadas, a confirmar pela
+    Marika/JP**; a regra de tipos de documento por perfil está confirmada pela Marika. Nenhuma delas
+    autoriza implantação nem mudança em ambiente. Este PR muda apenas
+    o contrato: backend e clientes ainda precisam de seus PRs próprios. Mantém o padrão praticado de
+    incremento patch; a orientação de minor para bloco inteiro em `api/README.md:39-40` fica anotada
+    como pendência, sem alterar a convenção neste PR.
+
+    - **`criar_conta`:** `documento` é opcional para compatibilidade. `plataforma` e `versao_app`
+      também são opcionais para os apps já instalados. Quando ambos identificam versão igual ou
+      superior ao corte configurado e com o recurso `documento_profissional_obrigatorio` ligado naquela
+      plataforma, o servidor exige documento válido para perfil `profissional`; sem documento, recusa
+      com `422 campo_obrigatorio` (`details: documento`). Documento fornecido com formato, tipo ou
+      dígito inválido responde `422 documento_invalido`. Versão ausente ou abaixo do corte mantém o
+      cadastro compatível; sem documento, a conta então volta `falta_documento: true` e a
+      tela obrigatória deve cobrá-lo. Versão enviada pelo app é **autodeclarada, não é controle de
+      segurança**: a garantia final é o sinal server-authoritative `falta_documento` e a tela
+      obrigatória. O servidor normaliza removendo somente `.`, `-`, `/` e espaço ASCII, convertendo
+      letras ASCII para maiúsculas; a validação estrita ocorre depois. Na coleta, profissional só pode
+      informar CPF; contratante (com ou sem casa) pode informar CPF ou CNPJ. Operador de casa não pode
+      informar documento pessoal; administrador pode informar o seu, independente do documento da casa.
+      O documento da conta e o da casa são independentes e podem ser iguais. **Opção de produto
+      confirmada pela Marika.**
+    - **Conta antiga:** `/rpc/informar_documento` grava o documento pendente da conta autenticada e
+      devolve apenas a máscara. O servidor aplica a mesma normalização. Repetir o documento já
+      gravado é idempotente e devolve `200`; tentar informar outro não sobrescreve e responde `409
+      documento_ja_informado`. Conta profissional informa CPF; contratante com ou sem casa informa CPF ou
+      CNPJ. A checagem do papel da casa recusa operador (`membro_estabelecimento.papel = operador`)
+      com `422 perfil_incompativel`; administrador pode informar documento pessoal. `minha_conta` e as
+      respostas de conta carregam `Usuario.falta_documento`: false para operador/admin com casa; true
+      para profissional ou contratante sem casa e sem documento.
+      O servidor não bloqueia nenhuma RPC por `falta_documento`, inclusive `fazer_checkin` e
+      `fazer_checkout`; a tela obrigatória não bloqueia turnos em andamento. Documento inválido
+      responde `422 documento_invalido`; duplicidade do mesmo perfil responde `409
+      documento_ja_em_uso` e orienta o suporte, sem revelar a conta que já o usa. O mesmo CPF pode
+      ser usado por perfis diferentes, como profissional e contratante.
+    - **Login:** `/autenticar-senha` aceita o novo `identificador` (e-mail, CPF ou CNPJ) ou o campo
+      `email` legado, nunca ambos. Qualquer CPF/CNPJ válido pode ser usado sem restrição por perfil;
+      documento serve **somente para login com senha** nesta entrega;
+      início de login por código e recuperação continuam pedindo e usando e-mail. O OTP de verificação
+      de dispositivo que decorre de login por senha continua no desafio `login_dispositivo`, com o
+      e-mail resolvido somente no servidor. Documento inválido é
+      `422 documento_invalido`. O servidor normaliza documentos usando a mesma regra. Documento válido inexistente, senha errada e empate entre candidatas
+      têm a mesma resposta `401 credenciais_invalidas`; CNPJ válido sem conta correspondente segue essa
+      resposta uniforme. A orientação fixa para tentar com e-mail é
+      apresentada em toda falha de login por documento, sem revelar se houve ambiguidade. Erros não
+      ecoam documento ou e-mail resolvido; sucesso segue o schema existente `Sessao`. O endpoint
+      recusa com `422 campo_obrigatorio` (`details: identificador`) quando ambos os campos estão
+      ausentes e com `422 campo_invalido` (`details: identificador`) quando `email` e `identificador`
+      são enviados juntos. No fluxo por documento, o BE-2 traduz `P0002` (`pepper_ausente`) do HMAC para
+      `503 indisponivel`; o login também usa esse 503 se GoTrue retornar 5xx/timeout.
+      Para autenticação por documento, os limites iniciais são 20 tentativas por IP a cada 10 minutos,
+      compartilhadas com o login por e-mail; 10 por `(documento_hmac, ip_hash)` a cada 10 minutos;
+      10 por conta (`usuario_id`) a cada 10 minutos; e 100 tentativas globais por documento por hora.
+      A ordem é IP, documento/IP e global; bloqueios anteriores não consomem os limites posteriores.
+      O balde de conta é separado do balde de e-mail: o login por documento não consome o balde de
+      e-mail, e uma candidata sem cota é pulada sem gerar `429`, mantendo a resposta neutra `401
+      credenciais_invalidas`. Apenas os limites por IP, documento/IP e global respondem `429
+      limite_excedido`, igualmente para documento existente e inexistente. O limite global desliga
+      apenas o login por documento. **[HIP: valores iniciais a medir em frila-dev.]**
+      O teto K=5 permanece **[PENDENTE DO JP]**. Em casa com seis ou mais contas candidatas pelo CNPJ
+      (admin + operadores), a ordem é criação ascendente e depois id; os membros mais novos a partir
+      do sexto não são testados, entram pelo e-mail e recebem a mesma resposta neutra. O custo
+      potencial de aumentar K e a alternativa técnica estão no ADR-004.
+    - **Normalização e HMAC:** CPF e CNPJ são normalizados pelo servidor removendo apenas `.`, `-`, `/` e espaço ASCII e
+      convertendo letras ASCII para maiúsculas. Qualquer outro caractere é recusado. A validação
+      estrita e os dígitos verificadores ocorrem **antes** de calcular `documento_hmac`; não se deve
+      usar a limpeza mais ampla do HMAC como validador. A busca usa HMAC; `Usuario` e exportações
+      mostram, no máximo, `documento_mascarado`, nunca o valor completo.
+    - **CNPJ alfanumérico:** forma canônica: 12 caracteres `[0-9A-Z]` seguidos de dois dígitos
+      verificadores. Exemplo oficial: `12ABC34501DE35`. Em `cadastrar_estabelecimento`, a entrada é
+      normalizada antes da validação; a resposta `Estabelecimento.documento` continua completa e
+      canônica, exceção delimitada ao documento da casa e ao administrador que acabou de cadastrá-la.
+      O `meu_estabelecimento` continua omitindo-o. CPF já gravado em casa pessoa física continua em
+      texto claro até decisão de Cauê/Jurídico sobre migrar para HMAC+cifrado ou manter.
+    - **Exclusão:** excluindo a conta, o documento e o HMAC da conta devem ser liberados para novo
+      uso. Para contratante pessoa física que seja o único membro de uma casa, também é necessário
+      liberar o CPF de `estabelecimento.documento`. Se isso exige apagar a casa, é **[DEC Cauê]**;
+      o mecanismo aprovado fica para o BE-2. O comportamento atual não faz essa liberação.
+
+    **Versão 0.2.123, de 04/12/2026.** Cadastro sem telefone (`frila-backend` #396), só no contrato.
+    Decisão do Cauê de 04/12/2026: "vamos parar de pedir o telefone no cadastro". Desde 04/11/2026 o
+    Frila não troca contato entre as partes e, desde a 0.2.122, nenhuma resposta traz o contato da
+    outra parte: o telefone deixou de ter uso no produto. **O servidor ainda não mudou:** até o PR do
+    `frila-backend` desta frente ele segue como na 0.2.122, exigindo o telefone no cadastro.
+
+    - **`criar_conta`:** o `telefone` deixa de ser obrigatório e de ser pedido. Os três apps (iOS,
+      Android e web) param de mandar o campo: ele some do corpo, nem vazio nem `null`. O contrato o
+      mantém como **opcional e `deprecated`**, e o servidor o **ignora**: não confere o formato, não o
+      guarda e não recusa a chamada. Fica no esquema porque o PostgREST responde `404` (`PGRST202`) à
+      chamada que traz um argumento que a função não conhece; o servidor que o tirasse do pedido
+      quebraria o app já instalado que ainda o manda. Ignorar, em vez de guardar, é minimização: o
+      dado não tem mais finalidade (LGPD, art. 6º, III). A justificativa "porque é o contato do turno
+      (RN10)" sai do texto.
+    - **Respostas:** nenhuma devolve o telefone de ninguém. `Usuario.telefone`, que `criar_conta` e
+      `minha_conta` usam, **continua obrigatório e continua texto, mas o servidor manda sempre `""`**:
+      nunca o número, haja ou não telefone gravado. A chave fica por compatibilidade: os apps já
+      instalados leem o campo como texto obrigatório (iOS `UsuarioDTO.telefone: String`, Android
+      `UsuarioDto.telefone: String`), e sem a chave, ou com `null`, o app da loja falharia ao ler a
+      conta e o login quebraria. O campo fica `deprecated`, o esquema diz o valor (`const: ""`) e a
+      chave só sai numa versão que exija um app novo (hoje não há versão mínima).
+    - **`exportar-meus-dados`:** o titular continua recebendo o telefone que tem guardado, se tiver,
+      porque é dado dele (LGPD, art. 18). `MeusDados.conta` passa a usar o esquema novo
+      `UsuarioExportado`, que é o `Usuario` com `telefone` opcional (formato E.164 ou `null`). Conta
+      criada daqui em diante não tem telefone, e o servidor devolve `telefone: null`.
+    - **Telefones já gravados:** ficam na base, sem aparecer a ninguém. Apagá-los é irreversível e só
+      acontece depois do parecer da Bússola e do OK do Cauê.
+
+    **Compatibilidade.** Compatível com o app já instalado: o pedido fica mais permissivo (o campo
+    segue aceito) e, na resposta, a chave e o tipo não mudam, só o valor (sempre vazio). Por isso não
+    há exceção nova no `api/README.md`. Os apps novos, nos PRs do `frila-frontend` desta frente,
+    deixam de mandar o telefone e aceitam a chave ausente, `null` ou `""`; tirar a chave da resposta é
+    uma versão futura, que só vale com versão mínima nova do app. Não foi conferido se o app da loja
+    é exatamente o código lido na `main` do `frila-frontend`.
+
+    **Fica de fora:** o esquema `Contato` continua `deprecated`, só para os clientes já gerados; o evento
+    de telemetria `contato_aberto` segue no enum, sem uso; a Política de Privacidade e os Termos não
+    mudam aqui (a Bússola propõe o texto, com o OK do Cauê).
+
+    **Versão 0.2.122, de 30/11/2026.** Fase 2 do contato fora do app (`frila-backend` #396), só no
+    contrato. Executa a decisão de produto de 04/11/2026 (Fabrício e Cauê), anunciada na 0.2.49:
+    **o Frila não troca contato entre as partes.** O servidor ainda não mudou: até a implementação da
+    Fase 2, que vem depois do `frila-backend` #690, ele segue como na 0.2.121.
+
+    - **`GET /rpc/contato_do_turno`** continua publicada e `deprecated`, e passa a recusar toda chamada
+      autenticada com **`410 contato_descontinuado`**, sem ler o turno nem a outra conta, qualquer que
+      seja o `turno_id`, que deixa de ser obrigatório. Token ausente, expirado, inválido ou de conta
+      encerrada continua `401`. Saem as respostas `200`, `403`, `404` e `422` e o código
+      `403 contato_expirado`.
+    - **`candidatar` e `escolher_candidato`:** o servidor manda `contato: null`, sempre.
+    - **`Turno.contato_visivel_ate`** (`meus_turnos` e a exportação dos próprios dados): `null`, sempre.
+    - Os três campos seguem no esquema, opcionais como desde a 0.2.49, e passam a aceitar só `null`. O
+      esquema `Contato` fica separado, para os clientes já gerados: nenhuma resposta o usa.
+    - O aviso de `confirmacao` na tabela de textos deixa de prometer o contato.
+
+    **Compatibilidade.** Desativar `contato_do_turno` muda uma operação que existe, e a regra do
+    `api/README.md` pede função nova. A exceção fica registrada aqui: a 0.2.49 já avisava que o servidor
+    deixaria de devolver o contato ou desativaria a função, com a resposta declarada em versão própria; a
+    decisão é o próprio fim do dado, e uma `contato_do_turno_v2` não teria o que devolver; e, na `main`
+    do `frila-frontend` em 30/11/2026, nenhum dos três apps chama a operação (o iOS ainda tem o método na
+    camada de dados, sem chamada). **Isso não é compatibilidade com todo app já instalado:** um build
+    anterior à Fase 1, de antes de 04/11/2026, passa a receber a recusa e, se tratar o contato ou o prazo
+    como obrigatórios, pode falhar ao ler a confirmação ou a lista de turnos (risco que o pgTAP 151 do
+    backend registra). Não foi conferido se algum build desses ainda está instalado.
+
+    **Sem versão mínima.** Em 13/11/2026 o Cauê chamou de "totalmente desnecessário" exigir a versão
+    mínima 1.1 do iOS. Em 30/11/2026 a Fase 2 foi liberada sem subir a versão mínima, com base nessa
+    decisão.
+
+    **Fica de fora:** o telefone no cadastro continua obrigatório, com decisão pendente; a justificativa
+    "porque é o contato do turno (RN10)", em `criar_conta`, perdeu o objeto e se corrige junto com essa
+    decisão. O telefone da própria conta continua em `Usuario` e na exportação dos próprios dados. O
+    evento de telemetria `contato_aberto` continua no enum, sem uso. Os Termos publicados não mudam aqui.
+
+    **Versão 0.2.121, de 28/11/2026.** Registra a decisão do JP de 27/11: os 60 segundos
+    de cooldown de reenvio OTP são temporários. A volta a 30 segundos fica para a conclusão da
+    remessa atual de login e depende de alinhar `max_frequency` no Auth do ambiente com
+    `cooldown_reenvio_otp_segundos` no backend. Os clientes respeitam `reenviar_em_segundos`
+    efetivo devolvido pelo servidor. Esta descrição não confirma que a virada já ocorreu em
+    nenhum ambiente. Atualiza as descrições de `ConfiguracaoDoApp`, `autenticar-senha` e
+    `reenviar-dispositivo-otp`, sem mudar tipos, rotas, campos ou obrigatoriedade.
 
     **Versão 0.2.120, de 27/11/2026.** Atualiza `POST /functions/v1/reenviar-dispositivo-otp`
     (`reenviarDispositivoOtp`) para explicitar cooldown efetivo configurável no servidor (padrão 60 segundos;
@@ -2133,7 +2314,7 @@ tags:
   - name: Candidatura e confirmação
     description: Candidatura sem formulário e confirmação sem duplicidade (RF08, RF09, RF10, RN19, RN24).
   - name: Turno
-    description: Contato, aviso a caminho, check-in, check-out, cancelamento e reabertura (RF11, RF12, RF13, RF14, RN10, RN22).
+    description: Aviso a caminho, check-in, check-out, cancelamento e reabertura (RF11, RF12, RF13, RF14, RN22).
   - name: Avaliação e reputação
     description: Avaliação binária e perfil público com denominador (RF15, RF16, RN07, RN08).
   - name: Painel do gestor
@@ -2362,11 +2543,25 @@ paths:
       description: |
         Cria a linha de `usuario` ligada à conta de autenticação do chamador. O e-mail vem da conta
         já confirmada pelo código. O perfil (`profissional` ou `contratante`) é gravado aqui e não
-        muda depois (RN25): para usar o outro perfil, a pessoa cria outra conta, com outro e-mail. O
-        telefone é obrigatório, porque é o contato do turno (RN10); o banco confere só o formato, sem
-        verificação por SMS, e o mesmo número pode estar em outra conta. A maioridade é verificada
-        no banco pela data de nascimento, e não por um booleano enviado pela tela (RN20). Nenhum
-        documento é pedido aqui (RN14).
+        muda depois (RN25): para usar o outro perfil, a pessoa cria outra conta, com outro e-mail. **Desde
+        a 0.2.123 o telefone não é pedido:** o Frila não troca contato entre as partes. Os apps não
+        mandam o campo; se algum app já instalado ainda o mandar, o servidor o ignora (não confere, não
+        guarda, não recusa). A maioridade é verificada no banco pela data de nascimento, e não por um
+        booleano enviado pela tela (RN20).
+
+        `documento` é opcional para preservar apps antigos. Para uma conta profissional, o servidor
+        exige documento quando `plataforma` e `versao_app` informados alcançam o mínimo configurado
+        e `recursos.documento_profissional_obrigatorio` está ligado nessa plataforma. Se a
+        versão/plataforma não vierem, ou a versão ficar abaixo do corte, o cadastro segue compatível;
+        sem documento, a resposta indica `falta_documento: true` e o app deve cobrar o dado na tela
+        obrigatória. A versão é
+        autodeclarada pelo cliente e não é controle de segurança; o sinal server-authoritative e a
+        tela obrigatória fecham a pendência. Documento enviado é validado em qualquer versão; se não houver documento enviado, falta do pepper não afeta o cadastro.
+        `documento` aceita os caracteres de `DocumentoFiscalEntrada`; o servidor normaliza removendo
+        somente ponto, hífen, barra e espaço ASCII e convertendo letras ASCII para maiúsculas.
+        Profissional só pode informar CPF; contratante, com ou sem casa, pode informar CPF ou CNPJ. O documento
+        da conta é independente do documento da casa e ambos podem ser iguais. CNPJ alfanumérico tem
+        12 caracteres `[0-9A-Z]` e dois dígitos verificadores numéricos.
 
         Se o app consultou a faixa etária do aparelho (Declared Age Range), envia o resultado
         em `sinal_idade`. O servidor guarda só a faixa, o método e o instante da aferição —
@@ -2390,15 +2585,35 @@ paths:
           application/json:
             schema:
               type: object
-              required: [perfil, nome, telefone, nascimento, termos_versao]
+              required: [perfil, nome, nascimento, termos_versao]
               properties:
                 perfil:
                   $ref: '#/components/schemas/PerfilConta'
                 nome:
                   type: string
                   minLength: 2
+                documento:
+                  $ref: '#/components/schemas/DocumentoFiscalEntrada'
+                plataforma:
+                  $ref: '#/components/schemas/Plataforma'
+                versao_app:
+                  type: string
+                  description: |
+                    Versão autodeclarada do app, como em `configuracao_do_app`. Opcional para
+                    compatibilidade. O corte só é aplicado quando versão e plataforma permitem
+                    comparar o recurso; versão ausente, inválida ou abaixo do mínimo não bloqueia
+                    cadastro antigo sem documento.
+                  pattern: '^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$'
+                  example: "1.2"
                 telefone:
-                  $ref: '#/components/schemas/Telefone'
+                  deprecated: true
+                  type: [string, 'null']
+                  description: |
+                    0.2.123. Não é mais pedido: os apps não mandam o campo, e o servidor ignora o que
+                    vier (qualquer texto, inclusive vazio ou fora do formato E.164): não confere, não
+                    guarda e não recusa a chamada. Fica no esquema só para o app já instalado que
+                    ainda o manda, porque o PostgREST responde `404` (`PGRST202`) à chamada com um
+                    argumento que a função desconhece.
                 nascimento:
                   type: string
                   format: date
@@ -2442,6 +2657,17 @@ paths:
           $ref: '#/components/responses/Conflito'
         '422':
           $ref: '#/components/responses/RegraRecusou'
+        '503':
+          description: Pepper HMAC ausente ao validar o documento enviado; falha fechada com `503 indisponivel`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              example:
+                code: indisponivel
+                message: indisponivel
+                details: null
+                hint: null
 
   /rpc/estado_autenticacao:
     get:
@@ -2486,6 +2712,66 @@ paths:
           $ref: '#/components/responses/NaoAutenticado'
         '404':
           $ref: '#/components/responses/NaoEncontrado'
+
+  /rpc/informar_documento:
+    post:
+      tags: [Cadastro e perfil]
+      operationId: informarDocumento
+      summary: Informar documento pendente da própria conta
+      description: |
+        Registra o documento que falta na conta autenticada, sem aceitar `usuario_id` de terceiros.
+        O servidor determina o documento permitido na coleta: profissional informa CPF; contratante
+        com ou sem casa informa CPF ou CNPJ. O documento é independente do documento da casa. O servidor
+        normaliza removendo somente ponto, hífen, barra e espaço ASCII, converte letras ASCII para
+        maiúsculas e valida formato/dígitos antes do HMAC.
+
+        Documento inválido para o tipo da conta ou com formato/dígitos inválidos responde
+        `422 documento_invalido`. Repetir o mesmo documento já gravado é idempotente e devolve `200`; documento diferente não
+        sobrescreve e responde `409 documento_ja_informado`. Documento já usado no mesmo perfil responde
+        `409 documento_ja_em_uso` e o cliente orienta procurar suporte sem identificar outro titular.
+        Operador de casa (`membro_estabelecimento.papel = operador`) recebe `422 perfil_incompativel`;
+        administrador pode informar documento próprio. Sessão sem conta de produto recebe `404
+        nao_encontrado`. A resposta `Usuario` traz somente a máscara e `falta_documento: false`. Se faltar
+        o pepper HMAC, a operação falha fechada com `503 indisponivel`.
+      x-requisitos: [RF01, RN15]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [documento]
+              properties:
+                documento:
+                  $ref: '#/components/schemas/DocumentoFiscalEntrada'
+      responses:
+        '200':
+          description: Conta atualizada, com documento apenas mascarado e pendência encerrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/ContaSuspensa'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+        '503':
+          description: Pepper HMAC ausente ao processar documento; falha fechada com `503 indisponivel`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              example:
+                code: indisponivel
+                message: indisponivel
+                details: null
+                hint: null
 
   /rpc/aceitar_termos:
     post:
@@ -3248,7 +3534,17 @@ paths:
         Cria o estabelecimento com o chamador como administrador. Aceita CNPJ ou CPF, porque serviço
         doméstico também contrata pelo Frila. `tipo` serve para leitura e filtro, nunca para barrar
         ninguém. `regiao_administrativa` é a Região Administrativa do DF onde o estabelecimento fica.
-        Conta de profissional é recusada com `422 perfil_incompativel` (RN25).
+        Conta de profissional é recusada com `422 perfil_incompativel` (RN25). O servidor normaliza
+        o documento removendo apenas ponto, hífen, barra e espaço ASCII, e convertendo letras ASCII
+        para maiúsculas; caracteres de controle e outros símbolos são recusados com `422 campo_obrigatorio`,
+        `details: documento` (comportamento legado preservado; operações novas usam `422 documento_invalido`). A validação
+        estrita recebe a forma canônica: CPF com
+        11 dígitos ou CNPJ com 12 caracteres `[0-9A-Z]` seguidos de dois dígitos verificadores
+        numéricos. A casa grava e devolve o valor canônico, sem pontuação. O valor duplicado responde
+        `409 documento_ja_cadastrado`. Por exemplo, `11.222.333/0001-81` normaliza para
+        `11222333000181`; se esse valor já estiver cadastrado, responde `409`, não `422`. Exemplo
+        oficial de CNPJ alfanumérico: `12ABC34501DE35` (Manual de Cálculo do DV do CNPJ
+        Alfanumérico, Receita Federal/Serpro: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf).
       x-requisitos: [RF02, RF21, RN25, UC10]
       requestBody:
         required: true
@@ -4356,8 +4652,8 @@ paths:
         trabalho só por `detalhe_chamada`, sem endereço (RN28, RN36).
 
         Tudo o que o profissional vê antes de se candidatar (UC03, passo 2). Sem documento do
-        estabelecimento e sem contato de ninguém: o telefone sai por `contato_do_turno`, depois da
-        confirmação e dentro do prazo (RN10).
+        estabelecimento e sem contato de ninguém: o Frila não troca contato entre as partes, antes ou
+        depois da confirmação (0.2.122).
 
         Conta de contratante recebe `422 perfil_incompativel`. Vaga que o profissional não deveria
         alcançar — bloqueio entre as partes (RF26), conta de demonstração ou vaga ocultada pela
@@ -4472,7 +4768,7 @@ paths:
         O profissional se candidata à vaga; o servidor escolhe a posição.
 
         - **Modo urgência:** o primeiro elegível que aceita é confirmado na hora, por escrita
-          condicional no banco (RN19). A resposta já traz o turno e o contato da outra parte (RN10).
+          condicional no banco (RN19). A resposta já traz o turno; `contato` vem `null` (0.2.122).
           O profissional e cada membro do estabelecimento recebem o aviso `confirmacao` (RF10).
         - **Modo seleção:** a candidatura fica pendente até o contratante escolher, com `posicao_id`,
           `turno_id` e `contato` nulos — a posição só é decidida na escolha. Ela vale até a vaga
@@ -4525,11 +4821,7 @@ paths:
                     candidatura_id: 6f1c2a4e-2b7d-4c5e-9a1f-3d2e1c0b9a88
                     posicao_id: 0b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
                     turno_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f0b8a7c6d
-                    contato:
-                      nome: Bar do Zé
-                      telefone: '+5561999990000'
-                      whatsapp_url: https://wa.me/5561999990000
-                      visivel_ate: '2026-09-27T06:00:00Z'
+                    contato: null
                 selecao:
                   summary: Modo seleção — aguardando a escolha
                   value:
@@ -4672,7 +4964,7 @@ paths:
       summary: Escolher um candidato no modo seleção
       description: |
         Confirma o candidato numa posição aberta da vaga, com a mesma escrita condicional do modo
-        urgência (RN19). Respostas: `200` com o turno e o contato do profissional; `409
+        urgência (RN19). Respostas: `200` com o turno (`contato` vem `null`, 0.2.122); `409
         posicao_ja_preenchida` se todas as posições já foram ocupadas; `409 candidatura_indisponivel`
         se o candidato retirou ou a candidatura expirou; `422 inelegivel` com `turno_sobreposto` se ele
         foi confirmado em outro turno que se cruza com este (RN21); `422 vaga_oculta` se a vaga foi
@@ -5465,9 +5757,8 @@ paths:
         da casa — senão `403 sem_permissao`. Conta de contratante **sem** `estabelecimento_id`
         recebe lista vazia, e não erro.
 
-        Nenhum telefone sai por aqui: o contato sai por `contato_do_turno`, que confere o prazo de
-        RN10. `contato_visivel_ate` vem em cada turno para que a tela saiba se pode oferecer o botão
-        antes de tocá-lo.
+        Nenhum telefone sai por aqui nem por outra operação: o Frila não troca contato entre as partes
+        (0.2.122). `contato_visivel_ate` continua no esquema por compatibilidade e vem `null`.
 
         **O turno cancelado continua na lista** (RN12): o cancelamento não apaga o registro do que
         foi combinado. Desde a 0.2.31 ele vem com `estado: cancelada`, e é por esse campo que a tela
@@ -5515,55 +5806,48 @@ paths:
     get:
       tags: [Turno]
       operationId: contatoDoTurno
-      summary: Contato da outra parte do turno
+      summary: Desativada, recusa com 410 contato_descontinuado
       deprecated: true
       description: |
-        **Descontinuada na 0.2.49.** Decisão de produto de 04/11/2026: a troca de contatos entre
-        contratante e contratado não deve ser praticada nem explicitada no app. Isso sobrescreve a
-        US13 e a RN10 (contato liberado até 7 dias depois do turno) e deixa sem objeto o evento de
-        telemetria `contato_aberto` (abertura do WhatsApp). A RN15, de dado pessoal fora de log e de
-        push, continua valendo (correção de citação na 0.2.57). A coordenação do turno passa a ser só pelos sinais que já
-        existem: instruções de chegada, "Estou a caminho", alerta de atraso, check-in, check-out,
-        cancelamento e suporte.
+        **Descontinuada na 0.2.49 e desativada na 0.2.122.** Decisão de produto de 04/11/2026: a troca de
+        contatos entre contratante e contratado não deve ser praticada nem explicitada no app. Isso
+        sobrescreve a US13 e a RN10 (contato liberado até 7 dias depois do turno) e deixa sem objeto o
+        evento de telemetria `contato_aberto` (abertura do WhatsApp). A RN15, de dado pessoal fora de log
+        e de push, continua valendo (correção de citação na 0.2.57). A coordenação do turno passa a ser só
+        pelos sinais que já existem: instruções de chegada, "Estou a caminho", alerta de atraso,
+        check-in, check-out, cancelamento e suporte.
 
-        O app deixa de chamar esta operação. Enquanto o servidor não for alterado (Fase 2, issue
-        #396 do backend), ela segue respondendo como descrito abaixo, para os apps já publicados.
-        Quando a Fase 2 chegar, o servidor deixa de devolver o contato ou desativa a função, e o
-        comportamento exato dessa resposta será declarado numa versão própria do contrato, junto
-        com a implementação. Não gere cliente novo contra esta operação.
+        **Resposta.** Toda chamada autenticada, de conta ativa ou suspensa, recebe
+        `410 contato_descontinuado`. A operação não lê o turno nem a outra conta: a resposta é a mesma
+        para turno próprio, alheio, inexistente, `turno_id` ausente ou bloqueio entre as partes, e por
+        isso não revela se um turno existe. A verificação de conta continua rodando primeiro: token
+        ausente, expirado, inválido ou de conta encerrada ou anonimizada recebe `401` (RF25, RNF08).
 
-        Comportamento vigente até lá: só existe depois da confirmação e só até 7 dias depois do
-        fim do turno (RN10). A base legal é a execução do contrato (LGPD, art. 7º, V). Depois do
-        prazo, `403 contato_expirado`, para os dois lados; o sétimo dia conta inteiro.
-
-        Token de conta encerrada/anonimizada não lê contatos (RF25, RNF08): a verificação de conta
-        ativa roda antes de qualquer leitura e recusa com `401 nao_autenticado`.
-
-        Todo o resto é `404 nao_encontrado`: antes da confirmação, para quem não é nenhum dos dois
-        lados, e quando há bloqueio entre as partes. Um `403` confirmaria que aquele turno existe a
-        quem não deveria saber.
+        **Até o servidor mudar** (Fase 2, `frila-backend` #396), ele responde como na 0.2.121: o contato
+        depois da confirmação e até 7 dias depois do fim do turno, `403 contato_expirado` depois disso e
+        `404 nao_encontrado` no resto. Não gere cliente novo contra esta operação.
       x-requisitos: [RF11, RF25, RN10, RNF08]
       parameters:
         - name: turno_id
           in: query
-          required: true
+          required: false
+          description: Ignorado desde a 0.2.122. Continua declarado por causa dos clientes já publicados.
           schema:
             $ref: '#/components/schemas/Uuid'
       responses:
-        '200':
-          description: Contato.
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '410':
+          description: Operação desativada.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Contato'
-        '401':
-          $ref: '#/components/responses/NaoAutenticado'
-        '403':
-          $ref: '#/components/responses/SemPermissao'
-        '404':
-          $ref: '#/components/responses/NaoEncontrado'
-        '422':
-          $ref: '#/components/responses/ParametroObrigatorio'
+                $ref: '#/components/schemas/Erro'
+              example:
+                code: contato_descontinuado
+                message: contato_descontinuado
+                details: null
+                hint: null
 
   /rpc/avisar_a_caminho:
     post:
@@ -7028,6 +7312,34 @@ paths:
       operationId: autenticarSenha
       summary: Login habitual por senha com verificação de dispositivo confiável (30 dias)
       description: |
+        0.2.124. Aceita o novo `identificador` ou o campo `email` legado. Os campos são mutuamente
+        exclusivos: apps antigos podem seguir mandando `email`; apps novos mandam e-mail, CPF ou CNPJ
+        canônico ou mascarado em `identificador`; o servidor normaliza. Qualquer CPF/CNPJ válido pode ser
+        usado como identificador, sem restrição pelo perfil da conta. CNPJ válido sem conta correspondente
+        retorna a mesma resposta `401 credenciais_invalidas`. Para documento, somente o login com senha é aceito; o início do
+        login por código e a recuperação sempre pedem o e-mail. O OTP de verificação de dispositivo
+        após login por senha continua no desafio `login_dispositivo`, com e-mail resolvido apenas no
+        servidor. Documento com formato ou dígito verificador inválido responde `422 documento_invalido`. Documento válido inexistente,
+        senha errada ou empate de contas com a mesma senha respondem uniformemente `401
+        credenciais_invalidas`; o cliente mostra em toda falha de login por documento o aviso fixo
+        "Se mais de uma conta usa este documento, entre com o e-mail", sem condicionar o aviso à
+        existência ou ambiguidade. Nenhuma falha ecoa o identificador, e-mail resolvido ou documento.
+        Sem `email` e sem `identificador`, responde `422 campo_obrigatorio` (`details: identificador`);
+        ambos juntos respondem `422 campo_invalido` com o mesmo `details`. Se faltar o pepper HMAC no
+        fluxo por documento, responde `503 indisponivel` (falha fechada). Limites iniciais **[HIP:
+        medir em frila-dev]**: 20 tentativas por IP em 10 minutos, compartilhadas entre login por e-mail
+        e por documento; 10 tentativas por `(documento_hmac, ip_hash)` em 10 minutos; 10 tentativas por
+        conta (`usuario_id`) em 10 minutos no login por documento; e 100/h por documento globalmente.
+        No login por documento, a ordem é IP, `(documento_hmac, ip_hash)` e global; tentativa bloqueada
+        antes da etapa global não consome o limite global. Estourar qualquer desses três limites
+        independentes da existência responde `429 limite_excedido`, sem diferença entre documento
+        existente e inexistente. O limite por conta não gera 429: uma candidata sem cota é pulada e a
+        resposta continua `401 credenciais_invalidas`; o login por documento não consome o balde de
+        e-mail, preservando a entrada por esse caminho. O custo combinado pode chegar a 20 tentativas
+        por conta em 10 minutos somando os dois caminhos **[HIP: medir e revisar com Jurídico/Cauê, se
+        necessário]**. O teto K=5 é provisório e **[PENDENTE DO JP]**. Limites e K estão detalhados na
+        seção Estado e no ADR-004.
+
         0.2.112. Valida e-mail e senha no GoTrue (anti-enumeração: qualquer 4xx de credencial vira
         `401 credenciais_invalidas`). Na chamada Web → Edge, aceita os cabeçalhos assinados do padrão
         B-116 (`x-frila-ip-visitante`, `x-frila-ip-carimbo`, `x-frila-ip-assinatura` com HMAC-SHA256
@@ -7048,11 +7360,18 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, senha, plataforma]
+              required: [senha, plataforma]
+              oneOf:
+                - required: [email]
+                - required: [identificador]
               properties:
                 email:
                   type: string
                   format: email
+                  pattern: '^[^@]+@[^@]+$'
+                  description: Campo legado, mantido para apps existentes; não enviar junto com `identificador`.
+                identificador:
+                  $ref: '#/components/schemas/IdentificadorDeLogin'
                 senha:
                   type: string
                 plataforma:
@@ -7095,17 +7414,34 @@ paths:
                         type: boolean
                       reenviar_em_segundos:
                         type: integer
-                        description: Cooldown efetivo configurado no servidor (padrão 60s; 30s após alinhamento do Auth do ambiente). Campo opcional para retrocompatibilidade.
+                        description: |
+                          Cooldown efetivo devolvido pelo servidor, que os clientes devem respeitar.
+                          Os 60 segundos são temporários (decisão do JP, 27/11/2026); a volta a 30
+                          fica para a conclusão da remessa atual de login, condicionada ao alinhamento
+                          de `max_frequency` no Auth do ambiente com `cooldown_reenvio_otp_segundos`
+                          no backend. Esta descrição não confirma a virada em nenhum ambiente.
+                          Campo opcional para retrocompatibilidade.
         '401':
           $ref: '#/components/responses/NaoAutenticado'
         '422':
-          description: Parâmetro obrigatório ausente ou inválido (`campo_obrigatorio`, `campo_invalido`, `senha_fraca`, `senha_igual`).
+          description: Parâmetro obrigatório ausente ou inválido (`campo_obrigatorio`, `campo_invalido`, `documento_invalido`, `senha_fraca`, `senha_igual`). Documento válido inexistente não usa este status; responde `401 credenciais_invalidas`.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Erro'
         '429':
           $ref: '#/components/responses/LimiteExcedido'
+        '503':
+          description: Login por documento falha fechado se faltar o pepper HMAC; qualquer login também responde `503 indisponivel` quando o GoTrue falha com 5xx ou timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              example:
+                code: indisponivel
+                message: indisponivel
+                details: null
+                hint: null
 
   /confirmar-dispositivo-otp:
     servers:
@@ -7198,10 +7534,12 @@ paths:
       operationId: reenviarDispositivoOtp
       summary: Reenviar código OTP de um desafio login_dispositivo ativo
       description: |
-        0.2.112 (atualizado 0.2.120). Mantém o mesmo `desafio_id`, não incrementa tentativas de
-        verificação do código, exige cooldown efetivo configurável no servidor (padrão 60 segundos;
-        objetivo de 30 segundos condicionado ao alinhamento do `max_frequency` no Auth do ambiente)
-        e teto de 3 reenvios por desafio, disparando OTP com `create_user: false` para o e-mail
+        0.2.112 (atualizado 0.2.121). Mantém o mesmo `desafio_id`, não incrementa tentativas de
+        verificação do código e exige cooldown efetivo configurável no servidor. Os 60 segundos são
+        temporários (decisão do JP, 27/11/2026); a volta a 30 fica para a conclusão da remessa atual
+        de login, condicionada ao alinhamento de `max_frequency` no Auth do ambiente com
+        `cooldown_reenvio_otp_segundos` no backend. Esta descrição não confirma a virada em nenhum
+        ambiente. Mantém teto de 3 reenvios por desafio, disparando OTP com `create_user: false` para o e-mail
         resolvido no servidor. A tentativa é reservada e contabilizada atomicamente antes do envio
         ao provedor Auth (inclusive em caso de `429` ou falha transitória, sem rollback). `429`
         ainda pode ocorrer por outros fluxos ao mesmo e-mail ou limites globais SMTP/Auth. Clientes
@@ -7573,8 +7911,31 @@ paths:
         notifica as contrapartes, remove registros de aparelhos e apaga a credencial em `auth.users`.
         Idempotente: reenviar em conta já anonimizada ou sem registro no banco devolve 202 com
         `turnos_cancelados: 0`. O único administrador de um estabelecimento com outros usuários precisa
-        transferir a administração antes (`409 administrador_unico`). Roda como Edge Function porque
-        apaga a credencial no Supabase Auth.
+        transferir a administração antes (`409 administrador_unico`). A exclusão deve liberar o
+        documento/HMAC da conta; se a pessoa for contratante PF e único membro da casa, também deve
+        liberar o CPF de `estabelecimento.documento`. O backend atual não limpa esse documento; o BE-2
+        precisa definir o mecanismo e, se exigir apagar a casa, fica **[DEC Cauê]**. Roda como Edge
+        Function porque apaga a credencial no Supabase Auth.
+
+        **Entrar com a Apple.** A Apple exige que a exclusão de conta revogue os tokens da pessoa
+        ([App Review 5.1.1(v)](https://developer.apple.com/support/offering-account-deletion-in-your-app/),
+        [Revoke tokens](https://developer.apple.com/documentation/signinwithapplerestapi/revoke-tokens)).
+        O Frila não guarda token da Apple: quem tem a identidade `apple` na sessão pede a autorização da
+        Apple de novo na hora de excluir e manda o código em `apple_authorization_code`. O código vale
+        cinco minutos e uma vez só
+        ([Generate and validate tokens](https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens)),
+        por isso é pedido logo antes desta chamada.
+
+        O servidor **só revoga a Apple da própria conta**: ela tem de ter a identidade `apple`, e o `sub`
+        do `id_token` que a Apple devolve na troca do código tem de ser o dessa identidade. Código de
+        outro Apple ID não revoga nada.
+
+        A revogação **nunca impede a exclusão**. Ela começa depois de os dados serem anonimizados e termina em
+        segundo plano, com prazo de 20 s para a troca do código e 20 s para a revogação: a resposta não espera a
+        Apple. Código ausente, recusado, vencido, malformado ou de outro Apple ID, conta sem identidade `apple`,
+        prazo estourado, Apple fora do ar ou servidor sem a configuração da Apple: a resposta é a mesma do pedido
+        sem os campos, e o cliente não recebe indicação de que a revogação não aconteceu. Se a pessoa cancelar a
+        tela da Apple, o cliente segue com a exclusão sem o código.
       x-requisitos: [RF25, RNF08, UC16]
       requestBody:
         required: true
@@ -7588,6 +7949,36 @@ paths:
                   type: boolean
                   enum: [true]
                   description: Confirmação explícita obrigatória.
+                apple_authorization_code:
+                  type: string
+                  description: |
+                    `authorization_code` de uma autorização nova do "Entrar com a Apple", usado uma vez
+                    para revogar os tokens. Só para quem tem a identidade `apple`. Não é guardado nem
+                    registrado em log.
+                apple_origem:
+                  type: string
+                  enum: [ios, web]
+                  default: ios
+                  description: |
+                    De onde veio o código, porque a Apple exige o mesmo `client_id` que o emitiu: `ios`
+                    é o app nativo (`client_id` = bundle id, sem `redirect_uri`); `web` é o Services ID,
+                    com o `redirect_uri` de exclusão configurado no servidor. Ignorado sem o código.
+            examples:
+              sem_apple:
+                summary: Conta sem "Entrar com a Apple" (e apps antigos)
+                value:
+                  confirmar: true
+              ios:
+                summary: iPhone, conta com "Entrar com a Apple"
+                value:
+                  confirmar: true
+                  apple_authorization_code: codigo-de-exemplo
+              web:
+                summary: Web, conta com "Entrar com a Apple"
+                value:
+                  confirmar: true
+                  apple_authorization_code: codigo-de-exemplo
+                  apple_origem: web
       responses:
         '202':
           description: Exclusão aceita e processada.
@@ -7659,7 +8050,7 @@ components:
                 hint: null
     SemPermissao:
       description: |
-        Autenticado, mas sem papel para a ação, ou prazo de acesso vencido. Conta suspensa, em
+        Autenticado, mas sem papel para a ação. Conta suspensa, em
         operação que exige conta ativa, recebe o mesmo código com `details: conta_suspensa` (RN13).
       content:
         application/json:
@@ -7670,12 +8061,6 @@ components:
               value:
                 code: sem_permissao
                 message: sem_permissao
-                details: null
-                hint: null
-            contato_expirado:
-              value:
-                code: contato_expirado
-                message: contato_expirado
                 details: null
                 hint: null
             sem_turno_cumprido:
@@ -8020,7 +8405,7 @@ components:
 
         | Tipo | Quem recebe | Título | Corpo |
         |---|---|---|---|
-        | `confirmacao` (vaga em seleção) | Profissional escolhido | Você foi escolhido | O estabelecimento escolheu você para o turno. Toque para ver os detalhes e o contato. |
+        | `confirmacao` (vaga em seleção) | Profissional escolhido | Você foi escolhido | O estabelecimento escolheu você para o turno. Toque para ver os detalhes. |
         | `candidatura_recusada` | Candidato não escolhido, quando a vaga encheu | Vaga preenchida | O estabelecimento escolheu outro profissional para esta vaga. Sua candidatura foi encerrada e você está livre para outras vagas. |
         | `selecao_encerrada` | Candidato pendente | Vaga fechada sem escolha | O prazo de escolha terminou e sua candidatura foi encerrada. Você está livre para outras vagas. |
         | `selecao_encerrada` | Membro do estabelecimento | Prazo de escolha encerrado | A vaga de {função} fechou sem todas as posições preenchidas. Toque para republicar em urgência. |
@@ -8113,6 +8498,43 @@ components:
       type: string
       enum: [profissional, contratante]
       description: Perfil da conta, escolhido no cadastro e fixo (RN25).
+    DocumentoFiscal:
+      type: string
+      pattern: '^([0-9]{11}|[0-9A-Z]{12}[0-9]{2})$'
+      description: |
+        Documento em forma canônica: CPF com 11 dígitos ou CNPJ numérico/alfanumérico com 12
+        caracteres `[0-9A-Z]` e dois dígitos verificadores numéricos. As entradas aceitam apenas os
+        caracteres definidos em `DocumentoFiscalEntrada`; o servidor normaliza e valida dígitos
+        verificadores antes de chamar `privado.documento_hmac`. No CNPJ alfanumérico, cada um dos
+        12 caracteres iniciais vale seu código ASCII menos 48; os dígitos verificadores seguem módulo
+        11 com pesos de 2 a 9, conforme o manual oficial (Receita Federal/Serpro):
+        https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf.
+      examples: ['12345678909', '12ABC34501DE35']
+    IdentificadorDeLogin:
+      description: |
+        E-mail ou documento fiscal. Os ramos são disjuntos pelo padrão: e-mail exige `@`; documento
+        não permite `@` e é normalizado pelo servidor. Documento só vale no login com senha.
+      oneOf:
+        - type: string
+          format: email
+          pattern: '^[^@]+@[^@]+$'
+        - $ref: '#/components/schemas/DocumentoFiscalEntrada'
+    DocumentoFiscalEntrada:
+      type: string
+      pattern: '^[0-9A-Za-z./ -]+$'
+      description: |
+        Entrada de CPF/CNPJ normalizada pelo servidor: remove apenas ponto, hífen, barra e espaço
+        ASCII e converte letras ASCII para maiúsculas antes da validação estrita. Controles e outros
+        símbolos são recusados. Depois de normalizado, corresponde a `DocumentoFiscal` (CPF com 11
+        dígitos ou CNPJ com 12 caracteres `[0-9A-Z]` e dois dígitos verificadores). Não aceita `@`,
+        para manter disjunto o ramo de e-mail em `IdentificadorDeLogin`.
+    DocumentoMascarado:
+      type: string
+      description: |
+        Máscara sem nenhum caractere do documento original. Ex.: `***.***.***-**` (CPF) ou
+        `**.***.***/****-**` (CNPJ). Nunca contém o valor completo nem os dígitos originais.
+      pattern: '^(\*\*\*\.\*\*\*\.\*\*\*-\*\*|\*\*\.\*\*\*\.\*\*\*/\*\*\*\*-\*\*)$'
+      examples: ['***.***.***-**', '**.***.***/****-**']
     EstadoConta:
       type: string
       enum: [ativa, suspensa]
@@ -8174,7 +8596,15 @@ components:
         nome:
           type: string
         telefone:
-          $ref: '#/components/schemas/Telefone'
+          deprecated: true
+          type: string
+          const: ''
+          description: |
+            0.2.123. Descontinuado: o servidor manda sempre `""`, nunca o número, haja ou não telefone
+            gravado. A chave fica obrigatória só porque os apps já instalados leem o campo como texto
+            obrigatório (iOS e Android); os apps novos a ignoram e aceitam a chave ausente, `null` ou
+            `""`. Sai numa versão futura, com versão mínima nova do app. Quem quer o telefone que tem
+            guardado o recebe em `exportar-meus-dados` (`UsuarioExportado`).
         email:
           type: string
           format: email
@@ -8195,6 +8625,60 @@ components:
             definição obrigatória de senha antes de acessar o produto. Opcional para compatibilidade
             com versões anteriores.
           type: boolean
+        falta_documento:
+          description: |
+            0.2.124. Sinal server-authoritative: false para operador de casa ou administrador com casa;
+            true para profissional ou contratante sem casa e sem documento. Opcional para compatibilidade.
+            O servidor não bloqueia nenhuma RPC por este sinal, inclusive `fazer_checkin` e
+            `fazer_checkout`; a tela obrigatória não bloqueia turnos em andamento.
+          type: boolean
+        documento_mascarado:
+          description: |
+            0.2.124. Documento da conta somente em máscara totalmente redigida, sem dígitos
+            originais. Ausente se a conta ainda não informou documento. Nunca devolver o valor
+            completo neste ou em outro retorno de conta.
+          $ref: '#/components/schemas/DocumentoMascarado'
+    UsuarioExportado:
+      type: object
+      required: [id, perfil, nome, email, nascimento, estado]
+      description: |
+        0.2.123. A conta do titular dentro de `MeusDados` (`exportar-meus-dados`). É o `Usuario` com uma
+        diferença: o telefone que o titular tem guardado **volta aqui**, porque é dado dele (LGPD,
+        art. 18). Conta criada depois da 0.2.123 não tem telefone, e o servidor devolve `telefone: null` (o esquema tolera a chave ausente).
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        perfil:
+          $ref: '#/components/schemas/PerfilConta'
+        nome:
+          type: string
+        telefone:
+          description: |
+            O telefone guardado do titular, em E.164; `null` quando ele não tem (o esquema tolera a chave ausente). É a única
+            resposta do contrato que ainda traz telefone.
+          oneOf:
+            - $ref: '#/components/schemas/Telefone'
+            - type: 'null'
+        email:
+          type: string
+          format: email
+        nascimento:
+          type: string
+          format: date
+        estado:
+          $ref: '#/components/schemas/EstadoConta'
+        termos_versao:
+          type: string
+          description: Como em `Usuario.termos_versao`.
+        precisa_definir_senha:
+          type: boolean
+          description: Como em `Usuario.precisa_definir_senha`.
+        falta_documento:
+          type: boolean
+          description: Como em `Usuario.falta_documento`; campo opcional para retrocompatibilidade.
+        documento_mascarado:
+          description: Ausente se a conta não informou documento; quando presente, não contém dígitos originais.
+          $ref: '#/components/schemas/DocumentoMascarado'
     EstadoAutenticacao:
       type: object
       required: [autenticado, dispositivo_verificado, precisa_definir_senha, tem_conta]
@@ -8462,7 +8946,9 @@ components:
         0.2.65. O valor depende também da `versao_app` que o app manda a `configuracao_do_app`: sem
         ela, malformada, abaixo da versão mínima do recurso na plataforma ou sem mínimo configurado,
         o campo vem `false`. A recusa das operações continua seguindo só a chave, porque a operação
-        não conhece a versão do app.
+        não conhece a versão do app. Exceção na 0.2.124: `criar_conta` recebe versão e plataforma
+        opcionais e aplica o corte para exigir documento em cadastro profissional; os campos ausentes
+        preservam a compatibilidade dos apps antigos.
       properties:
         foto_de_perfil:
           type: boolean
@@ -8493,6 +8979,13 @@ components:
             `definir_preferencia_chamadas` recusa `aceita_chamadas` do mesmo jeito;
             `chamar_profissional` aceita só quem tem vínculo de trabalho; e `perfil_publico` não
             conta a busca como vínculo de leitura. Ausente vale `false`.
+          type: boolean
+        documento_profissional_obrigatorio:
+          description: |
+            0.2.124. Exige CPF no cadastro profissional quando a chave está ligada e a versão mínima
+            do recurso está configurada para a plataforma. O app usa este sinal para mostrar o campo;
+            `criar_conta` aplica a mesma regra quando recebe `plataforma` e `versao_app`. Ausente ou
+            `false` vale como recurso desligado.
           type: boolean
     TipoMidia:
       type: string
@@ -8750,8 +9243,15 @@ components:
           type: string
         documento:
           type: string
-          pattern: '^([0-9]{11}|[0-9]{14})$'
-          description: CPF (11) ou CNPJ (14), só dígitos.
+          pattern: '^[0-9A-Za-z./ -]+$'
+          description: |
+            CPF ou CNPJ com ou sem máscara. A entrada só pode conter dígitos, letras ASCII e os
+            separadores `.`, `-`, `/` e espaço ASCII. O servidor remove os separadores e converte
+            letras ASCII para maiúsculas antes da validação. O validador legado recusa ausência,
+            controles, símbolos proibidos ou documento inválido com `422 campo_obrigatorio`
+            (`details: documento`). A forma canônica aceita CPF com 11
+            dígitos ou CNPJ com 12 caracteres `[0-9A-Z]` e dois dígitos verificadores numéricos.
+            Exemplo válido: `12ABC34501DE35` (forma canônica) ou `12.ABC.345/01DE-35` (com máscara).
         tipo:
           $ref: '#/components/schemas/TipoEstabelecimento'
         endereco:
@@ -8765,6 +9265,10 @@ components:
           $ref: '#/components/schemas/Coordenada'
     Estabelecimento:
       type: object
+      description: |
+        Resposta de `cadastrar_estabelecimento`, que cria a casa com o chamador como administrador.
+        `documento` é a exceção delimitada de resposta completa: forma canônica devolvida somente a
+        esse administrador. Nenhuma leitura de casa por membro ou outro perfil usa este schema.
       required: [id, nome, documento, tipo, endereco, regiao_administrativa, ponto, papel]
       properties:
         id:
@@ -8772,7 +9276,7 @@ components:
         nome:
           type: string
         documento:
-          type: string
+          $ref: '#/components/schemas/DocumentoFiscal'
         tipo:
           $ref: '#/components/schemas/TipoEstabelecimento'
         endereco:
@@ -9509,7 +10013,10 @@ components:
     Contato:
       type: object
       required: [nome, telefone, whatsapp_url, visivel_ate]
-      description: Liberado só depois da confirmação, até 7 dias depois do fim do turno (RN10).
+      deprecated: true
+      description: |
+        Desde a 0.2.122 nenhuma resposta o preenche: o Frila não troca contato entre as partes. Fica
+        no contrato só para os clientes já gerados.
       properties:
         nome:
           type: string
@@ -9542,13 +10049,10 @@ components:
           deprecated: true
           description: |
             Descontinuado na 0.2.49 (decisão de produto de 04/11/2026: o contato não é trocado
-            pelo app). **Opcional e nulável:** o servidor atual ainda o preenche na confirmação em
-            modo urgência; o servidor que parar de entregá-lo omite o campo ou manda `null`. O
-            cliente trata ausente e nulo do mesmo jeito: não há contato a mostrar. Nulo já era o
-            valor no modo seleção, antes da escolha.
-          oneOf:
-            - $ref: '#/components/schemas/Contato'
-            - type: 'null'
+            pelo app). **Opcional; desde a 0.2.122, só `null`.** O esquema descreve o servidor da Fase
+            2; até ela ser implementada, o servidor ainda manda o objeto na confirmação em modo
+            urgência. O cliente trata ausente e nulo do mesmo jeito: não há contato a mostrar.
+          type: 'null'
     ResultadoConfirmacao:
       type: object
       required: [estado, posicao_id, turno_id]
@@ -9564,12 +10068,10 @@ components:
           deprecated: true
           description: |
             Descontinuado na 0.2.49 (decisão de produto de 04/11/2026: o contato não é trocado
-            pelo app). **Opcional e nulável:** o servidor atual ainda o preenche; o servidor que
-            parar de entregá-lo omite o campo ou manda `null`. O cliente trata ausente e nulo do
-            mesmo jeito: não há contato a mostrar.
-          oneOf:
-            - $ref: '#/components/schemas/Contato'
-            - type: 'null'
+            pelo app). **Opcional; desde a 0.2.122, só `null`.** O esquema descreve o servidor da Fase
+            2; até ela ser implementada, o servidor ainda manda o objeto. O cliente trata ausente e
+            nulo do mesmo jeito: não há contato a mostrar.
+          type: 'null'
     Candidatura:
       type: object
       required: [id, vaga, estado, criada_em]
@@ -9748,13 +10250,11 @@ components:
           deprecated: true
           description: |
             Descontinuado na 0.2.49 (decisão de produto de 04/11/2026: o contato não é trocado
-            pelo app, e o prazo de 7 dias da RN10 perde o sentido). **Opcional e nulável:** o
-            servidor atual ainda manda o fim previsto do turno mais 7 dias; o servidor que parar de
-            entregar o contato omite o campo ou manda `null`. O cliente trata ausente e nulo do
-            mesmo jeito: não há prazo a mostrar nem botão de contato a oferecer.
-          oneOf:
-            - $ref: '#/components/schemas/Instante'
-            - type: 'null'
+            pelo app, e o prazo de 7 dias da RN10 perde o sentido). **Opcional; desde a 0.2.122, só
+            `null`.** O esquema descreve o servidor da Fase 2; até ela ser implementada, o servidor
+            ainda manda o fim previsto do turno mais 7 dias. O cliente trata ausente e nulo do mesmo
+            jeito: não há prazo a mostrar nem botão de contato a oferecer.
+          type: 'null'
         confirmado_em:
           description: |
             Instante da confirmação da posição deste turno. Usado no limite superior do aviso
@@ -10242,9 +10742,13 @@ components:
         reenviar_otp_em_segundos:
           type: integer
           description: |
-            0.2.120. Cooldown efetivo de reenvio OTP configurado no servidor (30 ou 60, padrão 60).
-            Campo opcional para retrocompatibilidade; descreve a política efetiva do backend e não
-            prova sozinho `max_frequency` do Auth (virada para 30 depende de alinhamento operacional).
+            0.2.120 (descrição atualizada na 0.2.121). Cooldown efetivo de reenvio OTP configurado
+            no servidor (30 ou 60). Os 60 segundos são temporários (decisão do JP, 27/11/2026);
+            a volta a 30 fica para a conclusão da remessa atual de login, condicionada ao alinhamento
+            de `max_frequency` no Auth do ambiente com `cooldown_reenvio_otp_segundos` no backend.
+            O campo descreve a política do backend e não prova sozinho a configuração do Auth nem
+            que a virada já ocorreu. Os clientes respeitam `reenviar_em_segundos` efetivo devolvido
+            pelo servidor nas respostas de desafio e reenvio. Campo opcional para retrocompatibilidade.
 
     # ── Dispositivos e conta
 
@@ -10279,7 +10783,7 @@ components:
         gerado_em:
           $ref: '#/components/schemas/Instante'
         conta:
-          $ref: '#/components/schemas/Usuario'
+          $ref: '#/components/schemas/UsuarioExportado'
         perfil_profissional:
           description: |
             0.2.58. O perfil do titular no mesmo objeto que `/rpc/meu_perfil_detalhado` devolve, para
@@ -10576,6 +11080,75 @@ components:
                       oneOf:
                         - $ref: '#/components/schemas/Instante'
                         - type: 'null'
+        aparelhos_lembrados:
+          description: |
+            0.2.127. Os aparelhos e navegadores em que a pessoa marcou "Lembrar este dispositivo por 30 dias"
+            (LGPD, art. 18, II): o tipo e as datas. Vêm todos os que ainda estão guardados, inclusive os
+            vencidos e os cancelados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de
+            vencerem ou de serem cancelados, salvo enquanto houver sessão aberta no aparelho.
+
+            **Sem nada que reconheça o aparelho:** nem o código dele, nem a versão embaralhada desse código, nem
+            o id do registro. Não confundir com `dispositivos`, que são os que recebem avisos.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [plataforma, criado_em, ultimo_uso_em, expira_em, revogado_em]
+            properties:
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_uso_em:
+                $ref: '#/components/schemas/Instante'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              revogado_em:
+                description: Quando a pessoa cancelou a lembrança, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+        pedidos_de_confirmacao:
+          description: |
+            0.2.127. Os pedidos de confirmação de aparelho: cada vez que a entrada com a senha, num aparelho
+            não lembrado, mandou um código ao e-mail da pessoa (LGPD, art. 18, II). Vêm todos os que ainda
+            estão guardados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de o código
+            vencer ou ser usado.
+
+            **Sem o código**, sem a versão embaralhada do e-mail e sem o id do registro.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [email, plataforma, tentativas, reenvios, criado_em, ultimo_reenvio_em, expira_em, usado_em]
+            properties:
+              email:
+                description: O e-mail do titular para onde o código foi.
+                type: string
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              tentativas:
+                description: Quantas vezes um código foi digitado para este pedido, certo ou errado.
+                type: integer
+                minimum: 0
+              reenvios:
+                type: integer
+                minimum: 0
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_reenvio_em:
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              usado_em:
+                description: Quando o código foi usado, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
         eventos_app:
           description: |
             Eventos de telemetria emitidos pelo aplicativo e vinculados à conta do titular (LGPD art. 18,

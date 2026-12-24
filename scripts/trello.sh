@@ -42,7 +42,6 @@ membro_id() {
     matheus|Matheus)   echo 68636029129db61ca183db5c ;;
     caue|Cauê|Caue)    echo 64f28978a598d134b994893d ;;
     jotape|joaopaulo)  echo 681b5ef590e25075f87af2a2 ;;
-    julia|Júlia|Julia) echo 67251a6fb78cb5703f53bc32 ;;
     fabricio|Fabrício) echo "$(curl -s "$API/boards/$TRELLO_BOARD_ID/members?$K" \
                                 | python3 -c "import json,sys;print(next(m['id'] for m in json.load(sys.stdin) if m['username']=='fabriciotosta3'))")" ;;
     *) echo "pessoa desconhecida: $1" >&2; exit 2 ;;

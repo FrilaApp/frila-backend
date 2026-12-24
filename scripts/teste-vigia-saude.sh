@@ -259,7 +259,7 @@ if grep -q "127.0.0.1:${PORTA}" "$TMP/saida" "$TMP/erro" "$TMP/slack.log"; then 
 
 echo "▸ 16. Conformidade do workflow: só schedule/dispatch, sem segredo novo, sem escrita"
 WF=".github/workflows/vigia-saude.yml"
-grep -q "cron: '\*/10 \* \* \* \*'" "$WF" && ok "agenda a cada 10 min" || falha "cron */10 ausente"
+grep -q "cron: '3-59/10 \* \* \* \*'" "$WF" && ok "agenda a cada 10 min" || falha "cron 3-59/10 ausente"
 grep -q "workflow_dispatch" "$WF" && ok "tem workflow_dispatch" || falha "workflow_dispatch ausente"
 if grep -E -q "^\s*(pull_request|pull_request_target|push|workflow_run):" "$WF"; then falha "gatilho que expõe segredo a PR"; else ok "sem pull_request/push/workflow_run"; fi
 grep -q "contents: read" "$WF" && ok "permissions: contents: read" || falha "permissions ausente"

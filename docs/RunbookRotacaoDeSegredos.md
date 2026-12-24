@@ -43,7 +43,7 @@ Inventário. "Onde mora" é onde o valor é guardado; "quem usa" é o que quebra
 | Segredo | Onde mora | Quem usa (LIDO) | Falha típica se errado |
 |---|---|---|---|
 | `agendador_secret` / `AGENDADOR_SECRET` | Vault do banco **e** variável das Edge Functions | funções `privado.disparar_*` (banco); `despachar`, `enviar-push`, `enviar-email`, `limpar-contas-orfas`, `expurgar-midias`, `moderar-midia` | 401 `nao_autorizado`; fila `pendente` cresce; alerta `pgnet_resposta_recusada` |
-| `service_role` (`SUPABASE_SERVICE_ROLE_KEY`) | Fornecida pelo Supabase às Edge Functions; chave do projeto no painel | `enviar-push`, `excluir-conta`, `limpar-contas-orfas`, `moderar-midia`, `ler-midia`, `enviar-midia`, `expurgar-midias`, `entrar-demonstracao`; scripts `demonstracao*.sh` | 401/500 em função; exclusão de conta e mídia param |
+| `service_role` (`SUPABASE_SERVICE_ROLE_KEY`) | Fornecida pelo Supabase às Edge Functions; chave do projeto no painel | `enviar-push`, `limpar-contas-orfas`, `moderar-midia`, `ler-midia`, `enviar-midia`, `expurgar-midias`, `entrar-demonstracao`; scripts `demonstracao*.sh` | 401/500 em função; mídia para |
 | `FCM_SERVICE_ACCOUNT` (ou `FIREBASE_SERVICE_ACCOUNT`) | Variável das Edge Functions (JSON ou base64) | `enviar-push` (`index.ts:96-100`) | `fcm_service_account_nao_configurada` (500), `falha_oauth_google`, `NOT_FOUND` → alerta `fcm_configuracao_suspeita` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_TLS`, `SMTP_SENDER` | Variáveis das Edge Functions (e-mail transacional) | `enviar-email`; `scripts/notificar-equipe.sh` lê as mesmas variáveis | fila `pgmq.q_email` cresce (alerta `fila_email_antiga`) |
 | SMTP do **Auth** (senha no painel) | Painel Supabase, Authentication, SMTP Settings | código de entrada de 6 dígitos (`supabase/operacao/configurar-smtp-auth.md`) | usuário não recebe o código de login |
@@ -51,6 +51,7 @@ Inventário. "Onde mora" é onde o valor é guardado; "quem usa" é o que quebra
 | `SUPABASE_ACCESS_TOKEN` | Secret dos Environments `frila-dev` e `frila-prod` no GitHub | `entrega.yml`, `confere-auth-remoto.yml` | Entrega e conferência falham: "Falta o secret SUPABASE_ACCESS_TOKEN" |
 | `BACKUP_DB_URL`, `BACKUP_PUBLIC_KEY`, `BACKUP_S3_*` | Secrets do Environment `frila-backup` | `backup-prod.yml` | backup diário falha (ver `docs/BackupDoProd.md`) |
 | `DEMONSTRACAO_CODIGO`, `DEMONSTRACAO_EMAILS` | Variáveis das Edge Functions | `entrar-demonstracao` | conta de demonstração (revisão da Apple) deixa de entrar |
+| `APPLE_PRIVATE_KEY` (com `APPLE_KEY_ID`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APPLE_SERVICES_ID`, `APPLE_WEB_REDIRECT_URI`) | Variáveis das Edge Functions; a chave .p8 vem do portal Apple Developer | `excluir-conta` (revoga o "Entrar com a Apple") | a exclusão segue funcionando, mas o log traz `apple_nao_revogada` e a falha vai para `privado.falha_execucao` (origem `excluir_conta`), que dispara o alerta à equipe |
 | `documento_pepper` | Vault | RN14 (`docs/VerificacaoDeIdentidade.md`, seção 1) | **Não gire.** Girar invalida toda a deduplicação de documento, sem recálculo (`docs/ESTADO.md`, pendência 5). Decisão do Cauê |
 
 Os SQL abaixo só leem. Rode em sessão com `default_transaction_read_only = on` (é o que `scripts/checagem-diaria.sh` faz).
@@ -150,7 +151,7 @@ O procedimento oficial do fornecedor está em <https://supabase.com/docs/guides/
 
 O que é específico do Frila, por leitura do repositório (DEDUZIDO):
 
-- Oito Edge Functions leem `SUPABASE_SERVICE_ROLE_KEY` (tabela da seção 2). A documentação do fornecedor diz que a variável legada continua existindo no runtime mas carrega a chave legada. **NAO MEDIDO**: o que `SUPABASE_SERVICE_ROLE_KEY` passa a conter depois da rotação no `frila-prod`. Ensaie no `frila-dev` e confirme chamando uma função que a use (por exemplo, um `enviar-push` com notificação sintética) antes de desativar a chave antiga no Prod.
+- Sete Edge Functions leem `SUPABASE_SERVICE_ROLE_KEY` (tabela da seção 2). A documentação do fornecedor diz que a variável legada continua existindo no runtime mas carrega a chave legada. **NAO MEDIDO**: o que `SUPABASE_SERVICE_ROLE_KEY` passa a conter depois da rotação no `frila-prod`. Ensaie no `frila-dev` e confirme chamando uma função que a use (por exemplo, um `enviar-push` com notificação sintética) antes de desativar a chave antiga no Prod.
 - O app iOS usa a chave `anon`, não a `service_role` (DEDUZIDO; a documentação do fornecedor avisa que desativar a `service_role` legada desativa também a `anon` legada). **A DEFINIR (Caue)**: qual chave o app em produção embute e se trocar exige novo build na loja.
 - Nenhum script do repositório guarda a chave; `scripts/demonstracao*.sh` leem de variável de ambiente.
 

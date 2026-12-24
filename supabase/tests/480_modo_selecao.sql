@@ -309,8 +309,9 @@ create temp table escolha as
 
 select is((select r->>'estado' from escolha), 'confirmada',
   'escolher confirma o candidato');
-select is((select r->'contato'->>'telefone' from escolha), '+5561977770011',
-  'RN10: a resposta traz o contato do profissional escolhido');
+-- Antes (RN10): a resposta trazia o telefone do escolhido. Desde a 0.2.122 a chave fica, com null.
+select is((select r->'contato' from escolha), 'null'::jsonb,
+  '0.2.122: a escolha confirma sem contato do profissional (contato = null)');
 select is((select count(*)::int from public.posicao where vaga_id = (select s1 from vagas)
             and estado = 'confirmada' and profissional_id =
               (select id from public.profissional where usuario_id = pg_temp.p(1))), 1,
