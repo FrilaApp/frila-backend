@@ -2,7 +2,7 @@
 
 O push é o canal que leva a vaga ao profissional. Este runbook cobre o caso em que o aviso não sai, sai atrasado ou falha em série, e como separar "o backend não enviou" de "o backend enviou e o aparelho não mostrou".
 
-Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **DEDUZIDO** é raciocínio sobre o código; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (um sócio)** é fato que só o Cauê sabe.
+Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **DEDUZIDO** é raciocínio sobre o código; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (um sócio)** é fato que um sócio precisa informar.
 
 **Execução do SQL (25/11/2026).** Os 9 blocos SQL deste documento foram executados em 25/11/2026 num Postgres local descartável (`supabase db start` sobre a `develop` em `6225a77`: migrações do zero, `seed.sql` e `cenarios.sql`), cada um dentro de `begin read only`; os 9 rodam sem erro, e o resultado de cada um está na marca que o antecede. **Não executável fora do Prod:** o conteúdo real do Vault (`agendador_secret`, `push_function_url`, `edge_function_url`), o histórico de `cron.job_run_details` e `net._http_response`, e as linhas reais de `public.notificacao` e `privado.falha_execucao`. O banco local roda as consultas, mas devolve vazio ou dado de semente nesses pontos.
 
@@ -195,6 +195,6 @@ Alvos de latência que o produto declara: push p95 ≤ 60 s e despacho p95 ≤ 3
 
 ## 5. Quem decide
 
-- Reativar job, rotacionar segredo, voltar função em Prod: Cauê, ou o sócio que ele delegar. **A DEFINIR (um sócio)**: a regra de delegação.
-- Reenvio em lote de notificações `falhou`: Cauê.
+- Reativar job, rotacionar segredo, voltar função em Prod: o sócio que assumir o incidente.
+- Reenvio em lote de notificações `falhou`: o sócio que assumir o incidente.
 - Comunicar usuários sobre atraso de aviso: **A DEFINIR (um sócio)**. Não há canal de status para usuários (buscado em `docs/`, `supabase/operacao/`).

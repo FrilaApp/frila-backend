@@ -7,7 +7,7 @@ Convenção deste documento (a mesma do restante de `docs/`):
 - **LIDO** é o que está no repositório, com `arquivo:linha`. É fato sobre o texto; o comportamento em Prod é dedução até alguém medir.
 - **DEDUZIDO** é raciocínio sobre o código, sem execução.
 - **EXECUTADO** marca o SQL de leitura rodado em 25/11/2026 em banco local descartável (ver "Execução do SQL"); **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial, ou escreve (a rotação em si).
-- **A DEFINIR (um sócio)** é um fato que só o Cauê sabe.
+- **A DEFINIR (um sócio)** é um fato que um sócio precisa informar.
 
 **Execução do SQL (25/11/2026).** Os 4 SQL de leitura deste documento foram executados em 25/11/2026 num Postgres local descartável (`supabase db start` sobre a `develop` em `6225a77`: migrações do zero, `seed.sql` e `cenarios.sql`), cada um dentro de `begin read only`; os 4 rodam sem erro. O 5º bloco (a escrita `vault.update_secret`) **não foi executado**: escreve e é só de humano autorizado em Prod. **Não executável fora do Prod:** o conteúdo real do Vault e os comandos de CLI (`supabase secrets set`).
 
@@ -52,7 +52,7 @@ Inventário. "Onde mora" é onde o valor é guardado; "quem usa" é o que quebra
 | `BACKUP_DB_URL`, `BACKUP_PUBLIC_KEY`, `BACKUP_S3_*` | Secrets do Environment `frila-backup` | `backup-prod.yml` | backup diário falha (ver `docs/BackupDoProd.md`) |
 | `DEMONSTRACAO_CODIGO`, `DEMONSTRACAO_EMAILS` | Variáveis das Edge Functions | `entrar-demonstracao` | conta de demonstração (revisão da Apple) deixa de entrar |
 | `APPLE_PRIVATE_KEY` (com `APPLE_KEY_ID`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APPLE_SERVICES_ID`, `APPLE_WEB_REDIRECT_URI`) | Variáveis das Edge Functions; a chave .p8 vem do portal Apple Developer | `excluir-conta` (revoga o "Entrar com a Apple") | a exclusão segue funcionando, mas o log traz `apple_nao_revogada` e a falha vai para `privado.falha_execucao` (origem `excluir_conta`), que dispara o alerta à equipe |
-| `documento_pepper` | Vault | RN14 (`docs/VerificacaoDeIdentidade.md`, seção 1) | **Não gire.** Girar invalida toda a deduplicação de documento, sem recálculo (`docs/ESTADO.md`, pendência 5). Decisão do Cauê |
+| `documento_pepper` | Vault | RN14 (`docs/VerificacaoDeIdentidade.md`, seção 1) | **Não gire.** Girar invalida toda a deduplicação de documento, sem recálculo (`docs/ESTADO.md`, pendência 5). Só um sócio decide |
 
 Os SQL abaixo só leem. Rode em sessão com `default_transaction_read_only = on` (é o que `scripts/checagem-diaria.sh` faz).
 
@@ -202,6 +202,6 @@ Qual provedor o Prod usa hoje: o texto de `configurar-smtp-auth.md` diz Resend e
 ## 5. Quem decide
 
 - Rotação por vazamento suspeito: qualquer sócio pode iniciar; o sócio que descobriu avisa os demais na hora e não espera consenso para **trocar a chave** (`AGENTS.md`: "troque a chave antes de limpar o histórico").
-- Rotação de `service_role`, de `FCM_SERVICE_ACCOUNT` e de `SUPABASE_ACCESS_TOKEN` em Prod: Cauê (**A DEFINIR (um sócio)**: confirmar que esta é a regra).
-- Girar `documento_pepper`: Cauê, com consequência explícita (perde a deduplicação da RN14).
+- Rotação de `service_role`, de `FCM_SERVICE_ACCOUNT` e de `SUPABASE_ACCESS_TOKEN` em Prod: um sócio com acesso ao Prod, avisando os outros.
+- Girar `documento_pepper`: um sócio, com consequência explícita (perde a deduplicação da RN14).
 - Periodicidade de rotação preventiva: **A DEFINIR (um sócio)**.

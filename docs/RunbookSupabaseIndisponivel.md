@@ -5,7 +5,7 @@ O backend inteiro do Frila (banco, Auth, Edge Functions, `pg_cron`, Vault) roda 
 - **Pausa:** o projeto foi pausado por inatividade ou por decisão de alguém.
 - **Indisponibilidade:** o projeto ou a região do fornecedor está fora do ar.
 
-Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **MEDIDO** é o que foi lido de uma execução real, com data e fonte; **LIDO** é texto do repositório; **DEDUZIDO** é raciocínio; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (um sócio)** é fato que só o Cauê sabe.
+Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **MEDIDO** é o que foi lido de uma execução real, com data e fonte; **LIDO** é texto do repositório; **DEDUZIDO** é raciocínio; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (um sócio)** é fato que um sócio precisa informar.
 
 **Execução do SQL (25/11/2026).** Os 5 blocos SQL deste documento foram executados em 25/11/2026 num Postgres local descartável (`supabase db start` sobre a `develop` em `6225a77`: migrações do zero, `seed.sql` e `cenarios.sql`), cada um dentro de `begin read only`; os 5 rodam sem erro. **Não executável fora do Prod:** o `curl` à função pública `saude` do Prod (seção 2.1, não executado porque esta verificação não toca no Prod) e o estado real do projeto pausado ou fora do ar, que nenhum SQL alcança.
 
@@ -159,6 +159,6 @@ select count(*) as vagas_publicadas_ja_iniciadas
 
 ## 5. Quem decide
 
-- Declarar incidente, restaurar backup em projeto novo, trocar o endereço do app: Cauê. **A DEFINIR (um sócio)**: delegação quando ele estiver indisponível.
-- Assinar plano pago (muda risco de pausa, backup nativo e suporte): Cauê (**A DEFINIR (um sócio)**: ele é o dono da organização no Supabase).
+- Declarar incidente, restaurar backup em projeto novo, trocar o endereço do app: o sócio que assumir o incidente, avisando os outros.
+- Assinar plano pago (muda risco de pausa, backup nativo e suporte): os sócios (**A CONFIRMAR**: quem é o dono da organização no Supabase, para fazer a assinatura).
 - Avisar usuários e fazer comunicação pública: **A DEFINIR (um sócio)**.

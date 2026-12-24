@@ -12,7 +12,7 @@ Roteiro de quem executa a medição no banco local. A primeira execução (2026-
 | `scripts/medir-painel-volume.sh` e `.sql` | Mede p50 e p95 com 5 casas de 200 vagas x 10 posições nas janelas de 7 e 31 dias. Seção **p50 e p95 com 5 casas** no fim deste documento. |
 | `scripts/teste-medir-painel-volume.sh` | Autoteste do script acima, sem Docker nem Postgres. |
 
-Os volumes dos cenários são **hipótese de volume, não dado de produto**. O Cauê ou o Jota confirmam o que é plausível para uma casa do DF.
+Os volumes dos cenários são **hipótese de volume, não dado de produto**. Um sócio confirma o que é plausível para uma casa do DF.
 
 | Cenário | Casa | Vagas x posições x candidaturas | Janela `de..ate` |
 |---|---|---|---|
@@ -113,9 +113,9 @@ Antes da execução o banco local foi atualizado de 180 para 230 migrações (`s
 
 Fatos da execução, sem interpretação: S4 e S5 têm a mesma contagem na janela, os mesmos bytes e os mesmos buffers; a mediana de S5 é menor que a de S4; a mediana de S2 é menor que o `Execution Time` do `explain` de S2; S1 e S2 têm só 1 e 4 vagas na janela.
 
-Leitura contra a referência do plano (mediana até 100 ms e resposta até cerca de 200 KB, lendo S1 e S2): S1 e S2 ficam abaixo dos dois limites. Os ramos "`Seq Scan` em `posicao` ou `ocorrencia`" e "índice" da tabela de decisão **não podem ser avaliados** sem o plano interno. A decisão (índice, janela limitada ou paginação) é do Cauê ou do Jota; paginação muda contrato e exige o ok do Fabrício (UI).
+Leitura contra a referência do plano (mediana até 100 ms e resposta até cerca de 200 KB, lendo S1 e S2): S1 e S2 ficam abaixo dos dois limites. Os ramos "`Seq Scan` em `posicao` ou `ocorrencia`" e "índice" da tabela de decisão **não podem ser avaliados** sem o plano interno. A decisão (índice, janela limitada ou paginação) é de um sócio; paginação muda contrato e também a tela.
 
-Depende de humano ou de Prod (fora do alcance da medição local): confirmar volumes plausíveis por casa e o teto de latência aceitável do painel (Cauê ou Jota); medir o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod, somente leitura, antes de qualquer índice. Não medido nessa execução: autovacuum e versões mortas deixadas pelo `rollback`.
+Depende de humano ou de Prod (fora do alcance da medição local): confirmar volumes plausíveis por casa e o teto de latência aceitável do painel (um sócio); medir o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod, somente leitura, antes de qualquer índice. Não medido nessa execução: autovacuum e versões mortas deixadas pelo `rollback`.
 
 ### Segunda execução (Forja, 20/11/2026)
 
@@ -203,7 +203,7 @@ Limites de leitura, sem interpretação do desempenho:
 - Com 10 amostras não se afirma p95. O máximo de S6 (714,29 ms) e o de S3_membro5 (1.041,54 ms) são picos de uma amostra.
 - Volume é **HIPÓTESE**: S1 e S2 agora têm 3 e 21 vagas, mas 3 por dia é o limite do gerador. Uma casa com mais de 3 vagas por dia não é representável sem mudar o gerador.
 
-Não medido nesta execução: p95; autovacuum e versões mortas depois do `rollback`; consultas internas com menos de 1 ms na casa B; qualquer volume ou janela de produto (Cauê ou Jota); o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod. A decisão entre índice, janela limitada e paginação não está neste documento.
+Não medido nesta execução: p95; autovacuum e versões mortas depois do `rollback`; consultas internas com menos de 1 ms na casa B; qualquer volume ou janela de produto (um sócio); o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod. A decisão entre índice, janela limitada e paginação não está neste documento.
 
 ## p50 e p95 com 5 casas (`medir-painel-volume.sh`)
 

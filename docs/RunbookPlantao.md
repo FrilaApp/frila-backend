@@ -1,8 +1,8 @@
 # Runbook: quem é o plantão e como é acionado
 
-O Frila tem quatro sócios (Cauê, Fabrício, Jota e Matheus; `AGENTS.md`, "Regras do time") e produção com usuários. Este documento diz o que **existe hoje** para alguém ser avisado e agir, o que **não existe**, e deixa a escala e os canais em branco, marcados **A DEFINIR (um sócio)**, para o Cauê preencher. Nenhum nome, telefone ou horário foi inventado aqui.
+O Frila tem quatro sócios (Cauê, Fabrício, Jota e Matheus; `AGENTS.md`, "Regras do time") e produção com usuários. Este documento diz o que **existe hoje** para alguém ser avisado e agir, o que **não existe**, e deixa a escala e os canais em branco, marcados **A DEFINIR (um sócio)**, para um sócio preencher. Nenhum nome, telefone ou horário foi inventado aqui.
 
-Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **MEDIDO** é o que foi lido de uma execução real; **DEDUZIDO** é raciocínio; **A DEFINIR (um sócio)** é fato que só o Cauê sabe.
+Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **MEDIDO** é o que foi lido de uma execução real; **DEDUZIDO** é raciocínio; **A DEFINIR (um sócio)** é fato que um sócio precisa informar.
 
 ---
 
@@ -25,7 +25,7 @@ Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto d
 - Monitor externo que **chame** a `saude` em intervalo curto. A função `saude` foi escrita para isso e, desde `25f475a` (#514), também mede a idade dos jobs `reprocessar_despacho` e `verificar_saude` (seção "Existe" acima), mas **quem a chama é só `mantem-prod-vivo.yml`, uma vez por dia** (MEDIDO em 16/11/2026: as únicas referências a `FRILA_PROD_URL_SAUDE` e a `functions/v1/saude` fora de testes e docs são esse workflow e os scripts de fumaça manuais). O cron é `0 12 * * *`, mas os runs começam horas depois: o relatório do mapa mediu atrasos de cerca de 6 a 10 h em workflows agendados, e eu medi de 6,8 a 10,3 h no backup diário.
 - Definição de severidade e de tempo de resposta por severidade para incidente de sistema (só existem os prazos de atendimento a usuário da seção acima).
 - Registro do plantão ("log de plantão" é citado em `docs/ChecagemDiariaProd.md`, seção 4, mas não há arquivo nem local indicado).
-- Definição do termo `[DONO]`, usado nos runbooks para "quem pode agir em Prod" (`docs/RunbookHotfixERollback.md`, seção 1, linha de "Aplicar patch à mão em Prod"). Neste documento, e nos outros runbooks novos, lê-se como Cauê ou quem ele delegar (DEDUZIDO).
+- Definição do termo `[DONO]`, usado nos runbooks para "quem pode agir em Prod" (`docs/RunbookHotfixERollback.md`, seção 1, linha de "Aplicar patch à mão em Prod"). Neste documento, e nos outros runbooks novos, lê-se como o sócio que assumir o incidente ou a tarefa, com acesso ao Prod.
 
 **Consequência (DEDUZIDO):** o alerta técnico do banco chega só por e-mail, depende do próprio banco para sair (`docs/RunbookSupabaseIndisponivel.md`, seção 1) e não tem nome nem hora de resposta. O Slack e o probe novo melhoram a visibilidade de falha de workflow e de job atrasado **se** o segredo e a função nova estiverem no ar e **se** alguém ler o canal; hoje nenhuma das duas condições está provada. Um incidente à noite ou no fim de semana só é visto quando alguém abrir a caixa.
 
@@ -93,6 +93,7 @@ Mudança em Prod só a pedido de um sócio (`AGENTS.md`). Agente de IA nunca con
 
 ## 5. Quem decide
 
-- **Quem é o plantão, o canal e o escalonamento:** Cauê. É o item 1 da seção 2.
-- **Declarar incidente, voltar função, restaurar backup, comunicar usuário, ANPD ou titular:** Cauê, com os limites de cada runbook (**A DEFINIR (um sócio)**: delegação quando ele estiver indisponível).
-- **Aceitar o risco de ficar sem plantão noturno** (alternativa legítima, mas que precisa ser decisão escrita): Cauê.
+- **Como se assume um incidente:** o primeiro sócio que escrever "assumi" no canal dos sócios fica com ele. Até alguém assumir, responde quem descobriu. Se quem assumiu ficar indisponível, outro sócio assume do mesmo jeito.
+- **Quem é o plantão, o canal e o escalonamento:** um sócio, combinado com os outros. É o item 1 da seção 2.
+- **Declarar incidente, voltar função, restaurar backup, comunicar usuário, ANPD ou titular:** o sócio que assumir o incidente, avisando os outros, com os limites de cada runbook. A assinatura e o envio à ANPD seguem o `docs/RunbookVazamentoDeDadosPessoais.md`.
+- **Aceitar o risco de ficar sem plantão noturno** (alternativa legítima, mas que precisa ser decisão escrita): um sócio, combinado com os outros.
