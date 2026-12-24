@@ -125,7 +125,7 @@ Como religar e como voltar uma versão:
 | Apps iPhone, Android e web | [`FrilaApp/frila-frontend`](https://github.com/FrilaApp/frila-frontend) |
 | Produto e contrato da API (acesso só do time) | [`FrilaApp/frila-docs`](https://github.com/FrilaApp/frila-docs) |
 | Backup diário e restauração | [`docs/BackupDoProd.md`](docs/BackupDoProd.md) e o [ensaio](.github/workflows/ensaio-backup.yml) |
-| Métricas do funil | [`docs/PainelDoPiloto.md`](docs/PainelDoPiloto.md). Para tirar uma conta da equipe das métricas, inclua o `usuario_id` em `privado.conta_equipe` |
+| Página semanal de números e métricas | [`docs/PainelDeNumeros.md`](docs/PainelDeNumeros.md). Para tirar contas de teste das métricas: [`contas-de-teste`](supabase/operacao/contas-de-teste/ROTEIRO.md) |
 | Incidentes e plantão | [`docs/RUNBOOK-INCIDENTES.md`](docs/RUNBOOK-INCIDENTES.md) e [`docs/RunbookPlantao.md`](docs/RunbookPlantao.md) |
 
 ## Time
