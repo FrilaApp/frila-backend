@@ -443,6 +443,12 @@ select pg_temp.guarda('perfilPublico', pg_temp.como('cc000000-0000-4000-8000-000
 -- ── Cancelar ──────────────────────────────────────────────────────────────────
 set local frila.agora = '2027-01-24 09:00:00+00';
 
+-- Com a presença confirmada o turno não se cancela (20261224240000): a colheita do cancelamento parte de quem ainda não chegou.
+update public.turno
+   set checkin_em = null, checkin_recebido_em = null, checkin_tipo = null, checkin_distancia_m = null, checkin_confirmado_em = null,
+       checkout_em = null, checkout_recebido_em = null, checkout_distancia_m = null, verificacao = 'pendente'
+ where id = ((select r from cand2)->>'turno_id')::uuid;
+
 select pg_temp.guarda('cancelarPosicao', pg_temp.como('cc000000-0000-4000-8000-000000000003', format(
   $$ select public.cancelar_posicao(%L::uuid, 'imprevisto') $$,
   ((select r from cand2)->>'posicao_id')::uuid)));
