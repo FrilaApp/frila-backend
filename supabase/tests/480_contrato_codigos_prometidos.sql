@@ -500,11 +500,14 @@ select throws_ok(
   'PGRST', pg_temp.erro('campo_obrigatorio', 'registrado_em'),
   'fazer_checkout sem registrado_em é 422 campo_obrigatorio, details registrado_em');
 
+-- A saída vale do início em diante (0.2.130): o relógio vai ao início do turno só para esta recusa.
+select set_config('frila.agora', '2027-03-03 21:00:00+00', true);
 select throws_ok(
   pg_temp.por((select ana from ids),
-    format($$ select public.fazer_checkout(%L, -1, '2027-03-03 20:30:00+00') $$, (select turno from t))),
+    format($$ select public.fazer_checkout(%L, -1, '2027-03-03 21:00:00+00') $$, (select turno from t))),
   'PGRST', pg_temp.erro('campo_invalido', 'distancia_m'),
   'fazer_checkout com distância negativa é 422 campo_invalido, details distancia_m');
+select set_config('frila.agora', '2027-03-03 20:30:00+00', true);
 
 select throws_ok(
   pg_temp.por((select dona from ids),
