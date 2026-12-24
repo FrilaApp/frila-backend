@@ -501,6 +501,9 @@ PENDENTES = {
     # Upload de mídia v2 (0.2.119, frila-docs#309): espelho 0.2.120 entra antes da RPC; sai daqui no PR
     # que implementar solicitar_upload_midia_v2.
     "solicitarUploadMidiaV2": "upload de mídia v2 (0.2.119, frila-docs#309), ainda sem implementação na develop",
+    # Denúncia urgente (0.2.139): `denunciar` já responde; as três da página pública saem daqui nos PRs que as implementarem.
+    **{op: "denúncia urgente (0.2.139), ainda sem implementação na develop" for op in (
+        "notificarConteudo", "acompanharDenuncia", "contestarDecisao")},
 }
 
 def recusas_declaradas(doc):
