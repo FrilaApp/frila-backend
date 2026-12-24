@@ -51,7 +51,7 @@ begin
     v_arquivo := v_arquivo || jsonb_build_object('perfil_profissional', v_perfil);
   end if;
 
-  if v_arquivo -> 'conta' ->> 'perfil' = 'contratante' then
+  if exists (select 1 from public.membro_estabelecimento x where x.usuario_id = p_usuario) then
     v_arquivo := v_arquivo || jsonb_build_object('chamadas', (
       select coalesce(jsonb_agg(c.o || case when c.o ->> 'recado' is null then coalesce((
                  select jsonb_build_object('recado', e.original ->> 'recado') from privado.conteudo_escondido e
