@@ -6,13 +6,16 @@
 --   C  turno confirmado: recebe tudo; cancelado, volta à regra de quem não confirmou
 --   D  o ponto de referência não distingue duas casas da mesma região: lista, ordem, filtro, faixa e avisos
 --   E  nada muda para a casa
+--   G  a lista com casas dos dois tipos: ordem pela distância mostrada, filtro e páginas
+--   H  chamada direta em casa com CPF: antes do aceite, confirmada e cancelada
+--   I  casa cujo documento muda de tipo
 --   F  documento, centros das regiões e privilégios
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste';
 select set_config('frila.agora', '2027-03-01 12:00:00+00', true);
-select plan(65);
+select plan(87);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('95000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -193,6 +196,96 @@ select is(pg_temp.linha(2, 31), null, 'E2 e a outra casa não a lê, como antes'
 select is(privado.turno_em_json(pg_temp.id(31002), pg_temp.id(1))->'vaga'->>'local', 'Rua Sintética 21', 'E3 a casa vê o endereço até no turno cancelado');
 select ok(pg_temp.como(1, format('select public.painel_estabelecimento(%L, %L, %L)', pg_temp.id(21), '2027-03-01', '2027-03-10'))::text ~ 'Rua Sintética 21', 'E4 o painel da casa continua com o endereço');
 
+-- ── G. A lista com casas dos dois tipos ────────────────────────────────────────
+-- Duas casas com CNPJ perto do centro de Planaltina, a menos de 5 km: quem está no centro lê as duas antes da casa com CPF.
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values
+  (pg_temp.id(24), 'Bar Quatro', '95000000000124', 'food_service', 'Rua Sintética 24', 'POINT(-47.6504 -15.6240)', 'Planaltina'),
+  (pg_temp.id(25), 'Bar Cinco',  '95000000000125', 'food_service', 'Rua Sintética 25', 'POINT(-47.6504 -15.6020)', 'Planaltina');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+                         posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo,
+                         chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(e.n + 10), pg_temp.id(e.n), g.funcao_id, g.inicio_em, g.fim_em, x.endereco, x.ponto, x.regiao_administrativa, 20000, 1,
+       true, false, false, 'Pessoa Sintética ' || e.n, 'urgencia', gen_random_uuid(), pg_temp.id(1), g.publicado_em, 'publicada'
+  from unnest(array[24, 25]) e(n) join public.estabelecimento x on x.id = pg_temp.id(e.n) join public.vaga g on g.id = pg_temp.id(31);
+insert into public.posicao (vaga_id, inicio_em, fim_em, estado) select id, inicio_em, fim_em, 'aberta' from public.vaga where id in (pg_temp.id(34), pg_temp.id(35));
+
+create function pg_temp.lista(conta int, la numeric, lo numeric, resto text default '') returns table (ordem bigint, id uuid, km numeric) language sql as $$
+  select i.n, (i.v->>'id')::uuid, (i.v->>'distancia_km')::numeric
+    from jsonb_array_elements(pg_temp.como(conta, format('select public.vagas_abertas(latitude => %s, longitude => %s%s)', la, lo, resto))) with ordinality i(v, n) $$;
+create function pg_temp.daqui(conta int, resto text default '') returns text language sql as $$
+  select string_agg(right(l.id::text, 2), ' ' order by l.ordem) from centro c, pg_temp.lista(conta, (c.ponto->>'latitude')::numeric, (c.ponto->>'longitude')::numeric, resto) l
+   where l.id in (pg_temp.id(31), pg_temp.id(32), pg_temp.id(33), pg_temp.id(34), pg_temp.id(35)) $$;
+create temp table g as
+  select c.conta, r.n, l.* from refs r, (values (11), (12)) c(conta), pg_temp.lista(c.conta, r.lat::numeric, r.lon::numeric, ', limite => 100') l;
+select is(pg_temp.daqui(11, ', limite => 100'), '34 35 31 32 33', 'G1 do centro: 0,5 km e 3 km (CNPJ), depois as duas com CPF (5 km) e a de 14 km');
+select is((select count(*)::int from g a join g b on b.conta = a.conta and b.n = a.n and b.ordem = a.ordem + 1 where a.conta = 11 and b.km < a.km), 0, 'G2 de 77 pontos, a distância mostrada nunca diminui ao descer a lista');
+select is((select count(*)::int from g a join g b on b.conta = a.conta and b.n = a.n and b.ordem = a.ordem + 1 where a.conta = 12 and b.km < a.km), 0, 'G3 nem para quem tem turno confirmado em casa com CPF e lê a distância exata dela');
+select is((select count(*)::int from (select n from g where conta = 12 group by n having count(*) <> count(distinct id)) x), 0, 'G4 e a vaga em que ele está confirmado aparece uma vez só');
+select is(
+  (select string_agg(l.id::text, ' ' order by p.pg, l.ordem) from centro c, generate_series(0, 60, 2) p(pg),
+     pg_temp.lista(12, (c.ponto->>'latitude')::numeric, (c.ponto->>'longitude')::numeric, format(', limite => 2, deslocamento => %s', p.pg)) l),
+  (select string_agg(l.id::text, ' ' order by l.ordem) from centro c, pg_temp.lista(12, (c.ponto->>'latitude')::numeric, (c.ponto->>'longitude')::numeric, ', limite => 62') l),
+  'G5 de duas em duas, as páginas somam a lista inteira, sem repetir nem pular');
+select is(pg_temp.daqui(11, ', limite => 100, distancia_max_km => 1'), '34 31 32', 'G6 filtro de 1 km no centro: as duas com CPF entram juntas, pelo centro, e a CNPJ de 3 km não');
+select is((select string_agg(right(l.id::text, 2), ' ' order by l.ordem) from pg_temp.lista(11, -15.52, -47.72, ', limite => 100, distancia_max_km => 2') l where l.id in (pg_temp.id(31), pg_temp.id(32), pg_temp.id(33))), '33',
+  'G7 filtro de 2 km em cima da casa com CPF: ela não aparece; a CNPJ no mesmo ponto, sim');
+select is((select l.km from pg_temp.lista(12, -15.52, -47.72, ', limite => 100, distancia_max_km => 2') l where l.id = pg_temp.id(31)), 0.00, 'G8 para quem está confirmado nela, o filtro usa a distância até a vaga');
+
+-- ── H. Chamada direta em casa com CPF ──────────────────────────────────────────
+update privado.recurso set ligado = true where chave = 'chamada_direta';
+-- 41 e 42: as casas com CPF das duas pontas; 43: a CNPJ. Quem é chamado é o profissional 14.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+                         posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo,
+                         chave_cliente, publicado_por, publicado_em, estado, origem)
+select pg_temp.id(20 + e.n), pg_temp.id(e.n), g.funcao_id, g.inicio_em + interval '9 days', g.fim_em + interval '9 days', x.endereco, x.ponto,
+       x.regiao_administrativa, 20000, 1, true, false, false, 'Pessoa Sintética ' || e.n, 'urgencia', gen_random_uuid(),
+       pg_temp.id(case when e.n = 22 then 2 else 1 end), g.publicado_em, 'publicada', 'chamada_direta'
+  from unnest(array[21, 22, 23]) e(n) join public.estabelecimento x on x.id = pg_temp.id(e.n) join public.vaga g on g.id = pg_temp.id(31);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado) select pg_temp.id(4100 + n), g.id, g.inicio_em, g.fim_em, 'aberta'
+  from unnest(array[41, 42, 43]) n join public.vaga g on g.id = pg_temp.id(n);
+insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, expira_em, chave)
+select pg_temp.id(500 + n), pg_temp.id(n), pg_temp.id(114), pg_temp.id(n - 20), pg_temp.id(case when n = 42 then 2 else 1 end), '2027-03-02 12:00:00+00', gen_random_uuid()
+  from unnest(array[41, 42, 43]) n;
+create function pg_temp.chamada(conta int, n int) returns jsonb language sql as
+  $$ select pg_temp.como(conta, format('select public.detalhe_chamada(%L)', pg_temp.id(500 + n))) $$;
+create function pg_temp.faixas() returns table (n bigint, um text, dois text, bar text) language plpgsql as $$
+declare r record;
+begin
+  for r in select * from refs loop
+    update public.profissional p set ponto_base = extensions.st_setsrid(extensions.st_makepoint(r.lon, r.lat), 4326) where p.id = pg_temp.id(114);
+    return query select r.n, pg_temp.chamada(14, 41)->>'distancia_faixa', pg_temp.chamada(14, 42)->>'distancia_faixa', pg_temp.chamada(14, 43)->>'distancia_faixa';
+  end loop;
+end $$;
+create temp table h as select * from pg_temp.faixas();
+select is((select count(*)::int from h where um is distinct from dois), 0, 'H1 antes do aceite, a faixa das duas casas com CPF é a mesma de qualquer ponto base');
+select ok((select count(distinct um) from h) = 3, 'H2 e passa pelas três faixas');
+select ok((select count(*) from h where um <> bar) > 0, 'H3 a casa com CNPJ na mesma ponta usa o ponto dela');
+select ok(not (pg_temp.chamada(14, 41) ?| array['local', 'ponto', 'responsavel_local']), 'H4 antes do aceite, sem endereço, ponto nem quem recebe');
+update public.profissional set ponto_base = 'POINT(-47.72 -15.52)' where id = pg_temp.id(114);
+select is(pg_temp.chamada(14, 41)->>'distancia_faixa', 'de_5_a_15_km', 'H5 em cima da casa com CPF, a faixa é a do centro');
+update public.chamada set estado = 'aceita', respondida_em = privado.agora() where id = pg_temp.id(541);
+update public.posicao set estado = 'confirmada', profissional_id = pg_temp.id(114), confirmado_em = privado.agora() where id = pg_temp.id(4141);
+insert into public.turno (id, posicao_id, valor_acordado_centavos) values (pg_temp.id(41001), pg_temp.id(4141), 20000);
+create function pg_temp.de_novo() returns jsonb language sql as
+  $$ select pg_temp.como(14, format('select public.responder_chamada(%L, ''aceitar'')', pg_temp.id(541))) $$;
+create temp table h2 as select pg_temp.chamada(14, 41) d, pg_temp.de_novo() r, pg_temp.chamada(1, 41) casa;
+select is((select array[d->>'local', d->>'responsavel_local', r->>'local', r->>'responsavel_local'] from h2), array['Rua Sintética 21', 'Pessoa Sintética 21', 'Rua Sintética 21', 'Pessoa Sintética 21'], 'H6 confirmado: endereço e quem recebe no detalhe e na resposta');
+select is((select array[d->'ponto', r->'ponto'] from h2), array_fill('{"latitude": -15.520000, "longitude": -47.720000}'::jsonb, array[2]), 'H7 e o ponto da vaga');
+select is((select d->>'distancia_faixa' from h2), 'ate_5_km', 'H8 e a faixa até a vaga');
+update public.posicao set estado = 'cancelada' where id = pg_temp.id(4141);
+create temp table h3 as select pg_temp.chamada(14, 41) d, pg_temp.de_novo() r, pg_temp.chamada(1, 41) casa;
+select is((select array[d->>'local', d->>'responsavel_local', r->>'local', r->>'responsavel_local'] from h3),
+  array['Endereço após a confirmação', 'Informado após a confirmação', 'Endereço após a confirmação', 'Informado após a confirmação'], 'H9 cancelado: nem o detalhe nem a resposta repetida trazem o endereço');
+select is((select array[d->'ponto', r->'ponto'] from h3), (select array[ponto, ponto] from centro), 'H10 e o ponto volta a ser o centro');
+select is((select casa->>'local' from h3), 'Rua Sintética 21', 'H11 a casa continua lendo o endereço');
+
+-- ── I. O documento da casa muda de tipo ────────────────────────────────────────
+update public.estabelecimento set documento = '95000000024' where id = pg_temp.id(24);
+select is((select (mostra_endereco, privado.ponto_em_json(ponto_publico))::text from public.vaga where id = pg_temp.id(34)), (select (false, ponto)::text from centro), 'I1 de CNPJ para CPF: a vaga já publicada passa ao centro da região');
+select is(pg_temp.detalhe(11, 34)->>'local', 'Endereço após a confirmação', 'I2 e o endereço some do detalhe');
+update public.estabelecimento set documento = '95000000000124' where id = pg_temp.id(24);
+select is(pg_temp.detalhe(11, 34)->>'local', 'Rua Sintética 24', 'I3 de volta a CNPJ, o endereço volta');
+
 -- ── F. Documento, centros e privilégios ────────────────────────────────────────
 select ok(not privado.casa_mostra_endereco(pg_temp.id(21)) and privado.casa_mostra_endereco(pg_temp.id(23)), 'F1 só o documento de 14 caracteres mostra o endereço');
 select ok(not privado.casa_mostra_endereco(pg_temp.id(99)), 'F2 casa que não existe: não mostra');
@@ -201,7 +294,7 @@ update public.vaga set ponto = 'POINT(-47.60 -15.60)', ponto_publico = 'POINT(-4
 select is((select privado.ponto_em_json(ponto_publico) from public.vaga where id = pg_temp.id(31)), (select ponto from centro), 'F4 gravar o ponto público à mão não vale: na casa com CPF fica o centro');
 select is((select ponto_publico::text from public.vaga where id = pg_temp.id(33)), (select ponto::text from public.vaga where id = pg_temp.id(33)), 'F5 e na casa com CNPJ ele acompanha o ponto');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'privado' and p.proname in ('casa_mostra_endereco', 'turno_confirmado_na_vaga', 'ponto_publico', 'local_da_vaga', 'ponto_da_vaga', 'responsavel_da_vaga', 'distancia_da_vaga_km')
+            where n.nspname = 'privado' and p.proname in ('casa_mostra_endereco', 'turno_confirmado_na_vaga', 'ponto_publico', 'vaga_na_lista', 'refazer_ponto_publico_da_casa', 'local_da_vaga', 'ponto_da_vaga', 'responsavel_da_vaga', 'distancia_da_vaga_km')
               and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'))), 0, 'F6 os auxiliares não são chamáveis pela API');
 select ok(has_function_privilege('authenticated', 'privado.tenho_turno_confirmado_na_vaga(uuid)', 'execute')
       and not has_function_privilege('anon', 'privado.tenho_turno_confirmado_na_vaga(uuid)', 'execute'), 'F7 só a da política, que responde sobre a própria sessão');

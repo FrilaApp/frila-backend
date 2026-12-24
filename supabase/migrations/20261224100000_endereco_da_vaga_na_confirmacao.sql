@@ -8,6 +8,7 @@
 --
 -- `vaga.ponto_publico` é a única fonte do que se calcula para quem ainda não confirmou: ordem, filtro, distância,
 -- faixa e raio dos avisos. Na casa com CNPJ é o ponto da vaga; nas outras, o centro da região, que não depende da casa.
+-- `vaga.mostra_endereco` guarda qual dos dois casos vale, para a lista ter um índice por caso.
 
 set local lock_timeout = '5s';
 
@@ -117,13 +118,18 @@ returns text language sql immutable set search_path to '' as $$
 $$;
 
 -- ── 3. O ponto público da vaga ─────────────────────────────────────────────────
-alter table public.vaga add column ponto_publico extensions.geography(point, 4326);
+alter table public.vaga
+  add column ponto_publico   extensions.geography(point, 4326),
+  add column mostra_endereco boolean;
 comment on column public.vaga.ponto_publico is
   'Ponto usado para quem não tem o turno confirmado: o da vaga na casa com CNPJ, o centro da região nas outras. Mantido pelo gatilho vaga_ponto_publico; não se grava à mão.';
+comment on column public.vaga.mostra_endereco is
+  'A casa tem CNPJ: o endereço aparece antes da confirmação do turno. Mantido pelo gatilho vaga_ponto_publico.';
 
 create function privado.definir_ponto_publico_da_vaga()
 returns trigger language plpgsql security definer set search_path to '' as $$
 begin
+  new.mostra_endereco := privado.casa_mostra_endereco(new.estabelecimento_id);
   new.ponto_publico := privado.ponto_publico(new.estabelecimento_id, new.regiao_administrativa, new.ponto);
   -- Região que entrou no catálogo sem centro: a vaga é recusada. O ponto da casa nunca serve de reserva.
   if new.ponto_publico is null then
@@ -133,21 +139,37 @@ begin
 end $$;
 
 create trigger vaga_ponto_publico
-  before insert or update of estabelecimento_id, regiao_administrativa, ponto, ponto_publico on public.vaga
+  before insert or update of estabelecimento_id, regiao_administrativa, ponto, ponto_publico, mostra_endereco on public.vaga
   for each row execute function privado.definir_ponto_publico_da_vaga();
 
 update public.vaga set ponto_publico = ponto;  -- o gatilho calcula o valor certo de cada linha
-alter table public.vaga alter column ponto_publico set not null;
+alter table public.vaga
+  alter column ponto_publico set not null,
+  alter column mostra_endereco set not null;
 
--- O índice da ordem por distância passa a ser o do ponto público; o do ponto da vaga perde o único leitor.
-create index vaga_ponto_publico_publicada on public.vaga using gist (ponto_publico) where estado = 'publicada';
+-- O documento da casa mudou de tipo: as vagas dela passam para a regra nova na mesma transação.
+create function privado.refazer_ponto_publico_da_casa()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  update public.vaga v set ponto_publico = v.ponto where v.estabelecimento_id = new.id;
+  return null;
+end $$;
+
+create trigger estabelecimento_documento_refaz_vagas
+  after update of documento on public.estabelecimento
+  for each row when ((length(old.documento) = 14) is distinct from (length(new.documento) = 14))
+  execute function privado.refazer_ponto_publico_da_casa();
+
+-- Um índice por caso, para a ordem da lista; o do ponto da vaga perde o único leitor.
+create index vaga_publicada_com_endereco on public.vaga using gist (ponto_publico) where estado = 'publicada' and mostra_endereco;
+create index vaga_publicada_sem_endereco on public.vaga using gist (ponto_publico) where estado = 'publicada' and not mostra_endereco;
 drop index public.vaga_ponto_publicada;
 
 -- ── 4. O que cada leitor recebe ────────────────────────────────────────────────
 -- `tudo`: o leitor é membro da casa ou tem o turno confirmado na vaga.
 create function privado.local_da_vaga(v public.vaga, tudo boolean)
 returns text language sql stable security definer set search_path to '' as $$
-  select case when tudo or privado.casa_mostra_endereco(v.estabelecimento_id) then v.local
+  select case when tudo or v.mostra_endereco then v.local
               else privado.texto_antes_da_confirmacao('local') end
 $$;
 
@@ -165,13 +187,23 @@ $$;
 -- Com o endereço à mostra, a distância até a vaga; sem ele, a distância até o centro da região, em degraus de 5 km.
 create function privado.distancia_da_vaga_km(v public.vaga, tudo boolean, ref extensions.geography)
 returns numeric language sql stable security definer set search_path to '' as $$
-  select case when tudo or privado.casa_mostra_endereco(v.estabelecimento_id)
+  select case when tudo or v.mostra_endereco
               then round((extensions.st_distance(v.ponto, ref) / 1000)::numeric, 2)
               else greatest(5, ceil(extensions.st_distance(v.ponto_publico, ref) / 5000) * 5)::numeric end
    where ref is not null
 $$;
 
+-- O que a lista confere em cada vaga, além do estado, da função, do dia e da distância.
+create function privado.vaga_na_lista(v public.vaga, uid uuid, demo boolean, agora timestamptz)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select not privado.vaga_oculta(v.id)
+     and (v.inicio_em > agora or privado.posicoes_candidataveis(v.id, agora) > 0)
+     and exists (select 1 from public.usuario u where u.id = v.publicado_por and u.demonstracao = demo)
+     and not privado.bloqueado_com_estabelecimento(uid, v.estabelecimento_id)
+$$;
+
 revoke all on function
+  privado.refazer_ponto_publico_da_casa(), privado.vaga_na_lista(public.vaga, uuid, boolean, timestamptz),
   privado.texto_antes_da_confirmacao(text), privado.casa_mostra_endereco(uuid),
   privado.turno_confirmado_na_vaga(uuid, uuid), privado.tenho_turno_confirmado_na_vaga(uuid),
   privado.ponto_publico(uuid, text, extensions.geography), privado.faixa_de_distancia(double precision),
@@ -233,39 +265,69 @@ begin
   v_demo := privado.conta_de_demonstracao();
   v_raio := case when vagas_abertas.distancia_max_km is null then null else vagas_abertas.distancia_max_km * 1000 end;
 
+  -- A ordem é a da distância que a pessoa lê. Ela mistura metros (casa com endereço à mostra) e degraus de 5 km até o
+  -- centro da região (as outras), e por isso nenhum índice sozinho a dá. Cada grupo sai do seu índice, já na ordem dele,
+  -- até o fim da página pedida; juntar e reordenar esses poucos dá a mesma página que ordenar todas as vagas.
   return coalesce((
-    select jsonb_agg(item order by ordem)
-      from (
-        select jsonb_build_object(
-                 'id', v.id, 'funcao', privado.funcao_em_json(f.*),
-                 'estabelecimento', privado.estabelecimento_publico(v.estabelecimento_id),
-                 'inicio_em', v.inicio_em, 'fim_em', v.fim_em, 'local', privado.local_da_vaga(v.*, x.confirmado),
-                 'regiao_administrativa', v.regiao_administrativa,
-                 'distancia_km', privado.distancia_da_vaga_km(v.*, x.confirmado, v_ref),
-                 'distancia_faixa', privado.faixa_de_distancia(
-                   extensions.st_distance(privado.ponto_da_vaga(v.*, x.confirmado), v_ref)),
-                 'endereco_liberado', x.confirmado or privado.casa_mostra_endereco(v.estabelecimento_id),
-                 'valor_centavos', v.valor_centavos,
-                 'posicoes_abertas', privado.posicoes_candidataveis(v.id, v_agora),
-                 'inclusos', privado.inclusos_em_json(v.*), 'modo', v.modo) as item,
-               row_number() over (order by v.ponto_publico operator(extensions.<->) v_ref, v.id) as ordem
-          from public.vaga v
-          join public.funcao f  on f.id = v.funcao_id
-          join public.usuario u on u.id = v.publicado_por
-         cross join lateral (select privado.turno_confirmado_na_vaga(v.id, v_prof) as confirmado) x
-         where v.estado = 'publicada'
-           and v.origem = 'publicacao'
-           and not privado.vaga_oculta(v.id)
-           and (v.inicio_em > v_agora or privado.posicoes_candidataveis(v.id, v_agora) > 0)
-           and u.demonstracao = v_demo
-           and not privado.bloqueado_com_estabelecimento(v_uid, v.estabelecimento_id)
-           and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
-           and (vagas_abertas.data is null
-                or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
-           and (v_raio is null or extensions.st_dwithin(v.ponto_publico, v_ref, v_raio))
-         order by v.ponto_publico operator(extensions.<->) v_ref, v.id
-         limit vagas_abertas.limite offset vagas_abertas.deslocamento
-      ) t
+    with perto as (
+      -- 1. Endereço à mostra.
+      (select v.id, false as confirmado, v.ponto_publico operator(extensions.<->) v_ref as metros
+         from public.vaga v
+        where v.estado = 'publicada' and v.mostra_endereco
+          and v.origem = 'publicacao'
+          and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
+          and (vagas_abertas.data is null or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
+          and (v_raio is null or extensions.st_dwithin(v.ponto_publico, v_ref, v_raio))
+          and privado.vaga_na_lista(v.*, v_uid, v_demo, v_agora)
+        order by v.ponto_publico operator(extensions.<->) v_ref, v.id
+        limit vagas_abertas.limite + vagas_abertas.deslocamento)
+      union all
+      -- 2. Sem endereço à mostra: ordem e filtro pelo centro da região.
+      (select v.id, false, v.ponto_publico operator(extensions.<->) v_ref
+         from public.vaga v
+        where v.estado = 'publicada' and not v.mostra_endereco
+          and v.origem = 'publicacao'
+          and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
+          and (vagas_abertas.data is null or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
+          and (v_raio is null or extensions.st_dwithin(v.ponto_publico, v_ref, v_raio))
+          and not privado.turno_confirmado_na_vaga(v.id, v_prof)
+          and privado.vaga_na_lista(v.*, v_uid, v_demo, v_agora)
+        order by v.ponto_publico operator(extensions.<->) v_ref, v.id
+        limit vagas_abertas.limite + vagas_abertas.deslocamento)
+      union all
+      -- 3. As deste grupo em que a pessoa já tem o turno confirmado: ela recebe a distância até a vaga.
+      (select v.id, true, extensions.st_distance(v.ponto, v_ref)
+         from public.vaga v
+        where v.id in (select p.vaga_id from public.posicao p where p.profissional_id = v_prof and p.estado in ('confirmada', 'cumprida'))
+          and v.estado = 'publicada' and not v.mostra_endereco
+          and v.origem = 'publicacao'
+          and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
+          and (vagas_abertas.data is null or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
+          and (v_raio is null or extensions.st_dwithin(v.ponto, v_ref, v_raio))
+          and privado.vaga_na_lista(v.*, v_uid, v_demo, v_agora))
+    ), pagina as (
+      select p.id, p.confirmado, d.km, row_number() over (order by d.km, p.metros, p.id) as ordem
+        from perto p
+        join public.vaga v on v.id = p.id
+       cross join lateral (select privado.distancia_da_vaga_km(v.*, p.confirmado, v_ref) as km) d
+       order by d.km, p.metros, p.id
+       limit vagas_abertas.limite offset vagas_abertas.deslocamento
+    )
+    select jsonb_agg(jsonb_build_object(
+             'id', v.id, 'funcao', privado.funcao_em_json(f.*),
+             'estabelecimento', privado.estabelecimento_publico(v.estabelecimento_id),
+             'inicio_em', v.inicio_em, 'fim_em', v.fim_em, 'local', privado.local_da_vaga(v.*, g.confirmado),
+             'regiao_administrativa', v.regiao_administrativa,
+             'distancia_km', g.km,
+             'distancia_faixa', privado.faixa_de_distancia(
+               extensions.st_distance(privado.ponto_da_vaga(v.*, g.confirmado), v_ref)),
+             'endereco_liberado', g.confirmado or v.mostra_endereco,
+             'valor_centavos', v.valor_centavos,
+             'posicoes_abertas', privado.posicoes_candidataveis(v.id, v_agora),
+             'inclusos', privado.inclusos_em_json(v.*), 'modo', v.modo) order by g.ordem)
+      from pagina g
+      join public.vaga v   on v.id = g.id
+      join public.funcao f on f.id = v.funcao_id
   ), '[]'::jsonb);
 end $function$;
 
@@ -346,7 +408,7 @@ begin
     'ponto',                 privado.ponto_em_json(privado.ponto_da_vaga(v, v_tudo)),
     'distancia_km',          privado.distancia_da_vaga_km(v, v_tudo, v_ref),
     'distancia_faixa',       privado.faixa_de_distancia(extensions.st_distance(privado.ponto_da_vaga(v, v_tudo), v_ref)),
-    'endereco_liberado',     v_tudo or privado.casa_mostra_endereco(v.estabelecimento_id),
+    'endereco_liberado',     v_tudo or v.mostra_endereco,
     'valor_centavos',        v.valor_centavos,
     'posicoes',              v.posicoes,
     'posicoes_abertas',      privado.posicoes_candidataveis(v.id, privado.agora()),
