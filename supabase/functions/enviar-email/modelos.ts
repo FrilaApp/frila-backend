@@ -82,6 +82,11 @@ export function categoria(motivo: string): string {
 
 const ASSINATURA = "Equipe Frila\nfrilabr.com";
 
+// A primeira linha também aparece na tela bloqueada. Ela e o assunto não dizem do que se trata.
+function aberturaDoProtocolo(ocorrenciaId: string): string {
+  return `Olá! Este e-mail é da equipe do Frila e trata do protocolo ${protocoloCurto(ocorrenciaId)}. Se puder, leia os detalhes abaixo em um lugar reservado.`;
+}
+
 // ── Denúncia (RF26, RN13) ─────────────────────────────────────────────────────
 
 // O prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que tem 5 dias úteis. O modelo não sabe
@@ -125,8 +130,10 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
 
   return {
-    assunto: `Recebemos sua denúncia · protocolo ${curto}`,
+    assunto: `Recebemos o seu aviso, protocolo ${curto}`,
     texto: [
+      aberturaDoProtocolo(d.ocorrencia_id),
+      "",
       "Recebemos sua denúncia e ela já está com a Equipe Frila.",
       "",
       `Protocolo: ${d.ocorrencia_id}`,
