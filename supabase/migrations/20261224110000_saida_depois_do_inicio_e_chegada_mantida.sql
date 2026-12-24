@@ -56,6 +56,8 @@ revoke all on function privado.chegada_vale(integer, timestamptz) from public, a
 comment on function privado.chegada_vale(integer, timestamptz) is
   'A chegada libera o código da casa: dentro do raio e do prazo de privado.regra_checkin_codigo, pelo relógio do servidor.';
 
+-- O texto deste comportamento já está no contrato desde a 0.2.130; argumentos e retorno são os de antes.
+-- contrato: corpo-sem-mudanca-de-superficie public.fazer_checkin 0.2.131
 create or replace function public.fazer_checkin(turno_id uuid, distancia_m integer DEFAULT NULL::integer, registrado_em timestamp with time zone DEFAULT NULL::timestamp with time zone, sinais jsonb DEFAULT NULL::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
