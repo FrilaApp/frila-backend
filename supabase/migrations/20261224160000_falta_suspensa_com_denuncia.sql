@@ -5,11 +5,13 @@
 -- olhar o caso. A falta continua gravada em `posicao.falta`; o que muda é a conta.
 --
 -- A falta fica fora da conta quando tudo isto vale:
---   * foi a própria pessoa que desistiu: quem não apareceu, ou foi trocado por atraso, continua com a falta;
+--   * foi a própria pessoa que desistiu, antes do início do turno: quem não apareceu, foi trocado por atraso ou saiu
+--     depois do início continua com a falta;
 --   * ela denunciou por `assedio`, `discriminacao` ou `risco_seguranca`, informando o turno;
 --   * a denúncia foi feita antes da desistência ou até 24 h depois dela;
 --   * a denúncia está aberta.
--- Vale a primeira denúncia assim de cada turno. Encerrada essa, outra sobre o mesmo turno não suspende de novo.
+-- Vale a primeira denúncia assim de cada turno que ainda estava aberta na desistência ou veio depois dela. Encerrada essa,
+-- outra sobre o mesmo turno não suspende de novo. A que a equipe encerrou antes da desistência não entra na conta.
 -- Quando a equipe a encerra (`ocorrencia.resolvido_em`), a falta volta a contar; para tirá-la de vez, `anular_falta`.
 --
 -- Nada muda na resposta de nenhuma RPC: quem é denunciado não fica sabendo. A equipe vê quantas vezes cada pessoa usou
@@ -28,13 +30,17 @@ language sql stable security definer set search_path to '' as $$
     from public.posicao p
     join public.profissional pr on pr.id = p.profissional_id
     join public.turno t on t.posicao_id = p.id
+    -- O servidor também grava cancelamento em nome da própria pessoa (não comparecimento e suspensão da conta): o motivo e a
+    -- hora os separam da desistência.
     join lateral (select min(c.criada_em) as em from public.ocorrencia c
-                   where c.posicao_id = p.id and c.tipo = 'cancelamento' and c.autor_id = pr.usuario_id) desistencia
+                   where c.posicao_id = p.id and c.tipo = 'cancelamento' and c.autor_id = pr.usuario_id
+                     and c.motivo not in ('no_show_sem_checkin', 'suspensão de conta') and c.criada_em < p.inicio_em) desistencia
       on desistencia.em is not null
     join public.ocorrencia d
       on d.turno_id = t.id and d.autor_id = pr.usuario_id and d.tipo = 'denuncia'
      and d.motivo in ('assedio', 'discriminacao', 'risco_seguranca')
      and d.criada_em <= desistencia.em + interval '24 hours'
+     and (d.resolvido_em is null or d.resolvido_em >= desistencia.em)
    where p.id = p_posicao
    order by d.criada_em, d.id
    limit 1
@@ -45,7 +51,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
   select exists (select 1 from privado.denuncia_que_suspende_falta(p_posicao) d where d.resolvido_em is null)
 $$;
 comment on function privado.falta_suspensa(uuid) is
-  'A falta desta posição está fora da conta: a pessoa desistiu, denunciou por assédio, discriminação ou risco (até 24 h depois) e a equipe ainda não encerrou a denúncia.';
+  'A falta desta posição está fora da conta: a pessoa desistiu antes do início, denunciou por assédio, discriminação ou risco (até 24 h depois) e a equipe ainda não encerrou a denúncia.';
 
 -- ── 2. As quatro contas de falta ───────────────────────────────────────────────
 do $troca$
