@@ -32,6 +32,8 @@ import {
 import {
   alertaParaEquipe,
   avisoIdentidadeSocial,
+  DadosDaDecisao,
+  decisaoSobreConteudo,
   ProvedorSocial,
   rotuloDoAmbiente,
   DadosDaOcorrencia,
@@ -58,10 +60,20 @@ export interface DadosDoEmail extends DadosDaOcorrencia {
   tentativas: number;
 }
 
+// Pedidos sobre conteúdo denunciado: o aviso de que saiu do ar e a decisão, um por lado. O id é o do conteúdo ou o da denúncia.
+const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
+  conteudo_escondido: "escondido_id",
+  decisao_conteudo: "escondido_id",
+  decisao_denuncia: "ocorrencia_id",
+};
+
 export interface SqlClient {
   lerFilaEmail: (qtd: number, vt: number) => Promise<PedidoDaFila[]>;
   emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
   registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
+  // Nulo: nada a enviar. `aguardar`: o primeiro aviso ainda está a caminho.
+  dadosDaDecisao: (tipo: string, id: string) => Promise<DadosDaDecisao | { aguardar: true } | null>;
+  registrarDecisaoEnviada: (tipo: string, id: string) => Promise<void>;
   dadosDoEmail: (ocorrenciaId: string) => Promise<DadosDoEmail | null>;
   registrarEnviado: (
     ocorrenciaId: string,
@@ -195,6 +207,21 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
       com(async (sql) => {
         await sql`
           select privado.registrar_aviso_identidade_social_enviado(${usuarioId}::uuid, ${provedor}::text)
+        `;
+      }),
+
+    dadosDaDecisao: (tipo, id) =>
+      com(async (sql) => {
+        const r = await sql`
+          select privado.dados_do_email_da_decisao(${tipo}::text, ${id}::uuid) as dados
+        `;
+        return r[0]?.dados ?? null;
+      }),
+
+    registrarDecisaoEnviada: (tipo, id) =>
+      com(async (sql) => {
+        await sql`
+          select privado.registrar_email_da_decisao(${tipo}::text, ${id}::uuid)
         `;
       }),
 
@@ -364,6 +391,50 @@ async function processarAvisoSocial(
     }
     return { msg_id, status: "pendente", detalhe };
   }
+}
+
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+// Um e-mail por pedido. Falha definitiva deixa rastro na sonda: ninguém mais avisa que a decisão não chegou.
+async function processarDecisao(
+  pedido: PedidoDaFila,
+  tipo: string,
+  enviar: Enviar,
+  responderPara: string,
+  sql: SqlClient,
+): Promise<LinhaDoRelatorio> {
+  const { msg_id, read_ct, mensagem } = pedido;
+  const id = mensagem[ID_DO_PEDIDO_DE_DECISAO[tipo]];
+  const arquivar = async (detalhe: string, rastro?: string): Promise<LinhaDoRelatorio> => {
+    if (rastro) await registrarRastroDaFalha(sql, rastro);
+    await sql.concluir(msg_id);
+    return { msg_id, status: "arquivado", detalhe };
+  };
+  if (typeof id !== "string" || !UUID.test(id)) return await arquivar("pedido_invalido");
+
+  const dados = await sql.dadosDaDecisao(tipo, id);
+  if (!dados) return await arquivar("nada_pendente");
+  if ("aguardar" in dados) {
+    return read_ct < TETO_DE_LEITURAS
+      ? { msg_id, status: "pendente", detalhe: "aguarda_o_primeiro_aviso" }
+      : await arquivar("teto_de_leituras_excedido");
+  }
+
+  const modelo = decisaoSobreConteudo(dados);
+  if (!modelo) return await arquivar("modelo_incompleto", "modelo_incompleto");
+  if (!validarDestinatario(dados.para) || !validarDestinatario(responderPara) || !validarTextoCabecalhoSmtp(modelo.assunto)) {
+    return await arquivar("destinatario_invalido", "destinatario_invalido");
+  }
+
+  const r = await enviar({ para: dados.para, assunto: modelo.assunto, texto: modelo.texto, responderPara });
+  if (r.ok) {
+    await sql.registrarDecisaoEnviada(tipo, id);
+    await sql.concluir(msg_id);
+    return { msg_id, status: "enviado" };
+  }
+  const codigo = r.codigo ?? "erro_nao_classificado";
+  if (r.transitorio && read_ct < TETO_DE_LEITURAS) return { msg_id, status: "pendente", detalhe: codigo };
+  return await arquivar(r.transitorio ? "teto_de_leituras_excedido" : codigo, codigo);
 }
 
 async function processarOcorrencia(
@@ -537,6 +608,8 @@ export async function processarEnvioEmail(
       relatorio.push(await processarAlerta(pedido, enviar, equipe, sql));
     } else if (tipo === "identidade_social_vinculada") {
       relatorio.push(await processarAvisoSocial(pedido, enviar, sql));
+    } else if (Object.hasOwn(ID_DO_PEDIDO_DE_DECISAO, tipo)) {
+      relatorio.push(await processarDecisao(pedido, tipo, enviar, responderParaAutor, sql));
     } else {
       relatorio.push(
         await processarOcorrencia(pedido, tipo, enviar, casos, responderParaAutor, sql),

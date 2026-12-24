@@ -58,6 +58,23 @@ psql -c "select * from (...) where tipo = 'suporte' and origem = 'app'"
 
 > 🔒 **Sigilo e LGPD (RN15):** Os relatos dos usuários contêm dados pessoais e confidenciais. É expressamente vedado compartilhar prints ou textos de relatos fora do ambiente operacional seguro.
 
+### Decidir uma denúncia de imagem íntima ou de violência contra a mulher
+
+Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retirar` ou `manter`.
+
+```bash
+./scripts/moderar.sh retirar <protocolo> <operador> "<motivo concreto>"
+./scripts/moderar.sh manter  <protocolo> <operador> "<motivo concreto>"
+```
+
+- **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
+- **Outras denúncias do mesmo conteúdo:** a recusa `outras_denuncias_abertas` lista os protocolos. Leia cada uma e repita com todos, separados por vírgula.
+- **Encerrar não decide.** Com o conteúdo escondido, `encerrar` é recusado (`conteudo_sem_decisao`).
+- **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada. Quem denunciou recebe a decisão anterior na hora, e a denúncia fica na fila para alguém ler e encerrar.
+- **Quem publicou apagou antes:** ao manter, se a resposta trouxer `aviso`, nada voltou ao ar e nenhum e-mail saiu. Responda quem denunciou por `suporte@frilabr.com`.
+- **Criança ou adolescente:** não decida. Rode `./scripts/moderar.sh separar <protocolo> <operador> "<justificativa>"`, que esconde o conteúdo e segura os e-mails do caso, e chame o Jurídico na hora. A resposta diz se quem publicou já tinha sido avisado.
+- **Alerta `denuncia_perto_das_24_horas`:** faltam 4 horas ou menos para o fim do prazo.
+
 ---
 
 ## 3. Suporte por E-mail a partir do Turno (`suporte@frilabr.com`)

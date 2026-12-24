@@ -160,7 +160,7 @@ update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analis
 -- ── D. Ligada: cada conteúdo some de toda leitura, e volta igual ──────────────
 select throws_ok('select privado.mudar_denuncia_urgente(true, null)', '22023', null, 'D1 ligar pede o motivo');
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1b com condição por cumprir, não liga');
-select is(privado.falta_para_ligar_denuncia_urgente(), array['contestacao', 'copias', 'crianca', 'decisao', 'guarda', 'nome', 'reenvio', 'sem_conta'], 'D1c e diz quais faltam');
+select is(privado.falta_para_ligar_denuncia_urgente(), array['contestacao', 'copias', 'crianca', 'guarda', 'nome', 'reenvio', 'sem_conta'], 'D1c e diz quais faltam');
 update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'nome';
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1d basta uma');
 select ok(not privado.mudar_denuncia_urgente(false, 'Teste sintético'), 'D1e desligar não depende delas');
@@ -352,10 +352,10 @@ select is((select c.motivo from public.ocorrencia c where c.tipo = 'cancelamento
 
 -- O vigia conta a denúncia aberta com o conteúdo no ar: a que não escondeu e a que já foi devolvida. Encerrada, não.
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada'
- where tipo = 'denuncia' and resolvido_em is null and id not in (select (v ->> 'ocorrencia_id')::uuid from g where k in ('proprio', 'oculta'));
+ where tipo = 'denuncia' and resolvido_em is null and not privado.denuncia_espera_decisao(id) and id not in (select (v ->> 'ocorrencia_id')::uuid from g where k in ('proprio', 'oculta'));
 delete from pgmq.q_email;
 select privado.verificar_saude();
-select is((select array_agg((message ->> 'valor')::int) from pgmq.q_email where message ->> 'codigo' = 'denuncia_urgente_aberta'), array[2], 'I23 o vigia conta a que não escondeu e a devolvida, e não as encerradas');
+select is((select array_agg((message ->> 'valor')::int) from pgmq.q_email where message ->> 'codigo' = 'denuncia_urgente_aberta'), array[2], 'I23 o vigia conta a que não escondeu e a devolvida, e não as encerradas nem as escondidas');
 
 -- O dia do volume é o de Brasília: 3 às 23h e 3 à 0h30 são dias diferentes, no mesmo dia em UTC.
 delete from pgmq.q_email;

@@ -7,6 +7,10 @@
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh separar        <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh juntar         <protocolo da denúncia> <operador> <justificativa…>
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -18,6 +22,13 @@
 #
 # `encerrar` termina a análise que não pediu nenhuma dessas ações. Não avisa ninguém, e a falta que a denúncia
 # suspendia volta a contar. Para tirar a falta de vez, `privado.anular_falta`, que também encerra a denúncia.
+#
+# `retirar` e `manter` decidem o conteúdo de uma denúncia de imagem íntima ou de violência contra a mulher, e a encerram. O motivo vai por
+# e-mail a quem publicou e a quem denunciou: não pode citar a denúncia, o relato, um contato nem o nome de alguém do caso. Se a recusa
+# listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
+#
+# `separar` tira do caminho comum o caso com criança ou adolescente: os e-mails dele não saem, e a decisão segue o roteiro próprio.
+# `juntar` desfaz, quando a separação foi engano.
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -80,5 +91,17 @@ select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'just
 SQL
     ;;
 
-  *) sed -n '2,34p' "$0"; exit 2 ;;
+  retirar|manter)
+    psql -tA -v denuncias="{${2:?protocolo}}" -v decisao="$1" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:]));
+SQL
+    ;;
+
+  separar|juntar)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" -v acao="$1" <<'SQL'
+select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'acao' = 'separar'));
+SQL
+    ;;
+
+  *) sed -n '2,45p' "$0"; exit 2 ;;
 esac

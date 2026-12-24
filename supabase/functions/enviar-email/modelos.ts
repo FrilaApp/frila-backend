@@ -174,6 +174,106 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
   };
 }
 
+// ── Conteúdo escondido e decisão (0.2.139) ────────────────────────────────────
+//
+// Os textos T10, T12, T13 e T14 de frila-docs, juridico/textos-da-denuncia-urgente.md. Quem publicou lê o conteúdo, a regra e como
+// contestar, e nunca que houve denúncia: por isso o protocolo só vai a quem denunciou. A contestação é pela caixa de suporte, que
+// também é o endereço de resposta destes e-mails.
+
+const ONDE_CONTESTAR = "suporte@frilabr.com";
+
+export interface DadosDaDecisao {
+  modelo: string;
+  para: string;
+  // Só a quem publicou: o conteúdo, a chave da regra e, no texto da vaga, o início dela.
+  conteudo?: string;
+  regra?: string | null;
+  inicio_em?: string | null;
+  // Só a quem denunciou.
+  protocolo?: string;
+  motivo?: string;
+}
+
+// O que vai em [regra]. Quem publicou lê a regra, nunca o motivo escolhido na denúncia.
+const REGRAS: Record<string, string> = {
+  conteudo_intimo: "proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização",
+  violencia_mulher: "proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa",
+};
+
+function conteudoPublicado(d: DadosDaDecisao): string | null {
+  switch (d.conteudo) {
+    case "foto_perfil":
+      return "a sua foto de perfil";
+    case "texto_perfil":
+      return "o seu texto no seu perfil";
+    case "texto_vaga":
+      return d.inicio_em ? `o seu texto na vaga de ${formatarInstante(d.inicio_em).slice(0, 10)}` : "o seu texto na vaga";
+    case "recado_chamada":
+      return "o seu texto no recado da chamada";
+    case "motivo_cancelamento":
+      return "o seu texto no motivo do cancelamento";
+    default:
+      return null;
+  }
+}
+
+// Nulo quando falta um dado: melhor não enviar do que enviar uma frase quebrada.
+export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
+  const mensagem = (assunto: string, corpo: string): Mensagem => ({ assunto, texto: [corpo, "", ASSINATURA].join("\n") });
+
+  if (d.modelo === "denuncia_retirado" || d.modelo === "denuncia_mantido") {
+    if (!d.protocolo || !d.motivo) return null;
+    const assunto = `Decisão da sua denúncia · protocolo ${protocoloCurto(d.protocolo)}`;
+    const abertura = `A equipe analisou a denúncia de protocolo ${d.protocolo} e`;
+    return d.modelo === "denuncia_retirado"
+      ? mensagem(assunto, `${abertura} retirou o conteúdo do ar. Motivo: ${d.motivo}. Se você discorda de algo nesta decisão, conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`)
+      : mensagem(assunto, `${abertura} manteve o conteúdo no ar. Motivo: ${d.motivo}. Se você discorda, conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`);
+  }
+
+  const conteudo = conteudoPublicado(d);
+  if (!conteudo) return null;
+  if (d.modelo === "voltou") {
+    return mensagem(
+      "O seu conteúdo voltou a aparecer no Frila",
+      `A equipe terminou a análise e ${conteudo} voltou a aparecer no Frila. Motivo: está de acordo com as Regras da Comunidade. Você não precisa fazer nada.`,
+    );
+  }
+
+  const regra = REGRAS[d.regra ?? ""];
+  if (!regra) return null;
+  if (d.modelo === "escondido") {
+    return mensagem(
+      "Escondemos um conteúdo seu no Frila",
+      `Escondemos ${conteudo} no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${regra}. ` +
+        "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
+        `Se você discorda, conteste aqui: ${ONDE_CONTESTAR}.` +
+        (d.conteudo === "foto_perfil" ? " Até lá, uma foto nova também não aparece." : ""),
+    );
+  }
+  if (d.modelo === "retirado" && d.motivo) {
+    return mensagem(
+      "Retiramos do ar um conteúdo seu no Frila",
+      `A equipe analisou e retirou do ar ${conteudo}. Motivo: ${d.motivo}. Regra: ${regra}. Se você discorda, conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`,
+    );
+  }
+  return null;
+}
+
+// T14: a quem avisou sem que desse para saber qual é o conteúdo. `onde` é o endereço em que a pessoa completa o aviso.
+export function avisoSemIdentificacao(protocolo: string, onde: string): Mensagem {
+  return {
+    assunto: `Falta um dado no seu aviso · protocolo ${protocoloCurto(protocolo)}`,
+    texto: [
+      `Recebemos o seu aviso, protocolo ${protocolo}, mas ainda não conseguimos saber qual é o conteúdo. ` +
+      `Diga o nome como aparece no Frila, a região ou o link em ${onde}. ` +
+      "Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. " +
+      "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
+      "",
+      ASSINATURA,
+    ].join("\n"),
+  };
+}
+
 // ── Contestação de suspensão (RF24) ───────────────────────────────────────────
 //
 // A RPC `contestar_suspensao` é do cartão BsXIZHOw e ainda não entrou. Os modelos ficam
