@@ -67,6 +67,10 @@ select 10, 'contas e sessoes', (select count(*) from auth.users) || ' | ' || (se
 union all
 select 11, 'sessoes renovadas em 15 min', count(*)::text from auth.sessions where coalesce(refreshed_at::timestamptz, created_at) > now() - interval '15 minutes'
 union all
+-- O prazo das RPCs tem de ser menor que o do registro de comando lento.
+select 13, 'prazo por comando: ' || rolname, coalesce((select c from unnest(rolconfig) c where c like 'statement_timeout=%'), 'SEM PRAZO')
+  from pg_roles where rolname in ('authenticated', 'authenticator')
+union all
 -- Se o banco registrar comando com os valores, o documento digitado pode ficar no registro (ver ROTEIRO.md).
 select 12, 'registro do banco: ' || name, setting from pg_settings
  where name in ('log_statement', 'log_min_duration_statement', 'log_min_duration_sample', 'log_parameter_max_length_on_error',

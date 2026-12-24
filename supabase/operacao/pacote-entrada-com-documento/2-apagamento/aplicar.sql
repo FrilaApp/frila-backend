@@ -7,6 +7,9 @@ set local statement_timeout = '60s';
 select pg_advisory_xact_lock(20261224000001);
 lock table supabase_migrations.schema_migrations in share row exclusive mode;
 do $guarda$ begin
+  if coalesce(current_setting('frila.apagamento_liberado', true), '') <> 'sim' then
+    raise exception 'recusado: o apagamento não faz parte deste pacote (ver ROTEIRO.md)';
+  end if;
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000')) <> 5 then
     raise exception 'recusado (antes): o histórico não tem 5 das 5 migrações da parte 1-entrada';
   end if;

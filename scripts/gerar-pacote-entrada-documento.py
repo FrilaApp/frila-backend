@@ -122,6 +122,9 @@ def aplicar(parte):
         s += "-- MARCA as casas com CPF sem ninguém: 15 dias depois, a rotina diária apaga os dados delas SEM VOLTA.\n"
     s += CABECA + "do $guarda$ begin\n"
     if parte == "2-apagamento":
+        # O apagamento não tem volta e é tratado em outro trabalho: sem este valor, posto na mesma sessão, nada roda.
+        s += ("  if coalesce(current_setting('frila.apagamento_liberado', true), '') <> 'sim' then\n"
+              "    raise exception 'recusado: o apagamento não faz parte deste pacote (ver ROTEIRO.md)';\n  end if;\n")
         s += historico("1-entrada", len(PARTES["1-entrada"]), "antes")
     s += historico(parte, 0, "antes") + exigir(antes[parte][0], tocadas(parte), "antes") + "end $guarda$;\n"
     for v in vs:
@@ -280,6 +283,10 @@ union all
 select 10, 'contas e sessoes', (select count(*) from auth.users) || ' | ' || (select count(*) from auth.sessions)
 union all
 select 11, 'sessoes renovadas em 15 min', count(*)::text from auth.sessions where coalesce(refreshed_at::timestamptz, created_at) > now() - interval '15 minutes'
+union all
+-- O prazo das RPCs tem de ser menor que o do registro de comando lento.
+select 13, 'prazo por comando: ' || rolname, coalesce((select c from unnest(rolconfig) c where c like 'statement_timeout=%'), 'SEM PRAZO')
+  from pg_roles where rolname in ('authenticated', 'authenticator')
 union all
 -- Se o banco registrar comando com os valores, o documento digitado pode ficar no registro (ver ROTEIRO.md).
 select 12, 'registro do banco: ' || name, setting from pg_settings

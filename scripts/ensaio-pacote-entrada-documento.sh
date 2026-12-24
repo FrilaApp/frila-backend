@@ -25,6 +25,7 @@ ok() { echo "  ✓ $1"; }
 falhou() { echo "  ✗ $1" >&2; ruim=1; }
 psql_local() { docker exec -i -e PGPASSWORD=postgres "$DB" psql -U postgres -d postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 sql() { psql_local -c "$1" || nao_medi "consulta falhou: $1"; }
+liberado() { { echo "set frila.apagamento_liberado = 'sim';"; cat "$1"; } > "$TMP/liberado.sql"; echo "$TMP/liberado.sql"; }
 entra() { if psql_local < "$1" > "$TMP/saida.log" 2>&1; then ok "$2"; else falhou "$2"; tail -5 "$TMP/saida.log" >&2; fi; }
 recusa() {
   if psql_local < "$1" > "$TMP/saida.log" 2>&1; then falhou "$2: deveria recusar"
@@ -57,7 +58,8 @@ echo "▸ 2. banco como o real"
 zerar_real; retrato "$TMP/real"; funcoes
 psql_local < "$P/ensaio-casas.sql" > /dev/null || nao_medi "casas inventadas"
 echo "▸ 3. parte 1, a entrada"
-recusa "$P/2-apagamento/aplicar.sql" "a parte 2 sem a 1"
+recusa "$P/2-apagamento/aplicar.sql" "a parte 2 sem liberar"
+recusa "$(liberado "$P/2-apagamento/aplicar.sql")" "a parte 2 sem a 1"
 recusa "$P/1-entrada/voltar.sql" "voltar o que não entrou"
 entra "$P/1-entrada/aplicar.sql" "aplicou a parte 1"; retrato "$TMP/com1"; funcoes
 [ "$(sql "select privado.resolver_login_por_documento('52998224725', repeat('a', 64)) ->> 'status'")" = 503 ] && ok "sem a chave, a entrada por documento responde 503" || falhou "sem a chave deveria ser 503"
@@ -65,14 +67,16 @@ recusa "$P/1-entrada/aplicar.sql" "aplicar a parte 1 de novo"
 entra "$P/1-entrada/voltar.sql" "voltou a parte 1"; retrato "$TMP/voltou1"; igual "$TMP/real" "$TMP/voltou1" "catálogo igual ao de antes da parte 1"
 entra "$P/1-entrada/aplicar.sql" "aplicou a parte 1 outra vez"
 echo "▸ 4. parte 2, o apagamento"
+recusa "$P/2-apagamento/aplicar.sql" "a parte 2 sem liberar, com a 1 dentro"
+[ "$(sql "select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'estabelecimento' and column_name = 'sem_membros_em'")" = 0 ] && ok "e nada mudou no banco" || falhou "a parte 2 deixou rastro"
 entra "$P/2-apagamento/copia.sql" "copiou as casas"
-entra "$P/2-apagamento/aplicar.sql" "aplicou a parte 2"; funcoes
+entra "$(liberado "$P/2-apagamento/aplicar.sql")" "aplicou a parte 2"; funcoes
 [ "$(sql "select count(*) from public.estabelecimento where sem_membros_em is not null")" = 5 ] && ok "5 casas marcadas" || falhou "não marcou as 5 casas"
-recusa "$P/2-apagamento/aplicar.sql" "aplicar a parte 2 de novo"
+recusa "$(liberado "$P/2-apagamento/aplicar.sql")" "aplicar a parte 2 de novo"
 recusa "$P/1-entrada/voltar.sql" "voltar a parte 1 com a 2 dentro"
 entra "$P/2-apagamento/restaurar-casas.sql" "restaurou os convites"
 entra "$P/2-apagamento/voltar.sql" "voltou a parte 2"
-entra "$P/2-apagamento/aplicar.sql" "aplicou a parte 2 outra vez"
+entra "$(liberado "$P/2-apagamento/aplicar.sql")" "aplicou a parte 2 outra vez"
 sql "select set_config('frila.agora', (now() + interval '14 days')::text, false); select privado.limpar_contas_anonimizadas(15)" > /dev/null
 [ "$(sql "select count(*) from public.estabelecimento where anonimizado_em is not null")" = 0 ] && ok "14 dias: nenhuma apagada" || falhou "apagou antes da hora"
 sql "select set_config('frila.agora', (now() + interval '16 days')::text, false); select privado.limpar_contas_anonimizadas(15)" > /dev/null
@@ -91,7 +95,7 @@ entra "$P/desligar.sql" "desligar.sql"; [ "$(situacao c)" = 503 ] && ok "desliga
 entra "$P/religar.sql" "religar.sql"; [ "$(situacao d)" = 200 ] && ok "religada: responde" || falhou "religar"
 echo "▸ 6. as duas partes e o que falta da develop, em ordem: igual à develop do zero"
 zerar_real
-entra "$P/1-entrada/aplicar.sql" "parte 1"; entra "$P/2-apagamento/aplicar.sql" "parte 2"
+entra "$P/1-entrada/aplicar.sql" "parte 1"; entra "$(liberado "$P/2-apagamento/aplicar.sql")" "parte 2"
 faltam=0
 for f in supabase/migrations/*.sql; do
   v=$(basename "$f" | cut -d_ -f1)

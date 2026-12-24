@@ -1,4 +1,4 @@
--- SÓ PARA O ENSAIO LOCAL: dados inventados, na situação medida no real (5 casas CPF sem ninguém, 8 vagas, 4 turnos).
+-- SÓ PARA O ENSAIO LOCAL: dados inventados.
 -- Nunca rodar no real. Usa o schema da `main` (antes do pacote).
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;

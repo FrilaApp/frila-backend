@@ -41,7 +41,7 @@ exige CPF e o que o iPhone mostra. Consequências:
 |---|---|---|
 | 1 | CPF opcional nos apps, com "Agora não" | Fora do servidor. `documento_profissional_obrigatorio` fica **desligado**; nenhum passo daqui o liga. |
 | 2 | Política, Termos e página "Excluir conta" no mesmo dia | Texto pronto no `frila-docs`. |
-| 3 | O número digitado não fica em registro | Provado em banco local (#822, `scripts/prova-documento-fora-dos-registros.ts`). No real, conferir as linhas `registro do banco` do `conferir.sql`: `log_statement` em `none` ou `ddl`; as durações `log_min_duration_*` em `-1`; `log_parameter_max_length_on_error` em `0`; `auto_explain.log_min_duration` em `-1` ou `10000` ou mais; `pgaudit.log` em `none`. **Diferente: não crie a chave.** |
+| 3 | O número digitado não fica em registro | Provado em banco local (#822, `scripts/prova-documento-fora-dos-registros.ts`). No real, conferir as linhas `registro do banco` do `conferir.sql`: `log_statement` em `none` ou `ddl`; as durações `log_min_duration_*` em `-1`; `log_parameter_max_length_on_error` em `0`; `auto_explain.log_min_duration` em `-1` ou `10000` ou mais; `pgaudit.log` em `none`; e `prazo por comando` de `authenticated` e `authenticator` em `8s`, menor que o do registro de comando lento. **Diferente: não crie a chave.** |
 | 4 e 5 | O suporte retira o documento, também o contestado | Migração `20261224280000`, #822. |
 | 6 | Limite de tentativas ao informar o documento | A mesma migração. |
 | 7 | Teste do legítimo interesse, registro das operações e formulários das lojas | No `frila-docs`. |
@@ -53,10 +53,13 @@ parte 1 pode ir ao real, mas a chave não.
 
 **A função também é a do #822:** publique `autenticar-senha` de um commit da `develop` que já o tenha.
 
-Faltam também as condições técnicas do ADR-004, seção "Antes de ligar".
+Faltam também as condições técnicas do ADR-004, seção "Antes de ligar", e esta, achada na revisão: com a chave no cofre, duas
+pessoas gravadas **direto no banco** na equipe da mesma casa, ao mesmo tempo, fazem uma das gravações falhar (`23505`, no
+gatilho da `20261216153000`). O convite do app passa pela trava da casa. Consertar o gatilho antes de ligar.
 
-**Parte 2: não aplique por este roteiro.** O apagamento é tratado em outro trabalho, com condições próprias, e as funções
-desta parte ainda vão mudar. Ela fica aqui porque foi escrita e ensaiada junto, e serve de ponto de partida.
+**Parte 2: não faz parte deste pacote.** O apagamento não tem volta, tem condições próprias e é tratado em outro trabalho. Os
+arquivos ficam aqui como ponto de partida, e o `aplicar.sql` dela **recusa** quem não liberar de propósito na mesma sessão. Só
+o ensaio local libera.
 
 ## Passos
 Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOKEN` só na memória da sessão.
@@ -77,10 +80,7 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
    `supabase functions deploy autenticar-senha --project-ref <ref> --use-api`. Sem o nome, a ferramenta publica todas.
 6. **Prova sem a chave,** com conta criada para isso: senha errada, aparelho novo com código, aparelho lembrado e sair,
    no iPhone e na web. Com um CPF inventado, a função responde 503.
-7. **Parte 2,** quando for a vez dela, com o pacote refeito: `2-apagamento/copia.sql` (a cópia fica dentro do banco e tem CPF e endereço),
-   `2-apagamento/aplicar.sql`, `conferir.sql` (`2 de 2`; `0 antes, 6 depois`). Anotar a data: 15 dias depois a rotina
-   diária apaga. Até o 14º dia, `apagar-copia.sql` ou, para desistir, `restaurar-casas.sql`.
-8. **PR espelho** das migrações aplicadas para a `main`.
+7. **PR espelho** das migrações aplicadas para a `main`.
 
 ### Ligar (outro ato; não faz parte deste pacote)
 1. Criar a chave `documento_pepper` no cofre do real, uma vez, gerada sem aparecer na tela, com cópia no cofre de senhas da
@@ -95,39 +95,36 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
 |---|---|
 | A entrada por documento deu problema | `desligar.sql`. É na hora, e o e-mail não muda. |
 | A função deu problema no e-mail | Publicar de novo a pasta guardada no passo 5. A função antiga funciona com a parte 1 aplicada. |
-| Desfazer a parte 2 antes de 15 dias | `restaurar-casas.sql`, `apagar-copia.sql` e `2-apagamento/voltar.sql`, nessa ordem. |
-| Desfazer a parte 1 | Primeiro a parte 2, se entrou; depois `1-entrada/voltar.sql`. A função nova pode ficar: sem a base, responde 503 a documento. |
+| Desfazer a parte 1 | `1-entrada/voltar.sql`. Recusa se a parte 2 tiver entrado. A função nova pode ficar: sem a base, responde 503 a documento. |
 
 As voltas recusam, sem escrever nada, quando perderiam dado.
 
 ## O que não tem volta
-1. **Casa com os dados apagados.** Depois dos 15 dias, só volta pela cópia do passo 7, se ela ainda existir. A foto não
-   volta nem por ela.
-2. **Convite vencido pela marcação.** Só `restaurar-casas.sql` devolve a validade, e um convite dura 7 dias.
-3. **A chave.** Perdida ou trocada, os documentos informados pelas contas não são mais reconhecidos, e não há como
+1. **O apagamento da parte 2,** que por isso não faz parte deste pacote: dados da casa, foto e convites.
+2. **A chave.** Perdida ou trocada, os documentos informados pelas contas não são mais reconhecidos, e não há como
    recalcular: cada pessoa teria de informar de novo. O das casas é refeito pela reindexação.
-4. **O código calculado de cada documento.** Assim que a chave existe, o servidor passa a guardar um por pessoa da equipe
+3. **O código calculado de cada documento.** Assim que a chave existe, o servidor passa a guardar um por pessoa da equipe
    de cada casa. Tirar a tabela é possível, mas ele fica nas cópias de segurança até elas vencerem.
-5. **Documento informado por alguém na própria conta.** A volta da parte 1 recusa enquanto houver um. Apagar é decisão à
+4. **Documento informado por alguém na própria conta.** A volta da parte 1 recusa enquanto houver um. Apagar é decisão à
    parte.
-6. **CNPJ com letras já cadastrado.** A regra antiga não o aceita, e a volta da parte 1 recusa.
+5. **CNPJ com letras já cadastrado.** A regra antiga não o aceita, e a volta da parte 1 recusa.
 
 ## Ensaio
 Numa pilha local só sua (outro `project_id`, outras portas), com `supabase/` copiado deste ramo:
 ```bash
 ./scripts/ensaio-pacote-entrada-documento.sh <pasta da pilha>
 ```
-**24/12/2026, `main` em `26e2ecf1` mais as duas migrações já no real, `develop` em `b9f7aa2f`: tudo certo.** Aplicar, recusar a segunda
-rodada, voltar e aplicar de novo, nas duas partes; catálogo igual ao de antes depois de cada volta; 5 casas inventadas
-intactas aos 14 dias, apagadas aos 16 e restauradas pela cópia; as 22 migrações que ainda faltavam, por cima, dão o mesmo
-catálogo da `develop` do zero; testes do banco: 9.987 em 370 arquivos, com uma falha esperada (943, teste 3, que lê no
-histórico o SQL que só a ferramenta grava; é a mesma do #773).
+**24/12/2026, `main` em `1717949d` mais as migrações já no real, `develop` em `1291f648`: tudo certo.** Aplicar, recusar a
+segunda rodada, voltar e aplicar de novo; catálogo igual ao de antes depois de cada volta; as 37 migrações que ainda faltavam,
+por cima, dão o mesmo catálogo da `develop` do zero; testes do banco: 10.408 em 381 arquivos, com uma falha esperada (943,
+teste 3, que lê no histórico o SQL que só a ferramenta grava; é a mesma do #773).
 
-**Depois do ensaio, a `main` andou** (a `20261224240000` chegou nela antes de chegar à `develop`). Os `.sql` gerados não mudaram.
-O passo 6 do ensaio, que compara com a `develop`, só volta a dar igual quando ela também a tiver.
+A parte 2 foi ensaiada junto, só como ponto de partida: **sem a liberação ela recusa, com ou sem a parte 1, e nada muda no
+banco.** Liberada no ensaio, as 5 casas inventadas ficaram intactas aos 14 dias, foram apagadas aos 16 e voltaram pela cópia.
 
 **Entrar com e-mail e senha** (`scripts/prova-entrada-email-senha.ts`, por HTTP): senha errada, aparelho novo com código,
-aparelho lembrado, cadastro sem documento e leitura da conta passaram em todos os estados abaixo.
+aparelho lembrado, cadastro sem documento e leitura da conta passaram em todos os estados abaixo. Medido com a
+`develop` em `b9f7aa2f`.
 
 | Banco | Função | Chave | Por documento |
 |---|---|---|---|
