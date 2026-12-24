@@ -32,5 +32,5 @@ select 'turnos_confirmados_a_frente', count(*)
  where p.estado = 'confirmada' and p.fim_em > now()
    and v.estabelecimento_id <> 'de000000-0000-4000-8000-000000000010';
 select 'movimento_15min', count(*) from auth.sessions where coalesce(refreshed_at, created_at) > now() - interval '15 minutes';
-select 'falhas_de_exclusao_24h', count(*) from privado.falha_execucao where criado_em > now() - interval '24 hours';
+select 'falhas_de_exclusao_24h', count(*) from privado.falha_execucao where criada_em > now() - interval '24 hours';
 rollback;
