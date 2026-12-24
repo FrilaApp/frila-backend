@@ -9,9 +9,9 @@
 -- sem prazo. Vencer, revogar ou apagar o aparelho não muda o que cada sessão pode fazer hoje: a marca vale até o
 -- vencimento ou a revogação do aparelho, o que vier primeiro.
 --
--- Volta: recriar as quatro funções como estavam (20261124235000 e 20261219234000), derrubar o gatilho e a função
--- privado.levar_prazo_do_aparelho_a_marca e, por último, a coluna. Voltar só depois de apagar as marcas com vale_ate
--- vencido e dispositivo_id nulo: a regra antiga as leria como marca sem prazo.
+-- Volta, tudo numa transação só: apagar as marcas com vale_ate vencido e dispositivo_id nulo (a regra antiga as leria
+-- como marca sem prazo), recriar as quatro funções como estavam (20261124235000 e 20261219234000), derrubar o gatilho e
+-- a função privado.levar_prazo_do_aparelho_a_marca e, por último, a coluna.
 
 select set_config('lock_timeout', '2s', true);
 

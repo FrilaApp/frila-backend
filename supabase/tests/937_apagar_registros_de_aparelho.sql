@@ -12,7 +12,7 @@
 begin;
 insert into privado.ambiente (eh_teste) values (true) on conflict do nothing;
 select set_config('frila.agora', '2027-06-01 12:00:00+00', true);
-select plan(40);
+select plan(42);
 
 insert into auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
                         created_at, updated_at, is_sso_user, is_anonymous)
@@ -163,6 +163,7 @@ update privado.dispositivos_confiaveis set expira_em = privado.agora() where id 
 select is(pg_temp.verificada(13), false, '4.1 aparelho vencido agora: a sessão deixa de ser verificada');
 update privado.dispositivos_confiaveis set expira_em = privado.agora() + interval '10 days' where id = pg_temp.id('001', 13);
 select is(pg_temp.verificada(13), true, '4.2 prazo estendido: a sessão volta a ser verificada');
+select is(pg_temp.verificada(10), false, '4.2b e a marca de outro aparelho não muda');
 update privado.dispositivos_confiaveis set revogado_em = privado.agora() where id = pg_temp.id('001', 13);
 select is(pg_temp.verificada(13), false, '4.3 aparelho revogado: a sessão deixa de ser verificada');
 delete from privado.dispositivos_confiaveis where id = pg_temp.id('001', 13);
@@ -188,6 +189,9 @@ select is((privado.concluir_desafio_e_registrar_sessao(null, 'c9370000-0000-4000
 select is((select row(dispositivo_id, vale_ate)::text from privado.sessoes_verificadas where session_id = pg_temp.id('003', 31)),
           '(,)', '4.11 e a marca fica sem aparelho e sem prazo');
 select is(pg_temp.verificada(31), true, '4.12 a sessão confirmada sem lembrar o aparelho é verificada');
+select privado.validar_e_marcar_dispositivo('c9370000-0000-4000-8000-000000000001', pg_temp.id('003', 31), 'hash937-5');
+select is((select vale_ate from privado.sessoes_verificadas where session_id = pg_temp.id('003', 31)),
+          privado.agora() + interval '10 days', '4.12b a mesma sessão, agora com o aparelho lembrado, leva o prazo dele');
 
 -- A troca de senha que não mantém nenhum aparelho revoga o da sessão atual: a marca dela acompanha.
 select privado.concluir_definicao_senha('c9370000-0000-4000-8000-000000000001', pg_temp.id('003', 30), null);
