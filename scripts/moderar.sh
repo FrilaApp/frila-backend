@@ -6,6 +6,7 @@
 #   ./scripts/moderar.sh reexibir       <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -39,7 +40,9 @@
 # listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
 #
 # Ao retirar, o script mostra as Regras da Comunidade e pede qual delas o conteúdo descumpre. Quem publicou lê essa regra. A de crianças e
-# adolescentes é só para o caso que alguém já olhou e liberou: na dúvida, `separar`. Sem isso, o servidor recusa (`falta_liberar_o_caso`).
+# adolescentes pede que alguém tenha olhado: rode `separar` e depois `liberar`, mesmo que o caso não esteja separado. Sem isso, o servidor
+# recusa (`falta_liberar_o_caso`). Motivo: "aparece na foto uma criança ou um adolescente", sem falar em crime. Na dúvida, o caso fica
+# separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
 #
 # Antes de decidir, o script mostra os e-mails como vão sair e pede a confirmação. Se algo mudar no meio, nada é feito, e a resposta vem com
 # `"confirmada": false`: rode de novo.
@@ -51,7 +54,8 @@
 #
 # `ma-fe` registra que uma pessoa da equipe reconheceu a má-fé de uma denúncia já analisada. Denúncia que não se confirmou, ou que se
 # repetiu, não é má-fé por isso. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sair do ar sozinha; imagem
-# íntima e violência contra a mulher continuam saindo. Não suspende a conta. `desfazer-ma-fe` volta atrás.
+# íntima e violência contra a mulher continuam saindo. Não suspende a conta. `desfazer-ma-fe` volta atrás. O motivo vai por e-mail a quem
+# denunciou, que pode contestar: escreva para essa pessoa, sem citar quem foi denunciado. O script mostra o e-mail e pede a confirmação.
 #
 # `volume` mostra as contas que mais esconderam conteúdo hoje, só com o id, para a equipe ver de onde vem um ataque.
 #
@@ -118,6 +122,13 @@ SQL
   ocultar-texto)  acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" ocultar  "${*:4}" ;;
   reexibir-texto) acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
 
+  # A regra que a equipe aplicou, lida por quem publicou no arquivo dos dados. As chaves estão em supabase/operacao/equipe-frila.md.
+  regra)
+    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid);
+SQL
+    ;;
+
   encerrar)
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
 select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid));
@@ -136,7 +147,7 @@ SQL
       lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
       printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
       sed 's/^[a-z_]* //' <<<"$lista" | cat -n
-      printf 'A de crianças e adolescentes, só se alguém já olhou e liberou o caso. Na dúvida, pare e rode: moderar.sh separar\n'
+      printf 'A de crianças e adolescentes: rode separar e depois liberar, mesmo que o caso não esteja separado. Sem isso, o servidor recusa. Na dúvida, deixe separado.\n'
       printf 'Número: '
       read -r numero
       [[ "$numero" =~ ^[1-9]$ ]] && regra=$(sed -n "${numero}p" <<<"$lista" | cut -d' ' -f1)
@@ -164,9 +175,20 @@ SQL
     ;;
 
   ma-fe|desfazer-ma-fe)
-    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" -v acao="$1" <<'SQL'
-select jsonb_pretty(privado.operacao_reconhecer_ma_fe(:'denuncia'::uuid, :'motivo', :'operador'::uuid, :'acao' = 'ma-fe'));
+    acao="$1"
+    ma_fe() {
+      psql -tA -v denuncia="${1:?protocolo}" -v operador="${2:?operador}" -v motivo="$3" -v acao="$acao" -v codigo="$4" <<'SQL'
+select jsonb_pretty(privado.operacao_reconhecer_ma_fe(:'denuncia'::uuid, :'motivo', :'operador'::uuid, :'acao' = 'ma-fe', nullif(:'codigo', '')));
 SQL
+    }
+    previa=$(ma_fe "${2:-}" "${3:-}" "${*:4}" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    printf '\nLeia o texto acima. Nada mudou ainda. Para registrar e enviar, digite CONFIRMO: '
+    read -r resposta
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    ma_fe "$2" "$3" "${*:4}" "$codigo"
     ;;
 
   liberar-foto|recusar-foto)

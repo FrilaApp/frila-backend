@@ -71,7 +71,7 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
 - **Ao retirar, escolha a regra.** O comando mostra os itens da seção 1 das Regras da Comunidade e pede o número. Quem publicou lê essa regra no e-mail e no arquivo dos dados. Escolha pelo que o conteúdo mostra, e nunca pelo motivo marcado na denúncia.
-- **A regra de crianças e adolescentes** é para a foto comum que alguém já olhou e liberou. Na dúvida, o caso é separado: rode `separar`. Sem `liberar` antes, o servidor recusa (`falta_liberar_o_caso`).
+- **A regra de crianças e adolescentes** é para a foto comum que alguém já olhou. Rode `separar` e depois `liberar`, mesmo que o caso não esteja separado; sem isso, o servidor recusa (`falta_liberar_o_caso`). Motivo: "aparece na foto uma criança ou um adolescente", sem falar em crime. Na dúvida, o caso fica separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não use esta regra: a regra é a dos 18 anos.
 - **Outras denúncias do mesmo conteúdo:** a recusa `outras_denuncias_abertas` lista os protocolos. Leia cada uma e repita com todos, separados por vírgula.
 - **Encerrar não decide.** Com o conteúdo escondido, `encerrar` é recusado (`conteudo_sem_decisao`).
 - **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila por 24 horas. O e-mail da equipe diz se quem denunciou já recebeu o motivo da decisão anterior. **Recebeu:** leia; se houver fato novo, decida, e o motivo novo vai por e-mail; se não houver, encerre. **Não recebeu:** decida, para a pessoa ter resposta.
@@ -81,9 +81,9 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 - **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> "<justificativa>"`.
 - **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
 - **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar` e `moderar.sh liberar`, com protocolo, operador e justificativa. Se a resposta trouxer `ATENCAO`, nada foi escondido: tire à mão com `ocultar` ou `ocultar-texto`. A denúncia separada continua aberta e na fila (coluna `separada`) até alguém rodar `liberar`; antes disso, `encerrar` é recusado (`caso_separado`).
-- **A foto que ficou no ar.** Cada conta esconde até 5 conteúdos por dia, no horário de Brasília. Passou disso, a foto denunciada por motivo comum não some sozinha, o e-mail da denúncia diz por quê, e o alerta `denuncias_de_foto_em_volume` sai no máximo uma vez por hora. Veja a foto e decida. Imagem íntima e violência contra a mulher continuam sumindo, com o alerta `denuncias_urgentes_em_volume`. `./scripts/moderar.sh volume` mostra de que contas vem.
-- **Má-fé.** Só uma pessoa da equipe a reconhece, depois de analisar, e com o motivo: `./scripts/moderar.sh ma-fe <protocolo> <operador> "<motivo>"`. Denúncia que não se confirmou, ou que se repetiu, não é má-fé por isso. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sumir sozinha; nos dois motivos com prazo em lei, nada muda. `desfazer-ma-fe` volta atrás. Suspender é outra decisão, com `suspender-conta.sql`: a pessoa é avisada e pode contestar.
-- **O que foi retirado não entra de novo.** Ao retirar, a foto e os textos com 5 palavras ou mais ficam com um código, e o igual é recusado em qualquer conta. Enquanto você não decide, a foto nova da mesma pessoa fica em análise.
+- **A foto que ficou no ar.** Cada conta esconde até 5 conteúdos por dia, no horário de Brasília. Passou disso, a foto denunciada por motivo comum não some sozinha, o e-mail da denúncia diz por quê, e o alerta `denuncias_de_foto_em_volume` sai no máximo uma vez por hora. Veja a foto e decida. Imagem íntima e violência contra a mulher continuam sumindo, com o alerta `denuncias_urgentes_em_volume`. `./scripts/moderar.sh volume` mostra de que contas vem. O alerta `denuncias_em_massa` diz que muitos conteúdos saíram do ar no mesmo dia, mesmo sem nenhuma conta passar do limite.
+- **Má-fé.** Só uma pessoa da equipe a reconhece, depois de analisar, e com o motivo: `./scripts/moderar.sh ma-fe <protocolo> <operador> "<motivo>"`. Denúncia que não se confirmou, ou que se repetiu, não é má-fé por isso. O motivo vai por e-mail a quem denunciou, que pode contestar em até 5 dias úteis: escreva para essa pessoa, sem citar quem foi denunciado. O comando mostra o e-mail e só registra depois de `CONFIRMO`. O servidor recusa a denúncia que levou a equipe a agir: retirar, ocultar a vaga ou o texto, ou anular a falta. Também recusa com o esconder desligado. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sumir sozinha, até 90 dias depois da mais antiga das duas; nos dois motivos com prazo em lei, nada muda. Contestação aceita: `desfazer-ma-fe`, que também avisa a pessoa. Suspender é outra decisão, com `suspender-conta.sql`: a pessoa é avisada e pode contestar.
+- **O que foi retirado não entra de novo.** Ao retirar, a foto e o texto que não for muito curto ficam com um código, e o igual é recusado em qualquer conta. Enquanto você não decide, a foto nova da mesma pessoa fica em análise.
 - **Alerta `fotos_para_rever`:** alguém teve a foto barrada e pediu nova análise. Rode `./scripts/moderar.sh reenvio`, veja a foto e decida em 24 horas: `liberar-foto` ou `recusar-foto`, com a mídia, o operador e o motivo. Depois das 24 horas o arquivo se apaga.
 - **Texto barrado por engano** chega pelo suporte: `./scripts/moderar.sh codigo-do-texto <texto>` acha o código, e `apagar-codigos` o tira. Não diga à pessoa que houve denúncia.
 - **Alerta `codigos_de_reenvio_para_rever`:** há código com um ano. Para cada um, `manter-codigos`, se ainda é preciso, ou `apagar-codigos`.
@@ -178,10 +178,13 @@ Nos scripts de suspensão, reativação e moderação, exige-se `operador_id`: o
 ### 5.1. Suspender Conta
 ```bash
 psql -v usuario_id="<uuid-do-usuario>" \
-     -v motivo="Denúncia grave confirmada: assédio verbal no turno do dia 28/09." \
+     -v motivo="Assédio verbal no turno, contra a seção 8 dos Termos de Uso." \
      -v operador_id="<uuid-do-operador>" \
      -f supabase/operacao/suspender-conta.sql
 ```
+Assim, o comando só mostra o texto que a pessoa vai ler e não muda nada. Leia, e repita com `-v confirmo="sim"` para suspender.
+
+**O motivo é lido pela pessoa suspensa**, no app e no arquivo de "Exportar meus dados". Escreva a regra descumprida, sem citar denúncia nem outra pessoa. O banco só reconhece a palavra: recusa todo motivo com "denúncia", "denunciou" e parecidas, com o detalhe `motivo_cita_denuncia`. Ele não reconhece nome de gente nem "queixa" ou "reclamação": isso é com quem confirma. Se a falta foi acusar alguém sem verdade, escreva "Acusação falsa contra outra pessoa".
 
 ### 5.2. Reativar Conta (Após Julgamento de Contestação)
 ```bash
@@ -208,6 +211,28 @@ psql -v vaga_id="<uuid-da-vaga>" \
      -f supabase/operacao/moderar-conteudo.sql
 ```
 
+As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
+
+**Grave a regra ao retirar.** Quem publicou lê a regra que a equipe aplicou, e nunca o motivo marcado por quem denunciou:
+```bash
+./scripts/moderar.sh regra <ocorrencia devolvida pelo comando> <operador> <regra>
+```
+| `regra` | As Regras da Comunidade... |
+|---|---|
+| `conteudo_intimo` | proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização |
+| `ofensa` | proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa |
+| `discriminacao` | proíbem discriminar |
+| `violencia` | proíbem publicar atos de violência |
+| `contato` | proíbem inserir dados de contato direto em textos livres |
+| `golpe` | proíbem pedir adiantamentos, códigos, senhas ou dados bancários, ou divulgar vagas falsas |
+| `dado_de_terceiro` | proíbem divulgar fotos, documentos ou dados de terceiros sem autorização |
+
+A de crianças e adolescentes não se grava por aqui: ela só entra por `retirar`, depois de `liberar`.
+
+Sem regra gravada, o arquivo cita a seção 8 dos Termos de Uso, que não fala de nudez nem de dado de contato: nesses casos, gravar é obrigatório. Se a pessoa perguntar a regra de uma retirada antiga, leia o motivo guardado no registro; se ele não disser, responda que não há esse detalhe, sem deduzir.
+
+Há decisão que só uma pessoa responde. O roteiro está no documento interno.
+
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
 Quando o prazo de 5 dias úteis do chamado de suporte expirar e nenhum e-mail tiver sido recebido na caixa postal:
 ```bash
@@ -226,6 +251,34 @@ psql -v ocorrencia_id="<uuid-da-ocorrencia>" \
 ```
 
 ---
+
+### 5.5. Suporte que fica 5 anos
+
+O pedido de suporte feito pelo app sai 12 meses depois da resposta. Ele fica 5 anos quando está ligado a uma denúncia ou a um pedido da pessoa sobre os dados dela. O que é do mesmo turno de uma denúncia, o servidor reconhece sozinho. Os outros, marque ao responder:
+```bash
+psql -v ocorrencia_id="<uuid-da-ocorrencia>" -v motivo="pedido_de_dados" -v operador_id="<uuid-do-operador>" <<'SQL'
+select privado.operacao_marcar_suporte(:'ocorrencia_id'::uuid, :'motivo', :'operador_id'::uuid);
+SQL
+```
+O `motivo` é `denuncia` ou `pedido_de_dados`.
+
+**Pedido aberto de quem excluiu a conta.** O texto sai 15 dias depois da exclusão. Até lá, o pedido aparece em `privado.suporte_de_conta_excluida()`, na checagem diária e num alerta por dia (`suporte_de_conta_excluida`). Pode ser relato de risco ou pedido sobre os dados: leia, responda e marque enquanto há texto. Quando o texto sai, a rotina encerra o pedido com o resultado "Encerrado sem resposta: conta excluída", e o prazo conta daí. O que está preso por apuração ou ordem continua aberto. Denúncia e contestação nunca se encerram sozinhas.
+
+**Esse pedido não foi respondido.** Quem contar atendimentos deixa de fora as linhas com esse resultado (`privado.resultado_sem_resposta()`).
+
+### 5.6. Ver o que a rotina diária vai apagar
+
+A lista é a mesma que a rotina usa. Só lê:
+```sql
+select classe, presa_por, count(*), min(vence_em) as vence_desde from privado.ocorrencias_vencidas() group by 1, 2 order by 1, 2;
+```
+Sai o que tem `presa_por` vazio ou `sai_com_a_suspensao` (a reativação, que sai na mesma rodada da suspensão dela). O resto está vencido e fica: `apuracao`, `ordem`, `sem_guarda`, `citada` (outro registro ainda aponta para ela, como a vaga oculta) ou `suspensao_guardada`. A linha `citada` pode sair no mesmo dia: a limpeza das vagas roda antes, e, quando a vaga dela é limpa, nada mais aponta para o registro. Uma ordem sobre a casa ou a vaga também aparece como `ordem` nos registros do turno e da chamada, mesmo depois que eles saem.
+
+Se `ligacoes_das_ocorrencias` aparecer em `falhas`, as limpezas de chamadas, turnos e vagas não rodaram naquele dia e também aparecem ali. Elas voltam sozinhas quando o passo passar.
+
+**Antes de publicar a rotina no real:** na mesma transação da migração e antes do commit, essa lista tem de vir vazia. Se vier uma linha, volte atrás e leia.
+
+Pedido sem resposta de conta aberta, suspensão em vigor e denúncia aberta não têm data e nunca saem: responder e encerrar é o que faz o prazo correr. O registro que não se encaixa em nenhum tipo também nunca sai; a rotina conta esses em `sem_prazo`.
 
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
@@ -315,6 +368,7 @@ Olá, [primeiro nome].
 Recebemos em [DATA DO PEDIDO] o seu pedido de [acesso / correção / exclusão / informação] dos seus dados pessoais no Frila (LGPD, art. 18). [UMA DAS RESPOSTAS ABAIXO]
 
 — Acesso: segue em anexo o arquivo com os dados ligados à sua conta, no mesmo formato da opção "Perfil → Exportar meus dados" do app. Ele mostra o que guardamos, para que usamos cada dado e por quanto tempo, como está na nossa Política de Privacidade (frilabr.com/privacidade).
+— Mais do que o arquivo traz: as decisões que atingiram a sua conta ou o seu conteúdo são estas: [LISTA, OU "nenhuma"]. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
 — Correção: corrigimos [DADO] para [VALOR NOVO]. A mudança já aparece no app.
 — Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome e e-mail foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que a lei manda guardar, como explica a seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte.
 — Informação: [RESPOSTA OBJETIVA].

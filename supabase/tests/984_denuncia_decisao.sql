@@ -137,9 +137,9 @@ create temp table antes as select pg_temp.perfil() as perfil, pg_temp.vaga(31) a
 select is((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A0 sem a função de e-mail que sabe mandar as decisões, a condição não se cumpre');
 select privado.confirmar_correio_das_decisoes();
 select isnt((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A1 quando ela roda, sim');
-select is((select count(*)::int from privado.denuncia_urgente_condicao where cumprida_em is not null), 1, 'A2 e só ela');
+select is((select string_agg(codigo, ',' order by codigo) from privado.denuncia_urgente_condicao where cumprida_em is not null), 'arquivo,decisao', 'A2 e só ela, além da do arquivo (20261224300500)');
 select ok(not (select ligada from privado.denuncia_urgente_chave), 'A3 a chave continua desligada');
-select ok('arquivo' = any (privado.falta_para_ligar_denuncia_urgente()), 'A3b falta também o arquivo dos dados saber que há conteúdo escondido');
+select ok(not 'arquivo' = any (privado.falta_para_ligar_denuncia_urgente()), 'A3b o arquivo dos dados já não falta');
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'A4 e o servidor recusa ligar');
 select is(pg_temp.denunciar('desligada', 14, pg_temp.pessoa(11, '{"conteudo": "foto_perfil"}')), 'false', 'A5 desligada, a denúncia não esconde');
 select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' in ('conteudo_escondido', 'decisao_conteudo', 'decisao_denuncia')), 0, 'A6 nem cria e-mail novo');

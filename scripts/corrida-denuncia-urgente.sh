@@ -18,6 +18,8 @@
 #    está no ar, a outra põe uma foto nova no lugar, como a Edge Function moderar-midia. Nenhuma cai em impasse, a foto escondida não volta
 #    sozinha, a nova não entra enquanto a outra espera a decisão (20261224320000), e a casa nunca fica com duas.
 # G. O limite do dia: a mesma conta denuncia dez fotos por motivo comum em duas conexões. Saem do ar cinco, nem mais nem menos.
+# H. A mesma conta e a mesma foto em duas conexões, por SEGUNDOS: uma diz qual é a foto, a outra não. A fila da conta vem antes de gravar a
+#    denúncia; depois, uma seguraria a foto e a outra a fila, e cairiam em impasse.
 #
 # Liga a chave no banco LOCAL e a deixa como estava no fim, com tudo o que criou apagado.
 #
@@ -47,7 +49,7 @@ limpar() {
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
 begin;
 set local session_replication_role = 'replica';
-create temp table denuncias on commit drop as select id from public.ocorrencia where estabelecimento_id = '$CASA' or usuario_id = '$(id 16)' or (tipo = 'denuncia' and autor_id = '$(id 19)');
+create temp table denuncias on commit drop as select id from public.ocorrencia where estabelecimento_id = '$CASA' or usuario_id = '$(id 16)' or (tipo = 'denuncia' and usuario_id::text like 'de$(printf %06d "$RUN")-%');
 create temp table fotos on commit drop as select id from privado.midia where dono_usuario_id::text like 'de$(printf %06d "$RUN")-%';
 insert into denuncias select id from public.ocorrencia where tipo = 'suporte' and autor_id in ('$EQUIPE1', '$EQUIPE2');
 delete from pgmq.q_email where message ->> 'escondido_id' in (select id::text from privado.conteudo_escondido where referencia in ($CONTEUDOS) or referencia in (select id from fotos));
@@ -57,7 +59,7 @@ delete from privado.conteudo_escondido where referencia in ($CONTEUDOS) or refer
 delete from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA';
 delete from pgmq.q_email where message ->> 'ocorrencia_id' in (select id::text from denuncias);
 create temp table avisos on commit drop as
-  select unnest(array['denuncias_urgentes_em_volume', 'denuncias_de_foto_em_volume']) as codigo union all select x || left(id::text, 8) from denuncias, unnest(array['denuncia_urgente_', 'caso_separado_']) x;
+  select unnest(array['denuncias_urgentes_em_volume', 'denuncias_de_foto_em_volume', 'denuncias_em_massa']) as codigo union all select x || left(id::text, 8) from denuncias, unnest(array['denuncia_urgente_', 'caso_separado_']) x;
 delete from pgmq.q_email where message ->> 'codigo' in (select codigo from avisos);
 delete from privado.alerta_emitido where codigo in (select codigo from avisos);
 delete from pgmq.q_moderacao_midia where message ->> 'midia_id' in (select id::text from fotos);
@@ -367,6 +369,32 @@ delete from privado.conteudo_escondido where referencia between '$(id 21)' and '
 update privado.midia set estado = 'aprovada' where id between '$(id 21)' and '$(id 30)';
 SQL
 done
+# H. Cada denúncia zera antes a conta do dia, para esconder ou entrar no registro de verdade, e segura a transação por um instante.
+nome="mesma conta, mesma foto"
+UMA=$(id 21)
+psql >/dev/null <<SQL || { echo "não montei a corrida H" >&2; exit 1; }
+create function privado.corrida_mesma_foto_$RUN(p_midia uuid) returns boolean language plpgsql set search_path = '' as \$\$
+declare v_id uuid;
+begin
+  v_id := (public.denunciar('profissional', '$UMA', 'outro', 'Relato sintético', gen_random_uuid(), conteudo => 'foto_perfil', midia_id => p_midia) ->> 'ocorrencia_id')::uuid;
+  perform pg_sleep(0.002);
+  update privado.denuncia_detalhe d set automatico = null, escondido_id = null where d.ocorrencia_id = v_id;
+  delete from pgmq.q_email q where q.message ->> 'escondido_id' in (select e.id::text from privado.conteudo_escondido e where e.referencia = '$UMA');
+  delete from privado.conteudo_escondido e where e.referencia = '$UMA';
+  update privado.midia m set estado = 'aprovada' where m.id = '$UMA';
+  return true;
+end \$\$;
+SQL
+lado "$TMP/com" postgres "privado.corrida_mesma_foto_$RUN('$UMA')" &
+lado "$TMP/sem" postgres "privado.corrida_mesma_foto_$RUN(null)" &
+wait
+psql -c "drop function privado.corrida_mesma_foto_$RUN(uuid)" </dev/null >/dev/null
+read -r _ certas erradas erro < <(grep '^conta: ' "$TMP/com" || echo "conta: 0 0 sem_resposta")
+read -r _ outras presas erro_volta < <(grep '^conta: ' "$TMP/sem" || echo "conta: 0 0 sem_resposta")
+[ "$certas" -gt 0 ] && [ "$outras" -gt 0 ] || { falhou "$nome: a disputa não aconteceu ($certas e $outras denúncias)"; cat "$TMP/com" "$TMP/sem" >&2; }
+[ "$erradas" = 0 ] && [ "$presas" = 0 ] || falhou "$nome: $((erradas + presas)) de $((certas + erradas + outras + presas)) denúncias caíram ${erro:-} ${erro_volta:-}"
+[ "$falha" = 0 ] && echo "✓ $nome: $certas denúncias que dizem qual é a foto × $outras que não dizem, sem impasse"
+
 [ "$falha" = 0 ] && echo "✓ limite do dia: em $RODADAS disputas da mesma conta, cinco fotos fora do ar em cada uma"
 
 [ "$falha" = 0 ] && echo "✓ denunciar × devolver, sem impasse e sem perda${disputa}"

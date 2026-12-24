@@ -239,6 +239,9 @@ export interface DadosDaDecisao {
   // Só a quem denunciou.
   protocolo?: string;
   motivo?: string;
+  // Só na má-fé que tirou o efeito automático: quantas em 90 dias, e até quando.
+  vezes?: number;
+  ate?: string;
 }
 
 // O que vai em [regra] quando a equipe retira: o item da seção 1 das Regras da Comunidade que ela escolheu, e nunca o motivo marcado na
@@ -255,16 +258,18 @@ export const REGRAS_DA_COMUNIDADE: Record<string, string> = {
   // Só depois que uma pessoa olhou e liberou o caso: na dúvida, ele é separado e não passa por aqui.
   crianca: "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes",
 };
-// O primeiro aviso é automático: ninguém leu o caso ainda, e a regra em análise sai do motivo dele. Risco à segurança e outro só chegam
-// aqui pela foto de perfil.
+// O primeiro aviso é automático: ninguém leu o caso ainda. Nos dois motivos com prazo em lei, a regra em análise sai do motivo do caso (J8).
 const REGRAS_EM_ANALISE: Record<string, string> = {
   conteudo_intimo: REGRAS_DA_COMUNIDADE.conteudo_intimo,
   violencia_mulher: REGRAS_DA_COMUNIDADE.ofensa,
-  assedio: REGRAS_DA_COMUNIDADE.ofensa,
-  discriminacao: REGRAS_DA_COMUNIDADE.discriminacao,
-  risco_seguranca: REGRAS_DA_COMUNIDADE.violencia,
-  outro: REGRAS_DA_COMUNIDADE.dado_de_terceiro,
 };
+// Nos outros, que só chegam aqui pela foto de perfil, um texto só, sem regra: citar uma poderia ser falso, e revelaria o motivo marcado (J31).
+const MOTIVOS_SEM_REGRA = new Set(["assedio", "discriminacao", "risco_seguranca", "outro"]);
+const FOTO_EM_ANALISE =
+  "Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se ela está de acordo com as Regras da Comunidade. " +
+  "Ainda não há decisão. Em foto, as Regras proíbem, por exemplo, ofensa, discriminação, nudez, conteúdo sexual, violência e imagem de outra pessoa sem autorização: https://frilabr.com/comunidade. " +
+  "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
+  `Até lá, uma foto nova também não aparece. Se você discorda, conteste aqui: ${ONDE_CONTESTAR}.`;
 
 // Recado e motivo de cancelamento quase só uma pessoa leu: dizer o lugar apontaria quem avisou.
 function conteudoPublicado(d: DadosDaDecisao): string | null {
@@ -297,7 +302,33 @@ const FORA_DO_FRILA = [
 
 // Nulo quando falta um dado: melhor não enviar do que enviar uma frase quebrada.
 export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
+  if (d.modelo.startsWith("ma_fe")) return decisaoSobreMaFe(d);
   return d.modelo.startsWith("denuncia_") ? decisaoParaQuemDenunciou(d) : avisoParaQuemPublicou(d);
+}
+
+const ORDINAIS: Record<number, string> = { 2: "segunda", 3: "terceira", 4: "quarta", 5: "quinta" };
+
+// A decisão da equipe sobre a má-fé de uma denúncia, a quem a enviou (J33): reconhecida, reconhecida e sem o efeito automático, ou desfeita.
+function decisaoSobreMaFe(d: DadosDaDecisao): Mensagem | null {
+  if (!d.protocolo || !d.motivo) return null;
+  const curto = protocoloCurto(d.protocolo);
+  const reconhecida = `Uma pessoa da equipe analisou a denúncia que você enviou, de protocolo ${curto}, e concluiu que ela foi feita de má-fé. Motivo: ${d.motivo}. `;
+  const contestacao = `Se você discorda, ${CONTESTE} Uma pessoa da equipe responde em até 5 dias úteis.`;
+  let corpo: string;
+  if (d.modelo === "ma_fe") {
+    corpo = reconhecida + "Você pode continuar denunciando, e nada muda agora. " +
+      `Se isso acontecer de novo em 90 dias, as fotos que você denunciar deixam de sair do ar na hora e esperam a análise da equipe. ${contestacao}`;
+  } else if (d.modelo === "ma_fe_sem_automatico" && d.vezes && d.vezes >= 2 && d.ate && !Number.isNaN(Date.parse(d.ate))) {
+    corpo = reconhecida + `Foi a ${ORDINAIS[d.vezes] ?? `${d.vezes}ª`} vez em 90 dias. ` +
+      `Por isso, até ${formatarInstante(d.ate).slice(0, 10)}, as fotos que você denunciar esperam a análise da equipe antes de sair do ar. ` +
+      "Isso não vale para imagem íntima nem para violência contra a mulher, que continuam com efeito imediato. " +
+      `Você pode continuar denunciando. ${contestacao}`;
+  } else if (d.modelo === "ma_fe_desfeita") {
+    corpo = `Revimos a decisão sobre a denúncia de protocolo ${curto}. Resultado: ela não é mais considerada de má-fé. Motivo: ${d.motivo}.`;
+  } else {
+    return null;
+  }
+  return { assunto: `Decisão da equipe sobre o protocolo ${curto}`, texto: [aberturaDoProtocolo(d.protocolo), "", corpo, "", ASSINATURA].join("\n") };
 }
 
 function decisaoParaQuemDenunciou(d: DadosDaDecisao): Mensagem | null {
@@ -336,6 +367,7 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
 
   switch (d.modelo) {
     case "escondido":
+      if (d.conteudo === "foto_perfil" && MOTIVOS_SEM_REGRA.has(d.regra ?? "")) return mensagem("Um conteúdo seu está em análise no Frila", FOTO_EM_ANALISE);
       if (!regra) return null;
       return mensagem(
         "Um conteúdo seu está em análise no Frila",
