@@ -1,4 +1,4 @@
--- APLICAR a parte 1-entrada. Uma transação só; recusa, sem escrever nada, se o banco não estiver como no ensaio.
+-- APLICAR o pacote. Uma transação só; recusa, sem escrever nada, se o banco não estiver como no ensaio.
 -- Gerado por scripts/gerar-pacote-entrada-documento.py; não edite à mão. Leia o ROTEIRO.md antes.
 begin;
 set local lock_timeout = '2s';
@@ -7,7 +7,7 @@ select pg_advisory_xact_lock(20261224000001);
 lock table supabase_migrations.schema_migrations in share row exclusive mode;
 do $guarda$ begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 0 then
-    raise exception 'recusado (antes): o histórico não tem 0 das 6 migrações da parte 1-entrada';
+    raise exception 'recusado (antes): o histórico não tem 0 das 6 migrações deste pacote';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'acionar_sincronizacao_documento_casa') <> 'ausente' then
@@ -1312,7 +1312,7 @@ insert into supabase_migrations.schema_migrations (version, name, statements) va
 
 do $confere$ begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 6 then
-    raise exception 'recusado (depois): o histórico não tem 6 das 6 migrações da parte 1-entrada';
+    raise exception 'recusado (depois): o histórico não tem 6 das 6 migrações deste pacote';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'acionar_sincronizacao_documento_casa') <> '06f65bf77f9ab0b1218031dde4740ef5' then

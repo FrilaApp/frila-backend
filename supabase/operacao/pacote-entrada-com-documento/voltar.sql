@@ -1,4 +1,4 @@
--- VOLTAR a parte 1-entrada. Uma transação só. Volte antes a parte 2-apagamento, se ela tiver entrado.
+-- VOLTAR o pacote. Uma transação só.
 -- Gerado por scripts/gerar-pacote-entrada-documento.py; não edite à mão. Leia o ROTEIRO.md antes.
 -- Recusa se já houver CNPJ com letras cadastrado ou documento informado por alguém na própria conta.
 begin;
@@ -8,10 +8,10 @@ select pg_advisory_xact_lock(20261224000001);
 lock table supabase_migrations.schema_migrations in share row exclusive mode;
 do $guarda$ begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261223050000','20261223060000')) <> 0 then
-    raise exception 'recusado (antes): o histórico não tem 0 das 2 migrações da parte 2-apagamento';
+    raise exception 'recusado (antes): o histórico não tem 0 das 2 migrações do apagamento da casa com CPF';
   end if;
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 6 then
-    raise exception 'recusado (antes): o histórico não tem 6 das 6 migrações da parte 1-entrada';
+    raise exception 'recusado (antes): o histórico não tem 6 das 6 migrações deste pacote';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'acionar_sincronizacao_documento_casa') <> '06f65bf77f9ab0b1218031dde4740ef5' then
@@ -568,7 +568,7 @@ delete from supabase_migrations.schema_migrations where version in ('20261127041
    and statements = array['aplicada pelo pacote da entrada com documento'];
 do $confere$ begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 0 then
-    raise exception 'recusado (depois): o histórico não tem 0 das 6 migrações da parte 1-entrada';
+    raise exception 'recusado (depois): o histórico não tem 0 das 6 migrações deste pacote';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'acionar_sincronizacao_documento_casa') <> 'ausente' then
