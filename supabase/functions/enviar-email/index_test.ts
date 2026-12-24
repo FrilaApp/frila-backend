@@ -178,9 +178,10 @@ Deno.test("7yq1flLG 1: a denúncia vai para a caixa da equipe com protocolo e pr
   const paraEquipe = e.enviados.find((m) => m.para === CASOS);
   assert(paraEquipe, "nenhum e-mail foi para a caixa da equipe");
   assertStringIncludes(paraEquipe.texto, OCORRENCIA);
-  assertStringIncludes(paraEquipe.texto, "06/10/2026");
+  assertStringIncludes(paraEquipe.texto, "Prazo: até 24 horas da abertura");
   assertStringIncludes(paraEquipe.assunto, "3F2A1B9C");
-  assertStringIncludes(paraEquipe.assunto, "06/10/2026");
+  assertStringIncludes(paraEquipe.assunto, "até 24 horas");
+  assert(!(paraEquipe.assunto + paraEquipe.texto).includes("06/10/2026"), "a data de 5 dias úteis não sai no e-mail da equipe");
 });
 
 // ── Critério 2: quem denunciou recebe o protocolo ─────────────────────────────
@@ -744,37 +745,22 @@ Deno.test("RN15 / LGPD: modelos de e-mail nunca vazam relato, telefone ou CPF, e
     "denúncia para equipe deve afirmar expressamente a ausência do relato por e-mail (RN15)",
   );
   assert(
-    !equipeMsg.texto.toLowerCase().includes("24h") && !equipeMsg.texto.toLowerCase().includes("24 h"),
-    "denúncia para equipe não deve prometer prazo de 24h",
-  );
-  assert(
-    !equipeMsg.assunto.toLowerCase().includes("24h") && !equipeMsg.assunto.toLowerCase().includes("24 h"),
-    "assunto da denúncia para equipe não deve trazer prazo de 24h",
-  );
-  assert(
-    equipeMsg.texto.includes("5 dias úteis") && equipeMsg.texto.includes("15 dias corridos"),
-    "denúncia para equipe deve explicitar os prazos de 5 dias úteis e 15 dias corridos",
-  );
-  assert(
     !equipeMsg.texto.includes("Maria"),
     "denúncia para equipe não pode inventar nomes civis",
   );
 });
 
-Deno.test("prRWMvWj: os modelos que não são da denúncia para quem denuncia não prometem 24h e trazem prazos de 5 dias úteis e 15 dias corridos", () => {
+Deno.test("prRWMvWj: os modelos que não são de denúncia não prometem 24h e trazem prazos de 5 dias úteis e 15 dias corridos", () => {
   const d = dados();
-  const denEquipe = denunciaParaEquipe(d);
   const contAutor = contestacaoParaAutor(d);
   const revEquipe = revisaoDespachoParaEquipe(d);
   const revAutor = revisaoDespachoParaAutor(d);
 
-  for (const m of [denEquipe, contAutor, revEquipe, revAutor]) {
+  for (const m of [contAutor, revEquipe, revAutor]) {
     assert(!m.assunto.toLowerCase().includes("24h") && !m.assunto.toLowerCase().includes("24 h"), `Assunto contém 24h: ${m.assunto}`);
     assert(!m.texto.toLowerCase().includes("24h") && !m.texto.toLowerCase().includes("24 h"), `Texto contém 24h: ${m.texto}`);
   }
 
-  assertStringIncludes(denEquipe.texto, "5 dias úteis");
-  assertStringIncludes(denEquipe.texto, "15 dias corridos");
   assertStringIncludes(contAutor.texto, "5 dias úteis");
   assertStringIncludes(contAutor.texto, "15 dias corridos");
   assertStringIncludes(revEquipe.texto, "5 dias úteis");
@@ -804,6 +790,26 @@ Deno.test("denúncia, para quem denuncia: a regra dos prazos por extenso, sem da
   const enviado = e.enviados.find((m) => m.para === "ana@frila.test");
   assert(enviado, "quem denunciou recebe o e-mail");
   assertStringIncludes(enviado.texto, PRAZOS);
+});
+
+// A mesma regra de `privado.denuncia_prazo_ate`: só o motivo `outro` sem foto tem 5 dias úteis; motivo desconhecido vale 24 horas.
+Deno.test("denúncia, para a equipe: o prazo do tipo no assunto e no corpo, sem data", () => {
+  for (const motivo of ["assedio", "discriminacao", "risco_seguranca", "motivo_novo"]) {
+    const m = denunciaParaEquipe(dados({ motivo }));
+    assertEquals(m.assunto, "[Frila] Denúncia 3F2A1B9C · responder em até 24 horas");
+    assertStringIncludes(m.texto, "Prazo: até 24 horas da abertura");
+    assert(!m.texto.includes("5 dias úteis"), `${motivo}: não fala em 5 dias úteis`);
+  }
+  const outro = denunciaParaEquipe(dados({ motivo: "outro" }));
+  assertEquals(outro.assunto, "[Frila] Denúncia 3F2A1B9C · até 24 horas com foto, 5 dias úteis sem foto");
+  assertStringIncludes(outro.texto, "Prazo: até 24 horas da abertura se houver foto; sem foto, até 5 dias úteis");
+  assertStringIncludes(outro.texto, "Abra a ocorrência hoje para ver se há foto.");
+
+  for (const m of [outro, denunciaParaEquipe(dados())]) {
+    assert(!/\d{2}\/\d{2}\/\d{4}/.test(m.assunto), "o assunto não traz data");
+    assertEquals(m.texto.match(/\d{2}\/\d{2}\/\d{4}/g), ["29/09/2026"], "no corpo, só a data de abertura");
+    assert(!m.texto.includes("15 dias corridos") && !m.texto.includes("triagem"), "nem o texto anterior");
+  }
 });
 
 Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou negativos", async () => {
