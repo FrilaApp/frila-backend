@@ -1091,6 +1091,54 @@ Deno.test("Envio: cancelamento sem ocorrência reabertura_por_atraso cai no text
   assertEquals(enviado.body, "Houve um cancelamento relacionado ao seu turno ou vaga.");
 });
 
+// D30: a vaga que nasceu de chamada direta reabre sem ser oferecida a ninguém (RN35). A casa precisa saber disso.
+const PESSOA_D30 = "e8a00000-0000-4000-8000-0000000000d1";
+const CASA_D30 = "e8a00000-0000-4000-8000-0000000000d2";
+async function textoDoCancelamento(caso: {
+  reaberta?: boolean;
+  autor?: string;
+  origem?: string;
+  falha?: "ocorrencia" | "posicao";
+}) {
+  const posicao = "e8a00000-0000-4000-8000-00000000aaaa";
+  const payload = { tipo: "cancelamento", posicao_id: posicao, reaberta: caso.reaberta ?? true };
+  const consultas: string[] = [];
+  const responder = (corpo: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(corpo), { status }));
+  const variaveis = await buscarVariaveisDoTexto("cancelamento", payload, (caminho) => {
+    consultas.push(caminho);
+    if (caminho.includes("motivo=eq.reabertura_por_atraso")) return responder([]);
+    if (caminho.startsWith("ocorrencia?")) {
+      return caso.falha === "ocorrencia"
+        ? responder({}, 500)
+        : responder([{ autor_id: caso.autor ?? PESSOA_D30, usuario_id: PESSOA_D30 }]);
+    }
+    return caso.falha === "posicao" ? responder({}, 500) : responder([{ vaga: { origem: caso.origem ?? "chamada_direta" } }]);
+  });
+  return { consultas, ...titulosECorposPorTipo("cancelamento", payload, variaveis) };
+}
+
+Deno.test("Cancelamento: a pessoa chamada direto saiu, e a casa lê que ninguém vê a vaga", async () => {
+  const { title, body } = await textoDoCancelamento({});
+  assertEquals(title, "A pessoa saiu do turno");
+  assertEquals(body, "Ninguém está vendo esta vaga. Chame outra pessoa ou publique para todos.");
+});
+
+Deno.test("Cancelamento: fora desse caso, ou sem conseguir ler, o texto é o genérico", async () => {
+  const casos = {
+    "a casa tirou a pessoa, e quem lê é ela": { autor: CASA_D30 },
+    "a vaga foi publicada para todos": { origem: "publicacao" },
+    "o lugar não reabriu": { reaberta: false },
+    "a ocorrência não foi lida": { falha: "ocorrencia" as const },
+    "a posição não foi lida": { falha: "posicao" as const },
+  };
+  for (const [nome, caso] of Object.entries(casos)) {
+    const { title } = await textoDoCancelamento(caso);
+    assertEquals(title, "Aviso de cancelamento", nome);
+  }
+  const { consultas } = await textoDoCancelamento({ reaberta: false });
+  assertEquals(consultas.length, 1, "sem lugar reaberto, nenhuma leitura a mais");
+});
+
 Deno.test("Envio: leitura de cancelamento/posição não vaza dado pessoal no log mesmo em erro", async () => {
   const logs: string[] = [];
   const origLog = console.log;

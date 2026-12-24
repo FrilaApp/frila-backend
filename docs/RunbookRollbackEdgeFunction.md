@@ -2,7 +2,7 @@
 
 Como voltar uma Edge Function do `frila-prod` para uma versão anterior do código depois que um deploy a quebrou. O rollback de **migração** é outro assunto: `docs/RUNBOOK-INCIDENTES.md` (seção 6) e `docs/RunbookHotfixERollback.md` (seção 4).
 
-Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **MEDIDO** é o que foi lido de uma execução real (com data e fonte); **LIDO** é texto do repositório; **DEDUZIDO** é raciocínio sobre o código; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (Caue)** é fato que só o Cauê sabe. **Nunca se executou um rollback de função em Prod.** Todo comando abaixo é proposta a confirmar.
+Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **MEDIDO** é o que foi lido de uma execução real (com data e fonte); **LIDO** é texto do repositório; **DEDUZIDO** é raciocínio sobre o código; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (um sócio)** é fato que um sócio precisa informar. **Nunca se executou um rollback de função em Prod.** Todo comando abaixo é proposta a confirmar.
 
 **Execução do SQL (25/11/2026).** Os 3 blocos SQL deste documento foram executados em 25/11/2026 num Postgres local descartável (`supabase db start` sobre a `develop` em `6225a77`: migrações do zero, `seed.sql` e `cenarios.sql`), cada um dentro de `begin read only`; os 3 rodam sem erro. **Não executável fora do Prod:** os comandos de CLI (`supabase functions list`, `supabase functions deploy`), que exigem credencial de Prod, e o conteúdo real de `privado.falha_execucao` e `net._http_response`.
 
@@ -107,7 +107,7 @@ Use quando a função quebrada não derruba o produto inteiro.
 
 Use quando a função quebrada para o produto agora (despacho, push, exclusão de conta) ou quando o caminho 3.1 arrastaria migrações.
 
-Proposta, a confirmar; nunca executada em Prod. **Escrita em Prod: só humano autorizado, a pedido do dono** (`AGENTS.md`). O repositório já registra que esse caminho existe e o que ele não cobre: não passa pela janela, nem pela checagem da tag na `develop` (`docs/RunbookHotfixERollback.md`, seção 5, passo 5).
+Proposta, a confirmar; nunca executada em Prod. **Escrita em Prod: só humano autorizado, a pedido de um sócio** (`AGENTS.md`). O repositório já registra que esse caminho existe e o que ele não cobre: não passa pela janela, nem pela checagem da tag na `develop` (`docs/RunbookHotfixERollback.md`, seção 5, passo 5).
 
 1. Worktree limpo no commit bom, **fora de `/private/tmp`** se possível: `git fetch origin --tags && git worktree add ../rollback-funcao <commit-bom>`. (`docs/ESTADO.md`: publicar a partir de `/private/tmp` falha no empacotador Docker e pede `--use-api`.)
 2. No worktree, confira que o bloco `[functions.<nome>]` de `supabase/config.toml` (por exemplo `verify_jwt`) é o que você quer no Prod. A configuração antiga viaja com o commit antigo; se `verify_jwt` mudou entre os dois commits, a função antiga sobe com a configuração antiga (DEDUZIDO).
@@ -136,11 +136,11 @@ Proposta, a confirmar; nunca executada em Prod. **Escrita em Prod: só humano au
 ## 4. Quem age
 
 - **Quem fez a entrega que quebrou** abre o PR de revert e conduz o caminho 3.1. Os sócios têm comando total e quem leva o hotfix responde por ele (`docs/RunbookHotfixERollback.md`, seção 1).
-- **Quem republica à mão em Prod:** sócio com `SUPABASE_ACCESS_TOKEN` válido. **A DEFINIR (Caue)**: quem, hoje, tem esse token e acesso de Owner ao projeto `frila-prod`.
+- **Quem republica à mão em Prod:** sócio com `SUPABASE_ACCESS_TOKEN` válido. **A DEFINIR (um sócio)**: quem, hoje, tem esse token e acesso de Owner ao projeto `frila-prod`.
 - **Agente de IA:** prepara o revert, o teste e o texto; **não** publica em Prod, não empurra tag e não aprova (`AGENTS.md`; `docs/RunbookHotfixERollback.md`, seção 1).
 
 ## 5. Quem decide
 
-- Declarar rollback e escolher entre 3.1 e 3.2: o sócio que lidera o incidente, com aval do Cauê para o caminho manual em Prod (**A DEFINIR (Caue)**: confirmar esta regra).
+- Declarar rollback e escolher entre 3.1 e 3.2: o sócio que assumir o incidente. No caminho manual em Prod, com o aval de outro sócio.
 - Aprovar o job de Prod no GitHub: um dos 4 revisores do Environment `frila-prod`, que não seja quem abriu o PR (`docs/RunbookHotfixERollback.md`, seção 1).
-- Avisar usuários sobre indisponibilidade: **A DEFINIR (Caue)**.
+- Avisar usuários sobre indisponibilidade: **A DEFINIR (um sócio)**.
