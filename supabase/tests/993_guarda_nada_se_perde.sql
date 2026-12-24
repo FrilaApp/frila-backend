@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-993';
-select plan(43);
+select plan(44);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -80,12 +80,12 @@ delete from public.membro_estabelecimento where usuario_id = pg_temp.id(9);
 insert into public.ocorrencia (id, tipo, usuario_id, autor_id, motivo, criada_em) values (pg_temp.id(63), 'contestacao', pg_temp.id(3), pg_temp.id(3), 'Contestação de suspensão', '2027-01-20 12:00+00');
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(36), pg_temp.id(23), g.funcao_id, g.inicio_em, g.fim_em, 'Rua Sintética 36', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Responsável 36', 'urgencia', gen_random_uuid(), pg_temp.id(3), g.publicado_em, 'encerrada' from public.vaga g where g.id = pg_temp.id(34);
-select is(privado.tem_relacao_com_o_caso(pg_temp.id(63), pg_temp.id(8)), true, 'B4 a contestação leva a relação das denúncias de que trata');
+select is(array[privado.tem_relacao_com_a_denuncia(pg_temp.id(63), pg_temp.id(12)), privado.tem_relacao_com_o_caso(pg_temp.id(63), pg_temp.id(12))], array[false, true], 'B4 a contestação leva a relação das denúncias de que trata: quem denunciou a casa também não a lê');
 create temp table ordens as select a.alvo, privado.operacao_marcar_ordem(a.alvo, pg_temp.id(a.n), 'Ofício sintético', null, pg_temp.id(9)) as id from (values ('conta', 3), ('estabelecimento', 23), ('vaga', 36), ('ocorrencia', 62)) a(alvo, n);
 select is((select string_agg(alvo, ' ' order by alvo) from ordens where privado.tem_relacao_com_o_caso(id, pg_temp.id(8))), 'conta estabelecimento ocorrencia vaga', 'B5 e a ordem de autoridade, a de quem ela alcança');
 select is((select count(*)::int from ordens where privado.tem_relacao_com_o_caso(id, pg_temp.id(9))), 0, 'B6 quem não tem relação lê todas');
 delete from privado.ordem_de_autoridade;
-delete from public.ocorrencia where id = pg_temp.id(63);
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where id = pg_temp.id(63);
 
 -- ── C. Quando sai ──────────────────────────────────────────────────────────────
 create temp table ordem as select privado.operacao_marcar_ordem('vaga', pg_temp.id(31), 'Ofício sintético 31', null, pg_temp.id(9)) as id;
@@ -102,7 +102,7 @@ select is(pg_temp.guardadas(), null, 'C4 acabada a ordem, a guarda se esvazia');
 insert into public.ocorrencia (id, tipo, turno_id, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(64), 'denuncia', pg_temp.id(5035), pg_temp.id(24), pg_temp.id(11), 'assedio', 'Relato sintético 64', '2027-01-20 12:00+00');
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(37), pg_temp.id(24), g.funcao_id, '2027-02-10 21:00+00', '2027-02-11 02:00+00', 'Rua Sintética 37', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Responsável 37', 'urgencia', gen_random_uuid(), pg_temp.id(4), '2027-01-19 12:00+00', 'publicada' from public.vaga g where g.id = pg_temp.id(34);
-insert into privado.vaga_ocultada (vaga_id, ocorrencia_id) select pg_temp.id(37), pg_temp.id(64);
+insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em) values (pg_temp.id(37), pg_temp.id(64), privado.agora());
 alter table privado.guarda_da_apuracao add constraint falha_sintetica check (false) not valid;
 select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(4)), 'D1 a cópia falha, e a conta fecha na hora');
 select is(pg_temp.textos(37), '[removido por exclusão de conta]|[removido por exclusão de conta]', 'D2 o texto já não aparece no app');
@@ -131,10 +131,12 @@ values (pg_temp.id(41), pg_temp.id(36), pg_temp.id(112), pg_temp.id(23), pg_temp
 alter table public.ocorrencia rename column chamada_id to chamada_id_993;
 select lives_ok('select privado.limpar_chamadas_expurgadas(90)', 'F1 sem dar para saber se há caso, a rotina das chamadas segue');
 select is((select coalesce(recado, 'sem recado') from public.chamada where id = pg_temp.id(41)) || ' / ' || pg_temp.pendentes(), 'sem recado / chamada41', 'F2 o recado sai do app, fica pendente, e a chamada espera por ele');
+select privado.limpar_chamadas_expurgadas(90);
+select is((select count(*)::int from public.chamada where id = pg_temp.id(41)), 1, 'F2b outra passada da rotina também não apaga a chamada que espera');
 create or replace function pg_temp.quebra() returns trigger language plpgsql as $$ begin raise exception 'falha sintética'; end $$;
 create trigger quebra before insert on privado.guarda_pendente for each row execute function pg_temp.quebra();
-update public.chamada set recado = null where false;
 select throws_ok(format('update public.vaga set local = %L where id = %L', '[removido por exclusão de conta]', pg_temp.id(36)), null, null, 'F3 se nem a pendência se grava, a rotina para sem apagar');
+select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(12)), 'F3b mas a exclusão da conta não espera nem assim');
 drop trigger quebra on privado.guarda_pendente;
 alter table public.ocorrencia rename column chamada_id_993 to chamada_id;
 select is(pg_temp.rotina(), '[]'::jsonb, 'F4 na rotina seguinte, dá para saber');

@@ -191,8 +191,8 @@ begin
       begin
         insert into privado.guarda_pendente (origem, origem_id, vaga_id, dados, nunca_antes_de) values (v_origem, old.id, v_vaga, v_dados, v_ate);
       exception when others then
-        -- Nem a pendência se grava. A exclusão da conta não espera; a rotina para aqui, sem apagar.
-        if not v_exclusao then
+        -- Nem a pendência se grava. A exclusão da conta não espera (o nome e o e-mail só saem nela); a rotina para aqui, sem apagar.
+        if not v_exclusao and v_origem not in ('nome', 'email') then
           raise;
         end if;
         return case when tg_op = 'DELETE' then old else null end;

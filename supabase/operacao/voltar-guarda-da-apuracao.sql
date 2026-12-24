@@ -7,6 +7,14 @@
 -- as operações e o passo da rotina: cada cópia sai quando o caso ou a ordem acaba. A foto pedida por uma ordem continua segura.
 -- Com as cinco vazias, sai tudo, e o banco fica como antes. Pode rodar de novo quando esvaziarem.
 --
+-- As tabelas que não se esvaziam sozinhas: privado.guarda_da_apuracao_leitura (quem leu a guarda), privado.guarda_da_apuracao_conferencia
+-- (as conferências semanais) e privado.ordem_de_autoridade (as ordens, também as encerradas). São a prova de quem viu o quê e por quê.
+-- Não apague nenhuma para a volta caber: com linhas nelas, a volta parcial é o estado final, e está tudo bem. Tirar o resto pede antes
+-- uma decisão sobre o prazo desses registros, com o Jurídico, e uma migração própria.
+--
+-- Depois da volta parcial, marcar uma ordem de autoridade NÃO guarda texto novo: os gatilhos saíram. A ordem nova só segura o que já
+-- estava guardado e o arquivo das fotos. Chegou um ofício? Guarde o texto pedido por outro caminho antes de ele sair do app.
+--
 -- Se a 20261224255000 também estiver no banco, volte antes a dela.
 
 select set_config('lock_timeout', '2s', true);
@@ -20,8 +28,11 @@ declare
   v_rotina text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
   v_trilha text := obj_description('privado.limpar_trilha_e_sessoes_auth(integer,integer)'::regprocedure);
 begin
+  if to_regclass('privado.guarda_da_apuracao') is null then
+    raise exception 'voltar_guarda: a guarda não está neste banco. Não há o que voltar';
+  end if;
   if to_regclass('privado.guarda_pendente') is not null then
-    raise exception 'volte antes a 20261224255000';
+    raise exception 'voltar_guarda: volte antes a 20261224255000 (supabase/operacao/voltar-guarda-nada-se-perde.sql)';
   end if;
 
   drop trigger if exists vaga_guarda_da_apuracao on public.vaga;
@@ -34,7 +45,7 @@ begin
 
   if exists (select 1 from privado.guarda_da_apuracao) or exists (select 1 from privado.ordem_de_autoridade) or exists (select 1 from privado.guarda_da_apuracao_leitura)
      or exists (select 1 from privado.denuncia_vaga) or exists (select 1 from privado.guarda_da_apuracao_conferencia) then
-    raise notice 'voltar_guarda: há registro na guarda. Ela parou de guardar; as tabelas, a leitura e a saída ficam';
+    raise notice 'voltar_guarda: há registro na guarda. Ela parou de guardar, também para ordem nova; as tabelas, a leitura e a saída ficam';
     return;
   end if;
 
