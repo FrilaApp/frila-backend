@@ -58,8 +58,13 @@ comment on function privado.chegada_vale(integer, timestamptz) is
 
 -- O texto deste comportamento já está no contrato desde a 0.2.130; argumentos e retorno são os de antes.
 -- contrato: corpo-sem-mudanca-de-superficie public.fazer_checkin 0.2.131
-create or replace function public.fazer_checkin(turno_id uuid, distancia_m integer DEFAULT NULL::integer, registrado_em timestamp with time zone DEFAULT NULL::timestamp with time zone, sinais jsonb DEFAULT NULL::jsonb)
- RETURNS jsonb
+create or replace function public.fazer_checkin(
+  turno_id      uuid,
+  distancia_m   int         default null,
+  registrado_em timestamptz default null,
+  sinais        jsonb       default null
+)
+returns jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
