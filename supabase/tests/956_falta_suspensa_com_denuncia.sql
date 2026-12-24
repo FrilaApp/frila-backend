@@ -7,11 +7,12 @@
 --   18  trocado por atraso e denuncia    19  denuncia antes de desistir       20  outra pessoa denuncia o mesmo turno
 --   21  não aparece e denuncia depois    22  denuncia e não aparece           23  desiste depois do início e denuncia
 --   24  a denúncia é encerrada antes de desistir; denuncia de novo depois     25  desiste um segundo antes do início e denuncia
+--   Contas de casa: 1 é da casa do turno (21); 2 é de outra casa (22); 3 é das duas.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-956';
-select plan(43);
+select plan(52);
 -- A hora da desistência nasce do padrão da coluna; a da denúncia, de privado.agora(). Aqui as duas seguem o relógio do teste.
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
@@ -37,12 +38,14 @@ begin
 end $$;
 
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
-select pg_temp.id(n), case when n = 1 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética ' || n,
+select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética ' || n,
        'c956-' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
-  from (select 1 union all select generate_series(11, 25)) s(n);
+  from (select generate_series(1, 3) union all select generate_series(11, 25)) s(n);
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
-values (pg_temp.id(21), 'Casa 956', '95600000000121', 'food_service', 'Rua Sintética 956', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
-insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador');
+values (pg_temp.id(21), 'Casa 956', '95600000000121', 'food_service', 'Rua Sintética 956', 'POINT(-47.8822 -15.7942)', 'Plano Piloto'),
+       (pg_temp.id(22), 'Outra casa 956', '95600000000122', 'food_service', 'Rua Sintética 957', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador'), (pg_temp.id(2), pg_temp.id(22), 'administrador'),
+  (pg_temp.id(3), pg_temp.id(21), 'operador'), (pg_temp.id(3), pg_temp.id(22), 'operador');
 insert into public.profissional (id, usuario_id, ponto_base)
 select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 25) n;
 -- 31: o turno cumprido de cada um, na semana anterior. 32: o turno de hoje à noite.
@@ -53,6 +56,11 @@ select pg_temp.id(v.n), pg_temp.id(21), (select id from public.funcao where nome
        'Rua Sintética 956', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 20, true, false, false, 'Pessoa Sintética', 'urgencia',
        gen_random_uuid(), pg_temp.id(1), v.ini - interval '3 days', v.estado::public.estado_vaga
   from (values (31, '2027-01-04 21:00:00+00'::timestamptz, 'encerrada'), (32, '2027-01-11 21:00:00+00', 'publicada')) v (n, ini, estado);
+-- A outra casa também tem vaga: ler a conta com a falta depende de ser a casa daquele turno, e não de ter vagas.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+                         posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(33), pg_temp.id(22), g.funcao_id, g.inicio_em, g.fim_em, g.local, g.ponto, g.regiao_administrativa, g.valor_centavos,
+       1, true, false, false, g.responsavel_local, g.modo, gen_random_uuid(), pg_temp.id(2), g.publicado_em, g.estado from public.vaga g where g.id = pg_temp.id(31);
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 select pg_temp.id(v * 100 + n), g.id, g.inicio_em, g.fim_em, case v when 31 then 'cumprida' else 'confirmada' end::public.estado_posicao,
        pg_temp.id(100 + n), g.inicio_em - interval '2 days'
@@ -71,16 +79,32 @@ create function pg_temp.denunciar(n int, motivo text, turno int default null) re
     pg_temp.id(21), motivo, case when turno is null then null else pg_temp.id(turno) end))->>'ocorrencia_id')::uuid $$;
 create function pg_temp.encerrar(oc uuid) returns void language sql as $$ update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada' where id = oc $$;
 create temp table d (n int, ordem int, oc uuid);
+-- O que cada leitor lê do comparecimento da pessoa n: a taxa e os turnos considerados.
+create function pg_temp.lido(leitor int, n int) returns text language sql as $$
+  select (r->>'taxa_comparecimento') || ' de ' || (r->>'turnos_considerados')
+    from (select case when leitor = n then pg_temp.como(n, 'select public.meu_perfil_profissional()')
+                      else pg_temp.como(leitor, format('select public.perfil_publico(%L)', pg_temp.id(100 + n))) end -> 'reputacao' as r) x $$;
+create function pg_temp.painel(leitor int) returns text language sql as
+  $$ select pg_temp.como(leitor, format($q$ select public.painel_estabelecimento(%L, '2027-01-11', '2027-01-13') $q$, pg_temp.id(21)))::text $$;
 
 -- ── A. A regra ─────────────────────────────────────────────────────────────────
 select is((select array_agg(distinct pg_temp.taxa(n)) from generate_series(11, 20) n), array[1.000], 'partida: todos com um turno cumprido e taxa 1');
 insert into d select 19, 1, pg_temp.denunciar(19, 'assedio', 32019);
 select is((select count(*)::int from unnest(array[11, 12, 13, 14, 15, 16, 17, 19, 20]) n where pg_temp.desistir(n)->>'falta' = 'true'), 9, 'A1 desistir no dia dá falta em todos, e a resposta diz isso');
 select is((select array_agg(distinct pg_temp.taxa(n)) from unnest(array[11, 12, 13, 14, 15, 16, 17, 20]) n), array[0.500], 'A2 sem denúncia, a falta pesa na hora');
+create temp table olhar as select pg_temp.painel(1) as painel, pg_temp.como(1, format('select public.perfil_publico(%L)', pg_temp.id(112)))::text as perfil;
+select is(array[pg_temp.lido(12, 12), pg_temp.lido(1, 12), pg_temp.lido(2, 12), pg_temp.lido(3, 12)], array_fill('0.500 de 2'::text, array[4]), 'G1 sem denúncia, todos leem a falta');
 select is(pg_temp.taxa(19), 1.000, 'A3 quem já tinha denunciado antes de desistir não perde a taxa');
 select pg_temp.agora('2027-01-11 13:00:00');
 insert into d values (11, 1, pg_temp.denunciar(11, 'assedio', 32011)), (12, 1, pg_temp.denunciar(12, 'discriminacao', 32012)), (13, 1, pg_temp.denunciar(13, 'risco_seguranca', 32013));
 select is((select array_agg(distinct pg_temp.taxa(n)) from unnest(array[11, 12, 13]) n), array[1.000], 'A4 assédio, discriminação e risco: a falta sai da conta');
+select is(pg_temp.lido(12, 12), '1.000 de 1', 'G2 denúncia aberta: a própria pessoa lê sem a falta');
+select is(pg_temp.lido(2, 12), '1.000 de 1', 'G3 outra casa também');
+select is(pg_temp.lido(1, 12), '0.500 de 2', 'G4 a casa do turno lê com ela');
+select is(pg_temp.lido(3, 12), '0.500 de 2', 'G5 e quem é das duas casas também');
+select is(pg_temp.como(1, format('select public.perfil_publico(%L)', pg_temp.id(112)))::text, (select perfil from olhar), 'G6 para a casa do turno, o perfil inteiro é o mesmo de antes da denúncia');
+select is(pg_temp.painel(1), (select painel from olhar), 'G7 e o painel inteiro também');
+select ok((select painel from olhar) like '%"falta": true%' and (select painel from olhar) like '%' || pg_temp.id(112) || '%', 'G8 e ele mostra a falta e a pessoa: a comparação vale');
 select ok((select bool_and(falta) from public.posicao where id in (pg_temp.id(3211), pg_temp.id(3212), pg_temp.id(3213))), 'A5 mas continua gravada na posição');
 insert into d values (14, 1, pg_temp.denunciar(14, 'outro', 32014)), (15, 1, pg_temp.denunciar(15, 'assedio'));
 select is(pg_temp.taxa(14), 0.500, 'A6 denúncia por "outro": a falta conta');
@@ -139,6 +163,7 @@ select is(pg_temp.taxa(16), 0.500, 'B3 e a falta conta');
 
 -- ── D, parte 2. A equipe anula ─────────────────────────────────────────────────
 select pg_temp.encerrar(oc) from d where n = 12;
+select is(array[pg_temp.lido(12, 12), pg_temp.lido(1, 12), pg_temp.lido(2, 12)], array_fill('0.500 de 2'::text, array[3]), 'G9 encerrada a análise, todos leem o mesmo');
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1)) on conflict do nothing;
 select ok((privado.anular_falta(pg_temp.id(3212), 'Denúncia procedente, caso sintético', pg_temp.id(1), (select oc from d where n = 12))->>'falta_anulada')::boolean, 'D4 a equipe anula a falta');
 select is(pg_temp.taxa(12), 1.000, 'D5 e ela sai da conta de vez');

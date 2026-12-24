@@ -14,7 +14,8 @@
 -- outra sobre o mesmo turno não suspende de novo. A que a equipe encerrou antes da desistência não entra na conta.
 -- Quando a equipe a encerra (`ocorrencia.resolvido_em`), a falta volta a contar; para tirá-la de vez, `anular_falta`.
 --
--- Nada muda na resposta de nenhuma RPC: quem é denunciado não fica sabendo. A equipe vê quantas vezes cada pessoa usou
+-- Quem lê a conta: a própria pessoa e as outras casas leem sem a falta suspensa; quem é membro da casa daquele turno lê com ela,
+-- como antes da denúncia, no perfil, no cartão e no painel. O formato das respostas não muda. A equipe vê quantas vezes cada pessoa usou
 -- isto em privado.faltas_suspensas_por_pessoa().
 
 select set_config('lock_timeout', '2s', true);
@@ -53,7 +54,7 @@ $$;
 comment on function privado.falta_suspensa(uuid) is
   'A falta desta posição está fora da conta: a pessoa desistiu antes do início, denunciou por assédio, discriminação ou risco (até 24 h depois) e a equipe ainda não encerrou a denúncia.';
 
--- ── 2. As quatro contas de falta ───────────────────────────────────────────────
+-- ── 2. As contas de falta ───────────────────────────────────────────────
 do $troca$
 declare
   v_alvo  record;
@@ -68,9 +69,6 @@ begin
         ('privado.reconciliar_comparecimento()'::regprocedure,
          'count(*) filter (where pos.falta)',
          'count(*) filter (where pos.falta and not privado.falta_suspensa(pos.id))'),
-        ('privado.reputacao_profissional(uuid)'::regprocedure,
-         'where x.profissional_id = p.id and x.falta)',
-         'where x.profissional_id = p.id and x.falta and not privado.falta_suspensa(x.id))'),
         ('public.perfil_profissional_em_json(public.profissional)'::regprocedure,
          'where p.profissional_id = prof.id and p.falta)',
          'where p.profissional_id = prof.id and p.falta and not privado.falta_suspensa(p.id))')
@@ -83,6 +81,32 @@ begin
     execute replace(v_antes, v_alvo.trecho, v_alvo.novo);
   end loop;
 end $troca$;
+
+-- O que os outros leem (perfil público, cartão da busca, painel e turnos). `lidas` são as faltas suspensas que o leitor vê contadas:
+-- as dos turnos de uma casa da qual ele é membro. Sem nenhuma, vale a taxa guardada.
+create or replace function privado.reputacao_profissional(p_profissional uuid)
+returns jsonb language sql stable security definer set search_path to '' as $$
+  select jsonb_build_object(
+    'positivas',           p.aval_positivas,
+    'total',               p.aval_total,
+    'taxa_comparecimento', p.taxa_comparecimento,
+    'turnos_realizados',   p.turnos_realizados,
+    'turnos_considerados', p.turnos_realizados + f.contadas + f.lidas)
+    || case when f.lidas = 0 then '{}'::jsonb
+            else jsonb_build_object('taxa_comparecimento', round(p.turnos_realizados::numeric / (p.turnos_realizados + f.contadas + f.lidas), 3)) end
+    from public.profissional p
+   cross join lateral (
+     select count(*) filter (where not s.suspensa)
+            + coalesce((select h.faltas from privado.profissional_reputacao_expurgada h where h.profissional_id = p.id), 0) as contadas,
+            count(*) filter (where s.suspensa and exists (
+              select 1 from public.vaga g
+                join public.membro_estabelecimento m on m.estabelecimento_id = g.estabelecimento_id
+               where g.id = x.vaga_id and m.usuario_id = (select auth.uid()))) as lidas
+       from public.posicao x
+      cross join lateral (select privado.falta_suspensa(x.id) as suspensa) s
+      where x.profissional_id = p.id and x.falta) f
+   where p.id = p_profissional
+$$;
 
 -- ── 3. A taxa acompanha a denúncia ─────────────────────────────────────────────
 create function privado.recalcular_pela_denuncia()
