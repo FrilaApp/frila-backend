@@ -7,6 +7,7 @@
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
+#   ./scripts/moderar.sh tirar-do-arquivo <ocorrencia> <operador>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -126,6 +127,13 @@ SQL
   regra)
     psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
 select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid);
+SQL
+    ;;
+
+  # A decisão some do arquivo dos dados de quem publicou, sem volta por aqui. Quem perguntar é respondido por uma pessoa.
+  tirar-do-arquivo)
+    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" <<'SQL'
+select privado.operacao_tirar_do_arquivo(:'ocorrencia'::uuid, :'operador'::uuid);
 SQL
     ;;
 

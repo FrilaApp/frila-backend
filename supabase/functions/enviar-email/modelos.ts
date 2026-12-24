@@ -239,7 +239,7 @@ export interface DadosDaDecisao {
   // Só a quem denunciou.
   protocolo?: string;
   motivo?: string;
-  // Só na má-fé que tirou o efeito automático: quantas em 90 dias, e até quando.
+  // Só na má-fé: quantas em 90 dias, e até quando a conta fica sem o efeito automático.
   vezes?: number;
   ate?: string;
 }
@@ -308,12 +308,14 @@ export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
 
 const ORDINAIS: Record<number, string> = { 2: "segunda", 3: "terceira", 4: "quarta", 5: "quinta" };
 
-// A decisão da equipe sobre a má-fé de uma denúncia, a quem a enviou (J33): reconhecida, reconhecida e sem o efeito automático, ou desfeita.
+// A decisão da equipe sobre a má-fé de uma denúncia, a quem a enviou (J33 e J35 a J37): reconhecida, reconhecida e sem o efeito
+// automático, ou desfeita, dizendo o que mudou. Quem escolhe é o servidor.
 function decisaoSobreMaFe(d: DadosDaDecisao): Mensagem | null {
   if (!d.protocolo || !d.motivo) return null;
   const curto = protocoloCurto(d.protocolo);
   const reconhecida = `Uma pessoa da equipe analisou a denúncia que você enviou, de protocolo ${curto}, e concluiu que ela foi feita de má-fé. Motivo: ${d.motivo}. `;
-  const contestacao = `Se você discorda, ${CONTESTE} Uma pessoa da equipe responde em até 5 dias úteis.`;
+  const contestacao = "Se você discorda, conteste em até 5 dias úteis pelo e-mail suporte@frilabr.com, com o número do protocolo. " +
+    "Uma pessoa da equipe responde em até 5 dias úteis.";
   let corpo: string;
   if (d.modelo === "ma_fe") {
     corpo = reconhecida + "Você pode continuar denunciando, e nada muda agora. " +
@@ -323,8 +325,16 @@ function decisaoSobreMaFe(d: DadosDaDecisao): Mensagem | null {
       `Por isso, até ${formatarInstante(d.ate).slice(0, 10)}, as fotos que você denunciar esperam a análise da equipe antes de sair do ar. ` +
       "Isso não vale para imagem íntima nem para violência contra a mulher, que continuam com efeito imediato. " +
       `Você pode continuar denunciando. ${contestacao}`;
-  } else if (d.modelo === "ma_fe_desfeita") {
+  } else if (d.modelo.startsWith("ma_fe_desfeita")) {
     corpo = `Revimos a decisão sobre a denúncia de protocolo ${curto}. Resultado: ela não é mais considerada de má-fé. Motivo: ${d.motivo}.`;
+    if (d.modelo === "ma_fe_desfeita_voltou") {
+      corpo += " Com isso, as fotos que você denunciar voltam a poder sair do ar na hora, antes da análise da equipe.";
+    } else if (d.modelo === "ma_fe_desfeita_continua" && d.ate && !Number.isNaN(Date.parse(d.ate))) {
+      corpo += ` Mesmo assim, até ${formatarInstante(d.ate).slice(0, 10)}, as fotos que você denunciar esperam a análise da equipe antes de sair do ar, ` +
+        "por causa de outras decisões. Isso não vale para imagem íntima nem para violência contra a mulher, que continuam com efeito imediato.";
+    } else if (d.modelo !== "ma_fe_desfeita") {
+      return null;
+    }
   } else {
     return null;
   }

@@ -1,0 +1,246 @@
+-- 996_avisos_da_ma_fe_e_regra.sql
+--
+-- O aviso da má-fé desfeita, a ordem das frases no arquivo dos dados e a regra de crianças e adolescentes fora da decisão (20261224321000).
+--   Contas: 1 administra a casa 21; 2 é da casa 22; 8 e 9 são da equipe; 11 a 15 são profissionais; 31 a 60 só têm foto (a de n é 500 + n).
+-- `correio` faz o papel da Edge Function. Só dados sintéticos.
+begin;
+insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
+set local frila.agendador_secret = 'segredo-de-teste-996';
+set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
+select plan(48);
+alter table public.ocorrencia alter column criada_em set default privado.agora();
+create function pg_temp.id(n int) returns uuid language sql immutable as
+  $$ select ('99600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
+select pg_temp.agora('2027-01-11 12:00:00');
+create function pg_temp.como(conta int, sql text) returns jsonb language plpgsql as $$
+declare r jsonb; msg text; det text;
+begin
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(conta), 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  begin
+    execute sql into r;
+  exception when sqlstate 'PGRST' then
+    get stacked diagnostics msg = message_text, det = pg_exception_detail;
+    r := msg::jsonb || det::jsonb;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  return r;
+end $$;
+
+-- ── Massa ─────────────────────────────────────────────────────────────────────
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Conta ' || translate(n::text, '0123456789', 'abcdefghij') || 'zq',
+       'c996-' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
+  from unnest(array[1, 2, 8, 9, 11, 12, 13, 14, 15] || array(select generate_series(31, 60))) n;
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(8)), (pg_temp.id(9));
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+select pg_temp.id(n), 'Casa Sintética ' || n, '996000000001' || n, 'food_service', 'Rua Sintética 996', 'POINT(-47.8822 -15.7942)', 'Plano Piloto' from unnest(array[21, 22]) n;
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
+values (pg_temp.id(1), pg_temp.id(21), 'administrador'), (pg_temp.id(2), pg_temp.id(22), 'administrador');
+insert into public.profissional (id, usuario_id, ponto_base)
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[11, 12, 13, 14, 15] || array(select generate_series(31, 60))) n;
+update public.profissional set apresentacao = 'Sobre mim sintético' where id = pg_temp.id(111);
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte,
+                         exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(31), pg_temp.id(21), f.id, '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'Rua Sintética 996', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false,
+       'Recebe Sintético', 'urgencia', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00', 'publicada' from public.funcao f where f.nome = 'garçom';
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+values (pg_temp.id(311), pg_temp.id(31), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(111), '2027-01-10 13:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(411), pg_temp.id(311), 15000, 'pendente');
+insert into public.equipe_confianca (estabelecimento_id, profissional_id) values (pg_temp.id(21), pg_temp.id(111));
+update privado.recurso set ligado = true where chave in ('busca_profissionais', 'perfil_rico');
+update privado.configuracao_app set foto_de_perfil = true;
+delete from vault.secrets where name in ('storage_jwt_secret', 'ler_midia_function_url');
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+select pg_temp.id(m), pg_temp.id(dono), casa, case when casa is null then 'profissional' else 'estabelecimento' end, 'foto_perfil', 'perfil/996-' || m || '.jpg', 'image/jpeg', 1000, 'aprovada'
+  from (select 51 as m, 11 as dono, null::uuid as casa union all select 52, 1, pg_temp.id(21) union all select 500 + n, n, null from generate_series(31, 60) n) x;
+
+create temp table g (k text primary key, v jsonb);
+create function pg_temp.denunciar(chave text, conta int, corpo jsonb) returns jsonb language plpgsql as $$
+declare r jsonb;
+begin
+  r := pg_temp.como(conta, 'select public.denunciar(' ||
+    (select string_agg(format('%I => %L', k, v), ', ')
+       from jsonb_each_text(jsonb_build_object('relato', 'Relato sintético de teste', 'chave', gen_random_uuid(), 'motivo', 'outro') || corpo) e (k, v)) || ')');
+  insert into g values (denunciar.chave, r);
+  return r;
+end $$;
+create function pg_temp.pessoa(n int, extra jsonb default '{}') returns jsonb language sql as
+  $$ select jsonb_build_object('alvo_tipo', 'profissional', 'alvo_id', pg_temp.id(100 + n)) || extra $$;
+create function pg_temp.casa(extra jsonb default '{}') returns jsonb language sql as
+  $$ select jsonb_build_object('alvo_tipo', 'estabelecimento', 'alvo_id', pg_temp.id(21)) || extra $$;
+create function pg_temp.oc(k text) returns uuid language sql as $$ select (v ->> 'ocorrencia_id')::uuid from g where g.k = oc.k $$;
+create function pg_temp.det(k text) returns privado.denuncia_detalhe language sql as $$ select d from privado.denuncia_detalhe d where d.ocorrencia_id = pg_temp.oc(k) $$;
+create function pg_temp.esc(k text) returns privado.conteudo_escondido language sql as
+  $$ select e from privado.conteudo_escondido e where e.id = (pg_temp.det(k)).escondido_id $$;
+create function pg_temp.foto(m int) returns text language sql as $$ select estado from privado.midia where id = pg_temp.id(m) $$;
+-- Denuncia a foto da pessoa n (ou 11, a 51) e diz o que o servidor fez e como ela ficou.
+create function pg_temp.f(chave text, conta int, n int, extra jsonb default '{}') returns text language plpgsql as $$
+declare m int := case n when 11 then 51 else 500 + n end;
+begin
+  perform pg_temp.denunciar(chave, conta, pg_temp.pessoa(n, jsonb_build_object('midia_id', pg_temp.id(m), 'parece_menor', 'nao') || extra));
+  return coalesce((pg_temp.det(chave)).automatico, '-') || ' ' || pg_temp.foto(m);
+end $$;
+create function pg_temp.tenta(sql text) returns text language plpgsql as $$
+declare r jsonb;
+begin
+  execute sql into r;
+  return r::text;
+exception when sqlstate 'PGRST' then
+  return (sqlerrm::jsonb ->> 'code') || ' ' || coalesce(sqlerrm::jsonb ->> 'details', '-');
+end $$;
+create function pg_temp.decidir(k text, decisao text, regra text default 'ofensa', outras text[] default '{}', op int default 8) returns text language plpgsql as $$
+declare
+  c text := format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L, %L, %%L, false, %L)', pg_temp.oc(k), decisao, 'A foto mostra o salão vazio', pg_temp.id(op),
+                   (select coalesce(array_agg(pg_temp.oc(x)), '{}') from unnest(outras) x), case decisao when 'retirar' then regra end);
+  v text := pg_temp.tenta(format(c, null));
+begin
+  if v like '{%' and v::jsonb ? 'confirmacao' then v := pg_temp.tenta(format(c, v::jsonb ->> 'confirmacao')); end if;
+  return case when v like '{%' then concat_ws(' ', v::jsonb ->> 'decisao', v::jsonb ->> 'confirmada', v::jsonb ->> 'conteudo_no_ar') else v end;
+end $$;
+-- Como quem opera faz: pede, lê o e-mail e confirma com o código dele. `ma_fe_previa` é só o primeiro passo.
+create function pg_temp.ma_fe_previa(k text, sim boolean default true, op int default 8, motivo text default 'O relato descreve um fato que não aconteceu', codigo text default null) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_reconhecer_ma_fe(%L, %L, %L, %L, %L)', pg_temp.oc(k), motivo, pg_temp.id(op), sim, codigo)) $$;
+create function pg_temp.ma_fe(k text, sim boolean default true, op int default 8, motivo text default 'O relato descreve um fato que não aconteceu') returns text language plpgsql as $$
+declare v text := pg_temp.ma_fe_previa(k, sim, op, motivo);
+begin
+  if v like '{%' and v::jsonb ? 'confirmacao' then v := pg_temp.ma_fe_previa(k, sim, op, motivo, v::jsonb ->> 'confirmacao'); end if;
+  return v;
+end $$;
+create function pg_temp.separar(k text, sim boolean) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_separar_denuncia(%L, %L, %L, %L)', pg_temp.oc(k), 'Olhada por uma pessoa, caso sintético', pg_temp.id(8), sim)) $$;
+create function pg_temp.encerrar(k text) returns text language sql as
+  $$ select left(pg_temp.tenta(format('select privado.operacao_encerrar_denuncia(%L, %L, %L)', pg_temp.oc(k), 'Analisada, caso sintético', pg_temp.id(8))), 40) $$;
+create function pg_temp.avisos(codigo text) returns int language sql as
+  $$ select count(*)::int from pgmq.q_email q where q.message ->> 'tipo' = 'alerta' and q.message ->> 'codigo' like codigo $$;
+create temp table carta (n serial, tipo text, para int, dados jsonb);
+create function pg_temp.correio() returns text language plpgsql as $$
+declare q record; d jsonb; de_onde int := coalesce((select max(n) from carta), 0);
+begin
+  for q in select msg_id, message from pgmq.q_email order by msg_id loop
+    if q.message ->> 'tipo' in ('conteudo_escondido', 'decisao_conteudo', 'decisao_denuncia', 'ma_fe') then
+      d := privado.dados_do_email_da_decisao(q.message ->> 'tipo', coalesce(q.message ->> 'escondido_id', q.message ->> 'ocorrencia_id')::uuid);
+      if d ? 'aguardar' then continue; end if;
+      if d is not null then
+        insert into carta (tipo, para, dados) values (d ->> 'modelo', (regexp_match(d ->> 'para', '^c996-(\d+)@frila.test$'))[1]::int, d);
+        perform privado.registrar_email_da_decisao(q.message ->> 'tipo', coalesce(q.message ->> 'escondido_id', q.message ->> 'ocorrencia_id')::uuid);
+      end if;
+    end if;
+    perform pgmq.delete('email', q.msg_id);
+  end loop;
+  return coalesce((select string_agg(tipo || '>' || para, ' ' order by tipo, para) from carta where n > de_onde), 'nada');
+end $$;
+create function pg_temp.email(k text) returns jsonb language sql as $$ select privado.dados_do_email(pg_temp.oc(k)) $$;
+create function pg_temp.regra(oc uuid, r text) returns text language sql as
+  $$ select pg_temp.tenta(format('select to_jsonb(privado.operacao_gravar_regra(%L, %L, %L))', oc, r, pg_temp.id(8))) $$;
+create function pg_temp.arquivo(n int) returns text language sql as $$ select privado.meus_dados(pg_temp.id(n)) ->> 'decisoes' $$;
+-- A foto que duas denúncias comuns ocultaram com a chave desligada, e que a reanálise depois recusou.
+create function pg_temp.caminho_antigo(k text, n int) returns text language plpgsql as $$
+begin
+  perform pg_temp.f(k, 12, n), pg_temp.f(k || '_b', 13, n);
+  if pg_temp.foto(500 + n) <> 'ocultada' then return 'não ocultou'; end if;
+  update privado.midia set estado = 'recusada' where id = pg_temp.id(500 + n);
+  delete from pgmq.q_moderacao_midia;
+  return pg_temp.foto(500 + n) || ' ' || coalesce((pg_temp.det(k)).escondido_id::text, 'sem registro');
+end $$;
+
+-- ── A. A regra na foto retirada com a chave desligada ─────────────────────────
+select is(pg_temp.caminho_antigo('antiga', 31), 'recusada sem registro', 'A1 partida: duas denúncias e a reanálise, sem decisão de denúncia urgente');
+select ok(pg_temp.arquivo(31) like '%seção 8 dos Termos%', 'A2 partida: sem regra, o arquivo cita a seção 8');
+select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'falta_liberar_o_caso regra', 'A3 ninguém olhou: recusa');
+select ok(pg_temp.separar('antiga', false) like '%"mudou": false%', 'A4 liberar sem ter separado não muda nada');
+select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'falta_liberar_o_caso regra', 'A5 nem vale como ter olhado');
+select ok(pg_temp.separar('antiga', true) like '%"separada": true%', 'A6 separa');
+select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'falta_liberar_o_caso regra', 'A7 separado: recusa');
+select is(pg_temp.arquivo(31), '[]', 'A8 e, enquanto está separado, o arquivo não traz a retirada');
+select ok(pg_temp.separar('antiga', false) like '%"mudou": true%', 'A9 uma pessoa olhou e liberou');
+select is((select count(*)::int from public.ocorrencia o where o.autor_id = pg_temp.id(8) and o.motivo like 'Caso visto%' || pg_temp.oc('antiga') || '%'), 1, 'A10 e ficou registrado quem foi');
+select is(array[pg_temp.foto(531), pg_temp.correio()], array['recusada', 'nada'], 'A11 a foto não volta ao ar, e ninguém recebe e-mail');
+select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'true', 'A12 agora a regra se grava');
+select is(pg_temp.arquivo(31), '["Conteúdo retirado em 11/01/2027, porque as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes. Você pode contestar."]', 'A13 e o arquivo diz a frase do J38, sem a seção 8');
+select pg_temp.separar('antiga', true);
+select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'falta_liberar_o_caso regra', 'A14 separado de novo, volta a recusar');
+select is(pg_temp.caminho_antigo('outra', 32), 'recusada sem registro', 'A15 partida: outra foto');
+select is(array[pg_temp.regra(pg_temp.oc('outra'), 'ofensa'), pg_temp.regra(pg_temp.oc('outra'), 'inventada')], array['true', 'campo_invalido regra'], 'A16 as outras regras seguem sem essa exigência, e a desconhecida é recusada');
+
+-- ── B. Vaga e texto, sem denúncia ─────────────────────────────────────────────
+insert into g select 'texto', privado.operacao_moderar_texto(pg_temp.id(31), 'ocultar', 'Teste sintético', pg_temp.id(8));
+insert into g select 'vaga', privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Teste sintético', pg_temp.id(8));
+select is((select count(*)::int from jsonb_array_elements_text(pg_temp.arquivo(1)::jsonb) x where x like '%seção 8 dos Termos%'), 2, 'B1 partida: as duas retiradas citam a seção 8');
+select is(array(select pg_temp.regra(pg_temp.oc(k), 'crianca') from unnest(array['texto', 'vaga']) k), array['campo_invalido regra', 'campo_invalido regra'], 'B2 sem denúncia, a regra é recusada');
+select throws_like(format('select privado.operacao_gravar_regra(%L, %L, %L)', pg_temp.oc('texto'), 'crianca', pg_temp.id(8)), '%tirar-do-arquivo <ocorrencia> <operador>%', 'B3 e a mensagem diz o que fazer');
+select privado.operacao_tirar_do_arquivo(pg_temp.oc('texto'), pg_temp.id(8));
+select is(jsonb_array_length(pg_temp.arquivo(1)::jsonb), 1, 'B4 tirada do arquivo, só a outra fica');
+select privado.operacao_tirar_do_arquivo(pg_temp.oc('vaga'), pg_temp.id(8));
+select is(pg_temp.arquivo(1), '[]', 'B5 e, tiradas as duas, nem a seção 8 nem frase nenhuma delas');
+select ok(privado.meus_dados(pg_temp.id(1))::text not like all (array['%seção 8%', '%Conteúdo retirado%', '%crianças e adolescentes%']), 'B6 em nenhuma parte do arquivo');
+
+-- ── C. Má-fé desfeita: o que mudou ────────────────────────────────────────────
+update privado.denuncia_urgente_condicao set cumprida_em = privado.agora();
+select privado.mudar_denuncia_urgente(true, 'Teste sintético');
+select is(array(select pg_temp.f('c' || n, 2, n) || ' ' || left(pg_temp.decidir('c' || n, 'manter'), 6) from generate_series(41, 45) n), array_fill('escondeu ocultada manter'::text, array[5]), 'C1 partida: cinco denúncias não confirmadas');
+delete from pgmq.q_email;
+select pg_temp.ma_fe('c41');
+select is(pg_temp.correio(), 'ma_fe>2', 'C2 a primeira');
+select ok(pg_temp.ma_fe('c41', false) like '%"modelo": "ma_fe_desfeita"%', 'C3 desfeita sem nunca ter perdido o efeito: a prévia não fala dele');
+select is(pg_temp.correio(), 'ma_fe_desfeita>2', 'C4 nem o e-mail');
+select is((select row(ma_fe_desfeita, ma_fe_desfeita_ate)::text from privado.denuncia_detalhe where ocorrencia_id = pg_temp.oc('c41')), '(nenhum,)', 'C5 e fica gravado que nada mudou');
+
+select pg_temp.agora('2027-01-20 12:00:00');
+select pg_temp.ma_fe('c41');
+select is((select row(ma_fe_desfeita, ma_fe_desfeita_ate)::text from privado.denuncia_detalhe where ocorrencia_id = pg_temp.oc('c41')), '(,)', 'C6 reconhecida de novo, o que se gravou ao desfazer sai');
+select pg_temp.agora('2027-02-01 12:00:00');
+select pg_temp.ma_fe('c42');
+select pg_temp.correio();
+select ok(pg_temp.ma_fe('c42', false) like '%"modelo": "ma_fe_desfeita_voltou"%', 'C7 eram duas e ficou uma: a prévia já diz que voltou');
+-- Outra decisão antes de o e-mail sair não muda o que esta fez.
+select pg_temp.ma_fe('c43');
+select ok(privado.sem_automatico_ate(pg_temp.id(2)) is not null, 'C8 partida: outra decisão tirou o efeito de novo');
+select is(pg_temp.correio(), 'ma_fe_desfeita_voltou>2 ma_fe_sem_automatico>2', 'C9 o e-mail da desfeita diz o que ela fez, e o da outra, o que a outra fez');
+
+-- Três: a data conta das duas mais novas.
+select pg_temp.agora('2027-02-10 12:00:00');
+select pg_temp.ma_fe('c44');
+select pg_temp.correio();
+select is((select row(dados ->> 'vezes', (dados ->> 'ate')::timestamptz)::text from carta order by n desc limit 1), row('3', timestamptz '2027-05-02 12:00+00')::text, 'C10 a terceira: três vezes, até 90 dias depois da mais antiga das duas mais novas');
+select ok(pg_temp.ma_fe('c43', false) like '%"modelo": "ma_fe_desfeita_continua"%', 'C11 desfeita uma das três: continua sem o efeito');
+select pg_temp.agora('2027-02-11 12:00:00');
+select is(pg_temp.correio(), 'ma_fe_desfeita_continua>2', 'C12 e o e-mail diz isso');
+select is((select (dados ->> 'ate')::timestamptz from carta order by n desc limit 1), timestamptz '2027-04-20 12:00+00', 'C13 com a data recalculada: 90 dias depois da de 20/01, que agora é a mais antiga das duas');
+select is(pg_temp.f('c_ainda', 2, 46), 'ma_fe aprovada', 'C14 e a foto que ela denuncia fica mesmo no ar');
+select pg_temp.ma_fe('c45');
+select pg_temp.correio();
+select is((select dados ->> 'vezes' from carta order by n desc limit 1), '3', 'C15 a desfeita não conta: a seguinte é a terceira, e não a quarta');
+-- Com a chave desligada, nenhuma foto sai do ar sozinha: não há o que dizer que volta.
+select privado.mudar_denuncia_urgente(false, 'Teste sintético');
+select ok(pg_temp.ma_fe('c45', false) like '%"modelo": "ma_fe_desfeita"%', 'C16 com a chave desligada, só diz que a decisão mudou');
+select is(pg_temp.correio(), 'ma_fe_desfeita>2', 'C17 e o e-mail também');
+select privado.mudar_denuncia_urgente(true, 'Teste sintético');
+
+-- ── D. A ordem das frases no arquivo ──────────────────────────────────────────
+select is(array(select left(x, 17) from jsonb_array_elements_text(pg_temp.arquivo(2)::jsonb) with ordinality e (x, n) order by n), array['Em 20/01/2027, a ', 'Em 10/02/2027, a ', 'Até 20/04/2027, a'], 'D1 "Até" vem depois da frase que a causou');
+select pg_temp.f('d1', 11, 47), left(pg_temp.decidir('d1', 'manter'), 6), pg_temp.f('d2', 11, 48), left(pg_temp.decidir('d2', 'manter'), 6);
+select pg_temp.ma_fe('d1'), pg_temp.ma_fe('d2');
+select is(array(select left(x, 17) from jsonb_array_elements_text(pg_temp.arquivo(11)::jsonb) with ordinality e (x, n) order by n), array['Em 11/02/2027, a ', 'Em 11/02/2027, a ', 'Até 12/05/2027, a'], 'D2 também quando tudo é do mesmo dia e da mesma hora');
+-- Uma retirada depois da má-fé vem depois de "Até": ela é de outro assunto e mais nova.
+select pg_temp.agora('2027-02-15 12:00:00');
+select pg_temp.f('d3', 12, 11), left(pg_temp.decidir('d3', 'retirar'), 7);
+select is(array(select left(x, 17) from jsonb_array_elements_text(pg_temp.arquivo(11)::jsonb) with ordinality e (x, n) order by n), array['Em 11/02/2027, a ', 'Em 11/02/2027, a ', 'Até 12/05/2027, a', 'Conteúdo retirado'], 'D3 e fica junto dela, com outra decisão depois');
+
+-- ── E. A denúncia que levou a anular a falta ──────────────────────────────────
+update public.posicao set estado = 'cancelada', falta = true where id = pg_temp.id(311);
+select pg_temp.denunciar('falta', 11, pg_temp.casa(jsonb_build_object('motivo', 'assedio', 'turno_id', pg_temp.id(411))));
+select ok(privado.anular_falta(pg_temp.id(311), 'A casa cancelou, caso sintético', pg_temp.id(8), pg_temp.oc('falta')) @> '{"falta_anulada": true}', 'E1 partida: a equipe anula a falta');
+select ok((select resolvido_em is not null from public.ocorrencia where id = pg_temp.oc('falta')), 'E2 partida: e isso encerra a denúncia');
+select is(pg_temp.ma_fe('falta'), 'denuncia_confirmada -', 'E3 ela se confirmou: não vira má-fé');
+
+-- ── F. Restrições e permissões ────────────────────────────────────────────────
+select throws_ok(sql, '23514', 'new row for relation "denuncia_detalhe" violates check constraint "' || nome || '"', 'F1 ' || nome)
+  from (values ('denuncia_detalhe_ma_fe_desfeita', format('insert into privado.denuncia_detalhe (ocorrencia_id, ma_fe_desfeita) values (%L, ''talvez'')', pg_temp.oc('d1'))),
+               ('denuncia_detalhe_ma_fe_desfeita_ate', format('insert into privado.denuncia_detalhe (ocorrencia_id, ma_fe_desfeita) values (%L, ''continua'')', pg_temp.oc('d1')))) x (nome, sql);
+select ok(not bool_or(has_function_privilege(r, 'privado.recusar_regra_sem_denuncia()', 'execute')), 'F2 o app não executa a função nova') from unnest(array['anon', 'authenticated']) r;
+
+select * from finish();
+rollback;

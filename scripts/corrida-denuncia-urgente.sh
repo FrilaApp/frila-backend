@@ -20,6 +20,7 @@
 # G. O limite do dia: a mesma conta denuncia dez fotos por motivo comum em duas conexões. Saem do ar cinco, nem mais nem menos.
 # H. A mesma conta e a mesma foto em duas conexões, por SEGUNDOS: uma diz qual é a foto, a outra não. A fila da conta vem antes de gravar a
 #    denúncia; depois, uma seguraria a foto e a outra a fila, e cairiam em impasse.
+# I. Três denúncias de má-fé da mesma conta, e a equipe desfaz duas ao mesmo tempo. Uma diz que o efeito continua fora, e a outra, que voltou.
 #
 # Liga a chave no banco LOCAL e a deixa como estava no fim, com tudo o que criou apagado.
 #
@@ -394,6 +395,24 @@ read -r _ outras presas erro_volta < <(grep '^conta: ' "$TMP/sem" || echo "conta
 [ "$certas" -gt 0 ] && [ "$outras" -gt 0 ] || { falhou "$nome: a disputa não aconteceu ($certas e $outras denúncias)"; cat "$TMP/com" "$TMP/sem" >&2; }
 [ "$erradas" = 0 ] && [ "$presas" = 0 ] || falhou "$nome: $((erradas + presas)) de $((certas + erradas + outras + presas)) denúncias caíram ${erro:-} ${erro_volta:-}"
 [ "$falha" = 0 ] && echo "✓ $nome: $certas denúncias que dizem qual é a foto × $outras que não dizem, sem impasse"
+
+# I. Cada conexão desfaz uma e segura a transação por um instante: sem a fila da conta, as duas ainda contariam duas, e ninguém diria que voltou.
+nome="duas má-fés desfeitas"
+for rodada in $(seq 1 "$RODADAS"); do
+  tres=$(psql -c "with t as (select o.id from public.ocorrencia o where o.tipo = 'denuncia' and o.autor_id = '$(id 19)' order by o.id limit 3)
+                  update privado.denuncia_detalhe d set ma_fe_em = privado.agora(), ma_fe_motivo = 'Motivo sintético', ma_fe_avisada = 'reconhecida', ma_fe_desfeita = null, ma_fe_desfeita_ate = null
+                    from t where t.id = d.ocorrencia_id returning d.ocorrencia_id" </dev/null | tr '\n' ' ')
+  read -r uma duas _ <<<"$tres"
+  largada=$(psql -c "select clock_timestamp() + interval '0.3 seconds'" </dev/null)
+  for par in "$uma $EQUIPE1" "$duas $EQUIPE2"; do
+    read -r qual quem <<<"$par"
+    echo "select pg_sleep_until('$largada'); begin; select privado.aplicar_ma_fe('$qual', 'Contestação aceita, caso sintético', '$quem', false) is null; select pg_sleep(0.05); commit;" | psql > "$TMP/$quem" 2>&1 &
+  done
+  wait
+  fim=$(psql -c "select string_agg(d.ma_fe_desfeita, ' ' order by d.ma_fe_desfeita) from privado.denuncia_detalhe d where d.ocorrencia_id in ('$uma', '$duas')" </dev/null)
+  [ "$fim" = "continua voltou" ] || { falhou "$nome, rodada $rodada: $fim, esperava continua voltou"; grep -h ERROR "$TMP/$EQUIPE1" "$TMP/$EQUIPE2" >&2; }
+done
+[ "$falha" = 0 ] && echo "✓ $nome: em $RODADAS disputas, uma continua sem o efeito e a outra diz que voltou"
 
 [ "$falha" = 0 ] && echo "✓ limite do dia: em $RODADAS disputas da mesma conta, cinco fotos fora do ar em cada uma"
 

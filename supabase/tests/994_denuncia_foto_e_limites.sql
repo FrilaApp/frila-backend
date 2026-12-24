@@ -364,7 +364,7 @@ select is((select v - 'ocorrencia_id' from g where k = 'g_perdeu'), (select v - 
 select is(pg_temp.f('g_outra', 2, 51), 'escondeu ocultada', 'G16 só aquela conta perde');
 select pg_temp.correio();
 select ok(pg_temp.ma_fe('nc42', false, motivo => 'A pessoa contestou e tinha razão')::jsonb @> '{"ma_fe": false, "confirmada": true, "em_90_dias": 1, "sem_automatico_ate": null}', 'G17 a equipe volta atrás');
-select is(pg_temp.correio(), 'ma_fe_desfeita>1', 'G17b e avisa');
+select is(pg_temp.correio(), 'ma_fe_desfeita_voltou>1', 'G17b e avisa');
 select ok(pg_temp.ma_fe('nc42', false)::jsonb @> '{"mudou": false}', 'G18 uma vez');
 select is(pg_temp.f('g_voltou', 1, 52), 'escondeu ocultada', 'G19 e a foto denunciada volta a sumir');
 select pg_temp.correio();
@@ -429,7 +429,7 @@ select is(array(select left(pg_temp.tenta(format('select privado.operacao_decidi
 select is(privado.regra_da_comunidade('crianca'), 'proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes', 'H9 o arquivo dos dados diz a mesma frase');
 select ok(privado.decisoes_sobre_conteudo(pg_temp.id(58))::text like '%porque as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes.%', 'H9b e ela chega a quem publicou');
 select is(pg_temp.tenta(format('select to_jsonb(privado.operacao_gravar_regra(%L, %L, %L))', pg_temp.oc('h1'), r, pg_temp.id(8))), quer, 'H9c gravada à parte, a regra ' || r || ': ' || quer)
-  from (values ('crianca', 'campo_invalido regra'), ('ofensa', 'true')) x (r, quer);
+  from (values ('crianca', 'true'), ('ofensa', 'true')) x (r, quer);
 
 select pg_temp.agora('2027-05-10 12:00:00');
 select is((select array_agg(x order by n) from jsonb_array_elements_text(privado.decisoes_sobre_conteudo(pg_temp.id(1))) with ordinality e (x, n) where x like '%má-fé%' or x like 'Até %'),

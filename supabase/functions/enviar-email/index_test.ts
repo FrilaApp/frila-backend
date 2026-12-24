@@ -2356,12 +2356,13 @@ Escondemos a sua foto de perfil no Frila, de forma automática e provisória, en
   assertStringIncludes(denunciaParaEquipe(dados({ motivo: "outro" })).assunto, "até 24 horas com foto, 5 dias úteis sem foto");
 });
 
-Deno.test("má-fé: os textos do J33, palavra por palavra, e nada de quem foi denunciado", () => {
+Deno.test("má-fé: os textos do J33 e do J35 a J37, palavra por palavra, e nada de quem foi denunciado", () => {
   const base = { para: "x@frila.test", protocolo: OCORRENCIA, motivo: "O relato descreve um fato que não aconteceu" };
   const inicio = "Uma pessoa da equipe analisou a denúncia que você enviou, de protocolo 3F2A1B9C, e concluiu que ela foi feita de má-fé. Motivo: O relato descreve um fato que não aconteceu. ";
-  const fim = "Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com. Uma pessoa da equipe responde em até 5 dias úteis.";
+  const fim = "Se você discorda, conteste em até 5 dias úteis pelo e-mail suporte@frilabr.com, com o número do protocolo. Uma pessoa da equipe responde em até 5 dias úteis.";
   const segunda = (vez: string) =>
     `${inicio}Foi a ${vez} vez em 90 dias. Por isso, até 01/05/2027, as fotos que você denunciar esperam a análise da equipe antes de sair do ar. Isso não vale para imagem íntima nem para violência contra a mulher, que continuam com efeito imediato. Você pode continuar denunciando. ${fim}`;
+  const desfeita = "Revimos a decisão sobre a denúncia de protocolo 3F2A1B9C. Resultado: ela não é mais considerada de má-fé. Motivo: O relato descreve um fato que não aconteceu.";
   // 2h de 02/05 em UTC ainda é dia 1º em Brasília.
   const ate = "2027-05-02T02:00:00+00:00";
   for (const [d, corpo] of [
@@ -2369,11 +2370,14 @@ Deno.test("má-fé: os textos do J33, palavra por palavra, e nada de quem foi de
     [{ ...base, modelo: "ma_fe_sem_automatico", vezes: 2, ate }, segunda("segunda")],
     [{ ...base, modelo: "ma_fe_sem_automatico", vezes: 3, ate }, segunda("terceira")],
     [{ ...base, modelo: "ma_fe_sem_automatico", vezes: 7, ate }, segunda("7ª")],
-    [{ ...base, modelo: "ma_fe_desfeita" }, "Revimos a decisão sobre a denúncia de protocolo 3F2A1B9C. Resultado: ela não é mais considerada de má-fé. Motivo: O relato descreve um fato que não aconteceu."],
+    [{ ...base, modelo: "ma_fe_sem_automatico", vezes: 4, ate }, segunda("quarta")],
+    [{ ...base, modelo: "ma_fe_desfeita" }, desfeita],
+    [{ ...base, modelo: "ma_fe_desfeita_voltou" }, `${desfeita} Com isso, as fotos que você denunciar voltam a poder sair do ar na hora, antes da análise da equipe.`],
+    [{ ...base, modelo: "ma_fe_desfeita_continua", ate }, `${desfeita} Mesmo assim, até 01/05/2027, as fotos que você denunciar esperam a análise da equipe antes de sair do ar, por causa de outras decisões. Isso não vale para imagem íntima nem para violência contra a mulher, que continuam com efeito imediato.`],
   ] as Array<[DadosDaDecisao, string]>) {
     assertEquals(decisaoSobreConteudo(d), { assunto: "Decisão da equipe sobre o protocolo 3F2A1B9C", texto: `${ABERTURA_PROTOCOLO}\n\n${corpo}${FIM}` }, d.modelo);
   }
-  for (const d of [{ modelo: "ma_fe", motivo: undefined }, { modelo: "ma_fe", protocolo: undefined }, { modelo: "ma_fe_sem_automatico" }, { modelo: "ma_fe_sem_automatico", vezes: 1, ate }, { modelo: "ma_fe_sem_automatico", vezes: 2, ate: "x" }, { modelo: "ma_fe_outra" }]) {
+  for (const d of [{ modelo: "ma_fe", motivo: undefined }, { modelo: "ma_fe", protocolo: undefined }, { modelo: "ma_fe_sem_automatico" }, { modelo: "ma_fe_sem_automatico", vezes: 1, ate }, { modelo: "ma_fe_sem_automatico", vezes: 2, ate: "x" }, { modelo: "ma_fe_outra" }, { modelo: "ma_fe_desfeita_continua" }, { modelo: "ma_fe_desfeita_outra", ate }]) {
     assertEquals(decisaoSobreConteudo({ ...base, ...d }), null, JSON.stringify(d));
   }
 });
