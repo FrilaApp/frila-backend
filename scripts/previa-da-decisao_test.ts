@@ -18,5 +18,9 @@ Deno.test("prévia: mostra o e-mail de cada lado como ele sai", () => {
 Deno.test("prévia: diz quando um lado não recebe, quando é cedo, e para se faltar texto", () => {
   assertStringIncludes(previa({ emails: [{ lado: "quem_denunciou", modelo: "denuncia_fora", para: "", protocolo: PROTOCOLO }] }), "A QUEM PUBLICOU: nenhum e-mail");
   assert(previa({ emails: [{ lado: "quem_publicou", modelo: "", para: "", aguardar: true }] }).includes("Espere um minuto"));
+  assertStringIncludes(previa({ emails: [] }), "A QUEM DENUNCIOU: nenhum e-mail");
+  const maFe = previa({ emails: [{ lado: "quem_denunciou", modelo: "ma_fe", para: "", protocolo: PROTOCOLO, motivo: "O relato descreve um fato que não aconteceu" }] });
+  assertStringIncludes(maFe, "A QUEM PUBLICOU: nenhum e-mail");
+  assertStringIncludes(maFe, "── A QUEM DENUNCIOU\nAssunto: Decisão da equipe sobre o protocolo 3F2A1B9C\n\nOlá!");
   assertThrows(() => previa({ emails: [{ lado: "quem_publicou", modelo: "retirado", para: "", conteudo: "foto_perfil", regra: null }] }), Error, "não confirme");
 });
