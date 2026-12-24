@@ -125,6 +125,8 @@ info:
     `painel_estabelecimento` (`profissional` de cada posição) traz sempre `id`, `tipo`, `nome`, `funcoes` e `reputacao`,
     para qualquer leitor. Os campos do perfil completo, todos opcionais em `PerfilPublico`, deixam de vir nessas duas
     respostas; continuam em `/rpc/perfil_publico`. Nenhum campo muda de tipo.
+    `criar_conta` passa a recusar `nome` com telefone, e-mail, link, rede social ou chave Pix, com o erro que já
+    existe: `422 campo_invalido`, `details: nome`.
 
     **Versão 0.2.133, de 24/12/2026.** O bloqueio não mexe no turno já confirmado; vale dali em diante. Nenhum campo e
     nenhum código de erro novos: três operações deixam de responder `404 nao_encontrado` por causa do bloqueio.
@@ -2605,6 +2607,10 @@ paths:
         nunca a data vinda do aparelho nem identificador do sistema — e não os devolve: são
         prova de conformidade (ECA Digital), não dado do perfil. Quem não envia o campo é
         cadastrado como hoje.
+
+        **Nome sem contato (0.2.134):** `nome` com telefone, e-mail, link, rede social (`@`) ou chave Pix é
+        recusado com o mesmo `422 campo_invalido` e `details: nome`. A mensagem do app precisa servir aos
+        dois casos, por exemplo "Use só o seu nome". Vale para conta nova.
 
         O `nome` passa pelo filtro de texto da diretriz 1.2 da App Store: termo da lista de
         bloqueio, como palavra inteira, é recusado com `422 campo_invalido` e `details: nome`. A
