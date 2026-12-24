@@ -25,6 +25,8 @@ async function definirComFalhaNoFetch(falha: () => Promise<Response>) {
         return falha();
       },
       db: {
+        abrirTrocaDeSenha: () => Promise.resolve(),
+        senhaMudouNaTroca: () => Promise.resolve(false),
         verificarSessaoOnline: () => {
           registro.verificacoes++;
           return Promise.resolve(true);

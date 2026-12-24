@@ -2,6 +2,10 @@
 //
 // Define ou altera a senha na sessão ativa (via PUT /auth/v1/user), limpa a trava server-authoritative
 // `privado.contas_senha_pendente` e revoga dispositivos confiáveis / outras sessões ativas.
+//
+// O Auth pode gravar a senha e a resposta não chegar (prazo vencido, rede, 5xx). Por isso a troca é aberta no banco antes do PUT
+// (`privado.abrir_troca_de_senha`). Sem resposta, a função confere se a senha mudou: se mudou, conclui; se não dá para saber,
+// responde 503 e deixa a troca aberta. O pedido seguinte com a mesma senha recebe `same_password` do Auth e conclui o que faltou.
 
 import postgres from "npm:postgres@3.4.4";
 import { extrairBearerToken } from "../_compartilhado/auth.ts";
@@ -17,6 +21,10 @@ import {
 
 export interface DefinirSenhaDb {
   verificarSessaoOnline(usuarioId: string, sessionId: string | null): Promise<boolean>;
+  /** Guarda a impressão da senha de agora, antes de pedir a troca ao Auth. */
+  abrirTrocaDeSenha(usuarioId: string): Promise<void>;
+  /** A senha de agora já não é a de antes da troca aberta. */
+  senhaMudouNaTroca(usuarioId: string): Promise<boolean>;
   concluirDefinicaoSenha(
     usuarioId: string,
     sessionId: string | null,
@@ -44,6 +52,13 @@ function criarDbSql(dbUrl: string): DefinirSenhaDb & { fechar(): Promise<void> }
       `;
       return Boolean(row?.permitido);
     },
+    async abrirTrocaDeSenha(usuarioId) {
+      await sql`select privado.abrir_troca_de_senha(${usuarioId}::uuid)`;
+    },
+    async senhaMudouNaTroca(usuarioId) {
+      const [row] = await sql`select privado.senha_mudou_na_troca(${usuarioId}::uuid) as mudou`;
+      return row?.mudou === true;
+    },
     async concluirDefinicaoSenha(usuarioId, sessionId, manterTokenHash) {
       const [row] = await sql`
         select privado.concluir_definicao_senha(
@@ -58,6 +73,22 @@ function criarDbSql(dbUrl: string): DefinirSenhaDb & { fechar(): Promise<void> }
       await sql.end({ timeout: 2 }).catch(() => {});
     },
   };
+}
+
+/** Se a senha entrou na troca aberta; `null` quando o banco não respondeu. */
+async function senhaEntrou(db: DefinirSenhaDb, usuarioId: string): Promise<boolean | null> {
+  try {
+    return await db.senhaMudouNaTroca(usuarioId);
+  } catch {
+    return null;
+  }
+}
+
+/** 503 do contrato, com o convite a repetir o mesmo pedido. */
+function tentarDeNovo(): Response {
+  const res = recusa(503, "indisponivel");
+  res.headers.set("Retry-After", "5");
+  return res;
 }
 
 export async function tratarDefinirSenha(req: Request, deps: DefinirSenhaDeps = {}): Promise<Response> {
@@ -145,39 +176,67 @@ export async function tratarDefinirSenha(req: Request, deps: DefinirSenhaDeps = 
       return recusa(401, "dispositivo_nao_verificado");
     }
 
-    const resPut = await fetchFn(`${supabaseUrl}/auth/v1/user`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${accessToken}`,
-        "apikey": anonKey,
-      },
-      body: JSON.stringify({ password: novaSenha }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    try {
+      await db.abrirTrocaDeSenha(user.id);
+    } catch {
+      // Sem a troca aberta, um PUT sem resposta não poderia ser concluído depois: melhor não pedir.
+      return tentarDeNovo();
+    }
 
-    if (resPut.status === 429) return recusa(429, "limite_excedido");
-    if (resPut.status >= 500) return recusa(503, "indisponivel");
+    let resPut: Response | null;
+    try {
+      resPut = await fetchFn(`${supabaseUrl}/auth/v1/user`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${accessToken}`,
+          "apikey": anonKey,
+        },
+        body: JSON.stringify({ password: novaSenha }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      resPut = null;
+    }
 
-    const bodyPut = await resPut.json().catch(() => ({})) as Record<string, unknown>;
-    if (!resPut.ok) {
+    if (resPut?.status === 429) return recusa(429, "limite_excedido");
+    if (!resPut || resPut.status >= 500) {
+      // Sem desfecho: a senha pode ter entrado ou não.
+      if (!await senhaEntrou(db, user.id)) return tentarDeNovo();
+    } else if (!resPut.ok) {
+      const bodyPut = await resPut.json().catch(() => ({})) as Record<string, unknown>;
       const code = String(bodyPut.error_code ?? bodyPut.code ?? "").toLowerCase();
       if (code === "reauthentication_needed") return recusa(401, "reautenticacao_necessaria");
       if (resPut.status === 401 || resPut.status === 403) return recusa(401, "nao_autenticado");
-      if (code === "same_password") return recusa(422, "senha_igual", "nova_senha");
-      if (code === "weak_password") return recusa(422, "senha_fraca", "nova_senha");
-      return recusa(422, "campo_invalido", "nova_senha");
+      if (code === "same_password") {
+        // A mesma senha é recusa, menos quando ela entrou numa troca que ficou sem conclusão.
+        const entrou = await senhaEntrou(db, user.id);
+        if (entrou === null) return tentarDeNovo();
+        if (!entrou) return recusa(422, "senha_igual", "nova_senha");
+      } else if (code === "weak_password") {
+        return recusa(422, "senha_fraca", "nova_senha");
+      } else {
+        return recusa(422, "campo_invalido", "nova_senha");
+      }
     }
 
     const manterTokenHash = manterDispositivoAtual && deviceTokenAtual && pepper
       ? await hashTokenDispositivo(deviceTokenAtual, pepper)
       : null;
 
-    const resDb = await db.concluirDefinicaoSenha(user.id, sessionId, manterTokenHash);
+    let resDb: { dispositivos_revogados: number };
+    try {
+      resDb = await db.concluirDefinicaoSenha(user.id, sessionId, manterTokenHash);
+    } catch {
+      // A senha entrou e o resto não: a troca segue aberta, e o próximo pedido conclui.
+      return tentarDeNovo();
+    }
 
     // Opcionalmente renova a sessão para já entregar o JWT com precisa_definir_senha = false.
+    // Daqui em diante a troca está concluída: se a renovação falhar, a resposta é a mesma, sem a sessão.
+    const comPrazo: typeof fetch = (url, init) => fetchFn(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     const sessaoRenovada = refreshToken
-      ? await renovarSessaoGoTrue(supabaseUrl, anonKey, refreshToken, fetchFn)
+      ? await renovarSessaoGoTrue(supabaseUrl, anonKey, refreshToken, comPrazo).catch(() => null)
       : null;
 
     return responderJson(200, {
