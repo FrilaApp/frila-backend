@@ -50,7 +50,9 @@ Deno.test("definir-senha: atualiza senha, limpa pendência, revoga dispositivos 
     pepper: "pepper-test",
     db: {
       verificarSessaoOnline: () => Promise.resolve(true),
-      abrirTrocaDeSenha: () => Promise.resolve(),
+      abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+      desistirDaTrocaDeSenha: () => Promise.resolve(),
+      senhaMudouDesde: () => Promise.resolve(false),
       senhaMudouNaTroca: () => Promise.resolve(false),
       concluirDefinicaoSenha: (_uid, _sid, manterHash) => {
         manterHashRecebido = manterHash;
@@ -83,7 +85,9 @@ Deno.test("definir-senha: sem refresh_token devolve sessao=null, trata reauthent
     anonKey: "anon-test",
     db: {
       verificarSessaoOnline: () => Promise.resolve(true),
-      abrirTrocaDeSenha: () => Promise.resolve(),
+      abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+      desistirDaTrocaDeSenha: () => Promise.resolve(),
+      senhaMudouDesde: () => Promise.resolve(false),
       senhaMudouNaTroca: () => Promise.resolve(false),
       concluirDefinicaoSenha: () => Promise.resolve({ dispositivos_revogados: 1 }),
     },
@@ -108,7 +112,9 @@ Deno.test("definir-senha: sem refresh_token devolve sessao=null, trata reauthent
     anonKey: "anon-test",
     db: {
       verificarSessaoOnline: () => Promise.resolve(true),
-      abrirTrocaDeSenha: () => Promise.resolve(),
+      abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+      desistirDaTrocaDeSenha: () => Promise.resolve(),
+      senhaMudouDesde: () => Promise.resolve(false),
       senhaMudouNaTroca: () => Promise.resolve(false),
       concluirDefinicaoSenha: () => Promise.resolve({ dispositivos_revogados: 0 }),
     },
@@ -135,7 +141,9 @@ Deno.test("definir-senha: sem refresh_token devolve sessao=null, trata reauthent
     anonKey: "anon-test",
     db: {
       verificarSessaoOnline: () => Promise.resolve(false),
-      abrirTrocaDeSenha: () => Promise.resolve(),
+      abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+      desistirDaTrocaDeSenha: () => Promise.resolve(),
+      senhaMudouDesde: () => Promise.resolve(false),
       senhaMudouNaTroca: () => Promise.resolve(false),
       concluirDefinicaoSenha: () => Promise.resolve({ dispositivos_revogados: 0 }),
     },
@@ -164,7 +172,9 @@ Deno.test("definir-senha: sem refresh_token devolve sessao=null, trata reauthent
     pepper: "",
     db: {
       verificarSessaoOnline: () => Promise.resolve(true),
-      abrirTrocaDeSenha: () => Promise.resolve(),
+      abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+      desistirDaTrocaDeSenha: () => Promise.resolve(),
+      senhaMudouDesde: () => Promise.resolve(false),
       senhaMudouNaTroca: () => Promise.resolve(false),
       concluirDefinicaoSenha: () => Promise.resolve({ dispositivos_revogados: 0 }),
     },
@@ -191,7 +201,9 @@ async function recusarDefinirSenha(corpoJson: string) {
       supabaseUrl: "https://proj.supabase.co",
       anonKey: "anon-test",
       db: {
-        abrirTrocaDeSenha: () => Promise.resolve(),
+        abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+        desistirDaTrocaDeSenha: () => Promise.resolve(),
+        senhaMudouDesde: () => Promise.resolve(false),
         senhaMudouNaTroca: () => Promise.resolve(false),
         verificarSessaoOnline: () => {
           chamadas++;

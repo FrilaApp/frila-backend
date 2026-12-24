@@ -5,7 +5,7 @@
 import { assertEquals } from "jsr:@std/assert@1.0.19";
 import { type DefinirSenhaDb, tratarDefinirSenha } from "./index.ts";
 
-type Falha = "grava_e_nao_responde" | "nao_grava_e_nao_responde" | "grava_depois_e_nao_responde" | "grava_e_504" | "nao_grava_e_500";
+type Falha = "atrasada_entra_e_nao_responde" | "429" | "401" | "weak_password" | "validation_failed" | "reauthentication_needed" | "grava_e_nao_responde" | "nao_grava_e_nao_responde" | "grava_depois_e_nao_responde" | "grava_e_504" | "nao_grava_e_500";
 
 class Mundo {
   senha = "SenhaAntiga1!";
@@ -22,8 +22,18 @@ class Mundo {
     verificarSessaoOnline: () => Promise.resolve(true),
     abrirTrocaDeSenha: () => {
       this.talvezCaia("abrirTrocaDeSenha");
+      const abertaAgora = this.antes === null;
       this.antes ??= this.senha;
+      return Promise.resolve({ impressao: this.senha, abertaAgora });
+    },
+    desistirDaTrocaDeSenha: (_id, impressao) => {
+      this.talvezCaia("desistirDaTrocaDeSenha");
+      if (this.antes === impressao) this.antes = null;
       return Promise.resolve();
+    },
+    senhaMudouDesde: (_id, impressao) => {
+      this.talvezCaia("senhaMudouDesde");
+      return Promise.resolve(this.senha !== impressao);
     },
     senhaMudouNaTroca: () => {
       this.talvezCaia("senhaMudouNaTroca");
@@ -52,6 +62,11 @@ class Mundo {
     const nova = JSON.parse(String(init?.body)).password as string;
     const falha = this.falhas.shift();
     if (falha === "nao_grava_e_500") return Promise.resolve(new Response("{}", { status: 500 }));
+    if (falha === "429" || falha === "401") return Promise.resolve(new Response("{}", { status: Number(falha) }));
+    if (falha === "weak_password" || falha === "validation_failed" || falha === "reauthentication_needed") {
+      return Promise.resolve(Response.json({ code: 422, error_code: falha }, { status: 422 }));
+    }
+    if (falha === "atrasada_entra_e_nao_responde") this.authTermina();
     if (falha === "grava_depois_e_nao_responde") this.atrasada = nova;
     if (falha === "grava_e_nao_responde" || falha === "grava_e_504") this.senha = nova;
     if (falha === "grava_e_504") return Promise.resolve(new Response("{}", { status: 504 }));
@@ -166,7 +181,7 @@ Deno.test("definir-senha: sem conseguir abrir a troca, a senha nem é pedida ao 
 Deno.test("definir-senha: o banco cai na conferência: 503, sem dizer que a senha é igual", async () => {
   const m = new Mundo();
   m.falhas = ["grava_e_nao_responde"];
-  m.falhasDoBanco.add("senhaMudouNaTroca");
+  m.falhasDoBanco.add("senhaMudouDesde");
   assertEquals(await m.pedir(NOVA), DE_NOVO);
   m.falhasDoBanco.add("senhaMudouNaTroca");
   assertEquals(await m.pedir(NOVA), DE_NOVO);
@@ -179,4 +194,75 @@ Deno.test("definir-senha: a troca concluída responde 200 mesmo se a renovação
   m.renovacaoCai = true;
   assertEquals(await m.pedir(NOVA, { refresh_token: "rt" }), OK);
   assertEquals(m.fim, CONCLUIDA);
+});
+
+// ── A senha que entrou não é a deste pedido ─────────────────────────────────────
+const OUTRA = "OutraSenhaForte456!";
+
+Deno.test("definir-senha: a 1ª senha entra atrasada, a 2ª não é gravada e não tem resposta: 503, e nada é concluído com a senha errada", async () => {
+  for (const falha of ["nao_grava_e_nao_responde", "nao_grava_e_500"] as const) {
+    const m = new Mundo();
+    m.falhas = ["grava_depois_e_nao_responde"];
+    assertEquals(await m.pedir(NOVA), DE_NOVO);
+    m.authTermina();
+    m.falhas = [falha];
+    assertEquals(await m.pedir(OUTRA), DE_NOVO, falha);
+    assertEquals(m.fim, { senha: NOVA, pendencia: true, outrosAparelhos: 2, trocaAberta: true }, falha);
+    // Repetir a 2ª troca de verdade; a conta termina com a senha que a pessoa pediu por último.
+    assertEquals(await m.pedir(OUTRA), OK, falha);
+    assertEquals(m.fim, { ...CONCLUIDA, senha: OUTRA }, falha);
+  }
+});
+
+Deno.test("definir-senha: a 1ª senha entra DURANTE a 2ª, que não tem resposta: o 200 só sai com a senha deste pedido valendo", async () => {
+  const m = new Mundo();
+  m.falhas = ["grava_depois_e_nao_responde"];
+  assertEquals(await m.pedir(NOVA), DE_NOVO);
+  m.falhas = ["atrasada_entra_e_nao_responde"];
+  assertEquals(await m.pedir(OUTRA), OK);
+  assertEquals(m.fim, { ...CONCLUIDA, senha: OUTRA });
+});
+
+Deno.test("definir-senha: a senha mudou e a confirmação do Auth não chega ou é recusada: 503, sem concluir", async () => {
+  for (const segunda of ["nao_grava_e_nao_responde", "nao_grava_e_500", "429", "401"] as const) {
+    const m = new Mundo();
+    m.falhas = ["grava_e_nao_responde", segunda];
+    assertEquals(await m.pedir(NOVA), DE_NOVO, segunda);
+    assertEquals(m.fim, { senha: NOVA, pendencia: true, outrosAparelhos: 2, trocaAberta: true }, segunda);
+    assertEquals(await m.pedir(NOVA), OK, segunda);
+    assertEquals(m.fim, CONCLUIDA, segunda);
+  }
+});
+
+// ── A troca que o Auth recusou não fica aberta ──────────────────────────────────
+const RECUSAS = [["429", 429, "limite_excedido"], ["401", 401, "nao_autenticado"], ["reauthentication_needed", 401, "reautenticacao_necessaria"], [
+  "weak_password",
+  422,
+  "senha_fraca",
+], ["validation_failed", 422, "campo_invalido"]] as const;
+
+for (const [falha, status, code] of RECUSAS) {
+  Deno.test(`definir-senha: recusa ${falha}: a troca deste pedido é fechada; a de um pedido anterior sem desfecho fica`, async () => {
+    const m = new Mundo();
+    m.falhas = [falha];
+    const r = await m.pedir(NOVA);
+    assertEquals([r.status, r.code], [status, code]);
+    assertEquals(m.fim.trocaAberta, false);
+
+    m.falhas = ["grava_depois_e_nao_responde", falha];
+    assertEquals(await m.pedir(NOVA), DE_NOVO);
+    assertEquals((await m.pedir(NOVA)).code, code);
+    assertEquals(m.fim.trocaAberta, true);
+    m.authTermina();
+    assertEquals(await m.pedir(NOVA), OK, "a senha que entrou atrasada ainda é concluída");
+    assertEquals(m.fim, CONCLUIDA);
+  });
+}
+
+Deno.test("definir-senha: senha_igual fecha a troca deste pedido, e o banco fora ao fechar não muda a resposta", async () => {
+  const m = new Mundo();
+  assertEquals((await m.pedir("SenhaAntiga1!")).code, "senha_igual");
+  assertEquals(m.fim.trocaAberta, false);
+  m.falhasDoBanco.add("desistirDaTrocaDeSenha");
+  assertEquals((await m.pedir("SenhaAntiga1!")).code, "senha_igual");
 });

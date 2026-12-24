@@ -46,7 +46,9 @@ function requisicao(): Request {
 
 const db = {
   verificarSessaoOnline: () => Promise.resolve(true),
-  abrirTrocaDeSenha: () => Promise.resolve(),
+  abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+  desistirDaTrocaDeSenha: () => Promise.resolve(),
+  senhaMudouDesde: () => Promise.resolve(false),
   senhaMudouNaTroca: () => Promise.resolve(false),
   concluirDefinicaoSenha: () => Promise.resolve({ dispositivos_revogados: 0 }),
 };
