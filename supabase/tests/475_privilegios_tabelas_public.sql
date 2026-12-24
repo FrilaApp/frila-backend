@@ -59,7 +59,7 @@ select is(
   'anon não tem privilégio MAINTAIN em nenhuma tabela de public');
 
 -- ── 2. Authenticated mantém SELECT sob RLS nas 26 tabelas de produto ───────────
--- Por coluna: em `turno`, as duas de metros ficam fora (0.2.131, teste 952).
+-- Por coluna: em `turno`, as duas de metros ficam fora (0.2.132, teste 952).
 
 select is(
   (select count(*)::int from pg_class c

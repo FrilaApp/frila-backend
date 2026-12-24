@@ -1,6 +1,6 @@
 -- 952_casa_sem_metros_do_checkin.sql
 --
--- Contrato 0.2.131: os metros entre o profissional e o local, na chegada e na saída, são só dele. A casa sabe se a presença
+-- Contrato 0.2.132: os metros entre o profissional e o local, na chegada e na saída, são só dele. A casa sabe se a presença
 -- está confirmada e como, sem o número.
 --   A  o profissional continua a receber os metros do próprio turno
 --   B  a casa recebe o campo nulo em meus_turnos, na exportação e ao confirmar a chegada

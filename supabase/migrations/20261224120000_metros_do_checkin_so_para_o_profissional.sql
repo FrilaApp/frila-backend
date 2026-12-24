@@ -1,4 +1,4 @@
--- Os metros da chegada e da saída são só do profissional (contrato 0.2.131).
+-- Os metros da chegada e da saída são só do profissional (contrato 0.2.132).
 --
 -- A casa precisa saber se a presença está confirmada e como (`checkin_tipo`, `verificacao`), não a quantos metros a
 -- pessoa estava. Os campos continuam nas respostas, nulos para a casa: nenhum app instalado quebra. O servidor segue
@@ -88,7 +88,7 @@ begin
       'tipo',          v_t.checkin_tipo,
       'verificacao',   v_t.verificacao,
       'registrado_em', v_t.checkin_em,
-      'distancia_m',   null);  -- 0.2.131: os metros são só do profissional
+      'distancia_m',   null);  -- 0.2.132: os metros são só do profissional
   end if;
 
   -- Posição cancelada vem antes da trava de prazo (409 vaga_encerrada, posicao_cancelada).
@@ -114,5 +114,5 @@ begin
     'tipo',          v_t.checkin_tipo,
     'verificacao',   v_t.verificacao,
     'registrado_em', v_t.checkin_em,
-    'distancia_m',   null);  -- 0.2.131: os metros são só do profissional
+    'distancia_m',   null);  -- 0.2.132: os metros são só do profissional
 end $function$;
