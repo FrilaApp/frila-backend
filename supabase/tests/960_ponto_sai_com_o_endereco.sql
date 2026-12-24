@@ -45,13 +45,27 @@ create function pg_temp.sem_ponto(n int) returns boolean language sql as
   $$ select ponto operator(extensions.=) privado.ponto_expurgado() from public.vaga where id = pg_temp.id(n) $$;
 create function pg_temp.local(n int) returns text language sql as $$ select local from public.vaga where id = pg_temp.id(n) $$;
 
+-- O ponto público só existe a partir de 20261224100000. Lido por EXECUTE, o teste serve ao banco com e sem ele.
+create function pg_temp.tem_publico() returns boolean language sql as
+  $$ select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'vaga' and column_name = 'ponto_publico') $$;
+create function pg_temp.publico_e(n int, qual text) returns boolean language plpgsql as $$
+declare r boolean;
+begin
+  if not pg_temp.tem_publico() then return true; end if;
+  execute format('select v.ponto_publico operator(extensions.=) %s from public.vaga v where v.id = %L',
+    case qual when 'neutro' then 'privado.ponto_expurgado()'
+              else '(select c.ponto from privado.centro_da_regiao c join public.regiao_administrativa r on r.id = c.regiao_id where r.nome = ''Planaltina'')' end,
+    pg_temp.id(n)) into r;
+  return r;
+end $$;
+
 select ok(not (pg_temp.sem_ponto(31) or pg_temp.sem_ponto(32) or pg_temp.sem_ponto(33) or pg_temp.sem_ponto(41) or pg_temp.sem_ponto(42)), 'partida: todas as vagas têm o ponto da casa');
 
 -- ── A. Na hora da exclusão: a vaga no ar ───────────────────────────────────────
 select lives_ok($$ select privado.excluir_conta(pg_temp.id(1)); select privado.excluir_conta(pg_temp.id(2)) $$, 'A1 as duas contas são excluídas');
 select is(pg_temp.local(33), '[removido por exclusão de conta]', 'A2 a vaga que estava no ar perde o endereço');
 select ok(pg_temp.sem_ponto(33), 'A3 e o ponto no mapa');
-select is((select ponto_publico::text from public.vaga where id = pg_temp.id(33)), (select c.ponto::text from privado.centro_da_regiao c join public.regiao_administrativa r on r.id = c.regiao_id where r.nome = 'Planaltina'), 'A4 o ponto público da casa com CPF continua sendo o centro da região');
+select ok(pg_temp.publico_e(33, 'centro'), 'A4 o ponto público da casa com CPF continua sendo o centro da região');
 
 -- ── B. Quinze dias depois: as vagas antigas ────────────────────────────────────
 select set_config('frila.agora', '2027-01-27 12:00:00+00', true);
@@ -59,7 +73,7 @@ select lives_ok('select privado.limpar_contas_anonimizadas(15)', 'B1 a rotina di
 select is(pg_temp.local(31) || pg_temp.local(41), repeat('[removido por exclusão de conta]', 2), 'B2 as vagas sem turno perdem o endereço');
 select ok(pg_temp.sem_ponto(31), 'B3 e o ponto, na casa com CPF');
 select ok(pg_temp.sem_ponto(41), 'B4 e na casa com CNPJ');
-select ok((select ponto_publico operator(extensions.=) privado.ponto_expurgado() from public.vaga where id = pg_temp.id(41)), 'B5 na casa com CNPJ, o ponto público também');
+select ok(pg_temp.publico_e(41, 'neutro'), 'B5 na casa com CNPJ, o ponto público também');
 select is(pg_temp.local(32) || ' ' || pg_temp.local(42), 'Rua Sintética 21 Rua Sintética 22', 'B6 a vaga com presença verificada mantém o endereço');
 select ok(not (pg_temp.sem_ponto(32) or pg_temp.sem_ponto(42)), 'B7 e o ponto');
 
@@ -69,8 +83,8 @@ select ok(pg_temp.sem_ponto(31), 'C1 gravar o ponto de novo numa vaga sem endere
 select ok(not has_function_privilege('authenticated', 'privado.ponto_sai_com_o_endereco()', 'execute'), 'C2 a função não é executável pelo app');
 
 -- ── D. A regra não depende da coluna ponto_publico ─────────────────────────────
-drop trigger vaga_ponto_publico on public.vaga;
-alter table public.vaga drop column ponto_publico cascade;
+drop trigger if exists vaga_ponto_publico on public.vaga;
+alter table public.vaga drop column if exists ponto_publico cascade;
 update public.vaga set ponto = 'POINT(-47.72 -15.52)' where id = pg_temp.id(32);
 select ok(not pg_temp.sem_ponto(32), 'D1 sem a coluna, a vaga com endereço aceita o ponto dela');
 select lives_ok($$ update public.vaga set local = '[removido por exclusão de conta]' where id = pg_temp.id(32) $$, 'D2 e a troca do endereço funciona');
