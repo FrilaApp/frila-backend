@@ -77,7 +77,7 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 - **Não está no Frila:** `./scripts/moderar.sh fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder.
 - **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> "<justificativa>"`.
 - **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
-- **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar` e `moderar.sh liberar`, com protocolo, operador e justificativa. Se a resposta trouxer `ATENCAO`, nada foi escondido.
+- **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar` e `moderar.sh liberar`, com protocolo, operador e justificativa. Se a resposta trouxer `ATENCAO`, nada foi escondido: tire à mão com `ocultar` ou `ocultar-texto`. A denúncia separada continua aberta e na fila (coluna `separada`) até alguém rodar `liberar`; antes disso, `encerrar` é recusado (`caso_separado`).
 - **Publicação.** A condição `decisao` se cumpre quando a função `enviar-email` desta versão roda. Se for preciso voltar a uma versão anterior dela, desligue antes a chave da denúncia urgente.
 
 ---

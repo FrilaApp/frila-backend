@@ -516,6 +516,8 @@ begin
     end if;
   end if;
 
+  -- Quem encerra ao mesmo tempo espera aqui, e depois lê a separação.
+  perform 1 from public.ocorrencia o where o.id = v_id for no key update;
   v_segura := privado.aviso_segurado(v_e.id);
   v_muda := v_separa <> privado.denuncia_separada(v_id) or (not v_separa and v_segura);
   if v_separa then
@@ -570,6 +572,10 @@ returns trigger language plpgsql security definer set search_path to '' as $$
 begin
   if privado.denuncia_espera_decisao(new.id) then
     perform public.erro(409, 'conteudo_sem_decisao', 'ocorrencia_id');
+  end if;
+  -- O caso separado só sai da fila depois que alguém o libera, com ou sem conteúdo escondido.
+  if privado.denuncia_separada(new.id) then
+    perform public.erro(409, 'caso_separado', 'ocorrencia_id');
   end if;
   return new;
 end $$;
@@ -850,9 +856,9 @@ $b$  -- 7c. Conteúdo escondido e sem decisão perto do fim das 24 horas.
 
         -- Ocultar a vaga ou o texto deixa aberta a denúncia que espera a decisão. Reexibir não passa na frente dela.
         ('privado.operacao_moderar_conteudo(uuid,text,text,uuid)'::regprocedure, 1, 'and o.resolvido_em is null',
-         E'and o.resolvido_em is null\n       and not privado.denuncia_espera_decisao(o.id)'),
+         E'and o.resolvido_em is null\n       and not privado.denuncia_espera_decisao(o.id)\n       and not privado.denuncia_separada(o.id)'),
         ('privado.operacao_moderar_texto(uuid,text,text,uuid)'::regprocedure, 1, 'and o.resolvido_em is null',
-         E'and o.resolvido_em is null\n       and not privado.denuncia_espera_decisao(o.id)'),
+         E'and o.resolvido_em is null\n       and not privado.denuncia_espera_decisao(o.id)\n       and not privado.denuncia_separada(o.id)'),
         ('privado.operacao_moderar_texto(uuid,text,text,uuid)'::regprocedure, 1, '    delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id;',
 $b$    if exists (select 1 from privado.conteudo_escondido e
                 where e.conteudo = 'texto_vaga' and e.referencia = v_vaga_id and e.devolvido_em is null and e.original ? 'texto') then

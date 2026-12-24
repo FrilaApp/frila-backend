@@ -12,6 +12,8 @@
 # C. Denunciar × decidir (20261224300000): duas conexões, por SEGUNDOS, com os mesmos três conteúdos. Nenhuma cai em impasse, nenhuma
 #    denúncia se encerra sem ter sido lida por quem decidiu, e cada uma tem um pedido de e-mail só.
 # D. Decidir × decidir: duas pessoas da equipe decidem o contrário ao mesmo tempo, com o conteúdo escondido e com ele no ar. Vale uma.
+# E. Separar × ocultar: uma pessoa separa a denúncia comum de um turno enquanto outra oculta o texto daquela vaga. O caso separado não se
+#    encerra.
 #
 # Liga a chave no banco LOCAL e a deixa como estava no fim, com tudo o que criou apagado.
 #
@@ -32,7 +34,7 @@ falhou() { printf '  ✗ %s\n' "$1" >&2; falha=1; }
 RUN=$(( (RANDOM % 90000) + 10000 ))   # marca desta execução: reexecutar não colide com a anterior
 id() { printf 'de%06d-0000-4000-8000-%012d' "$RUN" "$1"; }
 DONO=$(id 1) CASA=$(id 2) VAGA=$(id 3) FOTO=$(id 4) PERFIL=$(id 5)   # quem denuncia: id 11 a 16; o perfil é de 16
-EQUIPE1=$(id 17) EQUIPE2=$(id 18)
+EQUIPE1=$(id 17) EQUIPE2=$(id 18) TURNO=$(id 6)
 CONTEUDOS="'$FOTO', '$VAGA', '$PERFIL'"
 
 chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; exit 1; }
@@ -50,12 +52,14 @@ delete from privado.conteudo_escondido where referencia in ($CONTEUDOS);
 delete from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA';
 delete from pgmq.q_email where message ->> 'ocorrencia_id' in (select id::text from denuncias);
 create temp table avisos on commit drop as
-  select 'denuncias_urgentes_em_volume' as codigo union all select 'denuncia_urgente_' || left(id::text, 8) from denuncias;
+  select 'denuncias_urgentes_em_volume' as codigo union all select x || left(id::text, 8) from denuncias, unnest(array['denuncia_urgente_', 'caso_separado_']) x;
 delete from pgmq.q_email where message ->> 'codigo' in (select codigo from avisos);
 delete from privado.alerta_emitido where codigo in (select codigo from avisos);
 delete from pgmq.q_moderacao_midia where message ->> 'midia_id' = '$FOTO';
 delete from public.ocorrencia where id in (select id from denuncias);
 delete from privado.midia where id = '$FOTO';
+delete from public.turno where id = '$TURNO';
+delete from public.posicao where id = '$TURNO';
 delete from public.vaga where id = '$VAGA';
 delete from public.profissional_servico where profissional_id = '$PERFIL';
 delete from public.profissional_funcao where profissional_id = '$PERFIL';
@@ -255,6 +259,29 @@ SQL
     devolver_tudo
   done
 done
+
+# E. Quem separa segura a transação aberta enquanto a outra pessoa oculta.
+psql >/dev/null <<SQL || { echo "não montei a corrida E" >&2; exit 1; }
+begin;
+set local session_replication_role = 'replica';
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+select '$TURNO', id, inicio_em, fim_em, 'confirmada', '$PERFIL', now() from public.vaga where id = '$VAGA';
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values ('$TURNO', '$TURNO', 15000, 'pendente');
+commit;
+SQL
+for rodada in $(seq 1 "$RODADAS"); do
+  denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, estabelecimento_id, turno_id, motivo, relato) values ('denuncia', '$(id 12)', '$CASA', '$TURNO', 'outro', 'Relato sintético') returning id" </dev/null)
+  largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
+  psql -c "begin" -c "select pg_sleep_until('$largada')" -c "select 'separada' from privado.operacao_separar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" \
+       -c "select pg_sleep(1)" -c "commit" </dev/null > "$TMP/separar" 2>&1 &
+  psql -c "select pg_sleep_until(timestamptz '$largada' + interval '0.5 seconds')" -c "select 'ocultou' from privado.operacao_moderar_texto('$VAGA', 'ocultar', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null > "$TMP/ocultar" 2>&1 &
+  wait
+  fim=$(psql -c "select resolvido_em is null, privado.denuncia_separada(id) from public.ocorrencia where id = '$denuncia'" </dev/null)
+  if [ "$fim" != "t|t" ] || ! grep -q '"code" : "caso_separado"' "$TMP/ocultar"; then falhou "separar × ocultar, rodada $rodada: aberta|separada = $fim"; cat "$TMP/separar" "$TMP/ocultar" >&2; fi
+  psql -c "select privado.operacao_separar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', false)" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
+  psql -c "select privado.operacao_moderar_texto('$VAGA', 'reexibir', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null >/dev/null 2>&1
+done
+[ "$falha" = 0 ] && echo "✓ separar × ocultar: em $RODADAS disputas, o caso separado não se encerrou"
 
 [ "$falha" = 0 ] && echo "✓ denunciar × devolver, sem impasse e sem perda${disputa}"
 [ "$falha" = 0 ] && echo "✓ denunciar × decidir, sem impasse e sem denúncia esquecida${decisoes}"

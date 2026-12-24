@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-984';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(264);
+select plan(283);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -53,7 +53,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
                          exige_material_proprio, responsavel_local, traje, observacoes, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(v), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'Rua Sintética 984',
        'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 5, true, false, false, 'Recebe Sintético', 'Traje sintético', 'Observação sintética', 'urgencia', gen_random_uuid(),
-       pg_temp.id(1), '2027-01-10 12:00+00', 'publicada' from unnest(array[31, 32, 33]) v;
+       pg_temp.id(1), '2027-01-10 12:00+00', 'publicada' from unnest(array[31, 32, 33, 34]) v;
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 select pg_temp.id(300 + n), pg_temp.id(31), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(100 + n), '2027-01-10 13:00+00' from unnest(array[13, 14]) n;
 insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) select pg_temp.id(400 + n), pg_temp.id(300 + n), 15000, 'pendente' from unnest(array[13, 14]) n;
@@ -289,11 +289,31 @@ select is(pg_temp.correio(), 'nada', 'G14f a resposta vai no próprio recebiment
 -- Os três fatos novos.
 select is(pg_temp.denunciar('vit1', 12, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52), 'papel', 'vitima'))), 'true', 'G15 a pessoa exposta avisa pela primeira vez: esconde');
 select is(pg_temp.pronta('rp1'), 'true -', 'G15b com a foto escondida outra vez, a resposta pronta deixa de valer');
+select pg_temp.agora(to_char(privado.agora() at time zone 'UTC' + interval '1 second', 'YYYY-MM-DD HH24:MI:SS'));
 select ok(pg_temp.decidir('vit1', 'manter') like '%"conteudo_no_ar": true%', 'G16 a equipe mantém de novo');
 select is(pg_temp.denunciar('vit2', 12, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52), 'papel', 'vitima'))), 'false', 'G17 a mesma pessoa repete: não esconde');
 select is(pg_temp.pronta('vit2'), 'true -', 'G17b e esta decisão não liberou o motivo: só o recebimento');
+create function pg_temp.texto(k text, conta int, corpo jsonb) returns text language sql as
+  $$ select pg_temp.denunciar(k, conta, pg_temp.casa(jsonb_build_object('conteudo', 'texto_vaga', 'vaga_id', pg_temp.id(34)) || corpo)) $$;
+select pg_temp.texto('tx1', 14, '{}');
+select pg_temp.decidir('tx1', 'manter', motivo => 'O texto só descreve o traje', publico => true);
+select is(pg_temp.texto('tx2', 2, '{"papel": "outra_pessoa"}') || ' ' || pg_temp.pronta('tx2'), 'false true O texto só descreve o traje', 'G17c o texto da vaga também tem resposta na hora');
+select is(pg_temp.texto('tx3', 12, '{"papel": "vitima"}') || ' ' || pg_temp.pronta('tx2'), 'true true -', 'G17d e a perde enquanto estiver escondido outra vez');
+select pg_temp.decidir('tx3', 'manter');
+select pg_temp.correio();
 select is(pg_temp.denunciar('rep', 11, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52), 'papel', 'representante', 'representacao', 'advogado'))), 'true', 'G18 quem representa outra pessoa exposta: esconde');
 select ok(pg_temp.decidir('rep', 'manter') like '%"conteudo_no_ar": true%', 'G19 e a equipe mantém');
+create function pg_temp.volta_a_esconder(k text, conta int, corpo jsonb) returns text language plpgsql as $$
+declare v text := pg_temp.texto(k, conta, corpo);
+begin
+  if v = 'true' then perform pg_temp.decidir(k, 'manter'); end if;
+  return v;
+end $$;
+select is(array(select pg_temp.volta_a_esconder('rep_' || r, n, jsonb_build_object('papel', 'representante', 'representacao', r))
+                  from (values (13, 'autoridade'), (14, 'responsavel_legal'), (15, 'pessoa_autorizada')) x (n, r) order by n), array_fill('true'::text, array[3]), 'G19b os outros três tipos de representante valem igual');
+select is(pg_temp.volta_a_esconder('pessoa', 11, '{"papel": "vitima"}'), 'true', 'G19c o representante avisou antes, e a própria pessoa avisa depois: esconde');
+select is(pg_temp.volta_a_esconder('rep_de_novo', 13, '{"papel": "representante", "representacao": "autoridade"}'), 'false', 'G19d a mesma conta vale uma vez');
+select pg_temp.correio();
 select is(pg_temp.denunciar('outro', 15, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52), 'motivo', 'conteudo_intimo', 'papel', 'outra_pessoa'))), 'true', 'G20 outro motivo: esconde');
 select ok(pg_temp.decidir('outro', 'manter') like '%"conteudo_no_ar": true%', 'G21 e a equipe mantém');
 select pg_temp.correio();
@@ -433,6 +453,24 @@ select is(pg_temp.correio(), 'nada', 'J16 sem avisar ninguém');
 select pg_temp.denunciar('sepcomum', 15, pg_temp.casa('{"motivo": "outro"}'));
 select ok(pg_temp.separar('sepcomum')::jsonb @> '{"separada": true, "conteudo_oculto": false}' and pg_temp.separar('sepcomum') like '%NADA FOI ESCONDIDO%', 'J17 denúncia de motivo comum também se separa; sem conteúdo apontado, a resposta grita que nada foi escondido');
 select is(privado.dados_do_email(pg_temp.oc('sepcomum')) ->> 'separada', 'true', 'J17b e o recebimento dela vira o recibo neutro');
+-- O roteiro inteiro do caso separado sem conteúdo apontado: a equipe tira à mão, e nada o encerra.
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em) values (pg_temp.id(317), pg_temp.id(34), '2027-01-16 21:00+00', '2027-01-17 02:00+00', 'confirmada', pg_temp.id(115), '2027-01-10 13:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(417), pg_temp.id(317), 15000, 'pendente');
+select pg_temp.denunciar(k, 15, pg_temp.casa(jsonb_build_object('motivo', 'outro', 'turno_id', pg_temp.id(417)))) from unnest(array['septurno', 'turnocomum']) k;
+select ok(pg_temp.separar('septurno') like '%tire à mão%', 'J17c denúncia comum de um turno: a resposta manda tirar à mão');
+select privado.operacao_moderar_texto(pg_temp.id(34), 'ocultar', 'Teste sintético', pg_temp.id(8));
+select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, false], 'J17d ocultar o texto encerra a denúncia comum do turno, e nunca a separada');
+select privado.operacao_moderar_texto(pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8));
+select pg_temp.denunciar('turnocomum3', 15, pg_temp.casa(jsonb_build_object('motivo', 'outro', 'turno_id', pg_temp.id(417))));
+select privado.operacao_moderar_conteudo(pg_temp.id(34), 'ocultar', 'Teste sintético', pg_temp.id(8));
+select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum3']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, false], 'J17e ocultar a vaga inteira também');
+select privado.operacao_moderar_conteudo(pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8));
+select is(pg_temp.encerrar('septurno'), 'caso_separado ocorrencia_id', 'J17f encerrar é recusado');
+select throws_like(format('update public.ocorrencia set resolvido_em = privado.agora() where id = %L', pg_temp.oc('septurno')), '%caso_separado%', 'J17g também direto na tabela');
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em, falta) values (pg_temp.id(316), pg_temp.id(33), '2027-01-10 21:00+00', '2027-01-11 02:00+00', 'cancelada', pg_temp.id(115), '2027-01-09 13:00+00', true);
+select is(pg_temp.tenta(format('select privado.anular_falta(%L, %L, %L, %L)', pg_temp.id(316), 'Falta anulada, caso sintético', pg_temp.id(8), pg_temp.oc('septurno'))), 'caso_separado ocorrencia_id', 'J17h anular uma falta não o encerra de carona');
+select ok((select falta from public.posicao where id = pg_temp.id(316)), 'J17i e a recusa não deixa a anulação pela metade');
+select pg_temp.correio();
 select privado.mudar_denuncia_urgente(false, 'Teste sintético');
 select pg_temp.denunciar('sepdes', 14, pg_temp.casa(jsonb_build_object('conteudo', 'recado_chamada', 'chamada_id', pg_temp.id(41))) || '{"alvo_tipo": "estabelecimento"}');
 select is((select v ->> 'code' from g where k = 'sepdes'), 'campo_invalido', 'J18 recado de outra pessoa: a recusa de sempre');
@@ -508,6 +546,7 @@ select throws_ok(format($$ update privado.denuncia_detalhe set parece_menor = 't
 -- ── K. A equipe é avisada antes de o prazo acabar ─────────────────────────────
 delete from pgmq.q_email;
 update privado.conteudo_escondido set decisao = 'retirar', decisao_motivo = 'Limpeza do teste', decidido_em = privado.agora() where decisao is null and id <> (pg_temp.esc('sep3')).id;
+update privado.denuncia_detalhe set separada_em = null where separada_em is not null and ocorrencia_id <> pg_temp.oc('sep3');
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada' where tipo = 'denuncia' and resolvido_em is null and id <> pg_temp.oc('sep3');
 select pg_temp.agora('2027-01-12 10:00:00');
 select is(pg_temp.denunciar('alerta', 11, pg_temp.casa(jsonb_build_object('conteudo', 'recado_chamada', 'chamada_id', pg_temp.id(41)))), 'campo_invalido', 'K1 partida: a chamada é de outra pessoa');
@@ -566,6 +605,21 @@ select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia
 select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original, decisao) values ('foto_perfil', gen_random_uuid(), '{}', 'manter') $$, '23514', null, 'M7 e nunca sem motivo e hora');
 -- Decidir trava como esconder e devolver. A disputa em si está em scripts/corrida-denuncia-urgente.sh.
 select ok(pg_get_functiondef('privado.travar_conteudo(text,uuid)'::regprocedure) !~* 'for\s+update', 'M8 decidir não pede trava que espere outra denúncia');
+
+-- ── O. O tempo e as limpezas não encerram o caso separado ─────────────────────
+select pg_temp.denunciar('septempo', 15, pg_temp.casa(jsonb_build_object('motivo', 'outro', 'turno_id', pg_temp.id(417))));
+select pg_temp.separar('septempo');
+select pg_temp.agora('2027-01-28 13:00:00');
+select is(pg_temp.vigia('2027-01-28 13:00:00'), 'moderacao_vencida', 'O1 passado o prazo, o vigia cobra o caso separado de hora em hora');
+update public.usuario set estado = 'anonimizada', anonimizado_em = privado.agora(), nome = 'Conta encerrada', email = null where id = pg_temp.id(15);
+select pg_temp.agora('2027-03-20 12:00:00');
+select privado.executar_retencao_diaria();
+select is((select row(o.motivo, o.relato)::text from public.ocorrencia o where o.id = pg_temp.oc('septempo')), '("[removido por exclusão de conta]",)', 'O2 partida: quem denunciou excluiu a conta, e a limpeza passou');
+select ok((select o.resolvido_em is null and privado.denuncia_separada(o.id) from public.ocorrencia o where o.id = pg_temp.oc('septempo')), 'O3 o caso continua aberto e separado');
+select is(pg_temp.encerrar('septempo'), 'caso_separado ocorrencia_id', 'O4 e continua sem encerrar');
+select is(pg_temp.vigia('2027-03-20 13:00:00'), 'moderacao_vencida', 'O5 e cobrado');
+select ok(pg_temp.separar('septempo', separar => false) like '%"separada": false%', 'O6 só sai depois que alguém o libera');
+select ok(pg_temp.encerrar('septempo') like '%"ja_estava_encerrada": false%', 'O7 e aí se encerra');
 
 select * from finish();
 rollback;

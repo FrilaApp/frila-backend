@@ -43,12 +43,14 @@ select o.id as ocorrencia_id,
        u_alvo.nome as alvo_nome,
        u_alvo.id as alvo_usuario_id,
        e.nome as estabelecimento_alvo,
-       o.relato
+       o.relato,
+       privado.denuncia_separada(o.id) as separada
   from public.ocorrencia o
   join public.usuario u_autor on u_autor.id = o.autor_id
   left join public.usuario u_alvo on u_alvo.id = o.usuario_id
   left join public.estabelecimento e on e.id = o.estabelecimento_id
  where o.resolvido_em is null
+    or privado.denuncia_separada(o.id) -- separada depois de encerrada: continua à vista até alguém liberar
  order by
    case when o.tipo = 'denuncia' then 0 else 1 end,
    o.criada_em asc;
