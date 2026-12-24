@@ -175,7 +175,7 @@ ok "contato_do_turno: 410 contato_descontinuado, sem telefone"
 
 # ── O ciclo da presença, que é a metade do app que a revisão precisa alcançar ─────────
 #
-# O turno semeado para a revisão começa dois dias depois de o seed rodar, e a janela do
+# O turno semeado para a revisão começa 14 dias depois de o seed rodar, e a janela do
 # registro abre 60 minutos antes do início. Sem a isenção da migração
 # `20260925230000_janela_da_demonstracao`, tudo daqui para baixo responde
 # `422 fora_da_janela` — medido em 25/09, e é o que o revisor encontraria em 06/11.
