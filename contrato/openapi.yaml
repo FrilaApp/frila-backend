@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.131
+  version: 0.2.135
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,33 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.135, de 24/12/2026.** A vaga que acabou só abre para quem tem ligação com ela. `detalhe_vaga` de vaga
+    `encerrada` ou `cancelada` responde `404 nao_encontrado` ao profissional que não se candidatou nem ocupou posição
+    nela. Quem se candidatou, em qualquer estado da candidatura, ou teve o turno recebe `200`, como antes. Nenhum campo
+    e nenhum código de erro novos.
+
+    **Versão 0.2.134, de 24/12/2026.** O cartão da pessoa em `meus_turnos` (`Turno.contraparte`, para a casa) e em
+    `painel_estabelecimento` (`profissional` de cada posição) traz sempre `id`, `tipo`, `nome`, `funcoes` e `reputacao`,
+    para qualquer leitor. Os campos do perfil completo, todos opcionais em `PerfilPublico`, deixam de vir nessas duas
+    respostas; continuam em `/rpc/perfil_publico`. Nenhum campo muda de tipo.
+    `criar_conta` passa a recusar `nome` com telefone, e-mail, link, rede social ou chave Pix, com o erro que já
+    existe: `422 campo_invalido`, `details: nome`.
+    `vagas_abertas` passa a recusar `deslocamento` acima de 10.000, com o erro do deslocamento negativo.
+
+    **Versão 0.2.133, de 24/12/2026.** O bloqueio não mexe no turno já confirmado; vale dali em diante. Nenhum campo e
+    nenhum código de erro novos: três operações deixam de responder `404 nao_encontrado` por causa do bloqueio.
+    - **`gerar_codigo_checkin` e `validar_codigo_checkin`:** funcionam no turno confirmado, com bloqueio de qualquer
+      lado. Chegada, saída, confirmação à mão, avaliação e cancelamento já funcionavam.
+    - **`detalhe_vaga`:** o profissional com o turno confirmado na vaga continua abrindo-a enquanto a saída ainda pode
+      ser registrada (até 60 minutos depois do fim) ou até cancelar; depois, volta o `404`.
+    - **O que os apps podem dizer:** depois do bloqueio, o turno confirmado segue e pode ser cancelado por
+      `/rpc/cancelar_posicao`.
+
+    **Versão 0.2.132, de 24/12/2026.** Os metros entre o profissional e o local são só do profissional. Para a casa,
+    `Turno.checkin_distancia_m`, `Turno.checkout_distancia_m` e o `distancia_m` de `confirmar_checkin_manual` vêm
+    sempre nulos; ela segue sabendo como está a presença por `checkin_tipo` e `verificacao`. Os campos continuam na
+    resposta e já aceitavam nulo: nada quebra. A 0.2.128 é a do chat do turno e tem o seu PR.
 
     **Versão 0.2.131, de 24/12/2026.** O que a vaga mostra antes da confirmação do turno. Para o profissional
     sem turno confirmado nela: em toda casa, `responsavel_local` vem com um texto no lugar do nome; na casa
@@ -2587,6 +2614,10 @@ paths:
         prova de conformidade (ECA Digital), não dado do perfil. Quem não envia o campo é
         cadastrado como hoje.
 
+        **Nome sem contato (0.2.134):** `nome` com telefone, e-mail, link, rede social (`@`) ou chave Pix é
+        recusado com o mesmo `422 campo_invalido` e `details: nome`. A mensagem do app precisa servir aos
+        dois casos, por exemplo "Use só o seu nome". Vale para conta nova.
+
         O `nome` passa pelo filtro de texto da diretriz 1.2 da App Store: termo da lista de
         bloqueio, como palavra inteira, é recusado com `422 campo_invalido` e `details: nome`. A
         conferência vem **depois** da de presença, então nome vazio continua saindo como
@@ -4638,10 +4669,12 @@ paths:
             maximum: 100
             default: 30
         - name: deslocamento
+          description: Acima de 10.000 (0.2.134), `422 campo_invalido`, `details` com `deslocamento`.
           in: query
           schema:
             type: integer
             minimum: 0
+            maximum: 10000
             default: 0
       responses:
         '200':
@@ -4684,12 +4717,20 @@ paths:
         ocupa posição ou tem candidatura na vaga ocultada recebe `200` com `oculta: true`, o mesmo
         que já vê em `minhas_candidaturas` ou `meus_turnos`.
 
+        **Turno confirmado e bloqueio (0.2.133):** o bloqueio não esconde a vaga do profissional que já
+        tem o turno confirmado nela: ele a abre como antes, até 60 minutos depois do fim (o limite de
+        `fazer_checkout`) ou até o turno ser cancelado.
+
         **Depois do início**, o detalhe continua respondendo `200`, com o `estado` real (o início
         não muda o estado da vaga: a `publicada` segue `publicada` até o fim). `posicoes_abertas` conta só as posições reabertas por atraso
         (`reabrir_por_atraso`) ainda antes de `fim_em - 1 h` (decisão 8zLfn0mt, item 5); fora
-        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário: o toque numa notificação
-        antiga abre a vaga. A tela mostra o botão de candidatura só com `estado = publicada` e
+        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário. A tela mostra o botão de candidatura só com `estado = publicada` e
         `posicoes_abertas > 0`, nunca pelo relógio do aparelho.
+
+        **Vaga que acabou (0.2.135):** com `estado` `encerrada` ou `cancelada`, a vaga responde `200` só ao
+        profissional que se candidatou a ela, em qualquer estado da candidatura, ou que ocupa ou ocupou posição
+        nela. Aos outros, `404 nao_encontrado`: o toque numa notificação antiga mostra que a vaga não está mais
+        disponível.
       x-requisitos: [RF04, RF16, RN02, UC03]
       parameters:
         - name: vaga_id
@@ -6060,8 +6101,9 @@ paths:
         `403 sem_permissao`, como em `confirmar_checkin_manual`. Chave `checkin_por_codigo`
         desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem tocar em
         dado. Conta excluída (token de conta já anonimizada, RF25): `401 nao_autenticado`. Conta
-        suspensa: `403 sem_permissao` (`conta_suspensa`). Turno que não existe, ou com bloqueio
-        entre as partes: `404 nao_encontrado`. Sem check-in, com chegada a mais de 50 m (raio
+        suspensa: `403 sem_permissao` (`conta_suspensa`). Turno que não existe:
+        `404 nao_encontrado`. O bloqueio entre as partes não impede o código do turno já confirmado
+        (0.2.133). Sem check-in, com chegada a mais de 50 m (raio
         provisório de proximidade) ou toque recebido há mais de 900 s (15 minutos provisórios) pelo
         relógio do servidor: `409 checkin_pendente`. Presença já verificada: `409 checkin_ja_confirmado`. Caminho do código encerrado no turno
         (2 bloqueios): `409 codigo_bloqueado` (`encerrado`), e vale a confirmação manual. Fora da
@@ -6141,8 +6183,8 @@ paths:
         `409 checkin_ja_confirmado`, como toda leitura que chega com a presença já verificada por
         qualquer caminho; o app trata como presença verificada e relê o turno. Sem check-in:
         `409 checkin_pendente`. Fora da janela do check-in: `422 fora_da_janela`. Turno que não
-        existe, que não é de quem chama ou com bloqueio entre as partes: `404 nao_encontrado`. Chave
-        desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
+        existe ou que não é de quem chama: `404 nao_encontrado`. O bloqueio entre as partes não impede
+        a leitura no turno já confirmado (0.2.133). Chave desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
         tocar em dado nem no contador. Conta excluída (token de conta já anonimizada, RF25):
         `401 nao_autenticado`. Conta suspensa: `403 sem_permissao` (`conta_suspensa`). Conta de
         contratante: `422 perfil_incompativel` (RN25). `codigo` fora do formato de 6 dígitos é
@@ -6651,6 +6693,10 @@ paths:
         Imediato e automático, sem depender da Equipe Frila. Vale nos dois sentidos: as partes não
         voltam a se cruzar em notificação, lista ou candidatura. Quando uma delas é membro de
         estabelecimento, vale para as vagas do estabelecimento inteiro. Idempotente.
+
+        **Turno já confirmado (0.2.133):** o bloqueio não o cancela nem o altera. Ele segue até o fim, com
+        o código de chegada e a avaliação, e quem não o quer mais cancela por `/rpc/cancelar_posicao`, com
+        as regras de sempre. O perfil da outra parte continua escondido.
 
         Recusas: campo obrigatório ausente (`campo_obrigatorio`, com o nome do campo em `details`:
         `alvo_tipo` ou `alvo_id`, RF26); valor recusado pela regra (`campo_invalido`, com o campo em
@@ -10251,6 +10297,7 @@ components:
         registrado_em:
           $ref: '#/components/schemas/Instante'
         distancia_m:
+          description: Metros até o local. Em `confirmar_checkin_manual`, que é da casa, sempre nulo (0.2.132).
           oneOf:
             - type: integer
               minimum: 0
@@ -10314,6 +10361,9 @@ components:
         vaga:
           $ref: '#/components/schemas/VagaResumo'
         contraparte:
+          description: |
+            A outra parte. Quando é o profissional, só o cartão básico: `id`, `tipo`, `nome`, `funcoes` e
+            `reputacao` (0.2.134). O perfil completo está em `/rpc/perfil_publico`.
           $ref: '#/components/schemas/PerfilPublico'
         contato_visivel_ate:
           deprecated: true
@@ -10346,6 +10396,7 @@ components:
             - $ref: '#/components/schemas/TipoRegistro'
             - type: 'null'
         checkin_distancia_m:
+          description: Metros até o local na chegada. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         checkin_confirmado_em:
           oneOf:
@@ -10356,6 +10407,7 @@ components:
             - $ref: '#/components/schemas/Instante'
             - type: 'null'
         checkout_distancia_m:
+          description: Metros até o local na saída. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         verificacao:
           $ref: '#/components/schemas/Verificacao'
@@ -10527,6 +10579,9 @@ components:
         estado:
           $ref: '#/components/schemas/EstadoPosicao'
         profissional:
+          description: |
+            Quem ocupa ou ocupou o lugar, só com o cartão básico: `id`, `tipo`, `nome`, `funcoes` e
+            `reputacao` (0.2.134).
           oneOf:
             - $ref: '#/components/schemas/PerfilPublico'
             - type: 'null'
