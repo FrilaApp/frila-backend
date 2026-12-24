@@ -1868,8 +1868,8 @@ fim_job 27 "as chamadas expiradas e as três vagas sanitizadas" a
 # candidatar também pega a vaga antes (privado.travar_candidatura, 20260929153712). Molde do 25: X segura
 # uma trava do caminho, e o script só solta X depois de ver os dois lados parados na trava.
 #   28. fechar_turnos_e_vagas x cancelar_vaga, vaga terminada com uma posição aberta: X segura a vaga;
-#       o fechamento para nela (a pré-trava); o cancelamento pega a posição e para na vaga. Mundos 491
-#       a 500.
+#       o fechamento para nela (a pré-trava); o cancelamento também, antes de tocar na posição. Mundos
+#       491 a 500.
 #   (O 28b saiu: a vaga começada não se cancela mais, e cancelar_vaga não chega à posição dela.)
 #   29. candidatar x cancelar_vaga, vaga futura com duas posições abertas (guarda): X segura a vaga; o
 #       candidato para nela (travar_candidatura), o cancelamento também. Dois desfechos legítimos: o
