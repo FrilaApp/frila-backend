@@ -9,6 +9,7 @@
 --   Quem lê: só a Equipe Frila, por privado.operacao_ler_guarda, que registra quem leu, quando e por quê. Nenhum papel lê a tabela.
 --   Quando sai: na rotina diária seguinte ao fim de todos os casos e ordens que a prendem, e nunca antes dos 15 dias.
 -- Se a cópia falhar, a exclusão segue: a falha vai para o alerta da equipe, sem dado pessoal.
+-- Volta: supabase/operacao/voltar-guarda-da-apuracao.sql. Não apaga o que já estiver guardado.
 
 select set_config('lock_timeout', '2s', true);
 
@@ -201,7 +202,7 @@ begin
                 privado.agora() + case when coalesce(current_setting('frila.exclusao_de_conta', true), 'off') = 'on' then interval '15 days' else interval '0' end)
         on conflict (origem, origem_id) do update
           set dados = excluded.dados || g.dados,
-              casos = (select array_agg(distinct x) from unnest(g.casos || excluded.casos) x),
+              casos = coalesce((select array_agg(distinct x) from unnest(g.casos || excluded.casos) x), '{}'),
               ordens = coalesce((select array_agg(distinct x) from unnest(g.ordens || excluded.ordens) x), '{}'),
               nunca_antes_de = greatest(g.nunca_antes_de, excluded.nunca_antes_de);
       end if;

@@ -8,7 +8,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-976';
-select plan(43);
+select plan(46);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('97600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -90,6 +90,21 @@ select privado.operacao_encerrar_ordem((select com_pessoa from ordens), pg_temp.
 select is(privado.validar_expurgo_midia_perfil(pg_temp.id(94), 'midia-perfil', null), true, 'C14 acabada a ordem, o arquivo pode ser apagado');
 select pg_temp.rotina();
 select is((select count(*)::int from privado.guarda_da_apuracao where origem in ('nome', 'email', 'foto')), 0, 'C15 e nome, e-mail e foto saem da guarda');
+
+-- A peça presa só pela ordem, com o texto saindo em duas vezes: a segunda parte se junta à primeira.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(36), pg_temp.id(22), g.funcao_id, g.inicio_em, g.fim_em, 'Rua Sintética 36', g.ponto, g.regiao_administrativa, g.valor_centavos, 1, true, false, false, 'Pessoa Sintética 36', 'Traje 36', 'Observação 36',
+       'urgencia', gen_random_uuid(), pg_temp.id(2), g.publicado_em, 'encerrada' from public.vaga g where g.id = pg_temp.id(35);
+create temp table ordem36 as select privado.operacao_marcar_ordem('vaga', pg_temp.id(36), 'Ofício sintético 36', null, pg_temp.id(9)) as id;
+delete from privado.falha_execucao;
+update public.vaga set local = '[removido por exclusão de conta]' where id = pg_temp.id(36);
+update public.vaga set responsavel_local = '[removido por exclusão de conta]', traje = null, observacoes = null where id = pg_temp.id(36);
+select is((select dados - 'ponto' from privado.guarda_da_apuracao where origem_id = pg_temp.id(36)),
+  '{"local": "Rua Sintética 36", "responsavel_local": "Pessoa Sintética 36", "traje": "Traje 36", "observacoes": "Observação 36"}'::jsonb, 'C16 presa só por uma ordem, a peça que sai em duas vezes fica inteira na guarda');
+select is((select casos::text || ordens::text from privado.guarda_da_apuracao where origem_id = pg_temp.id(36)), '{}{' || (select id from ordem36) || '}', 'C17 sem caso, presa pela ordem');
+select is((select count(*)::int from privado.falha_execucao where codigo = 'guarda_nao_gravada'), 0, 'C18 e nenhuma cópia falha');
+select privado.operacao_encerrar_ordem((select id from ordem36), pg_temp.id(9));
 
 -- ── D. A conferência semanal ───────────────────────────────────────────────────
 select is(pg_temp.erro(format('select privado.operacao_conferir_guarda(%L, %L)', '{}', pg_temp.id(12))), 'sem_permissao operador_id', 'D1 só a Equipe Frila confere');
