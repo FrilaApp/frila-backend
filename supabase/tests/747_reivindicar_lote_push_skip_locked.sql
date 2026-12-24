@@ -1,6 +1,10 @@
 begin;
 select plan(16);
 
+-- Ninguém mais escreve em notificacao até o rollback. Sem isto, uma tarefa do pg_cron que confirma um aviso novo entre a
+-- preparação e a reivindicação põe um item alheio no lote, e a contagem muda (mutação de 19/12/2026, virada de 5 min).
+lock table public.notificacao in share row exclusive mode;
+
 insert into privado.ambiente (eh_teste) values (true)
 on conflict do nothing;
 
