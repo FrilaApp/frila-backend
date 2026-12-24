@@ -84,6 +84,18 @@ conferir "com AUTH_CAPTCHA_ESPERADO=turnstile, o captcha desligado reprova" \
   1 "esperado turnstile" \
   env AUTH_CAPTCHA_ESPERADO=turnstile ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_bom.json
 
+conferir "confirmação de e-mail ligada passa" \
+  0 "confirmação de e-mail: ligada (o esperado)" \
+  ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_bom.json
+
+conferir "confirmação de e-mail desligada reprova com exit 1" \
+  1 "confirmação de e-mail: desligada (mailer_autoconfirm = True)" \
+  ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_confirmacao_de_email_desligada.json
+
+conferir "sem o campo da confirmação de e-mail, reprova com exit 1" \
+  1 "confirmação de e-mail: mailer_autoconfirm ausente ou não booleano" \
+  ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_confirmacao_de_email_ausente.json
+
 conferir "o domínio do remetente sai, o endereço inteiro não" \
   0 "domínio do remetente: 'frilabr.com'" \
   ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_bom.json

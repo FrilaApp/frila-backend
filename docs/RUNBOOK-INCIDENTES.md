@@ -276,14 +276,9 @@ A Política 1.8 promete que nome e foto da Apple e do Google não ficam guardado
 - Se tenta criar uma nova conta usando o mesmo e-mail, o cadastro falha porque a credencial no Supabase Auth (`auth.users`) continua ocupando o e-mail.
 
 ### Causa Raiz
-A Edge Function `supabase/functions/excluir-conta/index.ts` executa em duas fases:
-1. **Passo 3:** Registra o pedido em `public.pedido_de_exclusao` e invoca `privado.excluir_conta(userId)` no Postgres. A transação comita no banco:
-   - `public.usuario.nome` passa para `'Conta encerrada'`.
-   - `public.usuario.email` e `public.usuario.telefone` passam para `null`.
-   - `public.usuario.estado` passa para `'anonimizada'` (conforme enum `public.estado_conta`: `'ativa'`, `'suspensa'`, `'anonimizada'`).
-   - `public.pedido_de_exclusao.estado` passa para `'concluido'`, preenchendo `concluido_em`.
-2. **Passo 4:** Chama `DELETE /auth/v1/admin/users/:id` na Admin API do Supabase Auth.
-Se a chamada ao Passo 4 sofrer timeout de rede (`AbortSignal.timeout(10000)`) ou falha transitória da infraestrutura de Auth, a função devolve `502 erro_interno` estruturado (conforme coberto pelo PR #218). No entanto, o Passo 1 já foi comitado no Postgres, deixando a conta em estado híbrido: dados cadastrais anonimizados no Postgres, mas credencial ainda ativa em `auth.users`.
+Até a versão de dezembro de 2026, a `excluir-conta` confirmava a anonimização no banco e só depois apagava o login pela Admin API. Se essa segunda chamada demorasse ou falhasse, a pessoa via `502` com a conta já anonimizada e o login vivo.
+
+Desde então, os dados (`privado.excluir_conta`) e o login (`auth.users`) saem na mesma transação, dentro de um prazo único de 10 s: erro quer dizer conta intacta. Sobra um caso que o servidor não elimina: a transação foi confirmada e a resposta se perdeu no caminho. Aí a conta saiu **inteira**, e o pedido aparece `concluido`. O estado híbrido abaixo só existe em conta excluída pela versão antiga.
 
 ### Diagnóstico (Somente Leitura)
 1. **Identificar contas anonimizadas com registro de pedido em `public.pedido_de_exclusao`:**

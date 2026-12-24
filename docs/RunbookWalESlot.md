@@ -105,15 +105,15 @@ E o disco, fora do banco, pela Management API: `GET /v1/projects/hbjkkcenbudiezm
     - Na janela de 08/11, quem conferiu foi a trava do `ligar-coleta.sql` do executor da janela, fora do repositório, que aceita 1024 ou 2048 MB.
 - **Slot `lost` ou buraco registrado** (`registro_acesso_buraco`, com motivo `slot_invalidado`, `slot_acima_do_teto` ou `slot_ausente`): o intervalo de `desde` a `ate` não foi registrado.
   - A autoproteção recria o slot na rodada seguinte.
-  - Anotar o intervalo no log de plantão, porque é um buraco no registro do Marco Civil. Avisar o dono.
+  - Anotar o intervalo no log de plantão, porque é um buraco no registro do Marco Civil. Avisar os sócios.
 - **Nunca chamar `privado.consumir_registro_acesso()` à mão com o job ativo.** A disputa pelo slot dá `55006`, vira `registro_acesso_consumo_falhou` e alerta a equipe.
 - **Antes de qualquer upgrade do Postgres pelo painel, desligar a coleta.** Um slot lógico atrasado barra o `pg_upgrade` (inferência; não executado).
-- **Voltar o teto** (só com a coleta desligada e com decisão do dono): `supabase --experimental postgres-config delete --config max_slot_wal_keep_size --no-restart`. Ele volta ao padrão de 2 GB, que no disco de 2 GB enche antes de o teto agir.
+- **Voltar o teto** (só com a coleta desligada e com decisão de um sócio): `supabase --experimental postgres-config delete --config max_slot_wal_keep_size --no-restart`. Ele volta ao padrão de 2 GB, que no disco de 2 GB enche antes de o teto agir.
 
 ## 5. Quem decide e quem age
 
 - **Age:** o plantonista do dia roda a conferência e, no 🔴, desliga a coleta e segue o runbook do `pg_cron`.
-- **Decide:** o Cauê decide religar a coleta, apagar ou anotar um buraco, mudar o teto e subir de plano ou de disco. O que for mudança de banco vira migração nova (`docs/RunbookHotfixERollback.md`).
+- **Decide:** um sócio decide religar a coleta, apagar ou anotar um buraco, mudar o teto e subir de plano ou de disco. O que for mudança de banco vira migração nova (`docs/RunbookHotfixERollback.md`).
 
 ## 6. Vigia externo: Cloudflare Worker a cada 5 min → Slack (B-098, 23/11/2026)
 

@@ -10,7 +10,7 @@
 --    qualquer profissional pelo id. Hoje nada disso é alcançável: o PostgREST e o GraphQL
 --    só expõem `public`. É uma linha de configuração de distância — expor o `privado` no
 --    painel — de virar vazamento de telefone e escrita em perfil alheio. Quem precisa de
---    `execute` como `authenticated` são só as doze funções que as políticas de RLS chamam,
+--    `execute` como `authenticated` são só as dez funções que as políticas de RLS chamam,
 --    porque a política roda com a identidade de quem lê.
 --
 -- 2. A presença confirmada numa posição cancelada. O profissional faz check-in manual,
@@ -33,17 +33,17 @@ select plan(14);
 -- quem a escreveu a decidir, em vez de herdar a concessão.
 create temp table funcoes_das_politicas as
   select unnest(array[
-    'bloqueado_com_estabelecimento', 'candidatou_na_vaga', 'eh_membro',
+    'bloqueado_com_estabelecimento', 'eh_membro',
     'estabelecimento_da_posicao', 'estabelecimento_da_vaga', 'lado_da_posicao',
-    'mesma_populacao', 'meu_profissional_id', 'ocupa_posicao_na_vaga',
-    'perfil_da_conta', 'usuario_do_profissional', 'vaga_oculta']) as nome;
+    'mesma_populacao', 'meu_profissional_id', 'perfil_da_conta',
+    'tenho_turno_confirmado_na_vaga', 'usuario_do_profissional']) as nome;
 
 select is(
   (select array_agg(distinct m[1] order by m[1])
      from pg_policies, regexp_matches(coalesce(qual, '') || ' ' || coalesce(with_check, ''),
                                       'privado\.(\w+)', 'g') m),
   (select array_agg(nome order by nome) from funcoes_das_politicas),
-  'as políticas de RLS chamam exatamente as doze funções do privado da lista');
+  'as políticas de RLS chamam exatamente as dez funções do privado da lista');
 
 select is(
   (select array_agg(p.proname::text order by p.proname)
@@ -60,7 +60,7 @@ select is(
     where n.nspname = 'privado'
       and has_function_privilege('authenticated', p.oid, 'execute')),
   (select array_agg(nome order by nome) from funcoes_das_politicas),
-  'as doze funções das políticas continuam executáveis por authenticated (o RLS depende delas)');
+  'as dez funções das políticas continuam executáveis por authenticated (o RLS depende delas)');
 
 select is(
   (select array_agg(p.proname::text order by p.proname)

@@ -4,7 +4,7 @@
 --
 -- Requisitos cobertos:
 --   1. Estrutura, search_path e permissões de privado.exigir_janela_checkout.
---   2. Borda inferior: check-out antecipado permitido a partir de inicio - 60 min; antes recusa.
+--   2. Borda inferior: check-out permitido a partir do início (0.2.130); antes, recusa com details antes_do_inicio.
 --   3. Borda superior estendida: fim + 1 min aceito, fim + 60 min aceito, fim + 60 min 1s recusa fora_da_janela.
 --   4. Trava contra o futuro: agora + 2 min aceito, agora + 2 min 1s recusa registro_no_futuro.
 --   5. Conta de demonstração da App Store: atravessa a janela de turno antigo, mas respeita a trava de futuro.
@@ -88,15 +88,15 @@ select throws_ok(
 );
 
 select lives_ok(
-  $$ select privado.exigir_janela_checkout('2030-06-01 07:00:00+00'::timestamptz, '2030-06-01 08:00:00+00'::timestamptz, '2030-06-01 12:00:00+00'::timestamptz) $$,
-  'borda inferior: check-out antecipado a 60 min antes do início é aceito'
+  $$ select privado.exigir_janela_checkout('2030-06-01 08:00:00+00'::timestamptz, '2030-06-01 08:00:00+00'::timestamptz, '2030-06-01 12:00:00+00'::timestamptz) $$,
+  'borda inferior: check-out no início exato é aceito'
 );
 
 select throws_ok(
-  $$ select privado.exigir_janela_checkout('2030-06-01 06:59:59+00'::timestamptz, '2030-06-01 08:00:00+00'::timestamptz, '2030-06-01 12:00:00+00'::timestamptz) $$,
+  $$ select privado.exigir_janela_checkout('2030-06-01 07:59:59+00'::timestamptz, '2030-06-01 08:00:00+00'::timestamptz, '2030-06-01 12:00:00+00'::timestamptz) $$,
   'PGRST',
-  '{"code" : "fora_da_janela", "message" : "fora_da_janela", "details" : null, "hint" : null}',
-  'check-out antes de inicio - 60 min levanta fora_da_janela'
+  '{"code" : "fora_da_janela", "message" : "fora_da_janela", "details" : "antes_do_inicio", "hint" : null}',
+  'check-out um segundo antes do início levanta fora_da_janela, com o motivo'
 );
 
 -- Avança o relógio para 13:30 para testar horários pós-fim

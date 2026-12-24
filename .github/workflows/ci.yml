@@ -262,6 +262,18 @@ jobs:
       - name: A resposta de cada RPC e de cada Edge Function casa com o contrato, e toda recusa prometida é alcançável
         run: ./scripts/contrato-responde.sh
 
+      # As funções de verdade contra o Postgres e o Auth deste job. O job `funcoes` não tem banco e usa
+      # dublês: não vê se a conta sai de `auth.users`, se o prazo desfaz a transação nem se a exportação
+      # leva segredo. Os testes criam as próprias contas sintéticas e recusam banco que não seja o local.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.9.7
+
+      - name: Edge Functions contra o banco de verdade
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|DB_URL|ANON_KEY|SERVICE_ROLE_KEY)=' | sed 's/^/export /')"
+          deno test --allow-all --lock=deno.lock --frozen scripts/*_test.ts
+
       # Cada comando roda mesmo se o anterior falhar. Com o `supabase start` caído por
       # `address already in use` (24/11/2026), o antigo `supabase status && docker ps -a` parava
       # no primeiro e ninguém via quem segurava a porta: o `ss` lista os soquetes em 543xx.
@@ -290,6 +302,10 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
+      # No máximo 6 fatias ao mesmo tempo. O plano grátis dá 20 jobs simultâneos para a organização
+      # inteira: as 16 juntas (push na main de 24/12/2026) deixaram 4 vagas para todos os PRs dos
+      # outros repositórios por mais de 2 h. Com 6, a rodada leva 3 levas (~5 a 7 h) e sobram 14.
+      max-parallel: 6
       matrix:
         fatia: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
