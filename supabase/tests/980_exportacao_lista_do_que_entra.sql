@@ -10,7 +10,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-980';
-select plan(39);
+select plan(51);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -104,12 +104,12 @@ select is(pg_temp.arquivo(2) -> 'decisoes', '[]'::jsonb, 'D0 sem decisão, a lis
 -- 02:30 em UTC é o dia anterior em Brasília.
 select set_config('frila.agora', '2027-01-12 02:30:00+00', true);
 create temp table oculta as select (privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Denúncia de termo ofensivo', pg_temp.id(1)) ->> 'ocorrencia_id')::uuid as oc;
-select is(pg_temp.arquivo(2) -> 'decisoes', '["Conteúdo retirado em 11/01/2027, pela regra da seção 8 dos Termos de Uso. Você pode contestar."]'::jsonb, 'D1 a vaga retirada, com o dia de Brasília');
+select is(pg_temp.arquivo(2) -> 'decisoes', '["Conteúdo retirado em 11/01/2027, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."]'::jsonb, 'D1 a vaga retirada, com o dia de Brasília');
 select set_config('frila.agora', '2027-01-13 15:00:00+00', true);
 select isnt(privado.operacao_moderar_conteudo(pg_temp.id(31), 'reexibir', 'Denúncia improcedente', pg_temp.id(1)), null, 'D2 a equipe devolve a vaga');
 select isnt(privado.operacao_moderar_texto(pg_temp.id(32), 'ocultar', 'Texto ofensivo', pg_temp.id(1)), null, 'D3 e tira o texto de outra');
-select is(pg_temp.arquivo(2) -> 'decisoes', '["Conteúdo retirado em 11/01/2027, pela regra da seção 8 dos Termos de Uso. Você pode contestar.",
-  "Conteúdo retirado em 13/01/2027, pela regra da seção 8 dos Termos de Uso. Você pode contestar.", "Conteúdo voltou a aparecer em 13/01/2027."]'::jsonb, 'D4 as três decisões, da mais antiga à mais nova');
+select is(pg_temp.arquivo(2) -> 'decisoes', '["Conteúdo retirado em 11/01/2027, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar.",
+  "Conteúdo retirado em 13/01/2027, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar.", "Conteúdo voltou a aparecer em 13/01/2027."]'::jsonb, 'D4 as três decisões, da mais antiga à mais nova');
 select ok((pg_temp.arquivo(2) -> 'decisoes')::text !~* 'den[uú]ncia|improcedente|ofensivo' and (pg_temp.arquivo(2) -> 'decisoes')::text !~ '[0-9a-f]{8}-', 'D5 sem o texto da equipe e sem número nenhum');
 -- Quem decidiu exclui a própria conta, e a rotina dos 15 dias apaga o texto que ele escreveu.
 select set_config('privado.retencao', 'on', true);
@@ -145,6 +145,34 @@ alter table public.ocorrencia disable trigger ocorrencia_motivo_da_suspensao;
 insert into public.ocorrencia (tipo, usuario_id, autor_id, motivo) values ('suspensao', pg_temp.id(13), pg_temp.id(1), 'Denúncia antiga');
 alter table public.ocorrencia enable trigger ocorrencia_motivo_da_suspensao;
 select is((select o -> 'motivo' from jsonb_array_elements(pg_temp.arquivo(13) -> 'ocorrencias') o where o ->> 'tipo' = 'suspensao'), 'null'::jsonb, 'F4 a que já estava gravada sai sem o texto');
+
+-- ── G. A regra que a equipe aplicou ────────────────────────────────────────────
+-- As decisões da casa que sobraram: o texto da vaga 32, retirado em 13/01, e a vaga 31, que voltou no mesmo dia.
+create temp table texto32 as select id from public.ocorrencia where tipo = 'suporte' and resultado like 'Texto livre da vaga ocultado%' and usuario_id = pg_temp.id(2);
+select is((select count(*)::int from texto32), 1, 'G0 partida: uma retirada de texto');
+select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'contato', pg_temp.id(1))), 'sem erro', 'G1 a equipe grava a regra');
+select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem inserir dados de contato direto em textos livres. Você pode contestar.'::text), 'G2 e o arquivo diz essa regra');
+select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'conteudo_intimo', pg_temp.id(1))), 'sem erro', 'G3 gravar de novo corrige');
+select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização. Você pode contestar.'::text), 'G4 com a frase do Jurídico');
+select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'risco_seguranca', pg_temp.id(1))), 'campo_invalido regra', 'G5 motivo de denúncia não é regra');
+select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', pg_temp.id(511), 'ofensa', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'G6 suspensão não recebe regra de conteúdo');
+select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'ofensa', pg_temp.id(2))), 'campo_invalido operador_id', 'G7 quem publicou não escolhe a regra');
+select is((select count(*)::int from unnest(array['conteudo_intimo', 'ofensa', 'discriminacao', 'violencia', 'contato', 'golpe', 'dado_de_terceiro']) k where privado.regra_da_comunidade(k) like 'proíbem %' and privado.regra_da_comunidade(k) !~* 'crian|adolesc|den[uú]nci'), 7,
+  'G8 as sete regras completam a frase, e nenhuma fala de criança nem de denúncia');
+
+-- ── H. O encaixe da denúncia urgente ───────────────────────────────────────────
+select is((select count(*)::int from public.usuario u, privado.decisoes_da_denuncia(u.id)), 0, 'H1 vazio até a decisão da denúncia chegar');
+create or replace function privado.decisoes_da_denuncia(p_usuario uuid) returns table (referencia uuid, situacao text, em timestamptz, regra text)
+language sql stable security definer set search_path to '' as $$
+  select * from (values ('98000000-0000-4000-8000-000000000612'::uuid, 'escondido', '2027-01-16 12:00:00+00'::timestamptz, null),
+                        ('98000000-0000-4000-8000-000000000612', 'retirado', '2027-01-17 12:00:00+00', 'ofensa'),
+                        ('98000000-0000-4000-8000-000000000613', 'tipo_novo', '2027-01-18 12:00:00+00', null)) x (r, s, e, g)
+   where p_usuario = '98000000-0000-4000-8000-000000000012' $$;
+update privado.midia set estado = 'ocultada' where id = pg_temp.id(612);
+select is(pg_temp.arquivo(12) -> 'decisoes', '["Conteúdo escondido em 16/01/2027, de forma provisória.",
+  "Conteúdo retirado em 17/01/2027, porque as Regras da Comunidade proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa. Você pode contestar."]'::jsonb, 'H2 o que o encaixe traz sai nas mesmas frases, a foto sai uma vez só, e o que não é conhecido não sai');
+select ok(not has_function_privilege('service_role', 'privado.decisoes_da_denuncia(uuid)', 'execute') and not has_table_privilege('service_role', 'privado.regra_da_decisao', 'select')
+  and not has_function_privilege('authenticated', 'privado.operacao_gravar_regra(uuid,text,uuid)', 'execute'), 'H3 ninguém do app grava nem lê a regra');
 
 select * from finish();
 rollback;
