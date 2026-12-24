@@ -1706,10 +1706,10 @@ select pg_temp.guarda('pararDeProcurar', pg_temp.como('cc000000-0000-4000-8000-0
   $$ select public.parar_de_procurar(%L::uuid) $$, (select id from vaga_parar))));
 select pg_temp.guarda('promete:pararDeProcurar:401',
   pg_temp.observado(null, $$ select public.parar_de_procurar(null) $$));
-update public.usuario set estado = 'suspensa' where id = 'ee000000-0000-4000-8000-000000000099';
+update public.usuario set estado = 'suspensa' where id = 'cc000000-0000-4000-8000-000000000001';
 select pg_temp.guarda('promete:pararDeProcurar:403',
-  pg_temp.observado('ee000000-0000-4000-8000-000000000099', format($$ select public.parar_de_procurar(%L::uuid) $$, (select id from vaga_parar))));
-update public.usuario set estado = 'ativa' where id = 'ee000000-0000-4000-8000-000000000099';
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', format($$ select public.parar_de_procurar(%L::uuid) $$, (select id from vaga_parar))));
+update public.usuario set estado = 'ativa' where id = 'cc000000-0000-4000-8000-000000000001';
 select pg_temp.guarda('promete:pararDeProcurar:404',
   pg_temp.observado('cc000000-0000-4000-8000-000000000001', $$ select public.parar_de_procurar('c0000000-0000-4000-8000-000000000099'::uuid) $$));
 select pg_temp.guarda('promete:pararDeProcurar:409',
