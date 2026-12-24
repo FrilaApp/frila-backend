@@ -1,4 +1,4 @@
--- A tabela da convenção coletiva, para a casa comparar ao publicar a vaga (contrato 0.2.141).
+-- A tabela da convenção coletiva, para a casa comparar ao publicar a vaga (contrato 0.2.142).
 --
 -- É só texto de apoio. O servidor guarda a tabela e a entrega; nada mais a lê. O valor da vaga continua livre, e nenhuma função,
 -- visão, coluna ou registro compara o que a casa digitou com ela (Jurídico, 24/12/2026).
@@ -88,6 +88,6 @@ begin
      where v.valido_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date);
 end $$;
 comment on function public.valores_para_comparar() is
-  'A tabela da convenção coletiva em vigor, para a tela de publicar a vaga (0.2.141). Vazia com o recurso valor_sugerido desligado ou a tabela vencida. Não recebe nem devolve o valor de vaga nenhuma.';
+  'A tabela da convenção coletiva em vigor, para a tela de publicar a vaga (0.2.142). Vazia com o recurso valor_sugerido desligado ou a tabela vencida. Não recebe nem devolve o valor de vaga nenhuma.';
 revoke all on function public.valores_para_comparar() from public, anon;
 grant execute on function public.valores_para_comparar() to authenticated, service_role;

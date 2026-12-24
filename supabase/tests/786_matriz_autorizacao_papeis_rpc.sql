@@ -37,7 +37,7 @@ select is(
      and p.prosecdef = true
      and p.proname not in ('rls_auto_enable')),
   83::bigint,
-  'censo de RPCs: schema public contem exatamente 83 RPCs expostas (inclui valores_para_comparar, 0.2.141)'
+  'censo de RPCs: schema public contem exatamente 83 RPCs expostas (inclui valores_para_comparar, 0.2.142)'
 );
 
 -- 3. Fixtures e contas representativas da matriz

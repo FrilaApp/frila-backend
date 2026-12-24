@@ -1689,7 +1689,7 @@ select pg_temp.guarda('promete:abrirSuporte:429',
     ((select r from cand)->>'turno_id')::uuid)));
 
 
--- ── A tabela para comparar ao publicar a vaga (contrato 0.2.141) ──
+-- ── A tabela para comparar ao publicar a vaga (contrato 0.2.142) ──
 -- Ligada só para estas duas chamadas; o relógio do roteiro fica antes de 30/04/2027, o último dia da tabela.
 update privado.recurso set ligado = true where chave = 'valor_sugerido';
 select pg_temp.guarda('valoresParaComparar', pg_temp.como('cc000000-0000-4000-8000-000000000001', $$ select public.valores_para_comparar() $$));

@@ -42,7 +42,7 @@ $$;
 select is(
   (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace),
   87::bigint,
-  'censo de catalogo: schema public contem exatamente 87 rotinas catalogadas (inclui valores_para_comparar, 0.2.141)'
+  'censo de catalogo: schema public contem exatamente 87 rotinas catalogadas (inclui valores_para_comparar, 0.2.142)'
 );
 
 -- Total de rotinas declaradas como SECURITY DEFINER (83 RPCs + 1 event trigger rls_auto_enable)

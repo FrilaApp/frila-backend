@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.141
+  version: 0.2.142
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -121,7 +121,7 @@ info:
 
     ## Estado
 
-    **Versão 0.2.141, de 24/12/2026.** Leitura nova `valores_para_comparar`: a tabela da convenção coletiva para dez funções, que a
+    **Versão 0.2.142, de 24/12/2026.** Leitura nova `valores_para_comparar`: a tabela da convenção coletiva para dez funções, que a
     tela de publicar a vaga mostra como texto de apoio, até 30/04/2027. Recurso novo `RecursosDoApp.valor_sugerido`, desligado por
     padrão; desligado, o campo não vem, e a resposta de `configuracao_do_app` é a mesma de antes. O valor digitado pela casa continua
     livre, e nenhuma operação o compara com a tabela. Nenhum código de erro novo.
@@ -4183,7 +4183,7 @@ paths:
       operationId: valoresParaComparar
       summary: Tabela da convenção coletiva, para comparar ao publicar a vaga
       description: |
-        O texto de apoio que a casa vê embaixo do campo de valor ao publicar uma vaga (0.2.141): os valores da convenção coletiva para
+        O texto de apoio que a casa vê embaixo do campo de valor ao publicar uma vaga (0.2.142): os valores da convenção coletiva para
         a função. A tela está em `design/valor-para-comparar-ao-publicar-a-vaga.md`.
 
         **Uma leitura por abertura da tela**, com todas as funções da tabela de uma vez. Não há parâmetro: o app não manda a função
@@ -9258,7 +9258,7 @@ components:
           type: boolean
         valor_sugerido:
           description: |
-            0.2.141. O texto "Para comparar" ao publicar a vaga (`valores_para_comparar`). Segue a regra da 0.2.65 (chave e versão mínima
+            0.2.142. O texto "Para comparar" ao publicar a vaga (`valores_para_comparar`). Segue a regra da 0.2.65 (chave e versão mínima
             por plataforma). **Só vem quando está ligado:** desligado, o campo não aparece na resposta. Ausente vale `false`, e o app nem
             pede a tabela.
           type: boolean
@@ -9638,7 +9638,7 @@ components:
     ValorParaComparar:
       type: object
       description: |
-        0.2.141. Uma função da tabela da convenção coletiva. Se algum campo faltar ou vier fora do esperado, o app não mostra o bloco.
+        0.2.142. Uma função da tabela da convenção coletiva. Se algum campo faltar ou vier fora do esperado, o app não mostra o bloco.
       required: [funcao_id, titulo, valor_no_estabelecimento_centavos, valor_fora_centavos, horas_limite, fonte_url, valido_ate]
       properties:
         funcao_id:

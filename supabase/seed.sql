@@ -280,7 +280,7 @@ on conflict do nothing;
 -- Semeados e renovados via rotina idempotente e parametrizada (cartão RzllRo3o, item 6).
 select privado.renovar_dados_demonstracao();
 
--- ── A tabela da convenção, para comparar ao publicar a vaga (contrato 0.2.141) ───────
+-- ── A tabela da convenção, para comparar ao publicar a vaga (contrato 0.2.142) ───────
 --
 -- Os mesmos valores da migração 20261225100000, que num banco novo roda antes de o catálogo existir. O teste 992 confere os dez.
 insert into privado.valor_para_comparar (funcao_id, titulo, valor_no_estabelecimento_centavos, valor_fora_centavos, horas_limite, fonte_url, valido_ate)

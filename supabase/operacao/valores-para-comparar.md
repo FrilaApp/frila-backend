@@ -1,6 +1,6 @@
 # A tabela "Para comparar" ao publicar a vaga
 
-A tela mostra a tabela da convenção coletiva para dez funções (contrato 0.2.141). Ela mora em `privado.valor_para_comparar`, e só o dono do banco escreve. Trocar um valor ou desligar não pede versão nova do app: quem abrir a tela de novo já vê.
+A tela mostra a tabela da convenção coletiva para dez funções (contrato 0.2.142). Ela mora em `privado.valor_para_comparar`, e só o dono do banco escreve. Trocar um valor ou desligar não pede versão nova do app: quem abrir a tela de novo já vê.
 
 **Nunca compare a tabela com o valor das vagas**, nem em conta somada (Jurídico, 24/12/2026).
 
