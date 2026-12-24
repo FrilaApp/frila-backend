@@ -87,7 +87,7 @@ comment on function privado.limite_de_documento_excedido(uuid) is
 revoke all on function privado.limite_de_documento_excedido(uuid) from public, anon, authenticated;
 grant execute on function privado.limite_de_documento_excedido(uuid) to service_role;
 
--- contrato: corpo-sem-mudanca-de-superficie public.informar_documento 0.2.134
+-- contrato: corpo-sem-mudanca-de-superficie public.informar_documento 0.2.138
 create or replace function public.informar_documento(documento text)
 returns jsonb
 language plpgsql
