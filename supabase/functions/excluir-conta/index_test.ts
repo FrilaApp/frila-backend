@@ -68,6 +68,7 @@ function mockDeps(opcoes: {
         },
       });
     },
+    registrarFalhaDaApple: () => Promise.resolve(),
   };
 
   return {
@@ -739,6 +740,7 @@ Deno.test("porta: validacao estrita do formato Authorization Bearer rejeita malf
         chamouDb = true;
         return Promise.resolve({ dados: {} });
       },
+      registrarFalhaDaApple: () => Promise.resolve(),
     };
 
     const resposta = await handler(
@@ -934,6 +936,7 @@ Deno.test("excluir-conta: falha em registrarPedido retorna 500 erro_interno", as
   deps.sqlClient = {
     registrarPedido: () => Promise.reject(new Error("Falha no banco ao registrar pedido")),
     query: () => Promise.resolve({ dados: {} }),
+    registrarFalhaDaApple: () => Promise.resolve(),
   };
 
   const req = new Request("http://localhost", {

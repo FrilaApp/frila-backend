@@ -4,11 +4,13 @@
 // 1. Valida a confirmação explícita no corpo ({ confirmar: true }).
 // 2. Valida o token JWT em auth/v1/user.
 // 3. Executa a anonimização e cancelamento de turnos no Postgres via privado.excluir_conta(uuid).
-// 4. Apaga a credencial em auth.users via Admin API com service_role.
+// 4. Se veio o código do "Entrar com a Apple", começa a revogar os tokens (ver apple.ts).
+// 5. Apaga a credencial em auth.users via Admin API com service_role, sem esperar a Apple.
 
 import postgres from "npm:postgres@3.4.4";
 import { validarFormatoBearer } from "../_compartilhado/auth.ts";
 import { comCors } from "../_compartilhado/cors.ts";
+import { ConfigApple, identidadesApple, PRAZO_APPLE_MS, RegistroApple, revogarApple } from "./apple.ts";
 
 export interface Erro {
   code: string;
@@ -23,6 +25,9 @@ export interface SqlClient {
   // nenhum (cartão SHUDSozj, RF25).
   registrarPedido: (userId: string) => Promise<void>;
   query: (userId: string) => Promise<{ dados: Record<string, unknown> }>;
+  // Revogação que falhou por culpa nossa ou da Apple (ver `pedeAlerta`) vai para `privado.falha_execucao`,
+  // que o `verificar_saude` transforma em alerta à equipe. O registro não leva conta nem credencial.
+  registrarFalhaDaApple: (detalhes: RegistroApple) => Promise<void>;
 }
 
 export const TIMEOUT_PADRAO_MS = 10_000;
@@ -37,7 +42,21 @@ export interface HandlerDeps {
   serviceRoleKey?: string;
   dbUrl?: string;
   timeoutMs?: number;
+  apple?: ConfigApple;
+  prazoAppleMs?: number;
 }
+
+// Existe no runtime das Edge Functions; no Deno de teste, não.
+//   https://supabase.com/docs/guides/functions/background-tasks
+type ComEdgeRuntime = { EdgeRuntime?: { waitUntil(tarefa: Promise<unknown>): void } };
+
+// Vira alerta o que é do nosso lado ou da Apple; o que depende só do que o app ou a pessoa mandou fica
+// no log. `invalid_grant` na troca é o caso de quem repete o pedido, com o código já gasto, depois de um
+// 502 da Admin API. Atenção: a Apple responde o mesmo para código vencido já na primeira chamada, e esse
+// caso também fica sem alerta.
+const SO_NO_LOG = ["pedido_invalido", "sem_identidade_apple", "outra_conta_apple"];
+const pedeAlerta = (falha: RegistroApple) =>
+  !SO_NO_LOG.includes(falha.motivo ?? "") && !(falha.passo === "troca" && falha.erro === "invalid_grant");
 
 function resposta(status: number, corpo: unknown): Response {
   return new Response(JSON.stringify(corpo), {
@@ -111,6 +130,18 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
         await sql.end({ timeout: 2 });
       }
     },
+    async registrarFalhaDaApple(detalhes: RegistroApple) {
+      const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
+      try {
+        await sql`
+          select privado.registrar_falha_execucao(
+            'excluir_conta'::text, 'apple_nao_revogada'::text, ${sql.json({ ...detalhes })}::jsonb
+          )
+        `;
+      } finally {
+        await sql.end({ timeout: 2 });
+      }
+    },
   };
 }
 
@@ -128,7 +159,7 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return resposta(401, { code: "nao_autenticado", message: "nao_autenticado", details: null });
   }
 
-  let corpo: { confirmar?: unknown };
+  let corpo: { confirmar?: unknown; apple_authorization_code?: unknown; apple_origem?: unknown };
   try {
     corpo = await req.json();
   } catch {
@@ -164,9 +195,10 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return resposta(401, { code: "nao_autenticado", message: "nao_autenticado", details: null });
   }
 
-  let usuario: { id?: unknown };
+  // As identidades são lidas aqui, antes de a conta ser anonimizada ou apagada.
+  let usuario: { id?: unknown; identities?: unknown };
   try {
-    usuario = (await usuarioRes.json()) as { id?: unknown };
+    usuario = (await usuarioRes.json()) as { id?: unknown; identities?: unknown };
   } catch {
     return resposta(502, { code: "erro_interno", message: "erro_interno", details: null });
   }
@@ -197,10 +229,36 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return tratarErroBanco(err);
   }
 
-  // 4. Remove credencial do auth.users via Admin API usando service_role
-  let deleteRes: Response;
+  // 4. Desfaz a ligação com a Apple. Vem depois da anonimização, que é o ponto sem volta: exclusão
+  // recusada (409) não gasta o código nem revoga. Começa antes da Admin API, para que uma falha nela
+  // não deixe a autorização de pé, e não é esperada: a Apple não disputa tempo com a exclusão. Depois
+  // da resposta, o `waitUntil` segura o worker até ela terminar. Nunca lança (ver apple.ts).
+  const revogacao = revogarApple(
+    {
+      codigo: corpo.apple_authorization_code,
+      origem: corpo.apple_origem,
+      identidades: identidadesApple(usuario.identities),
+    },
+    { fetchFn, config: deps?.apple, prazoMs: deps?.prazoAppleMs ?? PRAZO_APPLE_MS },
+  ).then(async (falha) => {
+    if (!falha || !pedeAlerta(falha)) return;
+    try {
+      await sqlClient.registrarFalhaDaApple(falha);
+    } catch {
+      // Sem detalhe: a mensagem do driver pode trazer a URL do banco.
+      console.error("excluir-conta: não gravei o rastro da falha da Apple");
+    }
+  }).catch(() => {
+    // Rede de segurança: a promessa em segundo plano não pode rejeitar.
+    console.error("excluir-conta: a revogação da Apple parou num erro inesperado");
+  });
+  const runtime = (globalThis as ComEdgeRuntime).EdgeRuntime;
+  runtime?.waitUntil(revogacao);
+
+  // 5. Remove credencial do auth.users via Admin API usando service_role
+  let apagada = false;
   try {
-    deleteRes = await fetchFn(`${origem}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    const deleteRes = await fetchFn(`${origem}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
       method: "DELETE",
       headers: {
         apikey: serviceRole,
@@ -208,11 +266,15 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch (_err) {
-    return resposta(502, { code: "erro_interno", message: "erro_interno", details: null });
+    apagada = deleteRes.ok;
+  } catch {
+    // Rede ou tempo: a chamada pode ser repetida.
   }
 
-  if (!deleteRes.ok) {
+  // Sem `EdgeRuntime` não há segundo plano: espera, para a revogação não ficar pela metade.
+  if (!runtime) await revogacao;
+
+  if (!apagada) {
     return resposta(502, { code: "erro_interno", message: "erro_interno", details: null });
   }
 
