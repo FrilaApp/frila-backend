@@ -797,19 +797,28 @@ Deno.test("denúncia, para a equipe: o prazo do tipo no assunto e no corpo, sem 
   for (const motivo of ["assedio", "discriminacao", "risco_seguranca", "motivo_novo"]) {
     const m = denunciaParaEquipe(dados({ motivo }));
     assertEquals(m.assunto, "[Frila] Denúncia 3F2A1B9C · responder em até 24 horas");
-    assertStringIncludes(m.texto, "Prazo: até 24 horas da abertura");
+    assertStringIncludes(m.texto, "Prazo: até 24 horas da abertura (30/09/2026 às 11:00)");
     assert(!m.texto.includes("5 dias úteis"), `${motivo}: não fala em 5 dias úteis`);
   }
   const outro = denunciaParaEquipe(dados({ motivo: "outro" }));
   assertEquals(outro.assunto, "[Frila] Denúncia 3F2A1B9C · até 24 horas com foto, 5 dias úteis sem foto");
-  assertStringIncludes(outro.texto, "Prazo: até 24 horas da abertura se houver foto; sem foto, até 5 dias úteis");
+  assertStringIncludes(outro.texto, "Prazo: com foto, até 24 horas da abertura (30/09/2026 às 11:00); sem foto, até 5 dias úteis");
   assertStringIncludes(outro.texto, "Abra a ocorrência hoje para ver se há foto.");
 
   for (const m of [outro, denunciaParaEquipe(dados())]) {
     assert(!/\d{2}\/\d{2}\/\d{4}/.test(m.assunto), "o assunto não traz data");
-    assertEquals(m.texto.match(/\d{2}\/\d{2}\/\d{4}/g), ["29/09/2026"], "no corpo, só a data de abertura");
+    assertStringIncludes(m.texto, "Aberta em: 29/09/2026 às 11:00 (horário de Brasília)");
+    assertEquals(m.texto.match(/\d{2}\/\d{2}\/\d{4}/g), ["29/09/2026", "30/09/2026"], "no corpo, só a abertura e o fim das 24 horas");
     assert(!m.texto.includes("15 dias corridos") && !m.texto.includes("triagem"), "nem o texto anterior");
   }
+});
+
+Deno.test("denúncia, para a equipe: a hora é a de Brasília, também na virada do dia e do ano", () => {
+  const virada = denunciaParaEquipe(dados({ criada_em: "2027-01-01T02:30:00.123456+00:00" }));
+  assertStringIncludes(virada.texto, "Aberta em: 31/12/2026 às 23:30 (horário de Brasília)");
+  assertStringIncludes(virada.texto, "(01/01/2027 às 23:30)");
+  const meiaNoite = denunciaParaEquipe(dados({ criada_em: "2026-10-02T03:00:00Z" }));
+  assertStringIncludes(meiaNoite.texto, "Aberta em: 02/10/2026 às 00:00 (horário de Brasília)");
 });
 
 Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou negativos", async () => {

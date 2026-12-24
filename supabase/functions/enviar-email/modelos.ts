@@ -47,6 +47,25 @@ export function formatarData(iso: string): string {
   return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
+const EM_BRASILIA = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+// Dia e hora de um instante, em Brasília: `29/09/2026 às 11:00`. `horasDepois` soma horas antes de escrever.
+export function formatarInstante(iso: string, horasDepois = 0): string {
+  const instante = new Date(iso);
+  if (Number.isNaN(instante.getTime())) return formatarData(iso);
+  instante.setTime(instante.getTime() + horasDepois * 3_600_000);
+  const p = Object.fromEntries(EM_BRASILIA.formatToParts(instante).map((x) => [x.type, x.value]));
+  return `${p.day}/${p.month}/${p.year} às ${p.hour}:${p.minute}`;
+}
+
 const CATEGORIAS: Record<string, string> = {
   assedio: "Assédio",
   discriminacao: "Discriminação",
@@ -70,6 +89,7 @@ const ASSINATURA = "Equipe Frila\nfrilabr.com";
 export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
   const dependeDaFoto = d.motivo === "outro";
+  const limite = formatarInstante(d.criada_em, 24);
   const alvo = d.alvo_tipo === "estabelecimento"
     ? "um estabelecimento"
     : d.alvo_tipo === "profissional"
@@ -85,13 +105,13 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
       "",
       `Protocolo: ${d.ocorrencia_id}`,
       `Categoria: ${categoria(d.motivo)}`,
-      `Aberta em: ${formatarData(d.criada_em)}`,
+      `Aberta em: ${formatarInstante(d.criada_em)} (horário de Brasília)`,
       ...(dependeDaFoto
         ? [
-          "Prazo: até 24 horas da abertura se houver foto; sem foto, até 5 dias úteis",
+          `Prazo: com foto, até 24 horas da abertura (${limite}); sem foto, até 5 dias úteis`,
           "Abra a ocorrência hoje para ver se há foto.",
         ]
-        : ["Prazo: até 24 horas da abertura"]),
+        : [`Prazo: até 24 horas da abertura (${limite})`]),
       "",
       "O relato não vai por e-mail. Abra a ocorrência pelo protocolo para lê-lo.",
       "",
