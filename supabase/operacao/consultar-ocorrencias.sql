@@ -35,6 +35,8 @@ select o.id as ocorrencia_id,
            and privado.denuncia_prazo_ate(o.motivo, o.midia_id, o.criada_em) - o.criada_em <= interval '24 hours'
            then 'Moderação 24h (Diretriz 1.2)'
          when o.tipo = 'denuncia' then 'Denúncia até 5 dias úteis (RN13)'
+         when o.tipo = 'suporte' and o.origem = 'app' and u_autor.estado = 'anonimizada' and o.motivo <> '[removido por exclusão de conta]'
+           then 'Conta excluída: leia antes de ' || to_char((u_autor.anonimizado_em + interval '15 days') at time zone 'America/Sao_Paulo', 'DD/MM')
          when o.tipo = 'suporte' then 'Suporte até 5 dias úteis (RF23/UC14)'
          else 'Atendimento 5 dias úteis (RF27/LGPD)'
        end as prioridade_sla,

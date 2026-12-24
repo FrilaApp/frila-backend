@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2032-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-982';
-select plan(37);
+select plan(41);
 -- As ocorrências do banco de exemplo já estariam vencidas em 2032 e entrariam na contagem.
 select set_config('privado.retencao', 'on', true);
 delete from public.ocorrencia;
@@ -65,6 +65,8 @@ insert into caso values
   (513, false, 'revisao_despacho', null, 15, null, null, null, '2025-01-05', null,                     'revisao_despacho', null, 'revisão sem resposta'),
   (514, true,  'revisao_despacho', null, 13, null, null, null, '2027-01-05', '2027-01-20',             'revisao_despacho', 'ok', 'revisão de quem excluiu a conta há 5 anos, antes da resposta'),
   (515, false, 'revisao_despacho', null, 14, null, null, null, '2027-01-05', '2027-01-20',             'revisao_despacho', 'ok', 'revisão de quem excluiu a conta há 5 anos menos 1 s'),
+  (516, true,  'revisao_despacho', null, 13, null, null, null, '2027-01-06', null,                     'revisao_despacho', null, 'revisão sem resposta de quem excluiu a conta há 5 anos'),
+  (517, false, 'revisao_despacho', null, 14, null, null, null, '2027-01-06', null,                     'revisao_despacho', null, 'revisão sem resposta de quem excluiu a conta há 5 anos menos 1 s'),
   -- Suspensão, reativação e contestação: 5 anos do fim da suspensão.
   (521, true,  'suspensao',   null, 1,  16, null, null, '2026-06-01', '2026-06-01',             'Agressão verbal', 'x', 'suspensão que acabou há 5 anos'),
   (522, true,  'suporte',     null, 1,  16, null, null, '2027-01-11 12:00:00+00', '2027-01-11 12:00:00+00', 'Reativação de conta: aceita', 'Conta reativada pela Equipe Frila via procedimento operacional.', 'a reativação dela'),
@@ -88,6 +90,7 @@ insert into caso values
   (544, true,  'suporte', null, 1, null, null, null, '2027-01-10', '2027-01-10', 'Encerramento da denúncia x', 'x', 'encerramento de denúncia'),
   (545, true,  'suporte', null, 1, 11, null, 3031, '2027-01-10', '2027-01-10', 'Anulação de falta operacional: x', 'x', 'falta anulada de turno que acabou há 5 anos'),
   (546, false, 'suporte', null, 1, 2, null, null, '2027-01-10', '2027-01-10', 'Moderação Diretriz 1.2: x', 'x', 'conteúdo retirado que a vaga ainda oculta cita'),
+  (548, true,  'suporte', 'app', 11, null, null, 3034, '2030-12-01', '2030-12-05', 'outro', 'Falta anulada pela Equipe Frila: x', 'pedido que pediu a anulação da falta, vencido'),
   (547, false, 'suporte', null, 1, 2, null, null, '2025-01-10', '2025-01-10', 'Texto que nenhuma operação grava', 'x', 'registro sem classe'),
   -- O que está ligado a caso aberto ou a ordem.
   (551, false, 'denuncia',     null, 11, 2,  null, 3033, '2030-03-02', null,                     'outro', null, 'denúncia aberta do turno 33'),
@@ -103,6 +106,11 @@ select pg_temp.id(n), tipo, origem, pg_temp.id(autor), pg_temp.id(alvo), pg_temp
 update public.usuario set estado = 'anonimizada', email = null, telefone = null, anonimizado_em = case id when pg_temp.id(13) then '2027-01-11 12:00:00+00'::timestamptz else '2027-01-11 12:00:01+00' end
  where id in (pg_temp.id(13), pg_temp.id(14));
 insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em) values (pg_temp.id(34), pg_temp.id(546), '2027-01-10');
+-- A falta anulada cita o registro da equipe e o pedido que a causou; a verificação de identidade cita a denúncia.
+insert into privado.anulacao_falta (posicao_id, operador_id, motivo, ocorrencia_origem_id, ocorrencia_auditoria_id, anulada_em)
+values (pg_temp.id(331), pg_temp.id(1), 'Falta anulada em teste', pg_temp.id(548), pg_temp.id(545), '2027-01-10');
+insert into privado.verificacao_identidade (usuario_id, nivel, motivo, ocorrencia_id) values (pg_temp.id(12), 2, 'Verificação sintética', pg_temp.id(531));
+create temp table reputacao as select p.id, privado.reputacao_profissional(p.id) as r from public.profissional p;
 
 -- ── A. Sem a guarda da apuração, nada sai ──────────────────────────────────────
 do $$ begin
@@ -145,7 +153,7 @@ select is((select string_agg(c.o_que, '; ' order by c.n) from caso c where c.sai
 select is((select string_agg(c.o_que, '; ' order by c.n) from caso c where not c.sai and not exists (select 1 from public.ocorrencia o where o.id = pg_temp.id(c.n))), null, 'D2 tudo o que devia ficar ficou');
 select is((select count(*)::int from antes a where not exists (select 1 from public.ocorrencia o where o.id = a.id) and a.id not in (select pg_temp.id(n) from caso where sai)), 0, 'D3 nenhuma outra linha do banco saiu');
 select is((select (j ->> 'apagadas')::int from r), (select count(*)::int from caso where sai), 'D4 a contagem bate com a tabela');
-select is((select j - 'apagadas' - 'sem_prazo' from r), '{"presas": 4, "citadas": 1, "por_classe": {"denuncia": 1, "suporte": 1, "suspensao": 2, "contestacao": 1, "cancelamento": 2, "falta_anulada": 1, "suporte_ligado": 1, "conta_reativada": 1, "revisao_despacho": 2, "conteudo_retirado": 1, "conteudo_devolvido": 1, "denuncia_encerrada": 1}}'::jsonb,
+select is((select j - 'apagadas' - 'sem_prazo' from r), '{"presas": 4, "citadas": 1, "por_classe": {"denuncia": 1, "suporte": 2, "suspensao": 2, "contestacao": 1, "cancelamento": 2, "falta_anulada": 1, "suporte_ligado": 1, "conta_reativada": 1, "revisao_despacho": 3, "conteudo_retirado": 1, "conteudo_devolvido": 1, "denuncia_encerrada": 1}}'::jsonb,
   'D5 por classe, com a que a vaga oculta ainda cita e as quatro presas');
 select is((select count(*)::int from public.ocorrencia o cross join lateral privado.prazo_da_ocorrencia(o.id) p where p.espera = 'sem_classe'), (select (j ->> 'sem_prazo')::int from r), 'D6 e conta o que não tem classe, para a equipe ver');
 select is((select count(*)::int from privado.auditoria_ciclo a join caso c on a.entidade_id = pg_temp.id(c.n) where a.entidade = 'ocorrencia' and c.sai), 0, 'D7 a trilha do que saiu sai junto');
@@ -154,10 +162,15 @@ select is((select count(*)::int from privado.suporte_guarda_longa where ocorrenc
 select is(privado.apagar_ocorrencias_vencidas() ->> 'apagadas', '0', 'D10 a segunda rodada não apaga nada');
 select is(current_setting('privado.retencao', true), 'off', 'D11 a passagem da retenção fica fechada');
 
+select is((select (ocorrencia_origem_id is null and ocorrencia_auditoria_id is null)::text || ' ' || motivo from privado.anulacao_falta where posicao_id = pg_temp.id(331)), 'true Falta anulada em teste', 'D12 a falta anulada solta as duas citações, e a anulação continua gravada');
+select is((select falta from public.posicao where id = pg_temp.id(331)), false, 'D13 a falta continua anulada');
+select is((select count(*)::int from reputacao a where a.r is distinct from privado.reputacao_profissional(a.id)), 0, 'D14 e a reputação de ninguém muda');
+select is((select count(*)::int from privado.verificacao_identidade where usuario_id = pg_temp.id(12) and ocorrencia_id is null), 1, 'D15 a verificação de identidade também solta a dela');
+
 -- ── E. Um segundo depois, e quando o que prendia acaba ─────────────────────────
 select set_config('frila.agora', '2032-01-11 12:00:01+00', true);
 select is(privado.apagar_ocorrencias_vencidas(1) ->> 'apagadas', '1', 'E1 o limite da rodada vale');
-select is((select sum((privado.apagar_ocorrencias_vencidas() ->> 'apagadas')::int)::int from generate_series(1, 2)), 9, 'E2 um segundo depois, saem as que venciam nele');
+select is((select sum((privado.apagar_ocorrencias_vencidas() ->> 'apagadas')::int)::int from generate_series(1, 2)), 10, 'E2 um segundo depois, saem as que venciam nele');
 select is((select string_agg(right(o.id::text, 3), ',' order by o.id) from public.ocorrencia o join caso c on pg_temp.id(c.n) = o.id), '503,506,513,527,528,533,546,547,551,552,553,554,555,556,557', 'E3 e só elas');
 select set_config('frila.teste_ordem', '', true), set_config('frila.teste_caso', '', true);
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'ok' where id in (pg_temp.id(551), pg_temp.id(555));
@@ -182,8 +195,8 @@ select is((select p.vence_em from privado.prazo_da_ocorrencia(pg_temp.id(604)) p
 select ok((select privado.executar_retencao_diaria()) ? 'ocorrencias_vencidas', 'G1 o passo está na rotina diária');
 select hasnt_function('privado', 'anonimizar_ocorrencias_antigas', 'G2 e o antigo, que deixava a linha para sempre, saiu');
 select is((select count(*)::int from pg_proc p where p.pronamespace = 'privado'::regnamespace
-  and p.proname in ('operacao_marcar_suporte', 'fim_da_suspensao', 'prazo_da_ocorrencia', 'o_que_prende_a_ocorrencia', 'ocorrencias_vencidas', 'apagar_ocorrencias_vencidas')
-  and p.prosecdef and p.proconfig @> array['search_path=""'] and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')), 6, 'G3 ninguém do app executa nenhuma das seis');
+  and p.proname in ('encerrar_suporte_de_conta_excluida', 'suporte_de_conta_excluida', 'anotar_saida_do_texto', 'operacao_marcar_suporte', 'fim_da_suspensao', 'prazo_da_ocorrencia', 'o_que_prende_a_ocorrencia', 'ocorrencias_vencidas', 'apagar_ocorrencias_vencidas')
+  and p.prosecdef and p.proconfig @> array['search_path=""'] and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')), 9, 'G3 ninguém do app executa nenhuma das nove');
 select ok(not has_table_privilege('service_role', 'privado.suporte_guarda_longa', 'select') and (select relrowsecurity from pg_class where oid = 'privado.suporte_guarda_longa'::regclass), 'G4 nem lê a marca do suporte');
 
 -- O piso de 12 meses segura a rotina mesmo que a conta dos prazos quebre: aqui, tudo venceria em 2000.

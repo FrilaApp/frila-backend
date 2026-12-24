@@ -215,13 +215,17 @@ SQL
 ```
 O `motivo` é `denuncia` ou `pedido_de_dados`.
 
+**Pedido aberto de quem excluiu a conta.** O texto sai 15 dias depois da exclusão. Até lá, o pedido aparece em `privado.suporte_de_conta_excluida()`, na checagem diária e num alerta por dia (`suporte_de_conta_excluida`). Pode ser relato de risco ou pedido sobre os dados: leia, responda e marque enquanto há texto. Quando o texto sai, a rotina encerra o pedido com o resultado "Encerrado sem resposta: conta excluída", e o prazo conta daí. O que está preso por apuração ou ordem continua aberto. Denúncia e contestação nunca se encerram sozinhas.
+
+**Esse pedido não foi respondido.** Quem contar atendimentos deixa de fora as linhas com esse resultado (`privado.resultado_sem_resposta()`).
+
 ### 5.6. Ver o que a rotina diária vai apagar
 
 A lista é a mesma que a rotina usa. Só lê, e diz o que está vencido mas preso (`apuracao`, `ordem` ou `sem_guarda`):
 ```sql
 select classe, presa_por, count(*), min(vence_em) as vence_desde from privado.ocorrencias_vencidas() group by 1, 2 order by 1, 2;
 ```
-Pedido sem resposta, suspensão em vigor e denúncia aberta não têm data e nunca saem: responder e encerrar é o que faz o prazo correr. O registro que não se encaixa em nenhum tipo também nunca sai; a rotina conta esses em `sem_prazo`.
+Pedido sem resposta de conta aberta, suspensão em vigor e denúncia aberta não têm data e nunca saem: responder e encerrar é o que faz o prazo correr. O registro que não se encaixa em nenhum tipo também nunca sai; a rotina conta esses em `sem_prazo`.
 
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 

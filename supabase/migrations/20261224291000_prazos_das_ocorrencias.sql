@@ -1,12 +1,13 @@
 -- Prazo para cada tipo de ocorrência: suporte, revisão, suspensão, contestação, denúncia, cancelamento e decisão sobre conteúdo.
 --
--- Parecer do Jurídico de 24/12/2026 (G1 e G2; LGPD, arts. 7º, 15 e 16). Hoje só a denúncia e o cancelamento têm rotina, e ela
+-- Pareceres do Jurídico de 24/12/2026 (G1, G2, D3 e D4; LGPD, arts. 7º, 15 e 16). Hoje só a denúncia e o cancelamento têm rotina, e ela
 -- apaga o texto aos 5 anos e deixa a linha para sempre. Agora a linha inteira sai, no prazo do tipo dela:
 --   * suporte pedido pelo app: 12 meses depois da resposta, ou 5 anos se ligado a uma denúncia ou a um pedido sobre os dados;
+--   * suporte sem resposta de quem excluiu a conta: é encerrado no dia em que o texto sai, e os mesmos prazos contam daí;
 --   * revisão de despacho: 5 anos depois da resposta, ou da exclusão da conta, o que vier antes;
 --   * suspensão e contestação: 5 anos depois do fim da suspensão (e da resposta), ou da exclusão da conta, o que vier antes;
 --   * denúncia, cancelamento e decisão sobre conteúdo: 5 anos do registro, ou do fim do turno ligado a eles, o que vier depois.
--- Nunca sai: pedido sem resposta, suspensão em vigor, denúncia aberta, o que está ligado a caso aberto ou a ordem de autoridade, e
+-- Nunca sai: pedido sem resposta de conta aberta, suspensão em vigor, denúncia aberta, o que está ligado a caso aberto ou a ordem de autoridade, e
 -- todo registro que não se encaixa em nenhum tipo desta lista. O texto de quem exclui a conta continua saindo em 15 dias.
 --
 -- A trava do caso aberto e da ordem é a da guarda da apuração (20261224243000: privado.casos_que_prendem e ordens_que_prendem). Sem
@@ -14,8 +15,11 @@
 --
 -- Para ver o que a rotina vai apagar, sem apagar: select * from privado.ocorrencias_vencidas(). A rotina usa essa mesma lista.
 --
+-- A falta anulada e a verificação de identidade citavam a ocorrência e a seguravam sem data. Agora a citação se solta quando ela sai: a
+-- falta continua anulada e a reputação não muda.
+--
 -- Volta: devolver o passo 'anonimizacao_ocorrencias_antigas' a privado.executar_retencao_diaria e recriar
--- privado.anonimizar_ocorrencias_antigas (20261108100000). O que já foi apagado não volta.
+-- privado.anonimizar_ocorrencias_antigas (20261108100000); tirar o passo 'suporte_de_conta_excluida'. O que já foi apagado não volta.
 
 select set_config('lock_timeout', '2s', true);
 
@@ -69,7 +73,49 @@ returns text language sql immutable set search_path to '' as $$
          end
 $$;
 
--- ── 3. O prazo de cada uma ────────────────────────────────────────────────────
+-- ── 3. O suporte de quem excluiu a conta ──────────────────────────────────────
+
+create function privado.resultado_sem_resposta()
+returns text language sql immutable set search_path to '' as $$ select 'Encerrado sem resposta: conta excluída'::text $$;
+comment on function privado.resultado_sem_resposta() is
+  'O resultado do suporte que ninguém respondeu e que a rotina encerrou porque a conta foi excluída. Não é atendimento: quem contar pedidos respondidos deixa de fora as linhas com este resultado.';
+
+-- Quando o texto que a pessoa escreveu saiu. A data nasce no instante em que a rotina dos 15 dias o apaga.
+create table privado.texto_do_suporte_saiu (
+  ocorrencia_id uuid primary key references public.ocorrencia (id) on delete cascade,
+  saiu_em       timestamptz not null
+);
+comment on table privado.texto_do_suporte_saiu is
+  'O dia em que saiu o texto do pedido de suporte de quem excluiu a conta. O prazo do pedido encerrado sem resposta conta daqui. Enquanto uma apuração ou uma ordem prende o pedido, a data anda com ela.';
+alter table privado.texto_do_suporte_saiu enable row level security;
+revoke all on privado.texto_do_suporte_saiu from public, anon, authenticated, service_role;
+
+create function privado.anotar_saida_do_texto()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  insert into privado.texto_do_suporte_saiu (ocorrencia_id, saiu_em) values (new.id, privado.agora()) on conflict do nothing;
+  return null;
+end $$;
+create trigger ocorrencia_texto_do_suporte_saiu
+  after update of motivo on public.ocorrencia
+  for each row when (new.tipo = 'suporte' and new.origem = 'app' and new.motivo = '[removido por exclusão de conta]' and old.motivo <> new.motivo)
+  execute function privado.anotar_saida_do_texto();
+
+-- O que a equipe precisa ver enquanto ainda há texto: pode ser relato de risco ou pedido sobre os dados.
+create function privado.suporte_de_conta_excluida()
+returns table (ocorrencia_id uuid, categoria text, turno_id uuid, aberto_em timestamptz, conta_excluida_em timestamptz, texto_sai_a_partir_de timestamptz)
+language sql stable security definer set search_path to '' as $$
+  select o.id, o.motivo, o.turno_id, o.criada_em, u.anonimizado_em, u.anonimizado_em + interval '15 days'
+    from public.ocorrencia o
+    join public.usuario u on u.id = o.autor_id
+   where o.tipo = 'suporte' and o.origem = 'app' and o.resolvido_em is null and u.estado = 'anonimizada'
+     and o.motivo <> '[removido por exclusão de conta]'
+   order by u.anonimizado_em, o.criada_em, o.id
+$$;
+comment on function privado.suporte_de_conta_excluida() is
+  'Pedidos de suporte abertos de quem excluiu a conta e ainda têm texto. Leia, responda e, se for ligado a denúncia ou a pedido sobre os dados, marque com privado.operacao_marcar_suporte antes de texto_sai_a_partir_de.';
+
+-- ── 4. O prazo de cada uma ────────────────────────────────────────────────────
 
 -- O fim da suspensão: a primeira reativação depois dela, ou a exclusão da conta, o que vier antes. Nulo: em vigor, ou não se sabe.
 create function privado.fim_da_suspensao(p_ocorrencia uuid)
@@ -113,23 +159,29 @@ begin
 
     when o.tipo = 'suporte' and o.origem = 'app' then
       classe := 'suporte';
+      v_fim := o.resolvido_em;
+      if o.resultado = privado.resultado_sem_resposta() then
+        -- Ninguém respondeu: o prazo conta do dia em que o texto saiu e, sem essa data, do dia do encerramento.
+        classe := 'suporte_sem_resposta';
+        v_fim := coalesce((select x.saiu_em from privado.texto_do_suporte_saiu x where x.ocorrencia_id = o.id), o.resolvido_em);
+      end if;
       if o.resolvido_em is null then
         espera := 'sem_resposta';
       elsif exists (select 1 from privado.suporte_guarda_longa g where g.ocorrencia_id = o.id)
             or exists (select 1 from public.ocorrencia d where d.tipo = 'denuncia' and d.turno_id = o.turno_id) then
         classe := 'suporte_ligado';
-        vence_em := o.resolvido_em + interval '5 years';
+        vence_em := v_fim + interval '5 years';
       else
-        vence_em := o.resolvido_em + interval '12 months';
+        vence_em := v_fim + interval '12 months';
       end if;
 
     when o.tipo = 'revisao_despacho' then
       classe := 'revisao_despacho';
-      if o.resolvido_em is null then
+      select u.anonimizado_em into v_excluiu from public.usuario u where u.id = o.autor_id;
+      -- `least` ignora o nulo: sem resposta, conta da exclusão da conta.
+      vence_em := least(o.resolvido_em, v_excluiu) + interval '5 years';
+      if vence_em is null then
         espera := 'sem_resposta';
-      else
-        select u.anonimizado_em into v_excluiu from public.usuario u where u.id = o.autor_id;
-        vence_em := least(o.resolvido_em, v_excluiu) + interval '5 years';
       end if;
 
     when o.tipo = 'suspensao' then
@@ -174,7 +226,7 @@ end $$;
 comment on function privado.prazo_da_ocorrencia(uuid) is
   'A classe da ocorrência, o dia em que ela vence e, sem data, o que ela espera: sem_resposta, suspensao_sem_fim, suspensao_guardada ou sem_classe. O que não tem classe nunca sai. Fonte única dos prazos de G1 e G2 (Jurídico, 24/12/2026).';
 
--- ── 4. O que prende ───────────────────────────────────────────────────────────
+-- ── 5. O que prende ───────────────────────────────────────────────────────────
 
 -- O que a guarda da apuração já sabe da própria ocorrência, e mais as que estão no mesmo turno ou na mesma chamada de um caso aberto,
 -- e as da pessoa que tem contestação aberta: é delas que a contestação trata.
@@ -210,7 +262,79 @@ begin
   return null;
 end $$;
 
--- ── 5. A lista e a rotina ─────────────────────────────────────────────────────
+-- ── 6. Encerrar o suporte sem resposta ────────────────────────────────────────
+
+-- Só o suporte, e só depois que o texto saiu de fato. Preso por apuração ou ordem, ou com cópia na guarda, continua aberto, e a data
+-- anda até o dia em que nada mais o prende. Denúncia e contestação não se encerram aqui: a equipe decide.
+create function privado.encerrar_suporte_de_conta_excluida()
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_encerrados integer := 0;
+  v_presos     integer := 0;
+  v_a_ler      integer;
+  v_preso      text;
+  v_copia      boolean;
+  r            record;
+begin
+  for r in
+    select o.id
+      from public.ocorrencia o
+      join public.usuario u on u.id = o.autor_id
+     where o.tipo = 'suporte' and o.origem = 'app' and o.resolvido_em is null and u.estado = 'anonimizada'
+       and o.motivo = '[removido por exclusão de conta]'
+     order by o.criada_em, o.id
+     limit 500
+       for update of o skip locked
+  loop
+    v_preso := privado.o_que_prende_a_ocorrencia(r.id);
+    v_copia := false;
+    if to_regclass('privado.guarda_da_apuracao') is not null then
+      execute format('select exists (select 1 from %s g where g.origem = ''ocorrencia'' and g.origem_id = $1)', to_regclass('privado.guarda_da_apuracao'))
+        into v_copia using r.id;
+    end if;
+    if v_preso is null and not v_copia then
+      update public.ocorrencia o set resolvido_em = privado.agora(), resultado = privado.resultado_sem_resposta() where o.id = r.id;
+      v_encerrados := v_encerrados + 1;
+    else
+      v_presos := v_presos + 1;
+      if v_copia or v_preso in ('apuracao', 'ordem') then
+        insert into privado.texto_do_suporte_saiu as x (ocorrencia_id, saiu_em) values (r.id, privado.agora())
+        on conflict on constraint texto_do_suporte_saiu_pkey do update set saiu_em = excluded.saiu_em;
+      end if;
+    end if;
+  end loop;
+
+  -- Um e-mail por dia à equipe enquanto houver pedido por ler.
+  select count(*) into v_a_ler from privado.suporte_de_conta_excluida();
+  if v_a_ler > 0 then
+    perform privado.emitir_alerta('suporte_de_conta_excluida', v_a_ler::numeric);
+  end if;
+  return jsonb_build_object('encerrados', v_encerrados, 'presos', v_presos, 'a_ler', v_a_ler);
+end $$;
+comment on function privado.encerrar_suporte_de_conta_excluida() is
+  'Encerra, com privado.resultado_sem_resposta(), o suporte aberto de conta excluída cujo texto já saiu e que nada prende, e avisa a equipe dos que ainda têm texto. Devolve só contagens. Passo da rotina diária, antes de privado.apagar_ocorrencias_vencidas.';
+
+-- ── 7. Quem cita a ocorrência solta a citação ─────────────────────────────────
+-- A falta anulada (`posicao.falta`) e a reputação não dependem da citação. A vaga e o texto ocultados continuam segurando a deles: a
+-- marca de oculta sai quando a vaga é limpa, aos 5 anos.
+
+do $citacoes$
+declare
+  v record;
+begin
+  for v in
+    select c.conrelid::regclass as tabela, c.conname, a.attname as coluna
+      from pg_catalog.pg_constraint c
+      join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+     where c.contype = 'f' and c.confrelid = 'public.ocorrencia'::regclass and c.confdeltype = 'a' and not a.attnotnull
+       and c.conrelid in (to_regclass('privado.anulacao_falta'), to_regclass('privado.verificacao_identidade'))
+  loop
+    execute format('alter table %s drop constraint %I, add constraint %I foreign key (%I) references public.ocorrencia (id) on delete set null',
+                   v.tabela, v.conname, v.conname, v.coluna);
+  end loop;
+end $citacoes$;
+
+-- ── 8. A lista e a rotina ─────────────────────────────────────────────────────
 
 create function privado.ocorrencias_vencidas(p_ocorrencia uuid default null)
 returns table (ocorrencia_id uuid, tipo public.tipo_ocorrencia, classe text, criada_em timestamptz, vence_em timestamptz, presa_por text)
@@ -250,7 +374,7 @@ begin
         v_total := v_total + 1;
         v_apagadas := v_apagadas || jsonb_build_object(r.classe, coalesce((v_apagadas ->> r.classe)::int, 0) + 1);
       exception when foreign_key_violation then
-        -- Outro registro ainda aponta para ela (a vaga oculta, a falta anulada): sai depois dele.
+        -- Outro registro ainda aponta para ela, como a vaga que continua oculta: sai depois dele.
         v_citadas := v_citadas + 1;
       end;
     end loop;
@@ -268,7 +392,7 @@ end $$;
 comment on function privado.apagar_ocorrencias_vencidas(integer) is
   'Apaga as ocorrências de privado.ocorrencias_vencidas() que nada prende, com a trilha delas. Devolve só contagens: por classe, as que outro registro ainda cita, as presas e as que não têm classe (essas nunca saem). Passo da rotina diária.';
 
--- ── 6. Na rotina diária, no lugar do passo antigo ─────────────────────────────
+-- ── 9. Na rotina diária, no lugar do passo antigo ─────────────────────────────
 
 do $passo$
 declare
@@ -278,13 +402,15 @@ begin
   if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
     raise exception 'executar_retencao_diaria mudou: confira onde entra o passo das ocorrências';
   end if;
-  execute replace(v_def, c_antes, '[''ocorrencias_vencidas'',             ''privado.apagar_ocorrencias_vencidas(500)'']');
+  execute replace(v_def, c_antes, '[''suporte_de_conta_excluida'',        ''privado.encerrar_suporte_de_conta_excluida()''],
+    [''ocorrencias_vencidas'',             ''privado.apagar_ocorrencias_vencidas(500)'']');
 end $passo$;
 
 drop function privado.anonimizar_ocorrencias_antigas(integer, integer);
 
 revoke all on function privado.operacao_marcar_suporte(uuid, text, uuid), privado.fim_da_suspensao(uuid), privado.prazo_da_ocorrencia(uuid),
+  privado.resultado_sem_resposta(), privado.anotar_saida_do_texto(), privado.suporte_de_conta_excluida(), privado.encerrar_suporte_de_conta_excluida(),
   privado.o_que_prende_a_ocorrencia(uuid), privado.ocorrencias_vencidas(uuid), privado.apagar_ocorrencias_vencidas(integer)
   from public, anon, authenticated, service_role;
 grant execute on function privado.operacao_marcar_suporte(uuid, text, uuid), privado.ocorrencias_vencidas(uuid),
-  privado.apagar_ocorrencias_vencidas(integer) to service_role;
+  privado.apagar_ocorrencias_vencidas(integer), privado.suporte_de_conta_excluida() to service_role;
