@@ -254,11 +254,11 @@ select throws_ok(pg_temp.linha(ini => '2026-11-09 10:00:01', fi => '2026-11-09 1
   'registro_acesso_leitura_duracao: o fim da leitura não vem antes do início');
 
 -- ─── 10. A rotina diária: um passo que falha não para os outros (decisão da Central, análise do pacote 6) ───
--- Caminho normal: nenhum passo falha, e o resultado tem as 18 chaves dos passos (a 15ª, a foto e o perfil rico da conta excluída, vem da 20261113210000; a 16ª, as vagas da casa sem ninguém, da 20261224211000; a 17ª, a guarda da apuração, da 20261224254000; a 18ª, as marcas de sessão encerrada, da 20261224292000) (um passo tirado da lista reprova).
+-- Caminho normal: nenhum passo falha, e o resultado tem as 21 chaves dos passos (a 15ª, a foto e o perfil rico da conta excluída, vem da 20261113210000; a 16ª, as vagas da casa sem ninguém, da 20261224211000; a 17ª, a guarda da apuração, da 20261224254000; três são da 20261224291000: as ligações, o suporte de conta excluída e as decisões da foto; as marcas de sessão encerrada, da 20261224292000) (um passo tirado da lista reprova).
 create temp table r838n as select privado.executar_retencao_diaria() as r;
 select is((select r->'falhas' from r838n), '[]'::jsonb, 'caminho normal: nenhum passo falha (falhas = [])');
-select is((select count(*)::int from jsonb_object_keys((select r from r838n)) k where k not in ('executado_em', 'falhas')), 18,
-  'o resultado tem as 18 chaves dos passos');
+select is((select count(*)::int from jsonb_object_keys((select r from r838n)) k where k not in ('executado_em', 'falhas')), 21,
+  'o resultado tem as 21 chaves dos passos');
 -- O passo novo do #459 é forçado a falhar, só dentro desta transação.
 create or replace function privado.limpar_checkin_por_codigo(p_dias integer default 90, p_limite integer default 500)
 returns integer language plpgsql as $$ begin raise exception 'falha forçada no 838' using errcode = 'U0838'; end $$;
