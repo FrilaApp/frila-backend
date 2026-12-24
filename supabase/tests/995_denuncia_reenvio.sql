@@ -151,9 +151,10 @@ delete from pgmq.q_moderacao_midia;
 
 -- ── A. Chave desligada: nada se guarda, nada se recusa, nada espera ───────────
 select ok('reenvio' = any (privado.falta_para_ligar_denuncia_urgente()), 'A1 sem a função que tira o código, a condição não se cumpre');
+create temp table falta_antes as select privado.falta_para_ligar_denuncia_urgente() as f;
 select privado.confirmar_codigo_das_fotos();
 select ok(not 'reenvio' = any (privado.falta_para_ligar_denuncia_urgente()), 'A2 quando ela roda, sim');
-select is((select count(*)::int from privado.denuncia_urgente_condicao where cumprida_em is not null), 1, 'A3 e só ela');
+select is(privado.falta_para_ligar_denuncia_urgente(), (select array_remove(f, 'reenvio') from falta_antes), 'A3 e só ela');
 select pg_temp.denunciar('sepdes', 14, pg_temp.pessoa(31, jsonb_build_object('midia_id', pg_temp.id(531))));
 select pg_temp.separar('sepdes', true);
 select is(pg_temp.foto(531), 'ocultada', 'A4 partida: separar esconde também com a chave desligada');
