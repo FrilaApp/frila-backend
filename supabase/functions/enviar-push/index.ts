@@ -174,6 +174,8 @@ export interface VariaveisDoTexto {
   reaberturaPorAtraso?: boolean;
   // Regra 4: falta da posição decide se o cancelamento por atraso conta ou não como falta.
   falta?: boolean;
+  // A pessoa chamada direto saiu do turno, e o lugar reabriu sem ser oferecido a ninguém (RN35).
+  saiuDaVagaDireta?: boolean;
   // RN23: quantidade de vagas agrupadas
   quantidade?: number;
 }
@@ -197,6 +199,24 @@ export function formatarHorario(iso: string): string | undefined {
     hourCycle: "h23",
     timeZone: "America/Sao_Paulo",
   }).format(d);
+}
+
+// O cancelamento avisa sempre a outra parte: quando quem cancelou foi a própria pessoa do turno, quem lê é a casa. Só a
+// ela serve "chame outra pessoa"; tirada pela casa, a pessoa recebe o texto genérico. Na dúvida ou sem leitura, falso.
+async function pessoaSaiuDaVagaDireta(
+  posicaoId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<boolean> {
+  const ocoRes = await consultar(
+    `ocorrencia?posicao_id=eq.${posicaoId}&tipo=eq.cancelamento&select=autor_id,usuario_id&order=criada_em.desc&limit=1`,
+  );
+  if (!ocoRes.ok) return false;
+  const [ocorrencia] = await ocoRes.json();
+  if (!ocorrencia?.autor_id || ocorrencia.autor_id !== ocorrencia.usuario_id) return false;
+  const posRes = await consultar(`posicao?id=eq.${posicaoId}&select=vaga(origem)`);
+  if (!posRes.ok) return false;
+  const [posicao] = await posRes.json();
+  return posicao?.vaga?.origem === "chamada_direta";
 }
 
 // Lê as variáveis de que o texto do tipo precisa. Falha de leitura não segura o push:
@@ -262,7 +282,8 @@ export async function buscarVariaveisDoTexto(
       if (!ocoRes.ok) return {};
       const linhas = await ocoRes.json();
       if (!Array.isArray(linhas) || linhas.length === 0) {
-        return { reaberturaPorAtraso: false };
+        const saiuDaVagaDireta = payload?.reaberta === true && await pessoaSaiuDaVagaDireta(posicaoId, consultar);
+        return saiuDaVagaDireta ? { reaberturaPorAtraso: false, saiuDaVagaDireta } : { reaberturaPorAtraso: false };
       }
       const posRes = await consultar(`posicao?id=eq.${posicaoId}&select=falta`);
       if (!posRes.ok) return {};
@@ -439,6 +460,13 @@ export function titulosECorposPorTipo(
           body: variaveis.falta
             ? "O estabelecimento cancelou a sua participação neste turno por atraso. Isso conta como falta."
             : "O estabelecimento cancelou a sua participação neste turno por atraso. Isso não conta como falta.",
+        };
+      }
+      // Texto provisório, até o do design. Diz o que a casa não tem como adivinhar: a vaga reabriu, mas ninguém a vê.
+      if (variaveis.saiuDaVagaDireta === true) {
+        return {
+          title: "A pessoa saiu do turno",
+          body: "Ninguém está vendo esta vaga. Chame outra pessoa ou publique para todos.",
         };
       }
       return {
