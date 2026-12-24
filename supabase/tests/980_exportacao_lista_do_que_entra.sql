@@ -263,7 +263,7 @@ insert into public.ocorrencia (tipo, usuario_id, estabelecimento_id, autor_id, m
   ('suporte', pg_temp.id(3), pg_temp.id(22), pg_temp.id(1), 'Moderação Diretriz 1.2: sintético', '2027-02-08 12:00:00+00', '2027-02-08 12:00:00+00', 'Vaga ocultada em até 24h pela Equipe Frila, sem cancelar os turnos confirmados.'),
   ('suporte', pg_temp.id(3), pg_temp.id(22), pg_temp.id(1), 'Moderação Reexibir (texto): sintético', '2027-02-08 13:00:00+00', '2027-02-08 13:00:00+00', 'Texto livre da vaga reexibido pela Equipe Frila após análise.');
 select ok(jsonb_array_length(pg_temp.arquivo(3) -> 'decisoes') = 1 and (pg_temp.arquivo(3) -> 'decisoes')::text ~ 'retirado em 08/02/2027', 'J11b o texto que volta sem ter sido retirado não conta, mesmo com uma vaga retirada antes');
-select is(privado.textos_do_arquivo(pg_temp.id(15), '{"a": 1}'), '{"a": 1}'::jsonb, 'J12 o encaixe dos textos ainda não muda nada');
+select is(privado.textos_do_arquivo(pg_temp.id(15), pg_temp.arquivo(15)), pg_temp.arquivo(15), 'J12 sem texto fora do ar, o encaixe dos textos não muda nada');
 
 select * from finish();
 rollback;
