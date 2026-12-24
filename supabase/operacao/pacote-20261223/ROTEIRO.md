@@ -1,6 +1,7 @@
 # Pacote de 23/12/2026 para o real: as 18 migrações que só estão na `develop`
 
-**Não aplicado.** O JP autorizou em 23/12 aplicar depois de: (1) ensaio verde, (2) backup conferido, (3) revisão do
+**Não aplicado**, com uma exceção: a `20261220180000` foi aplicada **sozinha** no real em 24/12/2026, 04:00 UTC
+(pasta `pacote-20261220180000/`). A função `excluir-conta` também já foi publicada (24/12, passo 1a do #738). O JP autorizou em 23/12 aplicar depois de: (1) ensaio verde, (2) backup conferido, (3) revisão do
 CTO. A aplicação também espera a resposta sobre o aviso ao Cauê e o "pode aplicar" do CTO.
 
 **Autoriza:** as 18 migrações, as funções abaixo e criar `documento_pepper`. **Não autoriza:** ligar login por CPF,
@@ -10,11 +11,14 @@ Apple ou Google, publicar site ou Política, religar moderação, mexer no Auth.
 - Banco: `aplicar.sql` (as 18, byte a byte, em ordem, numa transação).
 - Funções: `autenticar-senha`, `definir-senha`, `enviar-email`, `enviar-midia`, `exportar-meus-dados`,
   `exportar-turnos`, `reenviar-dispositivo-otp`, **do commit `e32fd64de699766391958c0009f5f4d9d0b48cab` da `develop`**.
-- **Fora: `excluir-conta`** (é o passo 1a do #738, do Cauê). A da `main` continua no ar.
+- **Fora: `excluir-conta`** (passo 1a do #738). Este pacote não a publica; a do ar é a publicada em 24/12, não a da `main`.
 
 ## Antes (todos)
-1. `conferir.sql`. Esperado: `historico 20261220120000 | 264 | do pacote: 0`; funções `17 antes` (+ 11 novas
-   ausentes), 0 DIFERENTES. Qualquer outra coisa: **pare**. Anote casas, vagas, turnos, fotos, pepper e cron.
+1. `conferir.sql`. Esperado, medido no real em 24/12 depois da `20261220180000`:
+   `historico 20261220180000 | 265 | do pacote: 1`; `funcoes 27 antes, 1 depois, 1 DIFERENTES`; a única
+   `funcao diferente` é `privado.excluir_conta`. Essa diferença é esperada (o `conferir.sql` das 18 não conhece o
+   corpo da migração sozinha), e **só vale se** o `../pacote-20261220180000/conferir.sql` disser
+   `a da 20261220180000`. Qualquer outra coisa: **pare**. Anote casas, vagas, turnos, fotos, pepper e cron.
 2. **Backup completo.** Disparar o workflow `backup-prod.yml` (`Backup diário do frila-prod`), baixar o objeto do
    bucket `frila-backup-prod` e provar que restaura com `scripts/restauracao-real.sh` (identidade age de
    quem faz a custódia, ver `docs/BackupDoProd.md`). Sem `OK: restaurado igual ao pacote`, **não aplicar**.
@@ -97,7 +101,8 @@ antes disso. A cópia tem CPF: `apagar-copia.sql` até o 14º dia, quando o JP c
 
 ## O que muda no roteiro do #738 (não editado aqui)
 O estado do banco (261 migrações, topo `20261219234000`) passa a 282, topo `20261223060000`; a `excluir_conta` do
-banco passa a marcar a casa sem membros e a fechar o pedido de conta sem cadastro. A função `excluir-conta` não muda.
+banco passa a marcar a casa sem membros (o pedido de conta sem cadastro já fecha desde 24/12). Este pacote não muda a
+função `excluir-conta`.
 
 ## Ensaio (23/12, só banco local)
 `scripts/ensaio-pacote-20261223.sh`, saída 0: `aplicar.sql` deixa o catálogo igual ao da `develop` do zero; recusa a
@@ -112,6 +117,6 @@ painel, exportações e exclusão de conta responderam como esperado. Uma mudan�
 pontuação em `cadastrar_estabelecimento` passa a ser normalizado em vez de recusado.
 
 ## Sem prova até aqui
-Nada foi medido no banco do real. Sem teste com o app iPhone 1.3.0 de verdade (só as chamadas). Funções novas da
+No real, das 18 só houve leitura (`conferir.sql`, 24/12). Sem teste com o app iPhone 1.3.0 de verdade (só as chamadas). Funções novas da
 `develop` não foram servidas contra o banco (valem os testes da CI) nem publicadas. `enviar-email` não foi exercitada.
 Backup não conferido.
