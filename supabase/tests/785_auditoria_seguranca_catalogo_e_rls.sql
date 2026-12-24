@@ -280,19 +280,17 @@ select is(
       and has_function_privilege('authenticated', p.oid, 'execute')),
   array[
     'bloqueado_com_estabelecimento',
-    'candidatou_na_vaga',
     'eh_membro',
     'estabelecimento_da_posicao',
     'estabelecimento_da_vaga',
     'lado_da_posicao',
     'mesma_populacao',
     'meu_profissional_id',
-    'ocupa_posicao_na_vaga',
     'perfil_da_conta',
-    'usuario_do_profissional',
-    'vaga_oculta'
+    'tenho_turno_confirmado_na_vaga',
+    'usuario_do_profissional'
   ]::text[],
-  'privilegios em privado: estritamente as 12 rotinas de apoio ao RLS concedem EXECUTE a authenticated'
+  'privilegios em privado: estritamente as 10 rotinas de apoio ao RLS concedem EXECUTE a authenticated'
 );
 
 -- ============================================================================
