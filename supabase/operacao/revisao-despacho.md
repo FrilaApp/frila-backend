@@ -17,7 +17,7 @@ select o.id as ocorrencia_id,
        o.criada_em,
        privado.prazo_de_resposta(o.criada_em) as prazo_limite,
        u.nome as profissional_nome,
-       u.telefone as profissional_telefone,
+       u.email as profissional_email,
        o.relato
   from public.ocorrencia o
   join public.usuario u on u.id = o.autor_id

@@ -160,12 +160,14 @@ select is(
   1,
   'o turno aparece em meus_turnos, do lado do profissional');
 
--- RN10: o contato sai pela RPC, e só depois da confirmação.
-select isnt(
-  pg_temp.como('c9000000-0000-4000-8000-000000000002', format(
-    $$ select public.contato_do_turno(%L::uuid) $$, (select id from turno_do_ciclo)))->>'telefone',
-  null,
-  'RN10: o contato da casa sai por contato_do_turno depois de confirmado, e não antes');
+-- Antes (RN10): o contato da casa saía por contato_do_turno depois da confirmação. Desde a 0.2.122 o Frila não
+-- troca contato entre as partes: mesmo com o turno confirmado, a resposta é 410.
+select throws_ok(
+  format($$ select pg_temp.como('c9000000-0000-4000-8000-000000000002',
+       $x$ select public.contato_do_turno(%L::uuid) $x$) $$, (select id from turno_do_ciclo)),
+  'PGRST',
+  '{"code" : "contato_descontinuado", "message" : "contato_descontinuado", "details" : null, "hint" : null}',
+  '0.2.122: confirmado o turno, contato_do_turno recusa com 410 contato_descontinuado');
 
 -- ── A presença, no relógio do turno ───────────────────────────────────────────
 --

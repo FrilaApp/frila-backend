@@ -256,6 +256,11 @@ content_path = "./supabase/templates/codigo-de-entrada.html"
 # subject = "Your password has been changed"
 # content_path = "./templates/password_changed_notification.html"
 
+[auth.email.notification.identity_linked]
+enabled = true
+subject = "Novo método de entrada vinculado à sua conta Frila"
+content_path = "./supabase/templates/identidade-vinculada.html"
+
 [auth.sms]
 # Allow/disallow new user signups via SMS to your project.
 enable_signup = false

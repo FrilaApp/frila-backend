@@ -39,7 +39,6 @@ select o.id as ocorrencia_id,
          else 'Atendimento 5 dias úteis (RF27/LGPD)'
        end as prioridade_sla,
        u_autor.nome as autor_nome,
-       u_autor.telefone as autor_telefone,
        u_autor.perfil as autor_perfil,
        u_alvo.nome as alvo_nome,
        u_alvo.id as alvo_usuario_id,
