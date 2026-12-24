@@ -637,3 +637,106 @@ Deno.test("limpar-contas-orfas: recusa metodos PUT, DELETE e GET com 405 metodo_
 });
 
 
+
+// ── A chamada à Admin API, e o que só o valor literal false faz com a retenção ────────────────────────────────
+
+interface ChamadaAdmin {
+  url: string;
+  metodo?: string;
+  headers: Record<string, string>;
+}
+
+function requisicaoDoAgendador(corpo?: unknown): Request {
+  return new Request("http://localhost", {
+    method: "POST",
+    headers: { "x-agendador-secret": MOCK_SECRET, "Content-Type": "application/json" },
+    body: corpo === undefined ? undefined : JSON.stringify(corpo),
+  });
+}
+
+/** Dependências com um `fetchFn` que registra método, URL e cabeçalhos exatos de cada chamada à Admin API. */
+function depsGravandoAsChamadas(contasOrfas: string[]) {
+  const chamadas: ChamadaAdmin[] = [];
+  const base = mockDeps({ contasOrfas });
+  const fetchFn: typeof fetch = (input, init) => {
+    chamadas.push({
+      url: String(input),
+      metodo: init?.method,
+      headers: { ...(init?.headers as Record<string, string> | undefined) },
+    });
+    return Promise.resolve(new Response("{}", { status: 200 }));
+  };
+  return { deps: { ...base, fetchFn }, chamadas };
+}
+
+Deno.test("limpar-contas-orfas: cada órfã vira um DELETE na Admin API com apikey e Authorization da service role", async () => {
+  const { deps, chamadas } = depsGravandoAsChamadas([ORFAO_1, ORFAO_2]);
+
+  const res = await handler(requisicaoDoAgendador(), deps);
+
+  assertEquals(res.status, 200);
+  assertEquals(chamadas.length, 2);
+  assertEquals(chamadas.map((c) => c.url), [
+    "http://127.0.0.1:54321/auth/v1/admin/users/c3200000-0000-4000-8000-000000000001",
+    "http://127.0.0.1:54321/auth/v1/admin/users/c3200000-0000-4000-8000-000000000002",
+  ]);
+  for (const c of chamadas) {
+    assertEquals(c.metodo, "DELETE");
+    assertEquals(c.headers, {
+      apikey: "service-role-key-mock",
+      Authorization: "Bearer service-role-key-mock",
+    });
+  }
+});
+
+Deno.test("limpar-contas-orfas: o id da órfã é codificado na URL (a/b?x vira a%2Fb%3Fx)", async () => {
+  const { deps, chamadas } = depsGravandoAsChamadas(["a/b?x"]);
+
+  await handler(requisicaoDoAgendador(), deps);
+
+  assertEquals(chamadas.map((c) => c.url), ["http://127.0.0.1:54321/auth/v1/admin/users/a%2Fb%3Fx"]);
+});
+
+Deno.test("limpar-contas-orfas: só o literal executar_retencao_banco:false pula a retenção (caracteriza o comportamento atual)", async () => {
+  // Qualquer outro valor, inclusive "false" em texto e 0, ainda executa a retenção: `!== false` no index.ts.
+  const casos: Array<[string, unknown, boolean]> = [
+    ["false literal", false, false],
+    ["true", true, true],
+    ['"false" em texto', "false", true],
+    ["0", 0, true],
+    ["null", null, true],
+  ];
+  for (const [nome, valor, executa] of casos) {
+    let retencoes = 0;
+    const base = mockDeps({});
+    const deps: HandlerDeps = {
+      ...base,
+      sqlClient: {
+        ...base.sqlClient!,
+        executarRetencao: () => {
+          retencoes += 1;
+          return Promise.resolve({ ok: true });
+        },
+      },
+    };
+
+    const res = await handler(requisicaoDoAgendador({ executar_retencao_banco: valor }), deps);
+
+    assertEquals(res.status, 200, nome);
+    assertEquals(retencoes, executa ? 1 : 0, nome);
+    assertEquals((await res.json()).retencao_banco, executa ? { ok: true } : null, nome);
+  }
+});
+
+Deno.test("limpar-contas-orfas: sem o campo executar_retencao_banco a retenção roda", async () => {
+  let retencoes = 0;
+  const base = mockDeps({});
+  const deps: HandlerDeps = {
+    ...base,
+    sqlClient: { ...base.sqlClient!, executarRetencao: () => { retencoes += 1; return Promise.resolve({}); } },
+  };
+
+  await handler(requisicaoDoAgendador({}), deps);
+
+  assertEquals(retencoes, 1);
+});

@@ -2,7 +2,7 @@
 --
 -- Assegura que:
 --   1. A renovação cria/atualiza as vagas e turnos de demonstração com datas sempre à frente do relógio.
---   2. Vagas e turnos ficam visíveis e operáveis pelas contas de revisão (vagas_abertas, meus_turnos, contato_do_turno).
+--   2. Vagas e turnos ficam visíveis e operáveis pelas contas de revisão (vagas_abertas, meus_turnos; contato_do_turno recusa com 410 desde a 0.2.122).
 --   3. A renovação é estritamente idempotente e restaura um turno consumido de volta para o estado virgem (pendente de check-in).
 --   4. A renovação aceita data futura parametrizada, reposicionando vagas e turnos sem acoplamento a datas literais.
 --   5. Tomada de conta (B-DEMO, Lince Codex B1/B2 e Lince AG 2): conta avulsa no endereço antigo ou
@@ -128,12 +128,14 @@ select ok(
   'meus_turnos retorna o turno confirmado do profissional de revisão'
 );
 
-select isnt(
-  (pg_temp.como('de000000-0000-4000-8000-000000000002',
-                $$ select public.contato_do_turno((select id from public.turno where posicao_id = 'de000000-0000-4000-8000-000000000031')) $$))->>'telefone',
-  null,
-  'contato_do_turno está liberado e não expirado (fim_em futuro)'
-);
+-- Antes: o contato saía, liberado e dentro do prazo. Desde a 0.2.122 a conta de revisão recebe o mesmo 410 que
+-- qualquer outra: o Frila não troca contato entre as partes.
+select throws_ok(
+  $$ select pg_temp.como('de000000-0000-4000-8000-000000000002',
+       $x$ select public.contato_do_turno((select id from public.turno where posicao_id = 'de000000-0000-4000-8000-000000000031')) $x$) $$,
+  'PGRST',
+  '{"code" : "contato_descontinuado", "message" : "contato_descontinuado", "details" : null, "hint" : null}',
+  '0.2.122: contato_do_turno recusa a conta de revisão com 410 contato_descontinuado');
 
 -- ── 2. Simulação de Uso e Consumo do Turno ─────────────────────────────────────
 
