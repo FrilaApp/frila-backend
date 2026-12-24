@@ -45,10 +45,10 @@ begin
        for no key update of g
   )
   update public.vaga g
-     set responsavel_local = case when g.responsavel_local = 'Expurgado (LGPD)' then g.responsavel_local else c_marca end,
+     set responsavel_local = c_marca,
          traje             = null,
          observacoes       = null,
-         local             = case when a.verificada or g.local = 'Expurgado (LGPD)' then g.local else c_marca end
+         local             = case when a.verificada then g.local else c_marca end
     from alvo a
    where g.id = a.id;
   get diagnostics v_total = row_count;
