@@ -1,0 +1,150 @@
+-- 980_exportacao_lista_do_que_entra.sql
+--
+-- O arquivo de "Exportar meus dados" lista só o que entra, e avisa que não é completo (20261224290000, contrato 0.2.140).
+-- Duas contas iguais em tudo (11 e 12), uma casa (2), duas pessoas que denunciam (13 e 14) e a equipe (1). Só a 11 é denunciada.
+--   A  com e sem denúncia, o arquivo é o mesmo      B  o aviso, igual para todos
+--   C  a lista do que entra, tipo por tipo          D  as decisões sobre a vaga, o texto e a foto
+--   E  o caso que não é listado                     F  o motivo da suspensão
+-- Só dados sintéticos.
+begin;
+insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
+select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
+set local frila.agendador_secret = 'segredo-de-teste-980';
+select plan(39);
+alter table public.ocorrencia alter column criada_em set default privado.agora();
+alter table public.vaga alter column publicado_em set default privado.agora();
+
+create function pg_temp.id(n int) returns uuid language sql immutable as
+  $$ select ('98000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+create function pg_temp.erro(conta int, sql text) returns text language plpgsql as $$
+declare msg text;
+begin
+  if conta is not null then
+    perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(conta), 'role', 'authenticated')::text, true);
+    execute 'set local role authenticated';
+  end if;
+  begin
+    execute sql;
+    msg := 'sem erro';
+  exception when sqlstate 'PGRST' then
+    get stacked diagnostics msg = message_text;
+    msg := (msg::jsonb ->> 'code') || ' ' || coalesce(msg::jsonb ->> 'details', '-');
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  return msg;
+end $$;
+create function pg_temp.denunciar(quem int, tipo text, alvo int, midia int default null) returns text language sql as $$
+  select pg_temp.erro(quem, format($q$ select public.denunciar(alvo_tipo => %L, alvo_id => %L, motivo => 'outro', relato => 'Relato sintético 980', chave => gen_random_uuid(), midia_id => %L) $q$,
+    tipo, pg_temp.id(alvo), case when midia is null then null else pg_temp.id(midia) end)) $$;
+create function pg_temp.arquivo(n int) returns jsonb language sql as $$ select privado.meus_dados(pg_temp.id(n)) $$;
+-- O arquivo de quem quer que seja, sem o que muda de uma conta para a outra.
+create function pg_temp.sem_identidade(n int) returns text language sql as $$
+  select replace(replace(replace((pg_temp.arquivo(n))::text, pg_temp.id(n)::text, 'CONTA'), pg_temp.id(100 + n)::text, 'PERFIL'), 'c980-' || n || '@', 'EMAIL@') $$;
+
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta,
+       case when n in (11, 12) then 'Pessoa Sintética' else 'Pessoa Sintética ' || n end,
+       'c980-' || n || '@frila.test', '1990-01-01', '2026-11-13', '2026-12-01 12:00:00+00'
+  from unnest(array[1, 2, 11, 12, 13, 14]) n;
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(21), 'Casa 980', '98000000000121', 'food_service', 'Rua Sintética 980', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(2), pg_temp.id(21), 'administrador');
+insert into public.profissional (id, usuario_id, ponto_base)
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[11, 12, 13, 14]) n;
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+                         posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo,
+                         chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(n), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), '2027-01-14 21:00:00+00', '2027-01-15 02:00:00+00',
+       'Rua Sintética 980', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Pessoa Sintética', 'urgencia',
+       gen_random_uuid(), pg_temp.id(2), '2027-01-10 12:00:00+00', 'publicada'
+  from unnest(array[31, 32]) n;
+
+-- ── A. Com e sem denúncia ──────────────────────────────────────────────────────
+select is(pg_temp.sem_identidade(11), pg_temp.sem_identidade(12), 'A0 partida: as duas contas têm o mesmo arquivo');
+create temp table casa_antes as select pg_temp.arquivo(2)::text as j;
+select is(pg_temp.denunciar(2, 'profissional', 111), 'sem erro', 'A1 a casa denuncia a pessoa 11');
+select is(pg_temp.denunciar(13, 'estabelecimento', 21), 'sem erro', 'A2 a pessoa 13 denuncia a casa');
+select is((select count(*)::int from public.ocorrencia where tipo = 'denuncia' and (usuario_id = pg_temp.id(11) or estabelecimento_id = pg_temp.id(21))), 2, 'A3 as duas denúncias existem');
+select is(pg_temp.sem_identidade(11), pg_temp.sem_identidade(12), 'A4 denúncia aberta: o arquivo da pessoa 11 continua igual ao da 12');
+select is(jsonb_array_length(pg_temp.arquivo(2) -> 'ocorrencias'), 1, 'A5 a casa vê a denúncia que ela abriu, e só ela');
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada' where tipo = 'denuncia' and usuario_id = pg_temp.id(11);
+select is(pg_temp.sem_identidade(11), pg_temp.sem_identidade(12), 'A6 denúncia encerrada: também');
+insert into public.ocorrencia (tipo, usuario_id, autor_id, motivo) values
+  ('suporte', pg_temp.id(11), pg_temp.id(2), 'Conduta da pessoa 11'), ('revisao_despacho', pg_temp.id(11), pg_temp.id(2), 'Texto de outra pessoa'),
+  ('contestacao', pg_temp.id(11), pg_temp.id(2), 'Texto de outra pessoa'), ('suporte', pg_temp.id(11), pg_temp.id(1), 'Encerramento da denúncia sintética');
+select is(pg_temp.sem_identidade(11), pg_temp.sem_identidade(12), 'A7 suporte, revisão e contestação de outra pessoa sobre a 11: também');
+
+-- ── B. O aviso ─────────────────────────────────────────────────────────────────
+select is(array(select distinct pg_temp.arquivo(n) ->> 'aviso' from unnest(array[1, 2, 11, 12, 13, 14]) n),
+  array['Este arquivo não traz tudo o que o Frila guarda. Para proteger outras pessoas, ele não diz se houve denúncia sobre você nem quem denunciou. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.'],
+  'B1 a frase é a do Jurídico, igual para quem denunciou, para quem foi denunciado e para os outros');
+select is((select count(*)::int from public.usuario u where privado.meus_dados(u.id) ->> 'aviso' is null), 0, 'B2 nenhuma conta do banco fica sem ela');
+select is((select count(*)::int from public.usuario u, jsonb_array_elements(privado.meus_dados(u.id) -> 'ocorrencias') o where o ->> 'papel' = 'alvo' and o ->> 'tipo' not in ('suspensao', 'cancelamento')), 0,
+  'B3 em nenhuma conta do banco aparece outro tipo com papel alvo');
+select is(privado.meus_dados(pg_temp.id(999)), null, 'B4 conta que não existe continua sem arquivo');
+
+-- ── C. A lista do que entra ────────────────────────────────────────────────────
+insert into public.ocorrencia (id, tipo, usuario_id, autor_id, motivo, relato, criada_em)
+select pg_temp.id(500 + n::int), t::public.tipo_ocorrencia, null, pg_temp.id(12), 'Motivo próprio ' || t, null, '2027-01-10 12:00:00+00'::timestamptz + n * interval '1 minute'
+  from unnest(array['contestacao', 'suporte', 'denuncia', 'revisao_despacho', 'cancelamento']) with ordinality x (t, n);
+insert into public.ocorrencia (id, tipo, usuario_id, autor_id, motivo) values
+  (pg_temp.id(511), 'suspensao',    pg_temp.id(12), pg_temp.id(1), 'Uso de linguagem ofensiva no turno'),
+  (pg_temp.id(512), 'cancelamento', pg_temp.id(12), pg_temp.id(2), 'Texto da casa');
+create temp table c as select o.value as o from jsonb_array_elements(pg_temp.arquivo(12) -> 'ocorrencias') o;
+select is((select string_agg(o ->> 'tipo', ',' order by o ->> 'tipo') from c where o ->> 'papel' = 'autor'), 'cancelamento,contestacao,denuncia,revisao_despacho,suporte', 'C1 os cinco tipos que a própria pessoa abriu entram');
+select is((select count(*)::int from c where o ->> 'papel' = 'autor' and o ->> 'motivo' = 'Motivo próprio ' || (o ->> 'tipo')), 5, 'C2 com o texto que ela escreveu');
+select is((select string_agg(o ->> 'tipo', ',' order by o ->> 'tipo') from c where o ->> 'papel' = 'alvo'), 'cancelamento,suspensao', 'C3 de quem é alvo, só cancelamento e suspensão');
+select is((select o ->> 'motivo' from c where o ->> 'id' = pg_temp.id(511)::text), 'Uso de linguagem ofensiva no turno', 'C4 a suspensão vem com o motivo');
+select is((select o -> 'motivo' from c where o ->> 'id' = pg_temp.id(512)::text), 'null'::jsonb, 'C5 o cancelamento de outra pessoa vem sem o texto dela');
+select is((select string_agg(distinct k, ',' order by k) from c, jsonb_object_keys(o) k), 'criada_em,id,motivo,papel,resolvido_em,tipo', 'C6 a forma de cada item não mudou');
+
+-- ── D. As decisões sobre o conteúdo ────────────────────────────────────────────
+select is(pg_temp.arquivo(2) -> 'decisoes', '[]'::jsonb, 'D0 sem decisão, a lista vem vazia');
+-- 02:30 em UTC é o dia anterior em Brasília.
+select set_config('frila.agora', '2027-01-12 02:30:00+00', true);
+create temp table oculta as select (privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Denúncia de termo ofensivo', pg_temp.id(1)) ->> 'ocorrencia_id')::uuid as oc;
+select is(pg_temp.arquivo(2) -> 'decisoes', '["Conteúdo retirado em 11/01/2027, pela regra da seção 8 dos Termos de Uso. Você pode contestar."]'::jsonb, 'D1 a vaga retirada, com o dia de Brasília');
+select set_config('frila.agora', '2027-01-13 15:00:00+00', true);
+select isnt(privado.operacao_moderar_conteudo(pg_temp.id(31), 'reexibir', 'Denúncia improcedente', pg_temp.id(1)), null, 'D2 a equipe devolve a vaga');
+select isnt(privado.operacao_moderar_texto(pg_temp.id(32), 'ocultar', 'Texto ofensivo', pg_temp.id(1)), null, 'D3 e tira o texto de outra');
+select is(pg_temp.arquivo(2) -> 'decisoes', '["Conteúdo retirado em 11/01/2027, pela regra da seção 8 dos Termos de Uso. Você pode contestar.",
+  "Conteúdo retirado em 13/01/2027, pela regra da seção 8 dos Termos de Uso. Você pode contestar.", "Conteúdo voltou a aparecer em 13/01/2027."]'::jsonb, 'D4 as três decisões, da mais antiga à mais nova');
+select ok((pg_temp.arquivo(2) -> 'decisoes')::text !~* 'den[uú]ncia|improcedente|ofensivo' and (pg_temp.arquivo(2) -> 'decisoes')::text !~ '[0-9a-f]{8}-', 'D5 sem o texto da equipe e sem número nenhum');
+-- Quem decidiu exclui a própria conta, e a rotina dos 15 dias apaga o texto que ele escreveu.
+select set_config('privado.retencao', 'on', true);
+update public.ocorrencia set motivo = '[removido por exclusão de conta]' where autor_id = pg_temp.id(1) and tipo = 'suporte';
+select is(jsonb_array_length(pg_temp.arquivo(2) -> 'decisoes'), 3, 'D5b sem o texto de quem decidiu, as três decisões continuam no arquivo');
+select set_config('privado.retencao', 'off', true);
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em, atualizado_em)
+select pg_temp.id(600 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'sintetico/980-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada', privado.agora(), privado.agora() from unnest(array[11, 12]) n;
+select is(pg_temp.denunciar(13, 'profissional', 111, 611), 'sem erro', 'D6 uma pessoa denuncia a foto');
+select is(pg_temp.arquivo(11) -> 'decisoes', '[]'::jsonb, 'D7 a foto segue no ar, e o arquivo não diz nada');
+select set_config('frila.agora', '2027-01-15 15:00:00+00', true);
+select is(pg_temp.denunciar(14, 'profissional', 111, 611), 'sem erro', 'D8 a segunda pessoa denuncia, e a foto sai do ar');
+select is(pg_temp.arquivo(11) -> 'decisoes', '["Conteúdo escondido em 15/01/2027, de forma provisória."]'::jsonb, 'D9 o arquivo diz o dia em que ela foi escondida');
+select set_config('frila.agora', '2027-01-20 15:00:00+00', true);
+select is(pg_temp.denunciar(2, 'profissional', 111, 611), 'sem erro', 'D10 uma terceira denuncia depois');
+select is(pg_temp.arquivo(11) -> 'decisoes', '["Conteúdo escondido em 15/01/2027, de forma provisória."]'::jsonb, 'D11 e o dia não muda');
+
+-- ── E. O caso que não é listado ────────────────────────────────────────────────
+select is(privado.operacao_tirar_do_arquivo((select oc from oculta), pg_temp.id(1)) and privado.operacao_tirar_do_arquivo(pg_temp.id(511), pg_temp.id(1))
+  and privado.operacao_tirar_do_arquivo((select id from public.ocorrencia where midia_id = pg_temp.id(611) and autor_id = pg_temp.id(13)), pg_temp.id(1)), true, 'E1 a equipe tira do arquivo uma vaga, uma suspensão e uma foto');
+select ok(not (pg_temp.arquivo(2) -> 'decisoes')::text ~ '11/01/2027' and jsonb_array_length(pg_temp.arquivo(2) -> 'decisoes') = 2, 'E2 a decisão marcada some, e as outras ficam');
+select ok(pg_temp.arquivo(11) -> 'decisoes' = '[]' and not exists (select 1 from jsonb_array_elements(pg_temp.arquivo(12) -> 'ocorrencias') o where o ->> 'tipo' = 'suspensao'), 'E3 a foto e a suspensão também');
+select ok(not has_function_privilege('authenticated', 'privado.operacao_tirar_do_arquivo(uuid,uuid)', 'execute')
+  and not has_table_privilege('service_role', 'privado.ocorrencia_fora_do_arquivo', 'select')
+  and not has_function_privilege('service_role', 'privado.meus_dados_colecoes(uuid)', 'execute'), 'E4 ninguém do app marca, ninguém lê a lista, e as coleções não são exportação');
+
+-- ── F. O motivo da suspensão ───────────────────────────────────────────────────
+select is(pg_temp.erro(null, format('select privado.suspender(%L, %L, %L)', pg_temp.id(14), 'DENÚNCIA confirmada', pg_temp.id(1)))
+  || ', ' || pg_temp.erro(null, format('select privado.suspender(%L, %L, %L)', pg_temp.id(14), 'foi denunciado pela casa', pg_temp.id(1))), 'campo_invalido motivo, campo_invalido motivo', 'F1 a suspensão que cita denúncia é recusada');
+select is((select estado::text from public.usuario where id = pg_temp.id(14)), 'ativa', 'F2 e a conta não muda');
+select is(pg_temp.erro(null, format('select privado.suspender(%L, %L, %L)', pg_temp.id(14), 'Agressão verbal no turno', pg_temp.id(1))), 'sem erro', 'F3 a que diz a regra descumprida passa');
+alter table public.ocorrencia disable trigger ocorrencia_motivo_da_suspensao;
+insert into public.ocorrencia (tipo, usuario_id, autor_id, motivo) values ('suspensao', pg_temp.id(13), pg_temp.id(1), 'Denúncia antiga');
+alter table public.ocorrencia enable trigger ocorrencia_motivo_da_suspensao;
+select is((select o -> 'motivo' from jsonb_array_elements(pg_temp.arquivo(13) -> 'ocorrencias') o where o ->> 'tipo' = 'suspensao'), 'null'::jsonb, 'F4 a que já estava gravada sai sem o texto');
+
+select * from finish();
+rollback;

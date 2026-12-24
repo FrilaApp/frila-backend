@@ -9,7 +9,9 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
 - Só responde se o pedido veio do e-mail cadastrado na conta. Se veio de outro endereço, pede que a pessoa escreva do e-mail da conta, e não manda nenhum dado.
 - **Prazos:** triagem em até 5 dias úteis. O acesso completo sai em até 15 dias corridos, contados do pedido (LGPD, art. 19, II). Correção e exclusão também saem em até 15 dias corridos, pelo SLA do Frila.
 - O anexo de acesso é gerado pela `exportar-meus-dados` da própria conta. Nunca copiar dado à mão para o corpo do e-mail.
-- Não citar dado de outra pessoa. Também não citar quem denunciou, quem bloqueou nem o motivo de suspensão (RN15).
+- Não citar dado de outra pessoa. Também não citar quem denunciou nem quem bloqueou (RN15).
+- **Se houve denúncia sobre a pessoa, a resposta é sempre a mesma, tenha havido ou não:** o bloco "Mais do que o arquivo traz" do Modelo D (Jurídico, 24/12/2026). O arquivo já diz isso a todas as contas, na chave `aviso`. Quem pedir mais recebe resposta de uma pessoa em até 15 dias, com o porquê do que não foi entregue.
+- **Caso com criança ou adolescente:** não responda sem passar pelo Jurídico.
 - Guardar o pedido e a resposta, que vão na mesma conversa, por 5 anos (`canal-do-titular.md`, 2.9). **Se a pessoa excluir a conta**, vale o 2.9: os e-mails dela saem 15 dias depois da anonimização, e fica só o pedido de exclusão, com a resposta, por 5 anos (decisão da Bússola, 17/11/2026: o 2.9 prevalece sobre esta regra geral).
 
 > **Divergência aberta:** a regra geral dos 5 anos acima conflita com a seção 6 de `equipe-frila.md`: o item 2 manda apagar o e-mail ao fechar o chamado, e o item 3 manda purgar tudo o que for da conta excluída (o 2.9 guarda o pedido de exclusão e a resposta). O caso da conta excluída já está decidido no item acima. Até a decisão da regra geral, o pedido do titular e a resposta ficam guardados.

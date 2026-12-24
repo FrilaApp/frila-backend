@@ -145,10 +145,12 @@ Nos scripts de suspensão, reativação e moderação, exige-se `operador_id`: o
 ### 5.1. Suspender Conta
 ```bash
 psql -v usuario_id="<uuid-do-usuario>" \
-     -v motivo="Denúncia grave confirmada: assédio verbal no turno do dia 28/09." \
+     -v motivo="Assédio verbal no turno, contra a seção 8 dos Termos de Uso." \
      -v operador_id="<uuid-do-operador>" \
      -f supabase/operacao/suspender-conta.sql
 ```
+
+**O motivo é lido pela pessoa suspensa**, no app e no arquivo de "Exportar meus dados". Escreva a regra descumprida, sem citar denúncia (o banco recusa) nem outra pessoa.
 
 ### 5.2. Reativar Conta (Após Julgamento de Contestação)
 ```bash
@@ -173,6 +175,15 @@ psql -v vaga_id="<uuid-da-vaga>" \
      -v motivo="Vaga revisada e conteúdo regularizado pelo contratante." \
      -v operador_id="<uuid-do-operador>" \
      -f supabase/operacao/moderar-conteudo.sql
+```
+
+As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
+
+**Caso com criança ou adolescente:** a decisão não sai no arquivo automático, e ninguém responde sobre ela sem passar pelo Jurídico. Logo depois de decidir, tire do arquivo cada ocorrência que o comando devolveu (a da vaga, a do texto ou a da suspensão; na foto, a da denúncia):
+```bash
+psql -v ocorrencia_id="<uuid-devolvido-pelo-comando>" -v operador_id="<uuid-do-operador>" <<'SQL'
+select privado.operacao_tirar_do_arquivo(:'ocorrencia_id'::uuid, :'operador_id'::uuid);
+SQL
 ```
 
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
@@ -282,6 +293,7 @@ Olá, [primeiro nome].
 Recebemos em [DATA DO PEDIDO] o seu pedido de [acesso / correção / exclusão / informação] dos seus dados pessoais no Frila (LGPD, art. 18). [UMA DAS RESPOSTAS ABAIXO]
 
 — Acesso: segue em anexo o arquivo com os dados ligados à sua conta, no mesmo formato da opção "Perfil → Exportar meus dados" do app. Ele mostra o que guardamos, para que usamos cada dado e por quanto tempo, como está na nossa Política de Privacidade (frilabr.com/privacidade).
+— Mais do que o arquivo traz: as decisões que atingiram a sua conta ou o seu conteúdo são estas: [LISTA, OU "nenhuma"]. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
 — Correção: corrigimos [DADO] para [VALOR NOVO]. A mudança já aparece no app.
 — Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome e e-mail foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que a lei manda guardar, como explica a seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte.
 — Informação: [RESPOSTA OBJETIVA].

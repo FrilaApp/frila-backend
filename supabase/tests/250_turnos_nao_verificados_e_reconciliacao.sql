@@ -544,14 +544,15 @@ select matches(
 );
 
 -- (b) privado.perfil_publico_profissional delega a reputação a privado.reputacao_profissional (0.2.88, o helper único
---     do perfil e do cartão da busca), que lê taxa_comparecimento diretamente de public.profissional p
+--     do perfil e do cartão da busca; a conta mora em reputacao_profissional_para), que lê taxa_comparecimento diretamente de public.profissional p
 --     sem funções agregadas (avg, sum, count) sobre a taxa e sem varrer public.turno
 select ok(
   pg_get_functiondef('privado.perfil_publico_profissional'::regproc) ~* 'privado\.reputacao_profissional\(p\.id\)'
-  and pg_get_functiondef('privado.reputacao_profissional'::regproc) ~* '''taxa_comparecimento'',\s*p\.taxa_comparecimento'
-  and pg_get_functiondef('privado.reputacao_profissional'::regproc) ~* '''turnos_realizados'',\s*p\.turnos_realizados'
-  and pg_get_functiondef('privado.reputacao_profissional'::regproc) !~* '(avg|sum)\s*\([^)]*taxa'
-  and pg_get_functiondef('privado.reputacao_profissional'::regproc) !~* 'from\s+public\.turno'
+  and pg_get_functiondef('privado.reputacao_profissional'::regproc) ~* 'select privado\.reputacao_profissional_para\(p_profissional'
+  and pg_get_functiondef('privado.reputacao_profissional_para'::regproc) ~* '''taxa_comparecimento'',\s*p\.taxa_comparecimento'
+  and pg_get_functiondef('privado.reputacao_profissional_para'::regproc) ~* '''turnos_realizados'',\s*p\.turnos_realizados'
+  and pg_get_functiondef('privado.reputacao_profissional_para'::regproc) !~* '(avg|sum)\s*\([^)]*taxa'
+  and pg_get_functiondef('privado.reputacao_profissional_para'::regproc) !~* 'from\s+public\.turno'
   and pg_get_functiondef('privado.perfil_publico_profissional'::regproc) !~* '(avg|sum)\s*\([^)]*taxa'
   and pg_get_functiondef('privado.perfil_publico_profissional'::regproc) !~* 'from\s+public\.turno',
   'Critério 4: perfil_publico_profissional delega a privado.reputacao_profissional, e os dois corpos leem taxa_comparecimento em cache de profissional sem agregação'
