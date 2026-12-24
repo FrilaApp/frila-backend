@@ -186,8 +186,8 @@ begin
     if tentativa = 2 then perform privado.travar_conteudo(v_e.conteudo, v_e.referencia); end if;
     select array_agg(o.id) into v_todas from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id where d.escondido_id = v_e.id and o.resolvido_em is null;
     begin
-      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas);
-      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas, v_r ->> 'confirmacao');
+      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas, regra => case v_decisao when 'retirar' then 'ofensa' end);
+      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas, v_r ->> 'confirmacao', regra => case v_decisao when 'retirar' then 'ofensa' end);
       if not (v_r ->> 'confirmada')::boolean then continue; end if;
       if v_decisao = 'retirar' then
         update privado.conteudo_escondido set decisao = 'manter' where id = v_e.id;
@@ -242,11 +242,11 @@ SQL
     [ "$partida_em" = escondido ] || devolver_tudo
     # Esconder falhou na denúncia: ela fica sem registro, e quem decide é quem esconde.
     [ "$partida_em" != nunca_escondido ] || psql -c "update privado.denuncia_detalhe set escondido_id = null where ocorrencia_id = '$denuncia'" </dev/null
-    confirma() { psql -c "select privado.operacao_decidir_denuncia('$denuncia', '$1', '$2', '$3') ->> 'confirmacao'" </dev/null 2>/dev/null; }
-    codigo_retirar=$(confirma retirar 'O texto não segue as regras' "$EQUIPE1") codigo_manter=$(confirma manter 'O texto segue as regras' "$EQUIPE2")
+    confirma() { psql -c "select privado.operacao_decidir_denuncia('$denuncia', '$1', '$2', '$3', regra => nullif('${4:-}', '')) ->> 'confirmacao'" </dev/null 2>/dev/null; }
+    codigo_retirar=$(confirma retirar 'O texto não segue as regras' "$EQUIPE1" ofensa) codigo_manter=$(confirma manter 'O texto segue as regras' "$EQUIPE2")
     # As duas largam no mesmo instante: a subida de cada conexão leva mais do que uma decisão.
     largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
-    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:retirar' from privado.operacao_decidir_denuncia('$denuncia', 'retirar', 'O texto não segue as regras', '$EQUIPE1', '{}', '$codigo_retirar') r where (r ->> 'confirmada')::boolean" </dev/null > "$TMP/retirar" 2>&1 &
+    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:retirar' from privado.operacao_decidir_denuncia('$denuncia', 'retirar', 'O texto não segue as regras', '$EQUIPE1', '{}', '$codigo_retirar', regra => 'ofensa') r where (r ->> 'confirmada')::boolean" </dev/null > "$TMP/retirar" 2>&1 &
     psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:manter' from privado.operacao_decidir_denuncia('$denuncia', 'manter', 'O texto segue as regras', '$EQUIPE2', '{}', '$codigo_manter') r where (r ->> 'confirmada')::boolean" </dev/null > "$TMP/manter" 2>&1 &
     wait
     valeu=$(cat "$TMP/retirar" "$TMP/manter" | grep '^valeu:' | cut -d: -f2)

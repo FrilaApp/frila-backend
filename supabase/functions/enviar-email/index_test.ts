@@ -52,6 +52,7 @@ import {
   formatarData,
   modeloDe,
   protocoloCurto,
+  REGRAS_DA_COMUNIDADE,
   revisaoDespachoParaAutor,
   revisaoDespachoParaEquipe,
 } from "./modelos.ts";
@@ -2374,7 +2375,9 @@ Deno.test("decisão: o conteúdo se nomeia sem apontar quem leu, e sem repetir '
 Deno.test("decisão: assunto e primeira linha não dizem do que se trata; a quem publicou, nada fala em denúncia", () => {
   for (const modelo of ["escondido", "retirado", "voltou", "voltou_sem_aviso", "apagado", "denuncia_retirado", "denuncia_mantido", "denuncia_apagado", "denuncia_fora"]) {
     for (const regra of ["conteudo_intimo", "violencia_mulher"]) {
-      const m = decisaoSobreConteudo({ modelo, para: "x@frila.test", conteudo: "foto_perfil", regra, motivo: "A foto mostra nudez", protocolo: OCORRENCIA })!;
+      // Na retirada, a regra é a que a equipe escolheu.
+      const chave = modelo === "retirado" && regra === "violencia_mulher" ? "ofensa" : regra;
+      const m = decisaoSobreConteudo({ modelo, para: "x@frila.test", conteudo: "foto_perfil", regra: chave, motivo: "A foto mostra nudez", protocolo: OCORRENCIA })!;
       const [primeira, vazia] = m.texto.split("\n");
       assertEquals(vazia, "", "uma linha em branco depois da primeira");
       assertEquals(/[ií]ntim|nudez|viol[eê]ncia|den[uú]nci|mulher|crian[cç]a|retir|mant/i.test(m.assunto + primeira), false, modelo);
@@ -2399,11 +2402,23 @@ Deno.test("decisão: a função diz ao banco que sabe mandar, e segue se o banco
   }
 });
 
+Deno.test("retirada: a regra é um item das Regras da Comunidade, e o banco aceita os mesmos", () => {
+  for (const [regra, frase] of Object.entries(REGRAS_DA_COMUNIDADE)) {
+    const m = decisaoSobreConteudo({ modelo: "retirado", para: "x@frila.test", conteudo: "foto_perfil", regra, motivo: "A foto mostra o salão" })!;
+    assertStringIncludes(m.texto, `Motivo: A foto mostra o salão. Regra: ${frase}. Se você discorda`);
+  }
+  const migracao = Deno.readTextFileSync(new URL("../../migrations/20261224300000_denuncia_decisao.sql", import.meta.url));
+  const listas = [...migracao.matchAll(/(?:regra_aplicada|v_regra) (?:not )?in \(([^)]*)\)/g)].map((l) => l[1].split(",").map((x) => x.trim().replaceAll("'", "")));
+  assertEquals(listas, [Object.keys(REGRAS_DA_COMUNIDADE), Object.keys(REGRAS_DA_COMUNIDADE)]);
+});
+
 Deno.test("decisão: faltou um dado, não sai frase quebrada", () => {
   const base = { para: "x@frila.test", conteudo: "foto_perfil", regra: "conteudo_intimo", motivo: "A foto mostra nudez", protocolo: OCORRENCIA };
   for (const d of [
     { ...base, modelo: "escondido", regra: "assedio" },
+    { ...base, modelo: "escondido", regra: "ofensa" },
     { ...base, modelo: "retirado", regra: null },
+    { ...base, modelo: "retirado", regra: "violencia_mulher" },
     { ...base, modelo: "retirado", motivo: undefined },
     { ...base, modelo: "voltou", conteudo: "nome" },
     { ...base, modelo: "denuncia_mantido", motivo: undefined },

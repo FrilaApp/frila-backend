@@ -237,10 +237,22 @@ export interface DadosDaDecisao {
   motivo?: string;
 }
 
-// O que vai em [regra]. Quem publicou lê a regra, nunca o motivo escolhido na denúncia.
-const REGRAS: Record<string, string> = {
+// O que vai em [regra] quando a equipe retira: o item da seção 1 das Regras da Comunidade que ela escolheu, e nunca o motivo marcado na
+// denúncia. As chaves são as de `conteudo_escondido.regra_aplicada`; scripts/moderar.sh mostra esta lista a quem decide.
+export const REGRAS_DA_COMUNIDADE: Record<string, string> = {
+  ofensa: "proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa",
+  discriminacao:
+    "proíbem discriminar por sexo, origem, raça, cor, idade, deficiência, estado civil, situação familiar, religião, orientação sexual ou aparência física",
   conteudo_intimo: "proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização",
-  violencia_mulher: "proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa",
+  violencia: "proíbem publicar atos de violência",
+  contato: "proíbem inserir dados de contato direto em textos livres",
+  golpe: "proíbem pedir adiantamentos financeiros, códigos de verificação, senhas de acesso, dados bancários ou divulgar vagas falsas",
+  dado_de_terceiro: "proíbem divulgar fotos, documentos ou dados de terceiros sem a expressa e comprovada autorização do titular",
+};
+// O primeiro aviso é automático: ninguém leu o caso ainda, e a regra em análise sai do motivo dele.
+const REGRAS_EM_ANALISE: Record<string, string> = {
+  conteudo_intimo: REGRAS_DA_COMUNIDADE.conteudo_intimo,
+  violencia_mulher: REGRAS_DA_COMUNIDADE.ofensa,
 };
 
 // Recado e motivo de cancelamento quase só uma pessoa leu: dizer o lugar apontaria quem avisou.
@@ -305,7 +317,7 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
   if (!conteudo) return null;
   // "um texto seu no Frila" já traz o "no Frila" que o modelo escreveria de novo.
   const noFrila = conteudo.endsWith(" no Frila") ? "" : " no Frila";
-  const regra = REGRAS[d.regra ?? ""];
+  const regra = (d.modelo === "escondido" ? REGRAS_EM_ANALISE : REGRAS_DA_COMUNIDADE)[d.regra ?? ""];
   const mensagem = (assunto: string, corpo: string): Mensagem => ({ assunto, texto: [ABERTURA_DE_QUEM_PUBLICOU, "", corpo, "", ASSINATURA].join("\n") });
   // O mesmo assunto em toda decisão: ele não adianta o resultado.
   const decisao = (corpo: string) => mensagem("Decisão sobre um conteúdo seu no Frila", corpo);

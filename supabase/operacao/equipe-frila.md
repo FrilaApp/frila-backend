@@ -69,6 +69,7 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
+- **Ao retirar, escolha a regra.** O comando mostra os itens da seção 1 das Regras da Comunidade e pede o número. Quem publicou lê essa regra no e-mail e no arquivo dos dados. Escolha pelo que o conteúdo mostra, e nunca pelo motivo marcado na denúncia.
 - **Outras denúncias do mesmo conteúdo:** a recusa `outras_denuncias_abertas` lista os protocolos. Leia cada uma e repita com todos, separados por vírgula.
 - **Encerrar não decide.** Com o conteúdo escondido, `encerrar` é recusado (`conteudo_sem_decisao`).
 - **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila por 24 horas. O e-mail da equipe diz se quem denunciou já recebeu o motivo da decisão anterior. **Recebeu:** leia; se houver fato novo, decida, e o motivo novo vai por e-mail; se não houver, encerre. **Não recebeu:** decida, para a pessoa ter resposta.

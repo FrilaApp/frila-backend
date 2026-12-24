@@ -1,7 +1,8 @@
 // Mostra a quem decide os e-mails de uma decisão, com os mesmos modelos da Edge Function enviar-email. Não envia nada.
 //
-// Lê da entrada a resposta de privado.operacao_decidir_denuncia. Quem chama é scripts/moderar.sh.
-import { DadosDaDecisao, decisaoSobreConteudo } from "../supabase/functions/enviar-email/modelos.ts";
+// Lê da entrada a resposta de privado.operacao_decidir_denuncia. Com `regras`, escreve a lista das regras que ela aceita, uma por linha:
+// a chave, um espaço e a frase. Quem chama é scripts/moderar.sh.
+import { DadosDaDecisao, decisaoSobreConteudo, REGRAS_DA_COMUNIDADE } from "../supabase/functions/enviar-email/modelos.ts";
 
 type Email = DadosDaDecisao & { lado: string; aguardar?: boolean };
 
@@ -18,4 +19,8 @@ export function previa(resposta: { emails?: Email[] }): string {
   }).join("\n\n");
 }
 
-if (import.meta.main) console.log(previa(JSON.parse(await new Response(Deno.stdin.readable).text())));
+export const regras = () => Object.entries(REGRAS_DA_COMUNIDADE).map(([chave, frase]) => `${chave} ${frase}`).join("\n");
+
+if (import.meta.main) {
+  console.log(Deno.args[0] === "regras" ? regras() : previa(JSON.parse(await new Response(Deno.stdin.readable).text())));
+}

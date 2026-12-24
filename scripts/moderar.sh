@@ -28,6 +28,8 @@
 # e-mail a quem publicou e a quem denunciou: não pode citar a denúncia, o relato, um contato nem o nome de alguém do caso. Se a recusa
 # listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
 #
+# Ao retirar, o script mostra as Regras da Comunidade e pede qual delas o conteúdo descumpre. Quem publicou lê essa regra.
+#
 # Antes de decidir, o script mostra os e-mails como vão sair e pede a confirmação. Se algo mudar no meio, nada é feito, e a resposta vem com
 # `"confirmada": false`: rode de novo.
 #
@@ -101,11 +103,20 @@ SQL
   retirar|manter|fora)
     decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
     decidir() {
-      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" <<'SQL'
-select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean));
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', '')));
 SQL
     }
-    publico=false
+    publico=false regra=""
+    if [ "$decisao" = retirar ]; then
+      lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
+      printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
+      sed 's/^[a-z_]* //' <<<"$lista" | cat -n
+      printf 'Número: '
+      read -r numero
+      [[ "$numero" =~ ^[1-9]$ ]] && regra=$(sed -n "${numero}p" <<<"$lista" | cut -d' ' -f1)
+      [ -n "$regra" ] || { echo "Nada foi feito: escolha um número da lista." >&2; exit 1; }
+    fi
     if [ "$decisao" = manter ]; then
       printf 'Quem denunciar o mesmo conteúdo depois pode receber este motivo na hora. Ele cita alguém, ou algo que só esta denúncia contou? (s/n) '
       read -r cita
@@ -127,5 +138,5 @@ select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justi
 SQL
     ;;
 
-  *) sed -n '2,51p' "$0"; exit 2 ;;
+  *) sed -n '2,53p' "$0"; exit 2 ;;
 esac
