@@ -1,8 +1,4 @@
--- A reputação da pessoa num turno segue quem lê o turno, e não quem está na sessão.
---
--- `privado.turno_em_json(turno, autor)` já dá o nome pelo leitor (`autor`), porque o arquivo de "Exportar meus dados" sai pelo
--- service_role, sem sessão. A conta do comparecimento (20261224160000) ainda olhava a sessão, e o arquivo podia trazer um número
--- diferente do que o app mostra. Agora os dois leem o mesmo. Nada muda no app.
+-- A reputação no turno segue quem lê o turno.
 --
 -- Vai ao real junto com 20261224160000, ou depois dela.
 -- Volta: recriar privado.reputacao_profissional com o corpo de 20261224160000, tirar o trecho 'reputacao' de privado.turno_em_json e

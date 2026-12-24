@@ -11111,7 +11111,7 @@ components:
                 oneOf:
                   - type: string
                   - type: 'null'
-                description: Nulo no cancelamento feito por outra pessoa. Na suspensão antiga, também pode vir nulo.
+                description: Nulo no cancelamento feito por outra pessoa.
               criada_em:
                 $ref: '#/components/schemas/Instante'
               resolvido_em:

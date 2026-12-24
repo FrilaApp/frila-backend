@@ -149,8 +149,9 @@ psql -v usuario_id="<uuid-do-usuario>" \
      -v operador_id="<uuid-do-operador>" \
      -f supabase/operacao/suspender-conta.sql
 ```
+Assim, o comando só mostra o texto que a pessoa vai ler e não muda nada. Leia, e repita com `-v confirmo="sim"` para suspender.
 
-**O motivo é lido pela pessoa suspensa**, no app e no arquivo de "Exportar meus dados". Escreva a regra descumprida, sem citar denúncia (o banco recusa) nem outra pessoa.
+**O motivo é lido pela pessoa suspensa**, no app e no arquivo de "Exportar meus dados". Escreva a regra descumprida, sem citar denúncia nem outra pessoa. O banco só reconhece a palavra: recusa todo motivo com "denúncia", "denunciou" e parecidas, com o detalhe `motivo_cita_denuncia`. Ele não reconhece nome de gente nem "queixa" ou "reclamação": isso é com quem confirma. Se a falta foi acusar alguém sem verdade, escreva "Acusação falsa contra outra pessoa".
 
 ### 5.2. Reativar Conta (Após Julgamento de Contestação)
 ```bash
@@ -195,12 +196,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 Sem regra gravada, o arquivo cita a seção 8 dos Termos de Uso, que não fala de nudez nem de dado de contato: nesses casos, gravar é obrigatório. Se a pessoa perguntar a regra de uma retirada antiga, leia o motivo guardado no registro; se ele não disser, responda que não há esse detalhe, sem deduzir.
 
-**Caso com criança ou adolescente:** a decisão não sai no arquivo automático, e ninguém responde sobre ela sem passar pelo Jurídico. Logo depois de decidir, tire do arquivo cada ocorrência que o comando devolveu (a da vaga, a do texto ou a da suspensão; na foto, a da denúncia):
-```bash
-psql -v ocorrencia_id="<uuid-devolvido-pelo-comando>" -v operador_id="<uuid-do-operador>" <<'SQL'
-select privado.operacao_tirar_do_arquivo(:'ocorrencia_id'::uuid, :'operador_id'::uuid);
-SQL
-```
+Há decisão que só uma pessoa responde. O roteiro está no documento interno.
 
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
 Quando o prazo de 5 dias úteis do chamado de suporte expirar e nenhum e-mail tiver sido recebido na caixa postal:

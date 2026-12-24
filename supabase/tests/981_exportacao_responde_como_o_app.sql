@@ -1,7 +1,6 @@
 -- 981_exportacao_responde_como_o_app.sql
 --
--- O arquivo traz do turno o mesmo que a pessoa lê no app, seja qual for a situação da falta (20261224290100).
---   11  desiste e denuncia: a casa (1) continua lendo a falta, no app e no arquivo      12  só desiste
+-- O arquivo traz do turno o mesmo que a pessoa lê no app (20261224290100).
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
