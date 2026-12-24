@@ -174,7 +174,7 @@ select is((select dados from carta where tipo = 'escondido'), '{"modelo": "escon
 -- A segunda pessoa não gera outro registro, nem a reanálise.
 select is(pg_temp.f('antigo2', 14, 11), 'ja_escondido ocultada', 'B13 a 2ª denúncia encontra a foto já fora do ar');
 select is((pg_temp.esc('antigo2')).id, (pg_temp.esc('antigo')).id, 'B14 e entra no mesmo registro');
-select is((select count(*)::int from pgmq.q_moderacao_midia), 0, 'B15 sem pedido de reanálise: quem decide é uma pessoa');
+select is((select count(*)::int from pgmq.q_moderacao_midia where message ->> 'reanalise' = 'true'), 0, 'B15 sem pedido de reanálise: quem decide é uma pessoa');
 select is(pg_temp.encerrar('antigo'), 'conteudo_sem_decisao ocorrencia_id', 'B16 encerrar sem decidir é recusado');
 select is(pg_temp.decidir('antigo', 'fora_do_frila', outras => '{}'), 'campo_invalido ocorrencia_id', 'B17 "não está no Frila" é só dos motivos com prazo em lei');
 select is(pg_temp.decidir('antigo', 'manter'), 'outras_denuncias_abertas ' || pg_temp.oc('antigo2'), 'B18 a outra denúncia da foto também precisa ser lida');

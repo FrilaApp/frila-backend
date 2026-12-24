@@ -24,6 +24,10 @@
 // banco, timeout, provedor fora do ar e teto mensal estourado. Só é "recusada" o que é
 // determinístico (formato, dimensão, veredito do provedor): reler não mudaria o resultado.
 //
+// REENVIO. Antes de chamar o provedor, o banco diz se a foto é igual ou muito parecida com uma que a equipe retirou
+// (`privado.foto_ja_retirada`). Uma mensagem `{ midia_id, marcar: true }` pede o código de uma foto escondida por denúncia: a função
+// lê o arquivo, devolve o SHA-256 e as 64 marcas, e não chama o provedor nem mexe na foto.
+//
 // PARADA (decisão do JP, 21/12/2026). A chave `privado.moderacao_controle` é lida antes da fila, a
 // cada foto e, no banco, na mesma transação da reserva. Configuração inválida para na hora; 3 falhas
 // seguidas do provedor também. Religar é só por gente, depois de `{"acao":"testar"}`, que analisa uma
@@ -73,7 +77,7 @@ const STATUS_DE_CONFIGURACAO = new Set([401, 403, 404]);
 /** O provedor recusou o arquivo: gasta o envio da foto, mas não é sinal de provedor fora do ar. */
 const STATUS_DA_IMAGEM = new Set([400, 413, 415, 422]);
 
-export type MotivoCodigo = "formato_invalido" | "dimensoes_invalidas" | "conteudo_improprio";
+export type MotivoCodigo = "formato_invalido" | "dimensoes_invalidas" | "conteudo_improprio" | "conteudo_retirado";
 export type MotivoRecusaPublico = "foto_inadequada" | "texto_ou_dado_pessoal" | "nao_e_pessoa_ou_servico" | "nao_analisada";
 
 /** Motivo genérico público aderente ao enum MotivoRecusaMidia do contrato 0.2.57. */
@@ -81,6 +85,7 @@ export const MOTIVOS_RECUSA: Record<MotivoCodigo, MotivoRecusaPublico> = {
   formato_invalido: "foto_inadequada",
   dimensoes_invalidas: "foto_inadequada",
   conteudo_improprio: "foto_inadequada",
+  conteudo_retirado: "foto_inadequada",
 };
 
 // ---------------------------------------------------------------------------------------
@@ -327,6 +332,44 @@ export function recodificarOriginalJpeg(entrada: Uint8Array): {
     recodificado,
     miniatura,
   };
+}
+
+/** Diferença de luz, de 0 a 255, abaixo da qual dois vizinhos contam como iguais: a compressão muda menos que isto. */
+const DIFERENCA_MINIMA_DE_LUZ = 3;
+/** Com menos vizinhos diferentes do que isto, a foto é quase lisa, e a marca dela casaria com a de qualquer outra. */
+const VIZINHOS_DIFERENTES_MINIMO = 12;
+
+/**
+ * As 64 marcas de claro e escuro: a luz média de uma grade de 9 por 8, e se cada casa é mais clara que a da direita. Em hexadecimal.
+ * Não dá para refazer a foto a partir dela. Nula na foto quase lisa. Recebe a miniatura, que é a mesma para o arquivo original e para o
+ * que se publica.
+ */
+export function marcaDaFoto(miniatura: Uint8Array): string | null {
+  const img = jpeg.decode(miniatura, { useTArray: true, formatAsRGBA: true });
+  const luz: number[] = [];
+  for (let l = 0; l < 8; l++) {
+    const y0 = Math.floor((l * img.height) / 8), y1 = Math.max(y0 + 1, Math.floor(((l + 1) * img.height) / 8));
+    for (let c = 0; c < 9; c++) {
+      const x0 = Math.floor((c * img.width) / 9), x1 = Math.max(x0 + 1, Math.floor(((c + 1) * img.width) / 9));
+      let soma = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const p = (y * img.width + x) * 4;
+          soma += 0.299 * img.data[p] + 0.587 * img.data[p + 1] + 0.114 * img.data[p + 2];
+        }
+      }
+      luz.push(soma / ((y1 - y0) * (x1 - x0)));
+    }
+  }
+  let bits = "", diferentes = 0;
+  for (let l = 0; l < 8; l++) {
+    for (let c = 0; c < 8; c++) {
+      const queda = luz[l * 9 + c] - luz[l * 9 + c + 1];
+      if (Math.abs(queda) >= DIFERENCA_MINIMA_DE_LUZ) diferentes++;
+      bits += queda >= DIFERENCA_MINIMA_DE_LUZ ? "1" : "0";
+    }
+  }
+  return diferentes < VIZINHOS_DIFERENTES_MINIMO ? null : BigInt(`0b${bits}`).toString(16).padStart(16, "0");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -580,6 +623,8 @@ export interface MensagemModeracao {
   read_ct: number;
   midia_id: string;
   reanalise: boolean;
+  /** Pede só o código de uma foto escondida. */
+  marcar?: boolean;
 }
 
 /** Resposta do provedor que ainda não foi aplicada à foto. Vale só para os bytes destes hashes. */
@@ -740,6 +785,12 @@ export interface SqlClient {
   registrarTeste: (provedor: string, sucesso: boolean) => Promise<void>;
   lerLote: (quantidade: number, visibilidade: number) => Promise<MensagemModeracao[]>;
   obterMidia: (id: string) => Promise<MidiaModeracao | null>;
+  /** Se a foto é igual ou muito parecida com uma retirada pela equipe. */
+  fotoJaRetirada: (midiaId: string, exatos: string[], marca: string | null) => Promise<boolean>;
+  /** Guarda o código de uma foto escondida. Sem `exato`: não há arquivo para ler. */
+  guardarCodigo: (midiaId: string, exato: string | null, marca: string | null) => Promise<void>;
+  /** Diz ao banco que esta versão sabe tirar e comparar os códigos. */
+  confirmarCodigos: () => Promise<void>;
   /** Só muda a linha se ela ainda estiver `em_analise`; devolve se mudou. */
   marcarAprovada: (id: string) => Promise<boolean>;
   marcarRecusada: (id: string, codigo: MotivoCodigo, motivo: string) => Promise<boolean>;
@@ -832,7 +883,8 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
         select msg_id,
                read_ct,
                message->>'midia_id' as midia_id,
-               (message->>'reanalise') = 'true' as reanalise
+               (message->>'reanalise') = 'true' as reanalise,
+               (message->>'marcar') = 'true' as marcar
           from pgmq.read('moderacao_midia', ${visibilidade}::integer, ${quantidade}::integer)
       `;
       return res.map((r) => ({
@@ -840,7 +892,18 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
         read_ct: Number(r.read_ct ?? 0),
         midia_id: String(r.midia_id ?? ""),
         reanalise: r.reanalise === true,
+        marcar: r.marcar === true,
       }));
+    },
+    async fotoJaRetirada(id, exatos, marca) {
+      const [linha] = await sql`select privado.foto_ja_retirada(${id}::uuid, ${exatos}::text[], ${marca}::text) as retirada`;
+      return linha?.retirada === true;
+    },
+    async guardarCodigo(id, exato, marca) {
+      await sql`select privado.guardar_codigo_da_foto(${id}::uuid, ${exato}::text, ${marca}::text)`;
+    },
+    async confirmarCodigos() {
+      await sql`select privado.confirmar_codigo_das_fotos()`;
     },
     async obterMidia(id) {
       const res = await sql`
@@ -1222,6 +1285,9 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       lote = Math.min(Math.max(Math.trunc(corpo.lote), 1), LOTE_MAXIMO);
     }
 
+    // Sem a migração do reenvio, a função segue igual: quem recusa sem resposta é a comparação de cada foto.
+    await sqlClient.confirmarCodigos().catch(() => {});
+
     let mensagens: MensagemModeracao[];
     try {
       mensagens = await sqlClient.lerLote(lote, VISIBILIDADE_SEGUNDOS);
@@ -1358,6 +1424,33 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return null;
     };
 
+    /** O código da foto escondida. Só lê o arquivo: não chama o provedor, não grava no Storage e não muda a foto. */
+    const marcar = async (msg: MensagemModeracao, midia: MidiaModeracao | null): Promise<Desfecho> => {
+      let exato: string | null = null, marca: string | null = null;
+      if (midia) {
+        try {
+          const arquivo = await baixarObjeto(ctx, midia.storage_path);
+          exato = await sha256(arquivo);
+          const analise = sanitizarJpeg(arquivo);
+          // Arquivo que não se decodifica ainda tem o código exato.
+          if (analise.ok) {
+            try {
+              marca = marcaDaFoto(recodificarOriginalJpeg(analise.sanitizado).miniatura);
+            } catch (_err) {
+              marca = null;
+            }
+          }
+        } catch (err) {
+          // O arquivo não existe mais: não há o que marcar. Na foto ainda guardada, insiste antes de desistir.
+          const sumiu = err instanceof FalhaTransitoria && (err.status === 404 || err.status === 400);
+          if (!sumiu || (midia.estado === "ocultada" && msg.read_ct < LEITURAS_PARA_ALERTA)) throw err;
+        }
+      }
+      await sqlClient.guardarCodigo(msg.midia_id, exato, marca);
+      await sairDaFila(msg.msg_id);
+      return "ignorada";
+    };
+
     const processar = async (msg: MensagemModeracao): Promise<Desfecho> => {
       if (!msg.midia_id) {
         await sairDaFila(msg.msg_id); // sem id não há o que reanalisar
@@ -1365,6 +1458,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       }
 
       const midia = await sqlClient.obterMidia(msg.midia_id);
+      if (msg.marcar) return await marcar(msg, midia);
       if (!midia || midia.estado !== "em_analise") {
         await sairDaFila(msg.msg_id);
         return "ignorada";
@@ -1413,9 +1507,11 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
 
       let originalRecodificado: Uint8Array;
       let miniatura: Uint8Array;
+      let miniaturaDaMarca: Uint8Array;
       try {
         const proc = recodificarOriginalJpeg(analise.sanitizado);
         originalRecodificado = proc.recodificado;
+        miniaturaDaMarca = proc.miniatura;
         miniatura = deps?.gerarMiniatura ? await deps.gerarMiniatura(analise.sanitizado) : proc.miniatura;
       } catch (err) {
         // Grande demais para a memória: falha fechada, sem culpar a foto.
@@ -1425,6 +1521,12 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         }
         // O decodificador não leu um JPEG com cabeçalho válido: reler não muda o resultado.
         return await recusar(msg, "formato_invalido", gravados);
+      }
+
+      // Antes do provedor: a foto que a equipe retirou não gasta envio. Sem resposta do banco, a foto espera, como em toda dúvida.
+      const hashSaida = await sha256(originalRecodificado);
+      if (await sqlClient.fotoJaRetirada(midia.id, [hashEntrada, hashSaida], marcaDaFoto(miniaturaDaMarca))) {
+        return await recusar(msg, "conteudo_retirado", gravados);
       }
 
       let aprovada: boolean;
@@ -1443,7 +1545,6 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
           throw new FalhaTransitoria("provedor_indisponivel", status);
         }
         // Se não registrar, o veredito vale nesta rodada; só se perde se o Storage também falhar agora.
-        const hashSaida = await sha256(originalRecodificado);
         await sqlClient.registrarVeredito(midia.id, { aprovada, hashEntrada, hashSaida }).catch(() => {});
       } else {
         aprovada = (await provedor.analisar({ original: originalRecodificado, miniatura })).aprovada;

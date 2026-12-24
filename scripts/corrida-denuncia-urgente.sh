@@ -16,7 +16,7 @@
 #    encerra.
 # F. 1ª denúncia × outra foto entrando no ar (20261224310000): duas conexões, por SEGUNDOS. Uma denuncia por motivo comum a foto da casa que
 #    está no ar, a outra põe uma foto nova no lugar, como a Edge Function moderar-midia. Nenhuma cai em impasse, a foto escondida não volta
-#    sozinha, e a casa nunca fica com duas.
+#    sozinha, a nova não entra enquanto a outra espera a decisão (20261224320000), e a casa nunca fica com duas.
 # G. O limite do dia: a mesma conta denuncia dez fotos por motivo comum em duas conexões. Saem do ar cinco, nem mais nem menos.
 #
 # Liga a chave no banco LOCAL e a deixa como estava no fim, com tudo o que criou apagado.
@@ -311,14 +311,24 @@ begin
            else (select m.estado from privado.midia m where m.id = v_foto) <> 'aprovada' end;
 end \$\$;
 create function privado.corrida_trocar_$RUN() returns boolean language plpgsql set search_path = '' as \$\$
-declare v_nova uuid := gen_random_uuid();
+declare v_nova uuid := gen_random_uuid(); v_presa uuid;
 begin
+  -- Uma foto nova que ficou esperando: a equipe devolve a escondida, e a nova segue na volta seguinte.
+  select m.id into v_presa from privado.midia m where m.estabelecimento_id = '$CASA' and m.estado = 'em_analise';
+  if found then
+    if privado.foto_espera_decisao(v_presa) then
+      perform privado.devolver_conteudo(e.id) from privado.conteudo_escondido e join privado.midia m on m.id = e.referencia where m.estabelecimento_id = '$CASA' and e.devolvido_em is null;
+      return null;
+    end if;
+    delete from privado.midia where id = v_presa;
+  end if;
   insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
   values (v_nova, '$DONO', '$CASA', 'estabelecimento', 'foto_perfil', 'perfil/corrida-' || v_nova || '.jpg', 'image/jpeg', 1000, 'em_analise');
   perform 1 from privado.midia m where m.id = v_nova for update;
   update privado.midia m set estado = 'removida', motivo_codigo = 'trocada' where m.id in (select x.id from privado.midia x where x.estabelecimento_id = '$CASA' and x.estado = 'aprovada' and x.id <> v_nova for update);
   update privado.midia m set estado = 'aprovada' where m.id = v_nova and m.estado = 'em_analise';
-  return true;
+  -- Entrou com outra à espera da decisão? Não pode.
+  return not (found and privado.foto_espera_decisao(v_nova));
 end \$\$;
 SQL
 nome="1ª denúncia × foto nova"
@@ -333,9 +343,10 @@ psql -c "drop function privado.corrida_denunciar_$RUN(), privado.corrida_trocar_
 [ "$presas" = 0 ] || falhou "$nome: $presas trocas caíram ${erro_volta:-}"
 sobras=$(psql -c "select (select count(*) from privado.conteudo_escondido e join privado.midia m on m.id = e.referencia where m.estabelecimento_id = '$CASA' and e.devolvido_em is null and m.estado = 'aprovada')
                       || ' ' || (select count(*) from privado.midia m where m.estabelecimento_id = '$CASA' and m.motivo_codigo = 'trocada' and m.estado <> 'removida')
+                      || ' ' || (select count(*) from privado.midia m where m.estabelecimento_id = '$CASA' and m.estado = 'aprovada' and privado.foto_espera_decisao(m.id))
                       || ' ' || (select count(*) from privado.midia m where m.estabelecimento_id = '$CASA' and m.estado = 'aprovada')" </dev/null)
-case "$sobras" in "0 0 0" | "0 0 1") ;; *) falhou "$nome: escondidas no ar, trocadas que a denúncia ressuscitou, e fotos no ar: $sobras" ;; esac
-[ "$falha" = 0 ] && echo "✓ $nome: $certas denúncias × $trocas trocas, sem impasse, e a escondida não volta sozinha"
+case "$sobras" in "0 0 0 0" | "0 0 0 1") ;; *) falhou "$nome: escondidas no ar, trocadas que a denúncia ressuscitou, novas que não esperaram, e fotos no ar: $sobras" ;; esac
+[ "$falha" = 0 ] && echo "✓ $nome: $certas denúncias × $trocas trocas, sem impasse, a escondida não volta sozinha, e a nova espera"
 
 # G. Cada conexão denuncia cinco fotos, uma por transação, e segura cada uma por um instante: sem a fila da conta, as duas contariam a menos.
 for rodada in $(seq 1 "$RODADAS"); do

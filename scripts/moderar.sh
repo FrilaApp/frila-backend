@@ -15,6 +15,12 @@
 #   ./scripts/moderar.sh ma-fe          <protocolo da denúncia> <operador> <motivo…>
 #   ./scripts/moderar.sh desfazer-ma-fe <protocolo da denúncia> <operador> <motivo…>
 #   ./scripts/moderar.sh volume
+#   ./scripts/moderar.sh reenvio
+#   ./scripts/moderar.sh liberar-foto    <mídia> <operador> <motivo…>
+#   ./scripts/moderar.sh recusar-foto    <mídia> <operador> <motivo…>
+#   ./scripts/moderar.sh codigo-do-texto <texto barrado…>
+#   ./scripts/moderar.sh manter-codigos  <código[,outros]> <operador> <motivo…>
+#   ./scripts/moderar.sh apagar-codigos  <código[,outros]> <operador> <motivo…>
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -48,6 +54,13 @@
 # íntima e violência contra a mulher continuam saindo. Não suspende a conta. `desfazer-ma-fe` volta atrás.
 #
 # `volume` mostra as contas que mais esconderam conteúdo hoje, só com o id, para a equipe ver de onde vem um ataque.
+#
+# `reenvio` mostra o que espera uma pessoa: as fotos barradas por parecer com uma retirada, em que o dono pediu nova análise, e os códigos que
+# fizeram um ano. Foto barrada se confere em 24 horas: depois disso o arquivo se apaga, e a pessoa precisa enviar de novo.
+# `liberar-foto` devolve aquela foto à análise de sempre; `recusar-foto` é a última palavra nela. Não diga à pessoa que houve denúncia.
+#
+# Quem teve um texto barrado escreve ao suporte. `codigo-do-texto` mostra de qual código ele é; se foi engano, `apagar-codigos`. O código de
+# foto ou texto que ainda é preciso, `manter-codigos` guarda por mais um ano.
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -153,6 +166,39 @@ SQL
   ma-fe|desfazer-ma-fe)
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" -v acao="$1" <<'SQL'
 select jsonb_pretty(privado.operacao_reconhecer_ma_fe(:'denuncia'::uuid, :'motivo', :'operador'::uuid, :'acao' = 'ma-fe'));
+SQL
+    ;;
+
+  liberar-foto|recusar-foto)
+    psql -tA -v midia="${2:?mídia}" -v operador="${3:?operador}" -v motivo="${*:4}" -v acao="$1" <<'SQL'
+select jsonb_pretty(privado.operacao_rever_foto_barrada(:'midia'::uuid, :'acao' = 'liberar-foto', :'motivo', :'operador'::uuid));
+SQL
+    ;;
+
+  manter-codigos|apagar-codigos)
+    psql -tA -v codigos="{${2:?código}}" -v operador="${3:?operador}" -v motivo="${*:4}" -v acao="$1" <<'SQL'
+select jsonb_pretty(privado.operacao_rever_codigos(:'codigos'::uuid[], :'acao' = 'manter-codigos', :'motivo', :'operador'::uuid));
+SQL
+    ;;
+
+  codigo-do-texto)
+    psql -v texto="${*:2}" <<'SQL'
+select c.id as codigo, to_char(c.criado_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as criado, privado.codigo_vale(c.escondido_id) as vale
+  from privado.codigo_de_reenvio c where c.tipo = 'texto' and c.exato = privado.codigo_do_texto(:'texto');
+SQL
+    ;;
+
+  reenvio)
+    psql <<'SQL'
+\pset border 2
+\pset title 'Fotos barradas que esperam uma pessoa'
+select b.midia_id as midia, to_char(b.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as pedida,
+       to_char(m.expurgo_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as arquivo_ate, m.storage_path as arquivo
+  from privado.foto_barrada b join privado.midia m on m.id = b.midia_id
+ where b.pedida_em is not null and b.liberada is null and m.estado = 'em_analise' order by b.pedida_em;
+\pset title 'Códigos com um ano ou mais sem revisão'
+select c.id as codigo, c.tipo, to_char(coalesce(c.revisto_em, c.criado_em) at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as desde
+  from privado.codigo_de_reenvio c where coalesce(c.revisto_em, c.criado_em) <= privado.agora() - interval '1 year' order by 3, 1;
 SQL
     ;;
 

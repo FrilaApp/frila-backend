@@ -25,6 +25,8 @@ import {
   imagemDeTeste,
   Liberacao,
   liberarViaFuncao,
+  marcaDaFoto,
+  recodificarOriginalJpeg,
   lerParadaDoBanco,
   registrarFalhaNoBanco,
   HOST_PROD,
@@ -535,8 +537,12 @@ interface Mundo {
   sonda?: () => boolean | Promise<boolean>;
   leiturasDaChave: number;
   reservasDeTeste: number;
+  /** Espelho de privado.codigo_de_reenvio, e o que a função mandou guardar. */
+  codigos: Array<{ exato: string; marca: string | null }>;
+  guardados: Array<[string, string | null, string | null]>;
+  confirmouCodigos: number;
   falhaStorage?: (metodo: string, caminho: string) => FalhaStorage;
-  falhaBanco?: Partial<Record<"obterMidia" | "marcarAprovada" | "marcarRecusada" | "lerLote" | "reservar" | "confirmarAviso" | "lerParada" | "parar" | "registrarFalha" | "registrarSucesso" | "registrarTeste" | "registrarSonda" | "adiar", () => boolean>>;
+  falhaBanco?: Partial<Record<"obterMidia" | "marcarAprovada" | "marcarRecusada" | "lerLote" | "reservar" | "confirmarAviso" | "lerParada" | "parar" | "registrarFalha" | "registrarSucesso" | "registrarTeste" | "registrarSonda" | "adiar" | "comparar" | "guardarCodigo" | "confirmarCodigos", () => boolean>>;
   apiExterna?: (url: string, init?: RequestInit) => Response | Promise<Response>;
 }
 
@@ -562,6 +568,9 @@ function novoMundo(): Mundo {
     controle: { parada: false, motivo: "", falhas: 0, testeOk: false },
     leiturasDaChave: 0,
     reservasDeTeste: 0,
+    codigos: [],
+    guardados: [],
+    confirmouCodigos: 0,
   };
 }
 
@@ -571,7 +580,7 @@ function semear(
   mundo: Mundo,
   id: string,
   bytes: Uint8Array,
-  opcoes: { estado?: string; reanalise?: boolean; read_ct?: number } = {},
+  opcoes: { estado?: string; reanalise?: boolean; read_ct?: number; marcar?: boolean } = {},
 ): MensagemModeracao {
   const caminho = `perfil/${id}.jpg`;
   mundo.objetos.set(caminho, bytes);
@@ -587,6 +596,7 @@ function semear(
     read_ct: opcoes.read_ct ?? 1,
     midia_id: id,
     reanalise: opcoes.reanalise ?? false,
+    marcar: opcoes.marcar,
   };
   mundo.fila.push(msg);
   return msg;
@@ -693,6 +703,21 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
     agora: () => new Date("2026-11-07T15:00:00Z"),
     alerta: (e) => mundo.alertas.push(e),
     sqlClient: {
+      // Mesma regra de privado.foto_ja_retirada: o mesmo arquivo, ou até 4 marcas de diferença.
+      fotoJaRetirada: (_id, exatos, marca) => {
+        if (quebrar(mundo, "comparar")) return Promise.reject(new Error("banco indisponivel"));
+        return Promise.resolve(mundo.codigos.some((c) => exatos.includes(c.exato) || (marca !== null && c.marca !== null && distancia(marca, c.marca) <= 4)));
+      },
+      guardarCodigo: (id, exato, marca) => {
+        if (quebrar(mundo, "guardarCodigo")) return Promise.reject(new Error("banco indisponivel"));
+        mundo.guardados.push([id, exato, marca]);
+        return Promise.resolve();
+      },
+      confirmarCodigos: () => {
+        if (quebrar(mundo, "confirmarCodigos")) return Promise.reject(new Error("função não existe"));
+        mundo.confirmouCodigos += 1;
+        return Promise.resolve();
+      },
       lerParada: () => {
         mundo.leiturasDaChave += 1;
         if (quebrar(mundo, "lerParada")) return Promise.reject(new Error("chave ilegivel"));
@@ -2909,4 +2934,137 @@ Deno.test("veredito guardado: foto já gravada e removida antes de aprovar tem o
   };
   assertEquals((await rodar(deps)).corpo.ignoradas, 1);
   assertEquals([mundo.objetos.has(ORIGINAL_1), mundo.objetos.has(MINIATURA_1)], [false, false]);
+});
+
+// ---------------------------------------------------------------------------------------
+// Reenvio: o código da foto retirada
+// ---------------------------------------------------------------------------------------
+
+const distancia = (a: string, b: string): number => (BigInt(`0x${a}`) ^ BigInt(`0x${b}`)).toString(2).replaceAll("0", "").length;
+const sha = async (b: Uint8Array): Promise<string> =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b as unknown as BufferSource)), (x) => x.toString(16).padStart(2, "0")).join("");
+const marcaDe = (b: Uint8Array): string | null => marcaDaFoto(recodificarOriginalJpeg(b).miniatura);
+
+/** Uma "foto": seis manchas de cor sobre um fundo, sempre as mesmas para a mesma semente. */
+function fazerFoto(semente: number, largura = 480, altura = 640, qualidade = 90): Uint8Array {
+  let x = semente * 7919 + 13;
+  const acaso = () => (x = (x * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const fundo = [acaso() * 255, acaso() * 255, acaso() * 255];
+  const manchas = Array.from({ length: 6 }, () => ({ cx: acaso(), cy: acaso(), raio: 0.1 + acaso() * 0.3, cor: [acaso() * 255, acaso() * 255, acaso() * 255] }));
+  const data = new Uint8Array(largura * altura * 4);
+  for (let py = 0; py < altura; py++) {
+    for (let px = 0; px < largura; px++) {
+      let cor = fundo;
+      for (const m of manchas) if (Math.hypot(px / largura - m.cx, py / altura - m.cy) < m.raio) cor = m.cor;
+      const grao = ((px * 31 + py * 17) % 7) - 3;
+      data.set([...cor.map((c) => Math.max(0, Math.min(255, c + grao))), 255], (py * largura + px) * 4);
+    }
+  }
+  return new Uint8Array(jpeg.encode({ data, width: largura, height: altura }, qualidade).data);
+}
+
+Deno.test("marca: a mesma foto recomprimida ou redimensionada fica a até 4 marcas; 50 fotos diferentes ficam longe", () => {
+  const marcas = Array.from({ length: 50 }, (_, i) => marcaDe(fazerFoto(i + 1))!);
+  marcas.forEach((m) => assert(/^[0-9a-f]{16}$/.test(m)));
+  for (let i = 0; i < 50; i++) {
+    const outras = i < 12 ? [marcaDe(fazerFoto(i + 1, 480, 640, 45))!, marcaDe(fazerFoto(i + 1, 240, 320, 80))!, marcaDe(fazerFoto(i + 1, 720, 960, 85))!] : [];
+    for (const o of outras) assert(distancia(marcas[i], o) <= 4, `foto ${i + 1}: ${distancia(marcas[i], o)} marcas de diferença`);
+    for (let j = 0; j < i; j++) assert(distancia(marcas[i], marcas[j]) > 4, `fotos ${i + 1} e ${j + 1} confundidas`);
+  }
+});
+
+Deno.test("marca: foto quase lisa não ganha marca, porque casaria com qualquer outra", () => {
+  const lisa = new Uint8Array(400 * 400 * 4).fill(200);
+  assertEquals(marcaDe(new Uint8Array(jpeg.encode({ data: lisa, width: 400, height: 400 }, 90).data)), null);
+});
+
+Deno.test("reenvio: a foto retirada, a cópia baixada do Frila e a cópia recomprimida são recusadas antes do provedor", async () => {
+  const publicada = recodificarOriginalJpeg(fazerFoto(3)).recodificado;
+  const codigo = { exato: await sha(publicada), marca: marcaDe(publicada) };
+  for (const [nome, envio, codigos] of [
+    ["o arquivo original, só pelo código exato", fazerFoto(3), [{ ...codigo, marca: null }]],
+    ["a cópia do que estava no ar, com metadado, só pelo código exato", injetarDepoisDoSoi(publicada, EXIF_COM_GPS), [{ ...codigo, marca: null }]],
+    ["recomprimida e menor", fazerFoto(3, 240, 320, 60), [codigo]],
+  ] as const) {
+    const mundo = novoMundo();
+    mundo.codigos = [...codigos];
+    const msg = semear(mundo, MIDIA_1, envio);
+    const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    const m = mundo.midias.get(MIDIA_1)!;
+    // O dono lê o motivo de sempre: nada diz que houve denúncia.
+    assertEquals([corpo.recusadas, m.estado, m.motivo_codigo, m.motivo_recusa, mundo.chamadasProvedor], [1, "recusada", "conteudo_retirado", "foto_inadequada", 0], nome);
+    assertEquals(mundo.removidosDaFila, [msg.msg_id]);
+    assertEquals(JSON.stringify(mundo.alertas).includes("retirad"), false);
+  }
+});
+
+Deno.test("reenvio: foto diferente segue, e foto lisa só é comparada pelo arquivo", async () => {
+  const mundo = novoMundo();
+  mundo.codigos = [{ exato: "0".repeat(64), marca: marcaDe(fazerFoto(3)) }, { exato: "1".repeat(64), marca: "0".repeat(16) }];
+  semear(mundo, MIDIA_1, fazerFoto(4));
+  semear(mundo, MIDIA_2, new Uint8Array(jpeg.encode({ data: new Uint8Array(400 * 400 * 4).fill(200), width: 400, height: 400 }, 90).data));
+  assertEquals((await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }))).corpo.aprovadas, 2);
+});
+
+Deno.test("reenvio: sem resposta do banco, a foto espera e não vai ao provedor", async () => {
+  const mundo = novoMundo();
+  const msg = semear(mundo, MIDIA_1, IMAGEM_BOA);
+  mundo.falhaBanco = { comparar: () => true };
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertFalhouFechado(mundo, corpo, msg);
+  assertEquals(mundo.chamadasProvedor, 0);
+});
+
+Deno.test("marcar: lê a foto escondida, guarda o código e não chama o provedor, não grava e não muda a foto", async () => {
+  const mundo = novoMundo();
+  const publicada = recodificarOriginalJpeg(fazerFoto(5)).recodificado;
+  const msg = semear(mundo, MIDIA_1, publicada, { estado: "ocultada", marcar: true });
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.guardados, [[MIDIA_1, await sha(publicada), marcaDe(publicada)]]);
+  assertEquals([mundo.chamadasProvedor, mundo.midias.get(MIDIA_1)!.estado, mundo.removidosDaFila], [0, "ocultada", [msg.msg_id]]);
+  assertEquals(mundo.chamadasStorage, [`GET perfil/${MIDIA_1}.jpg`]);
+  assertEquals(mundo.confirmouCodigos, 1);
+});
+
+Deno.test("marcar: arquivo que não se decodifica ainda ganha o código exato", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, texto("não é um JPEG"), { estado: "ocultada", marcar: true });
+  await rodar(criarDeps(mundo));
+  assertEquals(mundo.guardados, [[MIDIA_1, await sha(texto("não é um JPEG")), null]]);
+});
+
+Deno.test("marcar: arquivo apagado deixa de esperar; na foto ainda guardada, insiste antes; Storage ou banco fora do ar, sempre", async () => {
+  for (const [estado, read_ct, falha, banco, guarda] of [
+    ["removida", 1, 404, false, true],
+    ["ocultada", 1, 404, false, false],
+    ["ocultada", 5, 404, false, true],
+    ["ocultada", 9, 503, false, false],
+    ["removida", 9, "rede", false, false],
+    ["ocultada", 1, undefined, true, false],
+  ] as const) {
+    const mundo = novoMundo();
+    const msg = semear(mundo, MIDIA_1, IMAGEM_BOA, { estado, read_ct, marcar: true });
+    mundo.falhaStorage = () => falha as FalhaStorage;
+    mundo.falhaBanco = { guardarCodigo: () => banco };
+    await rodar(criarDeps(mundo));
+    const nome = `${estado} ${read_ct} ${falha} ${banco}`;
+    assertEquals(mundo.guardados, guarda ? [[MIDIA_1, null, null]] : [], nome);
+    assertEquals(mundo.removidosDaFila, guarda ? [msg.msg_id] : [], nome);
+  }
+  const semFoto = novoMundo();
+  semear(semFoto, MIDIA_1, IMAGEM_BOA, { marcar: true });
+  semFoto.midias.clear();
+  await rodar(criarDeps(semFoto));
+  assertEquals(semFoto.guardados, [[MIDIA_1, null, null]], "conta excluída: a foto já saiu do banco");
+});
+
+Deno.test("reenvio: a função diz ao banco que sabe tirar o código, e parada não diz", async () => {
+  const semMigracao = novoMundo();
+  semMigracao.falhaBanco = { confirmarCodigos: () => true };
+  semear(semMigracao, MIDIA_1, IMAGEM_BOA);
+  assertEquals((await rodar(criarDeps(semMigracao))).corpo.aprovadas, 1);
+  const parada = novoMundo();
+  parada.controle.parada = true;
+  await rodar(criarDeps(parada));
+  assertEquals(parada.confirmouCodigos, 0);
 });
