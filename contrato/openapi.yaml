@@ -125,8 +125,8 @@ info:
     nenhum código de erro novos: três operações deixam de responder `404 nao_encontrado` por causa do bloqueio.
     - **`gerar_codigo_checkin` e `validar_codigo_checkin`:** funcionam no turno confirmado, com bloqueio de qualquer
       lado. Chegada, saída, confirmação à mão, avaliação e cancelamento já funcionavam.
-    - **`detalhe_vaga`:** o profissional com o turno confirmado na vaga continua abrindo-a até o turno terminar ou ser
-      cancelado; depois, volta o `404`.
+    - **`detalhe_vaga`:** o profissional com o turno confirmado na vaga continua abrindo-a enquanto a saída ainda pode
+      ser registrada (até 60 minutos depois do fim) ou até cancelar; depois, volta o `404`.
     - **O que os apps podem dizer:** depois do bloqueio, o turno confirmado segue e pode ser cancelado por
       `/rpc/cancelar_posicao`.
 
@@ -4699,7 +4699,8 @@ paths:
         que já vê em `minhas_candidaturas` ou `meus_turnos`.
 
         **Turno confirmado e bloqueio (0.2.133):** o bloqueio não esconde a vaga do profissional que já
-        tem o turno confirmado nela: ele a abre como antes, até o turno terminar ou ser cancelado.
+        tem o turno confirmado nela: ele a abre como antes, até 60 minutos depois do fim (o limite de
+        `fazer_checkout`) ou até o turno ser cancelado.
 
         **Depois do início**, o detalhe continua respondendo `200`, com o `estado` real (o início
         não muda o estado da vaga: a `publicada` segue `publicada` até o fim). `posicoes_abertas` conta só as posições reabertas por atraso
