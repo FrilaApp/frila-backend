@@ -4,15 +4,17 @@
 --   11  a casa bloqueia o profissional        12  o profissional bloqueia a casa        13  os dois se bloqueiam
 --   14  bloqueado, com candidatura pendente e chamada aberta, sem turno
 --   15  bloqueado, cancela o turno em vez de cumpri-lo
---   16  sem bloqueio: o controle
+--   16  sem bloqueio: o controle        17 e 18  bloqueados (pela casa; por ele): a casa tira cada um do turno
+--   19  sem bloqueio, também tirado pela casa: o controle do cancelamento
 --   A  o turno do começo ao fim, com o bloqueio em vigor      B  o que continua barrado
---   C  ninguém vê nada a mais por causa da exceção            D  cancelar
+--   C  ninguém vê nada a mais por causa da exceção            D  cancelar, dos dois lados
+--   E  sigilo: nada do que a outra parte recebe muda por causa do bloqueio
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-955';
-select plan(39);
+select plan(48);
 -- O início das vagas é absoluto; a publicação segue o relógio do teste, para ele não vencer.
 alter table public.vaga alter column publicado_em set default privado.agora();
 update privado.recurso set ligado = true where chave in ('checkin_por_codigo', 'chamada_direta', 'busca_profissionais');
@@ -42,39 +44,39 @@ end $$;
 -- 1: a dona da casa 21. 2: a dona de outra casa, a 22.
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'c955-' || n || '@frila.test', now(), now(), false, false
-  from unnest(array[1, 2, 11, 12, 13, 14, 15, 16]) n;
+  from unnest(array[1, 2, 11, 12, 13, 14, 15, 16, 17, 18, 19]) n;
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética ' || n,
        'c955-' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
-  from unnest(array[1, 2, 11, 12, 13, 14, 15, 16]) n;
+  from unnest(array[1, 2, 11, 12, 13, 14, 15, 16, 17, 18, 19]) n;
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
 select pg_temp.id(20 + n), 'Casa 955 ' || n, '9550000000012' || n, 'food_service', 'Rua Sintética 955', 'POINT(-47.8822 -15.7942)', 'Plano Piloto'
   from generate_series(1, 2) n;
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
 select pg_temp.id(n), pg_temp.id(20 + n), 'administrador' from generate_series(1, 2) n;
 insert into public.profissional (id, usuario_id, ponto_base, atende_todo_df)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', true from generate_series(11, 16) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', true from generate_series(11, 19) n;
 insert into public.profissional_funcao (profissional_id, funcao_id)
-select pg_temp.id(100 + n), (select id from public.funcao where nome = 'garçom') from generate_series(11, 16) n;
+select pg_temp.id(100 + n), (select id from public.funcao where nome = 'garçom') from generate_series(11, 19) n;
 insert into public.profissional_servico (profissional_id, funcao_id, unidade, valor_centavos)
-select pg_temp.id(100 + n), (select id from public.funcao where nome = 'garçom'), 'hora', 5000 from generate_series(11, 16) n;
+select pg_temp.id(100 + n), (select id from public.funcao where nome = 'garçom'), 'hora', 5000 from generate_series(11, 19) n;
 insert into public.profissional_preferencia_chamada (profissional_id, aceita_chamadas, aceita_chamadas_em, versao_texto_busca)
-select pg_temp.id(100 + n), true, now(), 'busca-1' from generate_series(11, 16) n;
+select pg_temp.id(100 + n), true, now(), 'busca-1' from generate_series(11, 19) n;
 insert into public.dispositivo (usuario_id, token_fcm, plataforma, versao_app)
-select pg_temp.id(n), 'token-sintetico-955-' || n || '-000000000000', 'ios', '1.2.0' from generate_series(11, 16) n;
+select pg_temp.id(n), 'token-sintetico-955-' || n || '-000000000000', 'ios', '1.2.0' from generate_series(11, 19) n;
 
 -- 31: a vaga do turno confirmado, das 21h às 2h. 32: outra vaga da casa, de urgência. 33: outra, por seleção.
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
                          posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo,
                          chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(v.n), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), v.ini, v.ini + interval '5 hours',
-       'Rua Sintética 955', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 6, true, false, false, 'Pessoa Sintética', 'Entrada lateral',
+       'Rua Sintética 955', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 9, true, false, false, 'Pessoa Sintética', 'Entrada lateral',
        v.modo::public.modo_preenchimento, gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00:00+00', 'publicada'
   from (values (31, '2027-01-11 21:00:00+00'::timestamptz, 'urgencia'), (32, '2027-01-14 21:00:00+00', 'urgencia'), (33, '2027-01-15 21:00:00+00', 'selecao')) v (n, ini, modo);
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 select pg_temp.id(200 + n), pg_temp.id(31), '2027-01-11 21:00:00+00', '2027-01-12 02:00:00+00', 'confirmada', pg_temp.id(100 + n), '2027-01-10 13:00:00+00'
-  from unnest(array[11, 12, 13, 15, 16]) n;
-insert into public.turno (id, posicao_id, valor_acordado_centavos) select pg_temp.id(300 + n), pg_temp.id(200 + n), 15000 from unnest(array[11, 12, 13, 15, 16]) n;
+  from unnest(array[11, 12, 13, 15, 16, 17, 18, 19]) n;
+insert into public.turno (id, posicao_id, valor_acordado_centavos) select pg_temp.id(300 + n), pg_temp.id(200 + n), 15000 from unnest(array[11, 12, 13, 15, 16, 17, 18, 19]) n;
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado) values
   (pg_temp.id(231), pg_temp.id(32), '2027-01-14 21:00:00+00', '2027-01-15 02:00:00+00', 'aberta'),
   (pg_temp.id(232), pg_temp.id(33), '2027-01-15 21:00:00+00', '2027-01-16 02:00:00+00', 'aberta');
@@ -106,8 +108,8 @@ select is((select count(*)::int from public.chamada where profissional_id = pg_t
 -- Os bloqueios, pela RPC.
 create function pg_temp.bloquear(conta int, tipo text, alvo int) returns jsonb language sql as
   $$ select pg_temp.como(conta, format('select public.bloquear(%L, %L)', tipo, pg_temp.id(alvo))) $$;
-select ok(bool_and(pg_temp.bloquear(1, 'profissional', a) ? 'criado_em'), 'a casa bloqueia as 11, 13, 14 e 15') from unnest(array[111, 113, 114, 115]) a;
-select ok(bool_and(pg_temp.bloquear(p, 'estabelecimento', 21) ? 'criado_em'), 'as 12 e 13 bloqueiam a casa') from unnest(array[12, 13]) p;
+select ok(bool_and(pg_temp.bloquear(1, 'profissional', a) ? 'criado_em'), 'a casa bloqueia as 11, 13, 14, 15 e 17') from unnest(array[111, 113, 114, 115, 117]) a;
+select ok(bool_and(pg_temp.bloquear(p, 'estabelecimento', 21) ? 'criado_em'), 'as 12, 13 e 18 bloqueiam a casa') from unnest(array[12, 13, 18]) p;
 
 -- ── A. O turno do começo ao fim ────────────────────────────────────────────────
 select is((select string_agg(n::text, ' ' order by n) from antes where pg_temp.detalhe(n, 31) = vaga), '11 12 13', 'A1 quem está confirmado abre a vaga e lê exatamente o que lia, com o ponto do local');
@@ -118,6 +120,10 @@ create function pg_temp.gerar(n int, conta int default 1) returns jsonb language
   $$ select pg_temp.como(conta, format('select public.gerar_codigo_checkin(%L)', pg_temp.id(300 + n))) $$;
 create function pg_temp.validar(n int, codigo text, conta int default null) returns jsonb language sql as
   $$ select pg_temp.como(coalesce(conta, n), format('select public.validar_codigo_checkin(%L, %L, 30)', pg_temp.id(300 + n), codigo)) $$;
+-- E, parte 1: antes da chegada, a recusa inteira é a mesma com bloqueio (da casa, dele, dos dois) e sem.
+select is((select count(distinct pg_temp.gerar(n))::int from unnest(array[11, 12, 13, 16]) n), 1, 'E1 gerar antes da chegada: a casa recebe a mesma recusa com e sem bloqueio');
+select is(pg_temp.gerar(12)->>'code', 'checkin_pendente', 'E2 e ela diz só que a chegada está pendente');
+select is((select count(distinct pg_temp.validar(n, '000000'))::int from unnest(array[11, 12, 13, 16]) n), 1, 'E3 validar antes da chegada: o profissional recebe a mesma recusa com e sem bloqueio');
 select is((select string_agg(pg_temp.chegar(n)->>'codigo_disponivel', ' ' order by n) from unnest(array[11, 12, 13, 16]) n), 'true true true true', 'A2 a chegada é registrada e libera o código');
 create temp table codigos as select n, pg_temp.gerar(n) as r from unnest(array[11, 12, 13, 16]) n;
 select ok((select r->>'codigo' ~ '^\d{6}$' from codigos where n = 11), 'A3 a casa bloqueou: ela gera o código');
@@ -175,6 +181,20 @@ select ok(pg_temp.como(15, format($$ select public.cancelar_posicao(%L, 'Imprevi
 select is(pg_temp.detalhe(15, 31)->>'code', 'nao_encontrado', 'D3 cancelado, a vaga não abre mais');
 select ok(pg_temp.como(15, format('select public.candidatar(%L)', pg_temp.id(31))) ? 'code', 'D4 e ele não volta à vaga por uma candidatura nova');
 select is((select count(*)::int from public.posicao where vaga_id = pg_temp.id(31) and profissional_id = pg_temp.id(115) and estado = 'confirmada'), 0, 'D5 nenhum turno dele fica de pé');
+
+-- A casa tira do turno uma pessoa só, e os outros confirmados ficam.
+create temp table tirados as
+select n, pg_temp.como(1, format($$ select public.cancelar_posicao(%L, 'Motivo sintético') $$, pg_temp.id(200 + n))) as r from unnest(array[17, 18, 19]) n;
+select is((select count(*)::int from tirados where r->>'falta' = 'false' and (r->>'reaberta')::boolean), 3, 'D6 a casa tira cada um por cancelar_posicao, quem bloqueou seja ela ou ele, sem falta para a pessoa');
+select is((select string_agg(right(profissional_id::text, 2), ' ' order by profissional_id) from public.posicao where vaga_id = pg_temp.id(31) and estado = 'confirmada'), '12 13 16', 'D7 e os outros confirmados continuam no turno');
+
+-- ── E. Sigilo, parte 2 ─────────────────────────────────────────────────────────
+select is((select count(distinct (n.payload - 'posicao_id', n.tipo, n.urgente))::int from public.notificacao n
+            where n.tipo = 'cancelamento' and n.usuario_id in (pg_temp.id(17), pg_temp.id(18), pg_temp.id(19))), 1, 'E4 o aviso de cancelamento é o mesmo com e sem bloqueio');
+select is((select count(distinct n.usuario_id)::int from public.notificacao n
+            where n.tipo = 'cancelamento' and n.usuario_id in (pg_temp.id(17), pg_temp.id(18), pg_temp.id(19))), 3, 'E5 e os três o recebem');
+select is((select count(*)::int from public.notificacao n where n.usuario_id between pg_temp.id(1) and pg_temp.id(19) and (n.tipo::text ~* 'bloque' or n.payload::text ~* 'bloque')), 0, 'E6 nenhum aviso, a ninguém, fala em bloqueio');
+select is((select count(*)::int from (select pg_temp.meu_turno(1, n)::text as j from unnest(array[12, 13]) n union all select pg_temp.meu_turno(n, n)::text from unnest(array[11, 12, 13]) n) x where x.j ~* 'bloque'), 0, 'E7 nem o turno, lido por qualquer dos lados');
 
 select * from finish();
 rollback;
