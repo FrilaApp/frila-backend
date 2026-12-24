@@ -65,9 +65,11 @@ const ASSINATURA = "Equipe Frila\nfrilabr.com";
 
 // ── Denúncia (RF26, RN13) ─────────────────────────────────────────────────────
 
+// O prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que tem 5 dias úteis. O modelo não sabe
+// se há foto; em `outro`, diz os dois. Motivo desconhecido vale 24 horas.
 export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
-  const prazo = formatarData(d.prazo_resposta_ate);
+  const dependeDaFoto = d.motivo === "outro";
   const alvo = d.alvo_tipo === "estabelecimento"
     ? "um estabelecimento"
     : d.alvo_tipo === "profissional"
@@ -75,15 +77,21 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
     : "a outra parte";
 
   return {
-    assunto: `[Frila] Denúncia ${curto} · responder até ${prazo}`,
+    assunto: dependeDaFoto
+      ? `[Frila] Denúncia ${curto} · até 24 horas com foto, 5 dias úteis sem foto`
+      : `[Frila] Denúncia ${curto} · responder em até 24 horas`,
     texto: [
       `Uma denúncia foi registrada contra ${alvo}.`,
       "",
       `Protocolo: ${d.ocorrencia_id}`,
       `Categoria: ${categoria(d.motivo)}`,
       `Aberta em: ${formatarData(d.criada_em)}`,
-      "Prazo de moderação: triagem em até 5 dias úteis e resposta formal em até 15 dias corridos",
-      `Prazo de resposta ao denunciante: ${prazo} (5 dias úteis, RN13)`,
+      ...(dependeDaFoto
+        ? [
+          "Prazo: até 24 horas da abertura se houver foto; sem foto, até 5 dias úteis",
+          "Abra a ocorrência hoje para ver se há foto.",
+        ]
+        : ["Prazo: até 24 horas da abertura"]),
       "",
       "O relato não vai por e-mail. Abra a ocorrência pelo protocolo para lê-lo.",
       "",
@@ -92,9 +100,9 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   };
 }
 
+// Sem data de resposta: o prazo é de 24 horas ou de 5 dias úteis conforme o motivo e a foto, e o modelo não sabe se há foto.
 export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
-  const prazo = formatarData(d.prazo_resposta_ate);
 
   return {
     assunto: `Recebemos sua denúncia · protocolo ${curto}`,
@@ -102,10 +110,8 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
       "Recebemos sua denúncia e ela já está com a Equipe Frila.",
       "",
       `Protocolo: ${d.ocorrencia_id}`,
-      `Prazo de resposta: até ${prazo}`,
       "",
-      "As denúncias são atendidas o mais breve possível, com triagem em até 5 dias úteis e resposta formal em até 15 dias corridos. Guarde o protocolo:",
-      "é por ele que acompanhamos o caso.",
+      "Analisamos em até 24 horas as denúncias de foto, de risco à segurança, de assédio e de discriminação; as demais, em até 5 dias úteis. Guarde o protocolo: é por ele que acompanhamos o caso.",
       "",
       "Se você estiver em risco imediato, procure a autoridade policial. O Frila não",
       "substitui esse atendimento.",
