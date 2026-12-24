@@ -3,12 +3,13 @@
 -- Contrato 0.2.134: em meus_turnos e no painel, a casa lê sempre o mesmo cartão da pessoa, com ou sem bloqueio.
 --   11  a casa bloqueia o profissional   12  o profissional bloqueia a casa   13  os dois   14  sem bloqueio
 -- Cada um tem um turno passado, cumprido, e um futuro, confirmado. Todos têm o perfil completo preenchido.
+-- A seção C registra o que muda, por regra anterior a esta, quando há candidatura pendente.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-958';
-select plan(16);
+select plan(23);
 alter table public.vaga alter column publicado_em set default privado.agora();
 update privado.recurso set ligado = true where chave = 'perfil_rico';
 
@@ -90,6 +91,30 @@ select is(pg_temp.turnos_da_casa()::text, (select casa::text from antes), 'B8 co
 select is(pg_temp.painel()::text, (select painel::text from antes), 'B9 nem o painel');
 select is((select count(*)::int from antes_pessoa a where pg_temp.como(a.n, 'select public.meus_turnos()')::text = a.turnos::text), 4, 'B10 e cada pessoa lê os seus turnos com o mesmo texto de antes');
 select ok(not has_function_privilege('authenticated', 'privado.cartao_basico_profissional(uuid)', 'execute'), 'B11 a função não é executável pelo app');
+
+-- ── C. Candidatura pendente: a regra é a de antes ──────────────────────────────
+-- O bloqueio tira a candidatura pendente da vista da casa (RF26, 0.2.42). O cartão básico não muda isso; aqui fica escrito
+-- o que a casa lê. A 14 se candidata a uma vaga por seleção, e depois bloqueia a casa.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+                         posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo,
+                         chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(33), pg_temp.id(21), g.funcao_id, '2027-01-20 21:00:00+00', '2027-01-21 02:00:00+00', g.local, g.ponto, g.regiao_administrativa, 15000,
+       1, true, false, false, 'Pessoa Sintética', 'selecao', gen_random_uuid(), pg_temp.id(1), privado.agora(), 'publicada'
+  from public.vaga g where g.id = pg_temp.id(32);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado) values (pg_temp.id(3301), pg_temp.id(33), '2027-01-20 21:00:00+00', '2027-01-21 02:00:00+00', 'aberta');
+insert into public.candidatura (posicao_id, profissional_id) values (pg_temp.id(3301), pg_temp.id(114));
+create function pg_temp.pendentes() returns text language sql as $$
+  select i->>'candidatos_pendentes' from jsonb_array_elements(pg_temp.painel()->'vagas') i where i->'vaga'->>'id' = pg_temp.id(33)::text $$;
+create function pg_temp.candidatos() returns int language sql as $$
+  select count(*)::int from jsonb_path_query(pg_temp.como(1, format('select public.candidatos_da_vaga(%L)', pg_temp.id(33))), 'strict $.**.id') x where x #>> '{}' = pg_temp.id(114)::text $$;
+create temp table antes_c as select pg_temp.turnos_da_casa() as casa;
+select is(pg_temp.pendentes(), '1', 'C1 antes, o painel conta uma candidatura pendente');
+select ok(pg_temp.candidatos() > 0, 'C2 e a pessoa está entre os candidatos da vaga');
+select ok(pg_temp.bloquear(14, 'estabelecimento', 21) ? 'criado_em', 'C3 a 14 bloqueia a casa');
+select is(pg_temp.pendentes(), '0', 'C4 o painel deixa de contar a candidatura dela');
+select is(pg_temp.candidatos(), 0, 'C5 e ela sai da lista de candidatos');
+select is(pg_temp.turnos_da_casa()::text, (select casa::text from antes_c), 'C6 os turnos dela com a casa continuam com o mesmo texto');
+select is((select count(*)::int from jsonb_array_elements(pg_temp.painel()->'vagas') v, jsonb_array_elements(v->'posicoes') p where p->'profissional'->>'id' = pg_temp.id(114)::text and pg_temp.chaves(p->'profissional') = 'funcoes id nome reputacao tipo'), 2, 'C7 e o cartão dela no painel também');
 
 select * from finish();
 rollback;
