@@ -1,0 +1,307 @@
+-- A guarda da apuração: o texto que sai do app, mas está ligado a um caso aberto, fica guardado à parte até o caso acabar.
+--
+-- Parecer do Jurídico de 24/12/2026 (LGPD, art. 7º, VI, e art. 16, I). As rotinas que apagam não mudam e não esperam nada: a
+-- conta sai na hora, e o texto some das tabelas do app no prazo de sempre. No instante em que ele sairia, se a peça estiver
+-- ligada a uma denúncia ou contestação aberta, ou a uma ordem de autoridade, uma cópia vai para privado.guarda_da_apuracao.
+--   O que se guarda: endereço, ponto e texto da vaga; recado da chamada; motivo e relato da ocorrência; dados da casa com CPF.
+--   Quem lê: só a Equipe Frila, por privado.operacao_ler_guarda, que registra quem leu, quando e por quê. Nenhum papel lê a tabela.
+--   Quando sai: na rotina diária seguinte ao fim de todos os casos e ordens que a prendem, e nunca antes dos 15 dias.
+-- Se a cópia falhar, a exclusão segue: a falha vai para o alerta da equipe, sem dado pessoal.
+
+select set_config('lock_timeout', '2s', true);
+
+-- ── 1. As tabelas ─────────────────────────────────────────────────────────────
+
+create table privado.ordem_de_autoridade (
+  id            uuid primary key default gen_random_uuid(),
+  alvo          text not null check (alvo in ('conta', 'estabelecimento', 'vaga', 'chamada', 'ocorrencia')),
+  alvo_id       uuid not null,
+  referencia    text not null check (length(btrim(referencia)) between 3 and 120),
+  vale_ate      date,
+  criada_por    uuid not null references public.usuario (id),
+  criada_em     timestamptz not null default privado.agora(),
+  encerrada_por uuid references public.usuario (id),
+  encerrada_em  timestamptz,
+  check ((encerrada_em is null) = (encerrada_por is null))
+);
+comment on table privado.ordem_de_autoridade is
+  'Marca manual: há ordem de autoridade sobre a conta, a casa, a vaga, a chamada ou a ocorrência. Enquanto vale, o que for apagado vai para privado.guarda_da_apuracao. A referência é o número do ofício ou do processo, sem nome de pessoa.';
+create index ordem_de_autoridade_alvo on privado.ordem_de_autoridade (alvo, alvo_id) where encerrada_em is null;
+
+create table privado.guarda_da_apuracao (
+  id             uuid primary key default gen_random_uuid(),
+  origem         text not null check (origem in ('vaga', 'chamada', 'ocorrencia', 'estabelecimento')),
+  origem_id      uuid not null,
+  dados          jsonb not null,
+  casos          uuid[] not null default '{}',
+  ordens         uuid[] not null default '{}',
+  guardado_em    timestamptz not null default privado.agora(),
+  nunca_antes_de timestamptz not null,
+  unique (origem, origem_id)
+);
+comment on table privado.guarda_da_apuracao is
+  'Cópia restrita do texto que saiu do app e está ligado a um caso aberto (LGPD, art. 7º, VI). casos e ordens dizem o que prende cada linha. Ninguém lê direto: só por privado.operacao_ler_guarda. Sai por privado.limpar_guarda_da_apuracao.';
+
+create table privado.guarda_da_apuracao_leitura (
+  id          bigint generated always as identity primary key,
+  operador_id uuid not null references public.usuario (id),
+  caso_id     uuid not null,
+  motivo      text not null,
+  linhas      integer not null,
+  lida_em     timestamptz not null default privado.agora()
+);
+comment on table privado.guarda_da_apuracao_leitura is
+  'Quem da Equipe Frila leu a guarda da apuração, de qual caso, quando e por quê. Sem o conteúdo.';
+
+alter table privado.ordem_de_autoridade enable row level security;
+alter table privado.guarda_da_apuracao enable row level security;
+alter table privado.guarda_da_apuracao_leitura enable row level security;
+revoke all on privado.ordem_de_autoridade, privado.guarda_da_apuracao, privado.guarda_da_apuracao_leitura from public, anon, authenticated, service_role;
+
+-- ── 2. O que está ligado a quê ────────────────────────────────────────────────
+
+-- As denúncias e contestações abertas e, para a contestação, também as denúncias já resolvidas contra a mesma pessoa ou contra a
+-- casa em que ela publicou: é delas que a contestação trata. `prende` é o caso aberto que segura a peça.
+create function privado.casos_em_apuracao()
+returns table (prende uuid, caso uuid) language sql stable security definer set search_path to '' as $$
+  select o.id, o.id from public.ocorrencia o where o.tipo in ('denuncia', 'contestacao') and o.resolvido_em is null
+  union
+  select c.id, d.id
+    from public.ocorrencia c
+    join public.ocorrencia d on d.tipo = 'denuncia'
+     and (d.usuario_id = c.usuario_id
+          or exists (select 1 from public.vaga v where v.estabelecimento_id = d.estabelecimento_id and v.publicado_por = c.usuario_id))
+   where c.tipo = 'contestacao' and c.resolvido_em is null
+$$;
+
+-- Os casos abertos que prendem uma peça. Só a peça ligada ao caso, não tudo o que é da mesma casa.
+create function privado.casos_que_prendem(p_origem text, p_id uuid)
+returns uuid[] language sql stable security definer set search_path to '' as $$
+  with vagas as (
+    select v.id, v.estabelecimento_id, v.publicado_em, v.fim_em from public.vaga v
+     where (p_origem = 'vaga' and v.id = p_id)
+        or (p_origem = 'chamada' and v.id = (select c.vaga_id from public.chamada c where c.id = p_id))
+  )
+  select coalesce(array_agg(distinct a.prende order by a.prende), '{}')
+    from privado.casos_em_apuracao() a
+    join public.ocorrencia o on o.id = a.caso
+   where (p_origem = 'ocorrencia' and o.id = p_id)
+      or (p_origem = 'chamada' and o.chamada_id = p_id)
+      or (p_origem = 'estabelecimento'
+          and (o.estabelecimento_id = p_id
+               or exists (select 1 from public.turno t join public.posicao p on p.id = t.posicao_id join public.vaga v on v.id = p.vaga_id
+                           where t.id = o.turno_id and v.estabelecimento_id = p_id)
+               or exists (select 1 from public.chamada c where c.id = o.chamada_id and c.estabelecimento_id = p_id)))
+      or exists (
+        select 1 from vagas v
+         where exists (select 1 from public.turno t join public.posicao p on p.id = t.posicao_id where t.id = o.turno_id and p.vaga_id = v.id)
+            or exists (select 1 from public.posicao p where p.id = o.posicao_id and p.vaga_id = v.id)
+            or exists (select 1 from public.chamada c where c.id = o.chamada_id and c.vaga_id = v.id)
+            or exists (select 1 from privado.vaga_ocultada x where x.ocorrencia_id = o.id and x.vaga_id = v.id)
+            or exists (select 1 from privado.texto_da_vaga_ocultado x where x.ocorrencia_id = o.id and x.vaga_id = v.id)
+            -- A denúncia da casa, sem turno nem chamada, não diz a vaga: valem as que estavam no ar na hora dela e as em que quem
+            -- denunciou se candidatou.
+            or (o.estabelecimento_id = v.estabelecimento_id and o.turno_id is null and o.chamada_id is null and o.posicao_id is null
+                and (o.criada_em between v.publicado_em and v.fim_em
+                     or exists (select 1 from public.candidatura c join public.posicao p on p.id = c.posicao_id
+                                 where p.vaga_id = v.id and c.profissional_id = (select r.id from public.profissional r where r.usuario_id = o.autor_id)))))
+$$;
+
+-- As ordens de autoridade em vigor sobre a peça, ou sobre a conta ou a casa de quem ela é.
+create function privado.ordens_que_prendem(p_origem text, p_id uuid)
+returns uuid[] language sql stable security definer set search_path to '' as $$
+  with alvo(tipo, id) as (
+    select p_origem, p_id
+    union all select x.tipo, x.id from public.vaga v, lateral (values ('conta', v.publicado_por), ('estabelecimento', v.estabelecimento_id)) x(tipo, id)
+               where p_origem = 'vaga' and v.id = p_id
+    union all select x.tipo, x.id from public.chamada c,
+                     lateral (values ('conta', c.criada_por), ('conta', (select r.usuario_id from public.profissional r where r.id = c.profissional_id)),
+                                     ('estabelecimento', c.estabelecimento_id), ('vaga', c.vaga_id)) x(tipo, id)
+               where p_origem = 'chamada' and c.id = p_id
+    union all select x.tipo, x.id from public.ocorrencia o,
+                     lateral (values ('conta', o.autor_id), ('conta', o.usuario_id), ('estabelecimento', o.estabelecimento_id), ('chamada', o.chamada_id)) x(tipo, id)
+               where p_origem = 'ocorrencia' and o.id = p_id
+    union all select 'conta', v.publicado_por from public.vaga v where p_origem = 'estabelecimento' and v.estabelecimento_id = p_id
+  )
+  select coalesce(array_agg(distinct m.id order by m.id), '{}')
+    from privado.ordem_de_autoridade m join alvo a on a.tipo = m.alvo and a.id = m.alvo_id
+   where m.encerrada_em is null and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)
+$$;
+
+-- ── 3. A cópia, no instante em que o texto sai ────────────────────────────────
+
+create function privado.guardar_se_em_apuracao()
+returns trigger language plpgsql security definer set search_path to '' as $$
+declare
+  v_origem text := tg_argv[0];
+  v_velho  jsonb := to_jsonb(old);
+  v_novo   jsonb := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
+  v_dados  jsonb;
+  v_casos  uuid[];
+  v_ordens uuid[];
+begin
+  begin
+    -- Só os campos citados no gatilho, e só os que mudaram e tinham algo que não fosse a marca de "removido".
+    select jsonb_object_agg(c, case when c = 'ponto' then to_jsonb(extensions.st_astext(old.ponto)) else v_velho -> c end) into v_dados
+      from unnest(tg_argv[1:]) c
+     where v_velho -> c is distinct from v_novo -> c and v_velho ->> c is not null
+       and v_velho ->> c not in ('[removido por exclusão de conta]', 'Expurgado (LGPD)');
+    if v_dados is not null then
+      v_casos  := privado.casos_que_prendem(v_origem, old.id);
+      v_ordens := privado.ordens_que_prendem(v_origem, old.id);
+      if cardinality(v_casos) + cardinality(v_ordens) > 0 then
+        insert into privado.guarda_da_apuracao as g (origem, origem_id, dados, casos, ordens, nunca_antes_de)
+        values (v_origem, old.id, v_dados, v_casos, v_ordens,
+                -- Na exclusão da conta o texto sai na hora, e os 15 dias ainda vão correr. Nas rotinas, já correram.
+                privado.agora() + case when coalesce(current_setting('frila.exclusao_de_conta', true), 'off') = 'on' then interval '15 days' else interval '0' end)
+        on conflict (origem, origem_id) do update
+          set dados = excluded.dados || g.dados,
+              casos = (select array_agg(distinct x) from unnest(g.casos || excluded.casos) x),
+              ordens = coalesce((select array_agg(distinct x) from unnest(g.ordens || excluded.ordens) x), '{}'),
+              nunca_antes_de = greatest(g.nunca_antes_de, excluded.nunca_antes_de);
+      end if;
+    end if;
+  exception when others then
+    -- A guarda nunca impede a exclusão.
+    begin
+      perform privado.registrar_falha_execucao('guarda_da_apuracao', 'guarda_nao_gravada',
+        jsonb_build_object('origem', v_origem, 'sqlstate', sqlstate));
+    exception when others then
+      null;
+    end;
+  end;
+  return null;
+end $$;
+
+create trigger vaga_guarda_da_apuracao
+  after update of local, responsavel_local, traje, observacoes on public.vaga
+  for each row when ((new.local = '[removido por exclusão de conta]' and old.local is distinct from new.local)
+                     or (new.responsavel_local = '[removido por exclusão de conta]'
+                         and (old.responsavel_local, old.traje, old.observacoes) is distinct from (new.responsavel_local, new.traje, new.observacoes)))
+  execute function privado.guardar_se_em_apuracao('vaga', 'local', 'ponto', 'responsavel_local', 'traje', 'observacoes');
+
+create trigger chamada_guarda_da_apuracao
+  after update of recado on public.chamada
+  for each row when (old.recado is not null and new.recado is null)
+  execute function privado.guardar_se_em_apuracao('chamada', 'recado');
+
+-- A chamada não aceita é apagada aos 90 dias. Antes de apagar: depois, a denúncia já não aponta para ela.
+create trigger chamada_apagada_guarda_da_apuracao
+  before delete on public.chamada
+  for each row when (old.recado is not null)
+  execute function privado.guardar_se_em_apuracao('chamada', 'recado');
+
+create trigger ocorrencia_guarda_da_apuracao
+  after update of motivo, relato on public.ocorrencia
+  for each row when (new.motivo = '[removido por exclusão de conta]' and (old.motivo, old.relato) is distinct from (new.motivo, new.relato))
+  execute function privado.guardar_se_em_apuracao('ocorrencia', 'motivo', 'relato');
+
+create trigger estabelecimento_guarda_da_apuracao
+  after update of anonimizado_em on public.estabelecimento
+  for each row when (old.anonimizado_em is null and new.anonimizado_em is not null)
+  execute function privado.guardar_se_em_apuracao('estabelecimento', 'nome', 'documento', 'endereco', 'ponto');
+
+-- ── 4. A saída ────────────────────────────────────────────────────────────────
+
+create function privado.limpar_guarda_da_apuracao()
+returns integer language plpgsql security definer set search_path to '' as $$
+declare
+  v_total integer;
+begin
+  -- A linha sai quando nada mais a prende: nem o que a prendia quando foi guardada, nem um caso ou uma ordem que surgiu depois.
+  delete from privado.guarda_da_apuracao g
+   where g.nunca_antes_de <= privado.agora()
+     and not exists (select 1 from public.ocorrencia o where o.id = any (g.casos) and o.resolvido_em is null)
+     and not exists (select 1 from privado.ordem_de_autoridade m
+                      where m.id = any (g.ordens) and m.encerrada_em is null
+                        and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date))
+     and cardinality(privado.casos_que_prendem(g.origem, g.origem_id)) = 0
+     and cardinality(privado.ordens_que_prendem(g.origem, g.origem_id)) = 0;
+  get diagnostics v_total = row_count;
+  return v_total;
+end $$;
+
+do $passo$
+declare
+  c_antes constant text := E'\']\n  ];\n';
+  v_def text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+begin
+  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
+    raise exception 'executar_retencao_diaria mudou: confira onde entra o passo da guarda';
+  end if;
+  -- O último passo: a peça que saiu nesta mesma rodada já está guardada quando ele roda.
+  execute replace(v_def, c_antes, E'\'],\n    [\'guarda_da_apuracao_vencida\',      \'privado.limpar_guarda_da_apuracao()\']\n  ];\n');
+end $passo$;
+
+-- ── 5. As operações da Equipe Frila ───────────────────────────────────────────
+
+create function privado.operacao_marcar_ordem(p_alvo text, p_alvo_id uuid, p_referencia text, p_vale_ate date, p_operador uuid)
+returns uuid language plpgsql security definer set search_path to '' as $$
+declare
+  v_id uuid;
+begin
+  perform privado.operacao_exigir_operador(p_operador, null);
+  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  if p_referencia is null or length(btrim(p_referencia)) not between 3 and 120 then
+    perform public.erro(422, 'campo_obrigatorio', 'referencia');
+  end if;
+  if p_alvo is null or p_alvo not in ('conta', 'estabelecimento', 'vaga', 'chamada', 'ocorrencia') then
+    perform public.erro(422, 'campo_invalido', 'alvo');
+  end if;
+  if not case p_alvo when 'conta' then exists (select 1 from public.usuario x where x.id = p_alvo_id)
+                     when 'estabelecimento' then exists (select 1 from public.estabelecimento x where x.id = p_alvo_id)
+                     when 'vaga' then exists (select 1 from public.vaga x where x.id = p_alvo_id)
+                     when 'chamada' then exists (select 1 from public.chamada x where x.id = p_alvo_id)
+                     else exists (select 1 from public.ocorrencia x where x.id = p_alvo_id) end then
+    perform public.erro(404, 'nao_encontrado', 'alvo_id');
+  end if;
+  insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, vale_ate, criada_por)
+  values (p_alvo, p_alvo_id, btrim(p_referencia), p_vale_ate, p_operador) returning id into v_id;
+  -- O que já está guardado passa a ser preso também pela ordem.
+  update privado.guarda_da_apuracao g set ordens = array_append(g.ordens, v_id)
+   where v_id = any (privado.ordens_que_prendem(g.origem, g.origem_id));
+  return v_id;
+end $$;
+
+create function privado.operacao_encerrar_ordem(p_ordem uuid, p_operador uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.operacao_exigir_operador(p_operador, null);
+  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  update privado.ordem_de_autoridade set encerrada_em = privado.agora(), encerrada_por = p_operador where id = p_ordem and encerrada_em is null;
+  if not found and not exists (select 1 from privado.ordem_de_autoridade where id = p_ordem) then
+    perform public.erro(404, 'nao_encontrado', 'ordem_id');
+  end if;
+  return true;
+end $$;
+
+-- O caso é a denúncia, a contestação ou a ordem. A leitura fica registrada antes de o conteúdo sair.
+create function privado.operacao_ler_guarda(p_caso uuid, p_motivo text, p_operador uuid)
+returns table (origem text, origem_id uuid, dados jsonb, guardado_em timestamptz)
+language plpgsql security definer set search_path to '' as $$
+declare
+  v_linhas integer;
+begin
+  perform privado.operacao_exigir_operador(p_operador, null);
+  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  if p_motivo is null or length(btrim(p_motivo)) < 3 then
+    perform public.erro(422, 'campo_obrigatorio', 'motivo');
+  end if;
+  if p_caso is null then
+    perform public.erro(422, 'campo_obrigatorio', 'caso_id');
+  end if;
+  select count(*) into v_linhas from privado.guarda_da_apuracao g where p_caso = any (g.casos || g.ordens);
+  insert into privado.guarda_da_apuracao_leitura (operador_id, caso_id, motivo, linhas) values (p_operador, p_caso, btrim(p_motivo), v_linhas);
+  return query select g.origem, g.origem_id, g.dados, g.guardado_em from privado.guarda_da_apuracao g
+                where p_caso = any (g.casos || g.ordens) order by g.guardado_em, g.id;
+end $$;
+
+revoke all on function privado.casos_em_apuracao(), privado.casos_que_prendem(text, uuid), privado.ordens_que_prendem(text, uuid), privado.guardar_se_em_apuracao(),
+  privado.limpar_guarda_da_apuracao(), privado.operacao_marcar_ordem(text, uuid, text, date, uuid), privado.operacao_encerrar_ordem(uuid, uuid),
+  privado.operacao_ler_guarda(uuid, text, uuid) from public, anon, authenticated, service_role;
