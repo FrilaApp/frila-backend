@@ -58,7 +58,7 @@ select is(
   0,
   'anon não tem privilégio MAINTAIN em nenhuma tabela de public');
 
--- ── 2. Authenticated mantém SELECT sob RLS nas 26 tabelas de produto ───────────
+-- ── 2. Authenticated mantém SELECT sob RLS nas 25 tabelas de produto ───────────
 -- Por coluna: em `turno`, as duas de metros ficam fora (0.2.132, teste 952).
 
 select is(
@@ -66,8 +66,8 @@ select is(
      join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind in ('r', 'p')
       and has_any_column_privilege('authenticated', c.oid, 'select')),
-  26,
-  'authenticated mantém SELECT nas 26 tabelas de produto de public (19 anteriores, 4 de catálogo e 3 de serviços e regiões, F2)');
+  25,
+  'authenticated mantém SELECT nas 25 tabelas de produto de public (18 anteriores, 4 de catálogo e 3 de serviços e regiões, F2; ocorrencia saiu na 20261224293000)');
 
 -- ── 3. graphql_public não tem tabelas com privilégios excessivos ───────────────
 
