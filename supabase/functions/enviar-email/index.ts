@@ -60,11 +60,13 @@ export interface DadosDoEmail extends DadosDaOcorrencia {
   tentativas: number;
 }
 
-// Pedidos sobre conteúdo denunciado: o aviso de que saiu do ar e a decisão, um por lado. O id é o do conteúdo ou o da denúncia.
+// Pedidos sobre conteúdo denunciado: o aviso de que saiu do ar e a decisão, um por lado, e a decisão sobre a má-fé de uma denúncia. O id é
+// o do conteúdo ou o da denúncia.
 const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
   conteudo_escondido: "escondido_id",
   decisao_conteudo: "escondido_id",
   decisao_denuncia: "ocorrencia_id",
+  ma_fe: "ocorrencia_id",
 };
 
 export interface SqlClient {
