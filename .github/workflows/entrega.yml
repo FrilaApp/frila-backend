@@ -112,6 +112,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Mesmo motivo do `ci.yml`: a porta do banco não entra no sorteio das portas de saída.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
       # Só o Postgres, com as migrações do repositório aplicadas do zero.
       - name: Banco descartável com as migrações
         run: supabase db start
@@ -200,6 +204,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Mesmo motivo do `ci.yml`: a porta do banco não entra no sorteio das portas de saída.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
 
       - name: Banco descartável com as migrações
         run: supabase db start
