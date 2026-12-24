@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.136
+  version: 0.2.137
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -72,7 +72,7 @@ info:
     | 409 | `checkin_pendente` | Check-out ou confirmação de um turno que ainda não teve check-in. O código diz qual é o passo que falta |
     | 409 | `checkin_ja_confirmado` | Confirmação de um check-in geolocalizado, que já nasceu verificado. Desde a 0.2.68, também o código pedido ou lido num turno com a presença já verificada; desde a 0.2.69, a confirmação manual de turno verificado pelo código |
     | 409 | `codigo_bloqueado` | Check-in por código bloqueado no turno (0.2.68); `details`: `temporario` (3 tentativas erradas: espere o bloqueio) ou `encerrado` (2 bloqueios: o código fecha para o turno e vale a confirmação manual) |
-    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Com `details: presenca_confirmada` (0.2.136), a presença já foi confirmada ou a saída já foi registrada. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
+    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Com `details: presenca_confirmada` (0.2.136), a presença já foi confirmada ou a saída já foi registrada; em `cancelar_vaga` (0.2.137), quando isso vale para todas as posições que restam. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
     | 409 | `candidatura_indisponivel` | A candidatura foi retirada, expirou ou já foi escolhida |
     | 409 | `avaliacao_ja_registrada` | Já existe avaliação **deste lado** do turno, com outra resposta — de quem chama ou de outro membro do mesmo estabelecimento |
     | 409 | `conta_existente`, `documento_ja_cadastrado` | Cadastro repetido |
@@ -120,6 +120,11 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.137, de 24/12/2026.** `cancelar_vaga` poupa quem já tem a presença confirmada ou a saída registrada: a
+    vaga se fecha para os outros, responde `estado: preenchida` e se encerra no fim do turno. Se só resta gente nessa
+    situação, a resposta é `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. Nenhum campo e nenhum código
+    de erro novos.
 
     **Versão 0.2.136, de 24/12/2026.** Com a presença confirmada, ou com a saída registrada, o turno não se cancela
     mais: `cancelar_posicao` responde `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, para o
@@ -4558,6 +4563,15 @@ paths:
         Cancela as posições abertas e as confirmadas, com motivo registrado (RN12). Profissionais já
         confirmados são avisados (`cancelamento`, com `reaberta = false`). Cancelamento pelo
         contratante não gera falta para ninguém.
+
+        **Quem já chegou (0.2.137):** a posição com a presença confirmada, ou com a saída registrada, não
+        se cancela (0.2.136). A vaga se fecha para os outros: saem as posições abertas, as confirmadas sem
+        presença, as candidaturas pendentes e as chamadas abertas. Quem já está no turno segue até o fim,
+        sem aviso e sem falta. A resposta traz `estado: preenchida`, e `posicoes_canceladas` conta só as
+        que saíram; a vaga vira `encerrada` no fim do turno. A tela relê o painel em vez de supor que tudo
+        foi cancelado. Se só resta gente nessa situação, nada muda e a resposta é
+        `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. Sem ninguém presente, a vaga vai a
+        `cancelada`, como antes.
 
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
