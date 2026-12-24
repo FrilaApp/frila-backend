@@ -6,7 +6,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-974';
-select plan(17);
+select plan(18);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('97400000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
@@ -22,9 +22,10 @@ select is(privado.motivo_sem_saude(m), 'Imprevisto pessoal', 'A' || n || ' ' || 
 select is(privado.motivo_sem_saude(m), m, 'A' || n || ' ' || d)
   from (values (7, 'Dificuldade de transporte / deslocamento', 'outro motivo volta como veio'),
                (8, 'Problema no estabelecimento', 'e o que só começa parecido também'),
-               (9, null, 'e o nulo continua nulo')) x(n, m, d) order by n;
+               (9, null, 'e o nulo continua nulo'),
+               (10, 'Imprevisto na família, não é problema de saúde', 'e a frase no meio do texto fica como veio')) x(n, m, d) order by n;
 select ok(not has_function_privilege('authenticated', 'privado.motivo_sem_saude(text)', 'execute') and not has_function_privilege('anon', 'privado.motivo_sem_saude(text)', 'execute'),
-  'A10 a função é só do servidor');
+  'A11 a função é só do servidor');
 
 -- ── B. Ao gravar ──────────────────────────────────────────────────────────────
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
