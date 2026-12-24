@@ -107,7 +107,7 @@ Use quando a função quebrada não derruba o produto inteiro.
 
 Use quando a função quebrada para o produto agora (despacho, push, exclusão de conta) ou quando o caminho 3.1 arrastaria migrações.
 
-Proposta, a confirmar; nunca executada em Prod. **Escrita em Prod: só humano autorizado, a pedido do dono** (`AGENTS.md`). O repositório já registra que esse caminho existe e o que ele não cobre: não passa pela janela, nem pela checagem da tag na `develop` (`docs/RunbookHotfixERollback.md`, seção 5, passo 5).
+Proposta, a confirmar; nunca executada em Prod. **Escrita em Prod: só humano autorizado, a pedido de um sócio** (`AGENTS.md`). O repositório já registra que esse caminho existe e o que ele não cobre: não passa pela janela, nem pela checagem da tag na `develop` (`docs/RunbookHotfixERollback.md`, seção 5, passo 5).
 
 1. Worktree limpo no commit bom, **fora de `/private/tmp`** se possível: `git fetch origin --tags && git worktree add ../rollback-funcao <commit-bom>`. (`docs/ESTADO.md`: publicar a partir de `/private/tmp` falha no empacotador Docker e pede `--use-api`.)
 2. No worktree, confira que o bloco `[functions.<nome>]` de `supabase/config.toml` (por exemplo `verify_jwt`) é o que você quer no Prod. A configuração antiga viaja com o commit antigo; se `verify_jwt` mudou entre os dois commits, a função antiga sobe com a configuração antiga (DEDUZIDO).

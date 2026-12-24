@@ -52,7 +52,7 @@ Inventário. "Onde mora" é onde o valor é guardado; "quem usa" é o que quebra
 | `BACKUP_DB_URL`, `BACKUP_PUBLIC_KEY`, `BACKUP_S3_*` | Secrets do Environment `frila-backup` | `backup-prod.yml` | backup diário falha (ver `docs/BackupDoProd.md`) |
 | `DEMONSTRACAO_CODIGO`, `DEMONSTRACAO_EMAILS` | Variáveis das Edge Functions | `entrar-demonstracao` | conta de demonstração (revisão da Apple) deixa de entrar |
 | `APPLE_PRIVATE_KEY` (com `APPLE_KEY_ID`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APPLE_SERVICES_ID`, `APPLE_WEB_REDIRECT_URI`) | Variáveis das Edge Functions; a chave .p8 vem do portal Apple Developer | `excluir-conta` (revoga o "Entrar com a Apple") | a exclusão segue funcionando, mas o log traz `apple_nao_revogada` e a falha vai para `privado.falha_execucao` (origem `excluir_conta`), que dispara o alerta à equipe |
-| `documento_pepper` | Vault | RN14 (`docs/VerificacaoDeIdentidade.md`, seção 1) | **Não gire.** Girar invalida toda a deduplicação de documento, sem recálculo (`docs/ESTADO.md`, pendência 5). Só um sócio decide |
+| `documento_pepper` | Vault | RN14 (`docs/VerificacaoDeIdentidade.md`, seção 1) | **Não gire.** Girar invalida toda a deduplicação de documento, sem recálculo (`docs/ESTADO.md`, pendência 5). Decisão de um sócio, nunca de agente, avisando os outros antes |
 
 Os SQL abaixo só leem. Rode em sessão com `default_transaction_read_only = on` (é o que `scripts/checagem-diaria.sh` faz).
 
@@ -203,5 +203,5 @@ Qual provedor o Prod usa hoje: o texto de `configurar-smtp-auth.md` diz Resend e
 
 - Rotação por vazamento suspeito: qualquer sócio pode iniciar; o sócio que descobriu avisa os demais na hora e não espera consenso para **trocar a chave** (`AGENTS.md`: "troque a chave antes de limpar o histórico").
 - Rotação de `service_role`, de `FCM_SERVICE_ACCOUNT` e de `SUPABASE_ACCESS_TOKEN` em Prod: um sócio com acesso ao Prod, avisando os outros.
-- Girar `documento_pepper`: um sócio, com consequência explícita (perde a deduplicação da RN14).
+- Girar `documento_pepper`: um sócio, avisando os outros antes, com consequência explícita (perde a deduplicação da RN14).
 - Periodicidade de rotação preventiva: **A DEFINIR (um sócio)**.
