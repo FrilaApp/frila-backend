@@ -9,12 +9,13 @@
 --   A  o turno do começo ao fim, com o bloqueio em vigor      B  o que continua barrado
 --   C  ninguém vê nada a mais por causa da exceção            D  cancelar, dos dois lados
 --   E  sigilo: nada do que a outra parte recebe muda por causa do bloqueio
+--   F  a vaga abre enquanto a saída ainda vale, e depois não
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-955';
-select plan(48);
+select plan(52);
 -- O início das vagas é absoluto; a publicação segue o relógio do teste, para ele não vencer.
 alter table public.vaga alter column publicado_em set default privado.agora();
 update privado.recurso set ligado = true where chave in ('checkin_por_codigo', 'chamada_direta', 'busca_profissionais');
@@ -171,8 +172,6 @@ create function pg_temp.sem_campo_novo(agora jsonb, antes jsonb) returns boolean
 select is((select count(*)::int from antes a where pg_temp.sem_campo_novo(pg_temp.meu_turno(1, a.n), a.da_casa)), 3, 'C3 nos três turnos, a casa não recebe campo novo do profissional');
 select is((select count(*)::int from antes a where pg_temp.sem_campo_novo(pg_temp.meu_turno(a.n, a.n), a.do_profissional)), 3, 'C4 nem o profissional da casa');
 select is(pg_temp.detalhe(14, 31)->>'code', 'nao_encontrado', 'C5 quem está bloqueado e não tem turno não abre a vaga do turno dos outros');
-update public.posicao set estado = 'cumprida' where id = pg_temp.id(211);
-select is(pg_temp.detalhe(11, 31)->>'code', 'nao_encontrado', 'C6 cumprido o turno, a vaga deixa de abrir');
 
 -- ── D. Cancelar ────────────────────────────────────────────────────────────────
 select pg_temp.agora('2027-01-11 13:00:00');
@@ -186,7 +185,7 @@ select is((select count(*)::int from public.posicao where vaga_id = pg_temp.id(3
 create temp table tirados as
 select n, pg_temp.como(1, format($$ select public.cancelar_posicao(%L, 'Motivo sintético') $$, pg_temp.id(200 + n))) as r from unnest(array[17, 18, 19]) n;
 select is((select count(*)::int from tirados where r->>'falta' = 'false' and (r->>'reaberta')::boolean), 3, 'D6 a casa tira cada um por cancelar_posicao, quem bloqueou seja ela ou ele, sem falta para a pessoa');
-select is((select string_agg(right(profissional_id::text, 2), ' ' order by profissional_id) from public.posicao where vaga_id = pg_temp.id(31) and estado = 'confirmada'), '12 13 16', 'D7 e os outros confirmados continuam no turno');
+select is((select string_agg(right(profissional_id::text, 2), ' ' order by profissional_id) from public.posicao where vaga_id = pg_temp.id(31) and estado = 'confirmada'), '11 12 13 16', 'D7 e os outros confirmados continuam no turno');
 
 -- ── E. Sigilo, parte 2 ─────────────────────────────────────────────────────────
 select is((select count(distinct (n.payload - 'posicao_id', n.tipo, n.urgente))::int from public.notificacao n
@@ -195,6 +194,17 @@ select is((select count(distinct n.usuario_id)::int from public.notificacao n
             where n.tipo = 'cancelamento' and n.usuario_id in (pg_temp.id(17), pg_temp.id(18), pg_temp.id(19))), 3, 'E5 e os três o recebem');
 select is((select count(*)::int from public.notificacao n where n.usuario_id between pg_temp.id(1) and pg_temp.id(19) and (n.tipo::text ~* 'bloque' or n.payload::text ~* 'bloque')), 0, 'E6 nenhum aviso, a ninguém, fala em bloqueio');
 select is((select count(*)::int from (select pg_temp.meu_turno(1, n)::text as j from unnest(array[12, 13]) n union all select pg_temp.meu_turno(n, n)::text from unnest(array[11, 12, 13]) n) x where x.j ~* 'bloque'), 0, 'E7 nem o turno, lido por qualquer dos lados');
+
+-- ── F. O fim do turno ──────────────────────────────────────────────────────────
+-- O agendador passa a posição a cumprida no fim do turno; a saída vale até 60 minutos depois.
+select pg_temp.agora('2027-01-12 02:05:00');
+select lives_ok('select privado.fechar_turnos_e_vagas()', 'F1 o agendador fecha o turno');
+select is((select estado::text from public.posicao where id = pg_temp.id(211)), 'cumprida', 'F2 e a posição fica cumprida');
+select is(pg_temp.detalhe(11, 31)->'ponto', (select vaga->'ponto' from antes where n = 11), 'F3 enquanto a saída ainda vale, a vaga abre com o ponto do local');
+select pg_temp.agora('2027-01-12 03:00:00');
+select ok(not (pg_temp.detalhe(11, 31) ? 'code'), 'F4 inclusive 60 minutos exatos depois do fim');
+select pg_temp.agora('2027-01-12 03:00:01');
+select is(pg_temp.detalhe(11, 31)->>'code', 'nao_encontrado', 'F5 um segundo depois, a vaga deixa de abrir');
 
 select * from finish();
 rollback;

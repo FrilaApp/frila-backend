@@ -8,7 +8,8 @@
 --   * gerar_codigo_checkin e validar_codigo_checkin: só existem para um turno, e turno só nasce sem bloqueio. As três
 --     funções que confirmam uma posição (candidatar, escolher_candidato e responder_chamada) conferem o bloqueio.
 --   * detalhe_vaga, só para o profissional com a posição confirmada na vaga: é de onde o app tira o ponto do local para
---     medir a chegada. A resposta é a mesma de antes do bloqueio. Terminado ou cancelado o turno, volta a 404.
+--     medir a chegada e a saída. A resposta é a mesma de antes do bloqueio. Vale até 60 minutos depois do fim, o limite da
+--     saída: o agendador passa a posição a `cumprida` logo no fim. Depois disso, ou cancelado o turno, volta a 404.
 -- O perfil e a foto da outra parte continuam escondidos (`perfil_publico`, `resolver_link_leitura_midia`).
 --
 -- A troca é feita sobre a definição em vigor, e para se o trecho não estiver lá exatamente uma vez.
@@ -39,11 +40,13 @@ $a$, ''),
         ('public.detalhe_vaga(uuid)'::regprocedure,
 $a$  if privado.bloqueado_com_estabelecimento(v_uid, v.estabelecimento_id) then
 $a$,
-$b$  -- O turno confirmado antes do bloqueio segue (0.2.133): quem está nele continua abrindo a vaga até ele terminar.
+$b$  -- O turno confirmado antes do bloqueio segue (0.2.133): quem está nele continua abrindo a vaga enquanto a
+  -- saída ainda pode ser registrada, até 60 minutos depois do fim.
   if privado.bloqueado_com_estabelecimento(v_uid, v.estabelecimento_id)
      and not exists (select 1 from public.posicao x
                       where x.vaga_id = v.id
-                        and x.estado = 'confirmada'
+                        and (x.estado = 'confirmada'
+                             or (x.estado = 'cumprida' and privado.agora() <= x.fim_em + interval '60 minutes'))
                         and x.profissional_id = privado.meu_profissional_id()) then
 $b$)
       ) t (funcao, trecho, novo)
