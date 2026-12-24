@@ -45,6 +45,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Mesmo motivo do `ci.yml`: a porta do banco não entra no sorteio das portas de saída.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
       - name: Subir o ambiente local
         run: supabase start --exclude studio,realtime,storage-api,imgproxy,logflare,vector
 
