@@ -28,7 +28,7 @@ set local frila.agendador_secret = 'segredo-de-teste';
 -- funcao levanta segredo_ausente, de proposito (RN14, cartao 86CC7PW3).
 select vault.create_secret('jwt-sintetico-da-matriz-786-com-mais-de-32-caracteres', 'storage_jwt_secret');
 
-select plan(286);
+select plan(290);
 
 -- 2. Censo rigoroso do catalogo de rotinas publicas
 select is(
@@ -36,8 +36,8 @@ select is(
    where p.pronamespace = 'public'::regnamespace
      and p.prosecdef = true
      and p.proname not in ('rls_auto_enable')),
-  79::bigint,
-  'censo de RPCs: schema public contem exatamente 79 RPCs expostas (com buscar_profissionais, 0.2.88, aceitar_termos, 0.2.90, publicar_escala, 0.2.96, vaga_publica, 0.2.100, membros_do_estabelecimento, 0.2.103, e estado_autenticacao, 0.2.112)'
+  80::bigint,
+  'censo de RPCs: schema public contem exatamente 80 RPCs expostas (com parar_de_procurar, 0.2.138, buscar_profissionais, 0.2.88, aceitar_termos, 0.2.90, publicar_escala, 0.2.96, vaga_publica, 0.2.100, membros_do_estabelecimento, 0.2.103, e estado_autenticacao, 0.2.112)'
 );
 
 -- 3. Fixtures e contas representativas da matriz
@@ -532,13 +532,19 @@ select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-0
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.cancelar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''Motivo de cancelamento'')'), '42501_SEM_EXECUTE', 'cancelar_vaga [anon]: anon nao possui EXECUTE em cancelar_vaga');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.cancelar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''Motivo de cancelamento'')'), '422_PERFIL_INCOMPATIVEL', 'cancelar_vaga [profissional]: profissional toma 422 perfil_incompativel em cancelar_vaga');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.cancelar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''Motivo de cancelamento'')'), '404_NAO_ENCONTRADO', 'cancelar_vaga [outro contratante]: outro contratante toma 404 nao_encontrado em vaga alheia');
-select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.cancelar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''Motivo de cancelamento'')'), 'AUTORIZADO', 'cancelar_vaga [dono]: dono cancela a propria vaga');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.cancelar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''Motivo de cancelamento'')'), 'PGRST_OUTRO:vaga_encerrada:HTTP_409', 'cancelar_vaga [dono]: dono passa da autorizacao e chega a regra (a vaga da matriz ja comecou)');
 
 -- --- republicar_vaga ---
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.republicar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''2026-11-22 14:00:00+00''::timestamptz, ''2026-11-22 20:00:00+00''::timestamptz, gen_random_uuid())'), '42501_SEM_EXECUTE', 'republicar_vaga [anon]: anon nao possui EXECUTE em republicar_vaga');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.republicar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''2026-11-22 14:00:00+00''::timestamptz, ''2026-11-22 20:00:00+00''::timestamptz, gen_random_uuid())'), '422_PERFIL_INCOMPATIVEL', 'republicar_vaga [profissional]: profissional toma 422 perfil_incompativel');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.republicar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''2026-11-22 14:00:00+00''::timestamptz, ''2026-11-22 20:00:00+00''::timestamptz, gen_random_uuid())'), '403_SEM_PERMISSAO', 'republicar_vaga [outro contratante]: outro contratante toma 403 sem_permissao em vaga alheia');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.republicar_vaga(''78600000-0000-4000-8000-000000000100''::uuid, ''2026-11-22 14:00:00+00''::timestamptz, ''2026-11-22 20:00:00+00''::timestamptz, gen_random_uuid())'), 'AUTORIZADO', 'republicar_vaga [dono]: dono republica vaga do proprio estabelecimento');
+
+-- --- parar_de_procurar ---
+select is(pg_temp.testar_autorizacao('anon', null, 'select public.parar_de_procurar(''78600000-0000-4000-8000-000000000100''::uuid)'), '42501_SEM_EXECUTE', 'parar_de_procurar [anon]: anon nao possui EXECUTE em parar_de_procurar');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.parar_de_procurar(''78600000-0000-4000-8000-000000000100''::uuid)'), '422_PERFIL_INCOMPATIVEL', 'parar_de_procurar [profissional]: profissional toma 422 perfil_incompativel');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.parar_de_procurar(''78600000-0000-4000-8000-000000000100''::uuid)'), '404_NAO_ENCONTRADO', 'parar_de_procurar [outro contratante]: outro contratante toma 404 em vaga alheia');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.parar_de_procurar(''78600000-0000-4000-8000-000000000100''::uuid)'), 'PGRST_OUTRO:vaga_encerrada:HTTP_409', 'parar_de_procurar [dono]: dono passa da autorizacao e chega a regra (a vaga da matriz ja terminou)');
 
 -- --- republicar_posicoes_restantes ---
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.republicar_posicoes_restantes(''78600000-0000-4000-8000-000000000100''::uuid, gen_random_uuid())'), '42501_SEM_EXECUTE', 'republicar_posicoes_restantes [anon]: anon nao possui EXECUTE em republicar_posicoes_restantes');
