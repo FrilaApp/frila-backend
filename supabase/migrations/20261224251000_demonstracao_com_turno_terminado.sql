@@ -10,8 +10,8 @@
 create function privado.renovar_turno_terminado_da_demonstracao(p_agora timestamptz, p_contratante uuid, p_profissional uuid, p_estabelecimento uuid, p_funcao uuid)
 returns void language plpgsql security definer set search_path to '' as $$
 declare
-  c_vaga    constant uuid := 'de000000-0000-4000-8000-000000000022';
-  c_posicao constant uuid := 'de000000-0000-4000-8000-000000000032';
+  c_vaga    constant uuid := 'de000000-0000-4000-8000-000000000022'::uuid;
+  c_posicao constant uuid := 'de000000-0000-4000-8000-000000000032'::uuid;
   c_duracao constant interval := interval '6 hours';
   v_inicio  timestamptz;
 begin
