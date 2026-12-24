@@ -1,7 +1,8 @@
 # Roteiro: ligar "Entrar com a Apple" e "Entrar com o Google" no real
 
-**Preparado em 20/12/2026 e atualizado em 24/12/2026.** No real já estão o passo 0 (com as ressalvas dele), o 1a e o 1b,
-todos de 24/12. Faltam o 1c e os passos 2 a 6. Cada passo ainda por fazer que mude o real precisa do ok de um sócio.
+**Preparado em 20/12/2026 e atualizado em 24/12/2026.** No real já estão o passo 0 (com as ressalvas dele) e o passo 1
+(1a, 1b e 1c), todos de 24/12, e o passo 3 está decidido. Faltam os passos 2, 4, 5 e 6. Cada passo ainda
+por fazer que mude o real precisa do ok de um sócio.
 Projeto do real: `hbjkkcenbudiezmamiak` (abaixo, `REF`). CPF e CNPJ ficam fora: nada aqui leva a
 `20261216120000`, `20261216153000`, `20261216170000`, `_compartilhado/documento.ts` nem as mudanças de `autenticar-senha`.
 
@@ -30,9 +31,9 @@ Primeiro o que **cancela** o acesso, depois quem o usa, e só então o que **abr
 | Passo | O que entra | Usuário real vê botão? | Se parar aqui |
 |---|---|---|---|
 | 0. Painéis da Apple e do Google (**feito 24/12**, ver ressalvas) | cadastros | não | igual a hoje |
-| 1. Cancelamento: função, segredos e, na web, só `APPLE_SERVICES_ID` (**1a e 1b feitos 24/12; falta o 1c**) | servidor e web | não | igual a hoje para quem não tem Apple |
+| 1. Cancelamento: função, segredos e, na web, só `APPLE_SERVICES_ID` (**feito 24/12**) | servidor e web | não | igual a hoje para quem não tem Apple |
 | 2. iPhone com o #1462, sem botões | loja | não | iPhone atualizado passa a revogar |
-| 3. **Parada:** decisão de um sócio sobre quem ficou na 1.2.1 ou 1.3.0 | nada | não | idem |
+| 3. Quem ficou na 1.3.0 ou anterior (**decidido 24/12:** ninguém é obrigado a atualizar) | nada | não | idem |
 | 4. Política 1.8 no ar; abrir o provedor Apple e `LOGIN_SOCIAL_ATIVO`; teste com a Apple | entrada | não | **a entrada direta fica aberta a qualquer um** |
 | 5. Botão da Apple na web, **no mesmo dia do passo 4** | web | **sim, na web** | web com botões; iPhone sem |
 | 6. Botões do iPhone | loja | **sim, no iPhone** | tudo ligado |
@@ -49,12 +50,13 @@ As voltas do passo 1 só valem antes do passo 4.
 | `LOGIN_SOCIAL_ATIVO` | ausente (entrada desligada) | conferência de 24/12 |
 | Provedor **Apple** | desligado | idem |
 | Provedor **Google** | **ligado, e fica** | idem |
-| Banco | 265 migrações, a última `20261220180000` (aplicada sozinha em 24/12 à 01:00); `pacote-20261220` aplicado em 21/12 | frila-backend #744 e #774 |
+| Banco | 265 migrações, a última `20261220180000` (aplicada sozinha em 24/12 à 01:00); `pacote-20261220` aplicado em 21/12 e a limpeza diária conferida em 22/12 | frila-backend #744 e #774 |
 | `excluir-conta` | **a que revoga a Apple** (commit `e32fd64d`), publicada em 24/12 | passo 1a |
-| Segredos `APPLE_*` | os seis gravados em 24/12 | passo 1b |
-| Web | sem botões e sem `APPLE_SERVICES_ID` | publicação de 19/12, commit `7f44f6234` |
+| Segredos `APPLE_*` e `IP_VISITANTE_HMAC_CHAVES` | presentes (os seis `APPLE_*` gravados em 24/12) | passo 1b |
+| Web | sem botões; com `APPLE_SERVICES_ID` | publicação de 24/12, commit `36ed44463` (passo 1c) |
+| Exclusão de conta | provada pela web, sem Apple, em 24/12; a revogação na Apple ainda não | passos 1a e 4 |
 | iPhone | 1.3.0 na loja: sem botões e sem mandar o código da Apple | loja e `frila-frontend` `b9a00d006` |
-| Cópia de segurança | a de 24/12 está verde | GitHub Actions, "Backup diário do frila-prod" |
+| Cópia de segurança | a de 24/12 está verde; a de 23/12 foi restaurada em 24/12 num banco descartável, sem erro | GitHub Actions, "Backup diário do frila-prod", e a restauração de 24/12 |
 
 Confira o estado dos dois provedores **no painel** antes de cada passo. Não use `GET /auth/v1/authorize` para conferir:
 esse pedido grava uma linha em `auth.flow_state`.
@@ -103,20 +105,19 @@ unset FRILA_DB_URL; exit
    Jurídico). **Vão ao ar, com o texto exato, no dia do passo 4 e antes de ele abrir a Apple**, e o passo 5 é no mesmo
    dia (condição 7: o texto vai ao ar no dia em que os botões ligarem). Se nesse dia o botão não ligar, a Política volta
    à 1.7.7 e o Jurídico é avisado.
-   **Em 24/12 a Política 1.8 voltou ao Jurídico** (o iPhone passou a preencher o cadastro com o nome que a Apple entrega,
-   frila-frontend #1481): espere o arquivo novo.
+   **O arquivo novo da Política 1.8 chegou em 24/12** (conta o uso, no iPhone, do nome que a Apple entrega,
+   frila-frontend #1481); o `sha256` está no passo 4a. O Jurídico acrescentou as condições 8 e 9 (itens 7 e 8 abaixo).
 2. Teste do Cauê no ambiente de teste, web e iPhone, **incluindo excluir a conta** e ver `apple_revogada` no log.
    A função do #741 está no `frila-dev` desde 20/12 (versão 87).
 3. `frila-frontend` com o #1462 (iPhone) e o #1463 (web), que mandam o código da Apple na exclusão. Os dois já estão na
-   `main`; falta publicar (passos 1c e 2).
+   `main`. A web já foi publicada (passo 1c); falta o iPhone (passo 2).
 4. Cópia de segurança do real feita e verde no dia (a de 24/12 está; vale a do dia do passo).
 5. O `pacote-20261220` aplicado no real: nome e foto fora do banco, limpeza das entradas não terminadas e o aviso se a
-   proteção falhar. **Aplicado em 21/12.** A conferência de uma rodada `succeeded` da limpeza (às 05:38 UTC, 02:38 de
-   Brasília) não está registrada aqui: faça antes do passo 4, como diz o roteiro dele na `develop`
-   (`supabase/operacao/pacote-20261220/ROTEIRO.md`).
+   proteção falhar. **Aplicado em 21/12 e a limpeza conferida no real em 22/12:** a rodada das 02:38 (Brasília) não deu
+   erro, as entradas antigas saíram e nenhuma conta mudou.
 6. **O nome no registro do serviço de contas (condição 1 do Jurídico).** No painel do real, Authentication, Audit Logs, a
-   chave **"Write audit logs to the database" fica DESLIGADA** (o Auth não grava a trilha no banco; desligada no passo 0,
-   em 24/12). Até 27/10/2025 ela
+   chave **"Write audit logs to the database" fica DESLIGADA** (o Auth não grava a trilha no banco; já estava desligada
+   quando foi conferida em 24/12). Até 27/10/2025 ela
    se chamava "Disable writing auth audit logs to project database" e, com aquele nome, o estado certo era ligada: a
    busca da documentação ainda devolve o nome antigo. Vale o texto do painel
    ([código dele](https://github.com/supabase/supabase/blob/master/apps/studio/components/interfaces/Auth/AuditLogsForm.tsx)).
@@ -141,6 +142,15 @@ unset FRILA_DB_URL; exit
    (o `conferir.sql` do `pacote-20261220` lista as chaves) e a linha dessa entrada nos logs do Auth, no painel, sem nome
    nem endereço de foto.
 
+7. **Condição 8 do Jurídico (o nome que a Apple entrega).** A versão do iPhone que mostrar o botão contém o
+   frila-frontend #1481 (commit `40f709ed3`) e os testes dele passaram. Prova no aparelho, no passo 4d: na primeira
+   entrada com a Apple, permitindo o nome, o campo do cadastro vem preenchido e aceita mudança; antes de enviar o
+   cadastro, os dados da conta e o registro do serviço de contas não têm o nome; fechar o app antes do cadastro e entrar
+   de novo deixa o campo vazio. **Se o iPhone deixar de pedir o nome, o texto volta ao Jurídico.**
+8. **Condição 9 do Jurídico.** No dia, a aba dos aplicativos nas lojas se chama "Conta" e tem "Exportar meus dados" e
+   "Excluir conta"; o único administrador de um estabelecimento com outros membros recebe a recusa e consegue passar a
+   administração ou retirar os membros.
+
 **Volta ao Jurídico antes de mudar de plano.** A Política diz que o Frila só consulta esse registro por no máximo 7 dias, o
 que vale no plano grátis e no Pro. Antes de ir ao Team ou acima, ou se a Supabase mudar a tabela de prazos, o texto volta
 a ele. Publique sempre o arquivo mais novo que o Jurídico entregou (se mudar, os sha256 do passo 4a mudam junto).
@@ -161,21 +171,23 @@ a ele. Publique sempre o arquivo mais novo que o Jurídico entregou (se mudar, o
 inventado é recusado). **Não reconferido em 24/12 no painel da Apple:** a associação da chave e do Services ID ao App ID
 e o registro do e-mail oculto; a última conferência é de 20/12.
 
-**A chave `.p8` ainda não está provada.** Chamar o endpoint de token da Apple com um código falso não prova nada: ele
-responde `invalid_grant` até com uma chave falsa. A primeira prova é a linha `apple_revogada` do passo 4.
+**A chave `.p8`:** os seis valores gravados foram conferidos pela impressão digital (passo 1b); a prova no real é a
+linha `apple_revogada` do passo 4. Chamar o endpoint de token da Apple com um código falso não serve de prova: ele
+responde `invalid_grant` até com uma chave falsa.
 
 **Google Cloud (`frila-prod`), cliente "Frila Supabase PROD (web)":** endereço de volta
 `https://hbjkkcenbudiezmamiak.supabase.co/auth/v1/callback` e tela de consentimento publicada. **Não conferidos.**
 O endereço do caminho direto (`https://frilabr.com/app/entrar/google/retorno`) consta como autorizado no #1469.
 
-**Supabase do real, Authentication.** Feito em 24/12:
+**Supabase do real, Authentication.** Conferido em 24/12:
 
 - *URL Configuration*: acrescentados `https://frilabr.com/app/entrar/apple/retorno?tx=*` e
   `https://frilabr.com/app/entrar/google/retorno?tx=*`, junto dos que já havia
   (`https://frilabr.com/app/entrar/google/retorno`, `frila-auth://auth/callback` e
   `https://frilabr.com/app/auth/callback?tx=*`).
-- *Emails*: aviso "Sign-in method linked" ("identity linked") desligado. O Frila já manda o dele.
-- *Audit Logs*: "Write audit logs to the database" desligada ("Antes de começar", item 6).
+- *Emails*: o aviso "Sign-in method linked" ("identity linked") já estava desligado; não foi mudado. O Frila já manda o
+  dele.
+- *Audit Logs*: "Write audit logs to the database" já estava desligada; não foi mudada ("Antes de começar", item 6).
 
 ## Passo 1: o que cancela o acesso
 
@@ -190,8 +202,9 @@ comentários do #738). Por isso a publicação levou, além da revogação da Ap
 arquivos desde 21/10: testes e ajustes de revisão (#374 e #376), a lista de origens do CORS (#530; sem o segredo
 `CORS_ORIGENS_PERMITIDAS` nada muda) e o segredo do agendador no `auth.ts` (#587, que esta função não usa).
 
-**A exclusão real não foi exercitada no Prod.** Falta: excluir uma conta de prova sem Apple (nunca uma de demonstração da
-loja), ver o `202` e que ela não entra mais. Sem código da Apple não sai linha de log da revogação.
+**Exclusão provada no real em 24/12 às 04:25**, pela web, com duas contas criadas para isso e sem Apple: uma no meio do
+cadastro e outra com cadastro completo. As duas foram excluídas em menos de 2 s, não entram mais, e não houve falha
+registrada. Vale para o 1a e o 1c. **A revogação na Apple continua sem prova no real** (só no passo 4).
 
 **Como conferir o que está no ar.** Só lê o real. Na raiz de um clone completo (sem `--depth`), com o token carregado nesta
 sessão ("Em cada terminal novo"). Se a função for publicada de novo, troque o commit em `PUBLICADO`:
@@ -273,9 +286,8 @@ correção, sempre com o nome da função. Nunca rode `deploy` sem o nome.
 
 `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_BUNDLE_ID`, `APPLE_SERVICES_ID`, `APPLE_WEB_REDIRECT_URI`.
 
-**Feito em 24/12 às 04:13 (Brasília), pelo painel do projeto, não pela CLI.** Os seis nomes foram conferidos pela impressão
-digital que o painel mostra. A chave é a mesma do ambiente de teste e foi gravada em várias linhas, sem a quebra final,
-como lá.
+**Feito em 24/12 às 04:13 (Brasília), pelo painel do projeto, não pela CLI.** Os seis valores gravados foram conferidos
+pela impressão digital que o painel mostra. A chave foi gravada em várias linhas, sem a quebra final.
 
 **Pelo painel** (para regravar): *Edge Functions*, *Secrets*; com várias linhas o botão se chama "Bulk save". A coluna
 *Digest* é o `sha256` do valor: compare com `printf %s '<valor>' | shasum -a 256` e, para a chave,
@@ -320,32 +332,41 @@ FIM
 `APPLE_WEB_REDIRECT_URI` é idêntico ao endereço de volta da exclusão do passo 0. Gravar segredo cria versão nova de todas
 as funções, com o mesmo código.
 
-**Conferir:** `supabase secrets list` (ou o painel) mostra os seis nomes. Antes do passo 4, confira também
-`IP_VISITANTE_HMAC_CHAVES`, sem o qual a `autenticar-social` recusa a web. Nada disso prova que a chave funciona (passo 0).
+**Conferir:** `supabase secrets list` (ou o painel) mostra os seis nomes. `IP_VISITANTE_HMAC_CHAVES`, sem o qual a
+`autenticar-social` recusa a web, está presente no real (conferido no painel em 24/12). A prova da chave no real é a linha
+`apple_revogada` do passo 4.
 **Voltar (só antes do passo 4):** `supabase secrets unset <os seis nomes> --project-ref hbjkkcenbudiezmamiak`.
 
-### 1c. Web: só `APPLE_SERVICES_ID`. Ainda não feito
+### 1c. Web: só `APPLE_SERVICES_ID`. Feito em 24/12 às 04:24 (Brasília)
 
-É o frila-frontend **#1475** (em rascunho em 24/12): em `Web/wrangler.jsonc`, `env.producao.vars`, `APPLE_SERVICES_ID` =
-`com.frila.org.app.web`, **sem** `APPLE_ENTRAR` nem `GOOGLE_ENTRAR`. A web aceita: a exclusão depende só do Services ID
-(`Web/app/rotas/conta/dados.tsx`). Muda **um** teste, `Web/testes/conta-excluir-apple.test.ts`
-("só o DEV tem o Services ID…").
+O frila-frontend #1475 foi juntado (merge `36ed44463`) e a web publicada desse commit: `APPLE_SERVICES_ID` =
+`com.frila.org.app.web` em `env.producao.vars`, **sem** `APPLE_ENTRAR` nem `GOOGLE_ENTRAR`. Foram junto #1463, #1464,
+#1465, #1469, #1477 e #1479 (o link "Excluir conta" no meio do cadastro).
 
-O efeito para todos, mesmo sem conta Apple: antes de excluir, a web passa a perguntar ao Auth se há identidade Apple.
-Se o Auth não responder, a exclusão mostra "indisponível" e a pessoa tenta de novo.
+- **Versão A** (a do passo 4b): `9d7d3744-f511-4d00-aa6a-b6f43d1ebcfd`.
+- **Anterior** (volta, só antes do passo 4): `cccd76ec-8c43-421c-8264-867562692576`.
+- **Conferido:** nenhum botão nem rota de entrada da Apple ou do Google (404); 4 páginas do site iguais; variáveis = as de
+  antes mais `APPLE_SERVICES_ID` e `GOOGLE_DIRETO_CLIENT_ID`. A exclusão está no passo 1a.
+- A cópia de `Web/build/client` desta versão está guardada fora do repositório: o passo 4b compara com ela.
 
-O Worker é compilado inteiro da cópia de trabalho. Antes de publicar, fixe o commit e leia tudo que entra:
-`git log --oneline 7f44f6234..<commit> -- Web`. Em 24/12 a `main` tinha, além do #1475 por juntar: #1463, #1464, #1465,
-#1469, #1477 e #1479. **O #1479 vai junto e aparece para o público:** o link "Excluir conta" no meio do cadastro.
-O commit precisa ter o #1465, que não deixa a página presa quando a janela da Apple fecha.
+O efeito para todos, mesmo sem conta Apple: antes de excluir, a web pergunta ao Auth se há identidade Apple. Se o Auth
+não responder, a exclusão mostra "indisponível" e a pessoa tenta de novo.
 
-Publicar por `Web/docs/publicacao.md`. O `GOOGLE_DIRETO_CLIENT_ID` do real já está na `main` (#1469) e vai junto; sem
-`GOOGLE_ENTRAR` ele não tem efeito (`Web/app/servidor/ambiente.ts`).
-**Anote o id desta versão (A) e o commit**, e guarde uma cópia de `Web/build/client` fora do repositório: o passo 4b
-compara com ela. É para A que a web volta.
+**Lição:** o `wrangler deploy` terminou com código 1 **depois** de publicar, porque o token usado não tem permissão de rota.
+Na web, use `wrangler versions upload` e `wrangler versions deploy`, e confira com `wrangler deployments status`.
 
-**Conferir:** excluir na web uma conta de prova sem Apple funciona.
-**Voltar (só antes do passo 4):** versão anterior do Worker.
+**Voltar (só antes do passo 4)**, para a versão anterior. O wrangler não pede confirmação: leia primeiro o ensaio.
+
+```bash
+wrangler versions deploy cccd76ec-8c43-421c-8264-867562692576@100% --name frila-web --dry-run
+```
+
+Só depois:
+
+```bash
+wrangler versions deploy cccd76ec-8c43-421c-8264-867562692576@100% --name frila-web
+wrangler deployments status --name frila-web
+```
 
 **O que ainda não dá para provar:** com o provedor Apple desligado não existe conta Apple no real, então a revogação
 (`apple_revogada`, ver "Como ler os registros da revogação") só se prova no passo 4, antes de qualquer botão.
@@ -355,20 +376,17 @@ compara com ela. É para A que a web volta.
 Versão depois da 1.3.0, com `FRILA_LOGIN_SOCIAL_RELEASE = NO`, liberada na loja.
 **Conferir:** excluir uma conta de prova sem Apple por ela.
 
-## Passo 3: parada, decisão de um sócio
+## Passo 3: quem ficou na 1.3.0 ou anterior. Decidido em 24/12
 
 A 1.2.1 e a 1.3.0 não mandam o código. Uma conta que usou a Apple e for excluída por elas é apagada, a Apple **não** é
-revogada e **não** sai linha de log. Antes de abrir os provedores, escolher:
+revogada e **não** sai linha de log.
 
-- **Subir a versão mínima** para a do passo 2, depois que ela estiver liberada para todos
-  (`supabase/operacao/subir-versao-minima.md`). A 1.2.1 e a 1.3.0 passam a mostrar só a tela de atualização.
-- **Ou aceitar**, e publicar como tirar o acesso à mão: no iPhone, Ajustes, seu nome, "Iniciar sessão com a Apple",
-  Frila, parar de usar.
+**Decidido pelo Cauê em 24/12: não obrigar ninguém a atualizar.** Aceita-se que quem excluir a conta pela 1.3.0 ou
+anterior continue com o Frila na lista da Apple; a Política 1.8 (seção 6) ensina a tirar à mão: no iPhone, Ajustes, seu
+nome, "Iniciar sessão com a Apple", Frila, "Apagar". **Se esse trecho da Política mudar, a decisão volta.**
 
-Na mesma decisão, o que se aceita se for preciso desligar depois do passo 6: os botões do iPhone ficam na tela, com erro,
-até uma versão nova passar pela revisão (ver "Desligar").
-
-Também antes do passo 4: a rodada da limpeza do `pacote-20261220` conferida ("Antes de começar", item 5).
+**Aberto, ainda não decidido:** o que se aceita se for preciso desligar depois do passo 6. Os botões do iPhone ficam na
+tela, com erro, até uma versão nova passar pela revisão (ver "Desligar").
 
 ## Passo 4: abrir e testar, sem botão para o público
 
@@ -382,19 +400,19 @@ real**. Com o mesmo e-mail, o Auth liga sozinho na conta que já existe, e o tes
 ### 4a. Abrir
 
 1. **Política 1.8 e Termos 1.2.3 no ar**, com o texto exato e a data do dia (condições provadas).
-   **SUSPENSO desde 24/12, só para a Política:** ela voltou ao Jurídico. O `sha256` da Política abaixo é do arquivo
-   anterior e **um `OK` nele não libera a publicação**: espere o arquivo novo e o `sha256` dele. **Antes de trocar a
+   **Antes de trocar a
    data e publicar, confira os dois arquivos** do Jurídico (`equipe/juridico`, no Mac do Cauê):
 
    ```bash
    (cd <pasta do Jurídico> && shasum -a 256 -c <<'FIM'
-   fdb988299f8c26b8c6ed22fec377ce1b86f8b69add52e1ec077ba9644587a84e  politica-1.8-final.md
+   de7ebc224352f02c8f4d84c50a08347db3fbd9dc43da09f54275675818b1cc2d  politica-1.8-final.md
    6c4fcaed5f6402101943965fb9b3180b8c11736342ef8f301094bec3b234b67d  termos-1.2.3-final.html
    FIM
    )
    ```
 
-   Os dois têm que responder `OK`. Senão, pare: não é o texto aprovado (o `a4759124…` não vale mais). Só depois o resto.
+   Os dois têm que responder `OK`. Senão, pare: não é o texto aprovado (o `fdb98829…` e o `a4759124…` não valem mais).
+   Só depois o resto.
 2. **Apple:** ligar, com *Client IDs* `com.frila.org.app.web,com.frila.org.app` (o primeiro é o da web; o segundo, o do
    iPhone) e o *Secret Key* da seção "Segredo da Apple". **Google:** já está ligado; não mexer.
 3. `supabase secrets set LOGIN_SOCIAL_ATIVO=true --project-ref hbjkkcenbudiezmamiak` (só o texto `true`).
@@ -481,7 +499,8 @@ depois de a função aceitar mais de um endereço.
 ### 4c. iPhone: compilação instalada por cabo
 
 A mesma versão do passo 2, com a chave ligada só na compilação, sem subir para a loja nem para o TestFlight
-(em `frila-frontend/iOS`, com o `Secrets.xcconfig` do real):
+(em `frila-frontend/iOS`, com o `Secrets.xcconfig` do real). O commit precisa conter o `40f709ed3` (condição 8):
+`git merge-base --is-ancestor 40f709ed3 HEAD && echo OK`.
 
 ```bash
 xcodegen generate
@@ -507,6 +526,13 @@ Na web e no iPhone:
 
 E uma vez com "Ocultar meu e-mail": o código e os e-mails chegam.
 
+**Só no iPhone, a prova da condição 8** ("Antes de começar", item 7). Use um Apple ID em que o Frila não esteja em "Iniciar
+sessão com a Apple" (a Apple só entrega o nome na primeira autorização) e, na primeira entrada, permita o nome:
+
+- antes de enviar o cadastro, o campo do nome vem preenchido e aceita mudança;
+- nesse momento, os dados da conta e o registro do serviço de contas (item 6) não têm o nome;
+- fechando o app antes de enviar o cadastro e entrando de novo, o campo vem vazio.
+
 `chave_invalida` no log deste teste é o primeiro sinal de `.p8` gravado errado: refaça o 1b.
 
 **No Safari do Mac, a janela da Apple pode falhar com um 503 do servidor dela e não voltar ao site.** Espere e tente de
@@ -517,6 +543,7 @@ que a conta não foi excluída.
 
 - web e iPhone fizeram os três itens, com `apple_revogada` e o Frila fora da lista da Apple;
 - com o e-mail oculto, o código e os e-mails chegaram;
+- no iPhone, a prova da condição 8 passou;
 - nenhuma linha nova `apple_nao_revogada` em `privado.falha_execucao` desde o começo do teste (ver "Como ler");
 - a trilha do Auth no banco igual à de antes ("Antes de começar", item 6).
 
@@ -542,6 +569,9 @@ código à Apple.
 `FRILA_LOGIN_SOCIAL_RELEASE = YES` em `iOS/Configurations/Prod.xcconfig`, com o `ConformidadeReleaseTests` ajustado
 (hoje ele reprova `YES` no Prod). O passo 4 tem que estar no ar antes de mandar à revisão: o revisor toca nos botões.
 Na loja, Google só aparece junto com a Apple.
+
+**Condições do Jurídico para este passo** ("Antes de começar", itens 7 e 8): a versão que mostra o botão contém o #1481,
+com os testes passando e a prova no aparelho (8); e, no dia, a aba "Conta" e o caso do único administrador (9).
 
 **Não há volta rápida.** Não existe chave remota: quem instalou continua vendo os botões. Pausar a liberação gradual não
 impede a atualização manual. Voltar é mandar versão nova com `NO` e esperar a revisão.
@@ -677,10 +707,9 @@ São **dois** segredos, da mesma chave `.p8`:
 
 ## Pendências
 
-- **Passo 1c** (frila-frontend #1475) e os passos 2 a 6.
-- **Política 1.8:** arquivo novo do Jurídico e o `sha256` dele (passo 4a).
-- **Exclusão de conta no Prod** depois da publicação de 24/12: não exercitada (passo 1a).
-- **Painel da Apple:** reconferir a associação ao App ID e o e-mail oculto (passo 0). A chave só se prova no passo 4.
+- **Passos 2, 4, 5 e 6.**
+- **Condições 8 e 9 do Jurídico:** provar ("Antes de começar", itens 7 e 8).
+- **Desligar depois do passo 6:** o que se aceita ainda não foi decidido (passo 3).
+- **Painel da Apple:** reconferir a associação ao App ID e o e-mail oculto (passo 0).
+- **Revogação na Apple no real:** só se prova no passo 4 (`apple_revogada`).
 - **Caminho direto do Google no real:** conferir os *Client IDs* no Auth e ligar; o passo do Google e o passo 6 esperam.
-- **`auth.flow_state` no real:** a limpeza entrou em 21/12. Falta registrar a conferência de uma rodada `succeeded`
-  ("Antes de começar", item 5).
