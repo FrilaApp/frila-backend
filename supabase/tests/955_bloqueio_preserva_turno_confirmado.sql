@@ -13,6 +13,8 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-955';
 select plan(39);
+-- O início das vagas é absoluto; a publicação segue o relógio do teste, para ele não vencer.
+alter table public.vaga alter column publicado_em set default privado.agora();
 update privado.recurso set ligado = true where chave in ('checkin_por_codigo', 'chamada_direta', 'busca_profissionais');
 insert into privado.recurso_versao_minima (recurso, plataforma, versao_minima) values ('chamada_direta', 'ios', '1.2.0')
 on conflict (recurso, plataforma) do update set versao_minima = excluded.versao_minima;
