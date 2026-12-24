@@ -8,7 +8,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-976';
-select plan(37);
+select plan(43);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('97600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -111,5 +111,16 @@ select is((select count(*)::int from privado.alerta_emitido where codigo = 'falh
 select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) p, unnest(array['denuncia_vaga', 'guarda_da_apuracao_conferencia']) t where has_table_privilege(p, 'privado.' || t, 'select, insert, update, delete'))
         + (select count(*)::int from pg_proc f, unnest(array['anon', 'authenticated', 'service_role']) p where f.pronamespace = 'privado'::regnamespace
              and f.proname in ('operacao_identificar_vaga', 'operacao_casos_da_guarda', 'operacao_conferir_guarda', 'guardar_foto_da_ordem', 'operacao_marcar_ordem') and has_function_privilege(p, f.oid, 'execute')), 0, 'E3 nenhum papel do app nem do serviço alcança as tabelas e as funções novas');
+
+-- ── F. O que a própria tabela recusa, mesmo sem passar pelas operações ────────
+create function pg_temp.ordem(alvo text default 'conta', referencia text default 'Ofício sintético', pecas text default '{vaga}', encerrada timestamptz default null) returns text language sql as
+  $$ select pg_temp.erro(format('insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por, encerrada_em) values (%L, %L, %L, %L, %L, %L)', alvo, pg_temp.id(9), referencia, pecas, pg_temp.id(9), encerrada)) $$;
+select is(pg_temp.ordem(), 'ok', 'F1 a ordem completa entra');
+select is(split_part(pg_temp.ordem(alvo => 'pessoa'), ' ', 1), '23514', 'F2 o alvo é de um tipo conhecido');
+select is(split_part(pg_temp.ordem(referencia => '  a  '), ' ', 1), '23514', 'F3 a referência tem 3 letras ou mais');
+select is(array[split_part(pg_temp.ordem(pecas => '{}'), ' ', 1), split_part(pg_temp.ordem(pecas => '{senha}'), ' ', 1)], array['23514', '23514'], 'F4 há ao menos uma peça, e de um tipo conhecido');
+select is(split_part(pg_temp.ordem(encerrada => privado.agora()), ' ', 1), '23514', 'F5 a ordem encerrada diz quem a encerrou');
+alter table privado.guarda_da_apuracao drop constraint falha_sintetica;
+select is(split_part(pg_temp.erro(format('insert into privado.guarda_da_apuracao (origem, origem_id, dados, nunca_antes_de) values (%L, %L, %L, privado.agora())', 'senha', pg_temp.id(9), '{}')), ' ', 1), '23514', 'F6 e a guarda só aceita as peças conhecidas');
 select * from finish();
 rollback;
