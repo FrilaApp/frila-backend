@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-993';
-select plan(81);
+select plan(82);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -295,6 +295,17 @@ delete from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasad
 select privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(9))), pg_temp.id(9));
 select privado.verificar_saude();
 select is((select count(*)::int from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora()), 0, 'I3 feita a conferência, o vigia não alerta mais a conferência atrasada');
+-- I4: nunca houve conferência, mas o caso é recém-aberto: conta os dias desde o caso aberto, não um número fixo, e não alerta.
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where resolvido_em is null;
+delete from privado.guarda_da_apuracao_conferencia;
+delete from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada';
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em) values (pg_temp.id(98), 'contratante', 'Pessoa Sintética 98', 'c993-98@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values (pg_temp.id(98), 'Casa 993 98', '99300000198', 'evento', 'Rua Sintética 98', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(98), pg_temp.id(98), 'administrador');
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(98), 'denuncia', pg_temp.id(98), pg_temp.id(11), 'assedio', 'Relato sintético 98', privado.agora());
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora()), 0, 'I4 sem conferência mas com caso recém-aberto, o vigia conta os dias do caso (zero) e ainda não alerta');
+
 
 select * from finish();
 rollback;
