@@ -7,7 +7,8 @@
 //
 //   1. Valida o token no `auth/v1/user` e pega a identidade dali — não do corpo, que é
 //      do cliente, nem do `sub` decodificado sem conferir a assinatura.
-//   2. Chama `privado.meus_dados(uuid)`, que é `stable` e portanto incapaz de escrever.
+//   2. Chama `privado.meus_dados(uuid)`, que é `stable` e portanto incapaz de escrever, e lê ao lado dela
+//      os registros da entrada na conta (`aparelhos_lembrados` e `pedidos_de_confirmacao`).
 //   3. Devolve com `Cache-Control: no-store`.
 //
 // ── Por que ela não guarda nada, e como isso é verificável ───────────────────
@@ -92,10 +93,31 @@ export function criarSqlClient(deps?: HandlerDeps): SqlClient {
     async meusDados(userId: string) {
       const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
       try {
+        // As colunas são escolhidas uma a uma: `token_hash`, `email_hash` e os ids não saem (contrato 0.2.127).
         const res = await sql`
-          select privado.meus_dados(${userId}::uuid) as dados
+          select privado.meus_dados(${userId}::uuid) as dados,
+                 (select coalesce(jsonb_agg(jsonb_build_object(
+                           'plataforma',    d.plataforma,
+                           'criado_em',     d.criado_em,
+                           'ultimo_uso_em', d.ultimo_uso_em,
+                           'expira_em',     d.expira_em,
+                           'revogado_em',   d.revogado_em) order by d.criado_em, d.id), '[]'::jsonb)
+                    from privado.dispositivos_confiaveis d
+                   where d.usuario_id = ${userId}::uuid) as aparelhos_lembrados,
+                 (select coalesce(jsonb_agg(jsonb_build_object(
+                           'email',             p.email_normalizado,
+                           'plataforma',        p.plataforma,
+                           'tentativas',        p.tentativas,
+                           'reenvios',          p.reenvios,
+                           'criado_em',         p.criado_em,
+                           'ultimo_reenvio_em', p.ultimo_reenvio_em,
+                           'expira_em',         p.expira_em,
+                           'usado_em',          p.usado_em) order by p.criado_em, p.id), '[]'::jsonb)
+                    from privado.desafios_dispositivo p
+                   where p.usuario_id = ${userId}::uuid) as pedidos_de_confirmacao
         `;
-        return (res[0]?.dados ?? null) as Record<string, unknown> | null;
+        const { dados, aparelhos_lembrados, pedidos_de_confirmacao } = res[0];
+        return dados ? { ...dados, aparelhos_lembrados, pedidos_de_confirmacao } : null;
       } finally {
         await sql.end({ timeout: 2 });
       }
@@ -123,13 +145,24 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
 
   // A identidade vem do Supabase Auth, e não de um `sub` lido do token sem conferir a
   // assinatura: quem exporta dado pessoal não adivinha de quem ele é.
-  const usuarioRes = await fetchFn(`${origem}/auth/v1/user`, {
-    headers: {
-      apikey: anon,
-      Authorization: autorizacao,
-      "Content-Type": "application/json",
-    },
-  });
+  let usuarioRes: Response;
+  try {
+    usuarioRes = await fetchFn(`${origem}/auth/v1/user`, {
+      headers: {
+        apikey: anon,
+        Authorization: autorizacao,
+        "Content-Type": "application/json",
+      },
+    });
+  } catch {
+    // Auth inalcançável não é token inválido: 401 desloga a pessoa, 502 pede para tentar de novo.
+    console.error("exportar-meus-dados: Auth inalcancavel");
+    return erro(502, "erro_interno");
+  }
+  if (usuarioRes.status >= 500) {
+    console.error("exportar-meus-dados: Auth indisponivel");
+    return erro(502, "erro_interno");
+  }
   if (!usuarioRes.ok) {
     return erro(401, "nao_autenticado");
   }

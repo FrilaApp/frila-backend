@@ -224,7 +224,7 @@ select cmp_ok(
 select is(
   (select array_agg(k order by k) from minhas, jsonb_object_keys(minhas.item) k
     where minhas.item->>'id' = (select perto from vagas)::text),
-  array['distancia_km','estabelecimento','fim_em','funcao','id','inclusos','inicio_em',
+  array['distancia_faixa','distancia_km','endereco_liberado','estabelecimento','fim_em','funcao','id','inclusos','inicio_em',
         'local','modo','posicoes_abertas','regiao_administrativa','valor_centavos'],
   'cada item traz exatamente os campos do schema VagaNaLista do contrato');
 
@@ -395,7 +395,7 @@ create temp table det as
 
 select is(
   (select array_agg(k order by k) from det, jsonb_object_keys((select j from det)) k),
-  array['distancia_km','estabelecimento','estado','fim_em','funcao','id','inclusos',
+  array['distancia_faixa','distancia_km','endereco_liberado','estabelecimento','estado','fim_em','funcao','id','inclusos',
         'inicio_em','local','modo','observacoes','oculta','origem','participa_rateio','ponto','posicoes',
         'posicoes_abertas','publicado_em','regiao_administrativa','responsavel_local','traje','vaga_origem_id','valor_centavos'],
   'o detalhe traz exatamente os campos do schema Vaga do contrato');

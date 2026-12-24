@@ -33,11 +33,12 @@ create function pg_temp.r(plataforma text, versao text) returns text language sq
 select is((select string_agg(k, ',' order by k) from jsonb_object_keys(public.configuracao_do_app('ios')->'recursos') k),
   'busca_profissionais,chamada_direta,checkin_por_codigo,documento_profissional_obrigatorio,foto_de_perfil,perfil_rico',
   'RecursosDoApp tem exatamente os recursos do contrato, com checkin_por_codigo (0.2.68) e busca_profissionais (0.2.85)');
--- Desde 20261112230000 o recurso nasce como o "vale para todos": chave ligada e mínimo de 1.2.0 só no iOS.
+-- Desde 20261112230000 o recurso nasce como o "vale para todos": chave ligada e mínimo de 1.2.0 no iOS; o Android
+-- entrou com o mesmo mínimo na 20261224140000.
 select is(pg_temp.r('ios', '9.9'), 'true', 'como nasce (chave ligada, mínimo 1.2.0 no iOS, 20261112230000): "9.9" é true');
 select is((select string_agg(plataforma::text || ':' || versao_minima, ',' order by plataforma::text)
-             from privado.recurso_versao_minima where recurso = 'checkin_por_codigo'), 'ios:1.2.0',
-  'a migração põe o mínimo só no iOS (1.2.0); o Android fica fora até ordem nova');
+             from privado.recurso_versao_minima where recurso = 'checkin_por_codigo'), 'android:1.2.0,ios:1.2.0',
+  'as migrações põem o mínimo 1.2.0 no iOS e no Android; a web não tem');
 
 -- A mecânica da versão mínima abaixo parte do zero: sem mínimo, com a chave ligada.
 delete from privado.recurso_versao_minima where recurso = 'checkin_por_codigo';

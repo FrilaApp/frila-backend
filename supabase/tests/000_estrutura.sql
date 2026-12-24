@@ -41,8 +41,8 @@ select columns_are('public', 'vaga', array[
   'valor_centavos','posicoes','inclui_refeicao','inclui_transporte','exige_material_proprio',
   'responsavel_local','traje','participa_rateio','observacoes','modo','alerta_antecedencia',
   'estado','publicado_em','chave_cliente','publicado_por','regiao_administrativa',
-  'rodada_despacho','republicada_de','origem','vaga_origem_id','regiao_id'
-], 'vaga tem exatamente as colunas da Modelagem, mais quem publicou, regiao_administrativa, rodada_despacho, republicada_de, origem, vaga_origem_id e regiao_id (0.2.88)');
+  'rodada_despacho','republicada_de','origem','vaga_origem_id','regiao_id','ponto_publico','mostra_endereco'
+], 'vaga tem exatamente as colunas da Modelagem, mais quem publicou, regiao_administrativa, rodada_despacho, republicada_de, origem, vaga_origem_id, regiao_id (0.2.88), ponto_publico e mostra_endereco (0.2.131)');
 
 -- `checkin_recebido_em` e `checkout_recebido_em` não estão na Modelagem: nasceram com
 -- o registro de presença. `checkin_em` é a hora do toque e `checkin_recebido_em` a hora
@@ -104,8 +104,9 @@ select columns_are('public', 'avaliacao', array[
 ], 'avaliacao tem exatamente as colunas da Modelagem');
 
 select columns_are('public', 'estabelecimento', array[
-  'id','nome','documento','tipo','endereco','ponto','criado_em','aval_positivas','aval_total','regiao_administrativa'
-], 'estabelecimento tem exatamente as colunas da Modelagem, mais regiao_administrativa');
+  'id','nome','documento','tipo','endereco','ponto','criado_em','aval_positivas','aval_total','regiao_administrativa',
+  'sem_membros_em','anonimizado_em'
+], 'estabelecimento tem exatamente as colunas da Modelagem, mais regiao_administrativa, sem_membros_em e anonimizado_em');
 
 -- ── O que NÃO pode existir ─────────────────────────────────────────────────────
 --
