@@ -11,7 +11,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-973';
-select plan(53);
+select plan(56);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -152,5 +152,23 @@ select is(pg_temp.parar(1, 33), 'ok encerrada', 'D11 repetir depois do fim conti
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(40), estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, 1, true, false, false, responsavel_local, 'urgencia', gen_random_uuid(), publicado_por, publicado_em, 'publicada' from public.vaga where id = pg_temp.id(38);
 select is(pg_temp.parar(1, 40), 'vaga_encerrada -', 'D12 e a vaga que já terminou não tem o que procurar');
+
+-- ── E. A casa exclui a conta ───────────────────────────────────────────────────
+-- A 51 e a 52 são da casa 23, de uma pessoa só (conta 3), antes do início: na 51 a casa parou de procurar, e a 52 acabou de outro jeito.
+select pg_temp.agora('2027-01-11 12:00:00');
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(23), 'Casa 973 B', '97300000000123', 'food_service', 'Rua Sintética 973 B', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(3), pg_temp.id(23), 'administrador');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(n), pg_temp.id(23), funcao_id, '2027-01-20 21:00+00', '2027-01-21 02:00+00', 'Rua Sintética 973 B', ponto, regiao_administrativa, valor_centavos, 1, true, false, false,
+       'Pessoa Sintética', 'Preto', 'Portão azul', 'urgencia', gen_random_uuid(), pg_temp.id(3), publicado_em, case n when 51 then 'publicada' else 'encerrada' end::public.estado_vaga
+  from public.vaga, unnest(array[51, 52]) n where id = pg_temp.id(32);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em) values (pg_temp.id(4151), pg_temp.id(51), '2027-01-20 21:00+00', '2027-01-21 02:00+00');
+select is(pg_temp.parar(3, 51), 'ok encerrada', 'E1 a casa para de procurar, e a vaga sem ninguém se encerra');
+select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(3)), 'E2 a única pessoa da casa exclui a conta');
+select is((select array_agg(concat_ws('|', estado, local, responsavel_local, coalesce(traje, '-'), coalesce(observacoes, '-')) order by id) from public.vaga where id in (pg_temp.id(51), pg_temp.id(52))),
+  array['encerrada|[removido por exclusão de conta]|[removido por exclusão de conta]|-|-', 'encerrada|Rua Sintética 973 B|Pessoa Sintética|Preto|Portão azul'],
+  'E3 o texto da vaga que ela parou de procurar sai na hora; o da outra segue o prazo de sempre');
 select * from finish();
 rollback;

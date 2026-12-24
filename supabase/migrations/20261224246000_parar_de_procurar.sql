@@ -6,7 +6,7 @@
 --
 -- A decisão fica gravada em vaga.busca_encerrada_em. Com ela, nenhum lugar reabre, saia quem sair: nem no cancelamento de um turno,
 -- nem na exclusão ou suspensão de quem trabalha, nem na reabertura por atraso. Se a última pessoa sair antes do início, a vaga se
--- encerra. Repetir o pedido responde igual.
+-- encerra. Repetir o pedido responde igual. A casa que exclui a conta perde na mesma hora também o texto dessa vaga encerrada.
 --
 -- A vaga é travada antes dos lugares, como em candidatar: o aceite que chega junto vale, ou lê a vaga já fechada.
 
@@ -139,6 +139,22 @@ $a$, $b$           'estado', v.estado,
            -- Quantos lugares ainda estão em oferta, pela regra de Vaga.posicoes_abertas, e quando a casa parou de procurar.
            'posicoes_abertas', privado.posicoes_candidataveis(v.id, v_agora),
            'busca_encerrada_em', v.busca_encerrada_em,
+$b$],
+    ['privado.excluir_conta(uuid)', $a$         and g.estado in ('publicada', 'preenchida')
+       order by g.id
+         for update;$a$, $b$         and (g.estado in ('publicada', 'preenchida') or (g.estado = 'encerrada' and g.busca_encerrada_em is not null and g.inicio_em > v_agora))
+       order by g.id
+         for update;$b$],
+    ['privado.excluir_conta(uuid)', $a$       where g.estabelecimento_id = v_estab
+         and g.estado in ('publicada', 'preenchida');
+$a$, $b$       where g.estabelecimento_id = v_estab
+         and g.estado in ('publicada', 'preenchida');
+
+      -- A vaga que a casa parou de procurar e ficou sem ninguém antes do início perde o texto na mesma hora.
+      update public.vaga g
+         set local = '[removido por exclusão de conta]', responsavel_local = '[removido por exclusão de conta]', traje = null, observacoes = null
+       where g.estabelecimento_id = v_estab
+         and g.estado = 'encerrada' and g.busca_encerrada_em is not null and g.inicio_em > v_agora;
 $b$],
     ['privado.republicacao_da_selecao(uuid)', $a$  if v_sobras <= 0 then
 $a$, $b$  if v_sobras <= 0 or v_vaga.busca_encerrada_em is not null then
