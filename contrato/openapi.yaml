@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.126
+  version: 0.2.127
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,12 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.127, de 24/12/2026.** `MeusDados` ganha duas coleções **opcionais**, os registros da entrada
+    na conta que a Política 1.7.7 descreve e que hoje a pessoa só recebe pedindo ao suporte:
+    `aparelhos_lembrados` e `pedidos_de_confirmacao`. Nada quebra: os apps entregam o arquivo como ele vem.
+    O código do aparelho, o do e-mail e as versões embaralhadas deles nunca saem. Este PR muda só o contrato; o
+    servidor tem o seu PR, e a frase da Política que manda pedir ao suporte só muda depois de ele estar no ar.
 
     **Versão 0.2.126, de 20/12/2026.** Só a descrição de `excluirConta`: a revogação da Apple passa a terminar em
     segundo plano, com prazo próprio. Pedido e resposta não mudam.
@@ -11074,6 +11080,75 @@ components:
                       oneOf:
                         - $ref: '#/components/schemas/Instante'
                         - type: 'null'
+        aparelhos_lembrados:
+          description: |
+            0.2.127. Os aparelhos e navegadores em que a pessoa marcou "Lembrar este dispositivo por 30 dias"
+            (LGPD, art. 18, II): o tipo e as datas. Vêm todos os que ainda estão guardados, inclusive os
+            vencidos e os cancelados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de
+            vencerem ou de serem cancelados, salvo enquanto houver sessão aberta no aparelho.
+
+            **Sem nada que reconheça o aparelho:** nem o código dele, nem a versão embaralhada desse código, nem
+            o id do registro. Não confundir com `dispositivos`, que são os que recebem avisos.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [plataforma, criado_em, ultimo_uso_em, expira_em, revogado_em]
+            properties:
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_uso_em:
+                $ref: '#/components/schemas/Instante'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              revogado_em:
+                description: Quando a pessoa cancelou a lembrança, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+        pedidos_de_confirmacao:
+          description: |
+            0.2.127. Os pedidos de confirmação de aparelho: cada vez que a entrada com a senha, num aparelho
+            não lembrado, mandou um código ao e-mail da pessoa (LGPD, art. 18, II). Vêm todos os que ainda
+            estão guardados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de o código
+            vencer ou ser usado.
+
+            **Sem o código**, sem a versão embaralhada do e-mail e sem o id do registro.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [email, plataforma, tentativas, reenvios, criado_em, ultimo_reenvio_em, expira_em, usado_em]
+            properties:
+              email:
+                description: O e-mail do titular para onde o código foi.
+                type: string
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              tentativas:
+                description: Quantas vezes um código foi digitado para este pedido, certo ou errado.
+                type: integer
+                minimum: 0
+              reenvios:
+                type: integer
+                minimum: 0
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_reenvio_em:
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              usado_em:
+                description: Quando o código foi usado, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
         eventos_app:
           description: |
             Eventos de telemetria emitidos pelo aplicativo e vinculados à conta do titular (LGPD art. 18,
