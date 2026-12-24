@@ -17,10 +17,7 @@ Cartão `aEqry9vB` · RN14, RN13.
 
 ## 1. Antes de qualquer envio real: o segredo
 
-```bash
-# Uma vez por ambiente, e nunca em migração nem em arquivo versionado.
-psql "$SUPABASE_DB_URL" -c "select vault.create_secret('<pepper-longo-e-aleatorio>', 'documento_pepper')"
-```
+A verificação está dormente e não pede segredo novo (seção 6). O `documento_pepper` é da entrada com CPF ou CNPJ.
 
 Sem o segredo `documento_pepper` no Vault, `privado.documento_hmac` levanta `pepper_ausente`
 (`P0002`) e a verificação não grava linha. **É intencional:** gravar sem hash seria
@@ -67,7 +64,7 @@ privado.expurgar_midias_verificacao_identidade(p_limite integer default 200)
    │  envia para a fila pgmq `expurgo_midia`
    │  marca expurgo_pedido_em e incrementa expurgo_tentativas
    ↓
-Edge Function (a escrever, cartão próprio) com service_role
+Edge Function expurgar-midias com service_role
    │  lê a fila, apaga os objetos no bucket documentos-identidade
    ↓
 privado.confirmar_expurgo_midia(p_id uuid)
@@ -124,13 +121,31 @@ do schema `privado`, as constraints de coerência, a deduplicação, o HMAC (pep
 pontuação, tamanho do digest, ausência de coluna com número em claro) e o expurgo em duas
 fases, incluindo a prova de que **enfileirar não anula o caminho**.
 
-## 6. O que falta, e em que ordem
+## 6. Dormente desde 19/11/2026: o que fica e o que já saiu
 
-1. Parecer jurídico sobre conservar `documento_hmac` após pedido de eliminação (LGPD art. 18, VI) — **antes** de qualquer envio real.
-2. RPCs do contrato (`minha_identidade_status`, `iniciar_verificacao_identidade`, `confirmar_envio_verificacao`), que nascem no `frila-docs`.
-3. Política de `INSERT` no bucket por `auth.uid()`, junto com a RPC de upload.
-4. Edge Function de remoção no Storage, que fecha o ciclo do expurgo.
-5. Telas de captura e selo no iOS e Android.
+A verificação de identidade não será feita (`frila-docs`, `arquitetura/verificacao-de-identidade-dormente.md`). Religar
+pede decisão nova dos sócios, parecer jurídico e Política nova. Até lá, **`storage_url` e `storage_jwt_secret` não são
+criados em ambiente que sirva usuários**: sem `storage_jwt_secret`, ninguém consegue enviar documento.
 
-Enquanto 4 não existir, **nenhuma mídia deve ser enviada ao bucket**: a fila acumularia
-pedidos que ninguém executa, e o prazo de 30 dias venceria sem expurgo.
+**Fica, para um religamento futuro ou porque outra parte usa:**
+
+| O quê | Por que fica |
+|---|---|
+| `privado.verificacao_identidade`, `public.status_verificacao`, `public.profissional.identidade_verificada`, bucket `documentos-identidade` | guardados pelo documento da verificação dormente |
+| `minha_identidade_status`, `solicitar_upload_verificacao`, `confirmar_envio_verificacao` | estão no contrato publicado e recusam sozinhas |
+| `privado.token_de_upload_storage`, `privado.url_de_upload_de_verificacao`, `privado.status_verificacao_em_json` | usadas pelas três operações acima |
+| `privado.expurgar_midias_verificacao_identidade`, `privado.confirmar_expurgo_midia` | a primeira roda na retenção diária; a segunda, na `expurgar-midias` |
+| Edge Function `expurgar-midias` e fila `expurgo_midia` | apagam também a foto de perfil |
+| `privado.documento_hmac` | usada também pela entrada com CPF ou CNPJ |
+| pgTAP `793`, `794` e `895`, os alvos de mutação da tabela e as respostas do contrato | provam o que ficou; saem junto com os objetos |
+
+**Já saiu:**
+
+| O quê | Quando |
+|---|---|
+| Edge Function `enviar-documento-verificacao` | revertida em 20/11/2026 (#580) |
+| `privado.upload_verificacao_identidade` e `privado.consumir_token_upload_verificacao`, com o pgTAP `890` e a corrida deles | `20261123150000`, que desfaz a `20261118100000` |
+| `privado.token_de_leitura_storage`, da leitura antiga da foto de perfil: sem uso, lia o mesmo segredo do envio de documento | `20261224271000` |
+
+As duas migrações `20261118100000` e `20261123150000` já estão no Frila real desde 24/11/2026 (`docs/ESTADO.md`, pacote
+24): uma cria, a outra apaga, e nenhum objeto delas existe. Não há migração da verificação para levar.

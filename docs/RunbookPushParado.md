@@ -183,7 +183,7 @@ Do menos para o mais invasivo. Cada passo que escreve em Prod é de humano autor
 6. **Depois da correção**, as notificações `pendente` com tentativas restantes são reenviadas sozinhas pelo job de um minuto. Notificações já em `falhou` **não voltam sozinhas**. Não existe rotina de reenvio em lote no repositório (buscado em `scripts/`, `supabase/operacao/` e `supabase/migrations/`). Reenviar aviso de vaga velho tem pouco valor: a função recusa o que já passou do início da vaga ou do turno (`vaga_ou_turno_ja_iniciado`, `index.ts:834-840`). Recomendação (DEDUZIDO): não reenviar em lote; o profissional vê a vaga ao abrir o app. A decisão de reenviar é do Cauê.
 7. **Registre**: hora de início e fim, causa, quantas notificações afetadas (resultado de 2.1), e o que foi mudado, sem valor de segredo.
 
-Alvos de latência que o produto declara: push p95 ≤ 60 s e despacho p95 ≤ 30 s (RNF02 e RNF03). Esses números **não foram medidos em Prod** (`docs/PainelDoPiloto.md`, seção 3, "O que NÃO foi medido localmente"); este runbook não os usa para decidir se há incidente.
+Alvos de latência que o produto declara: push p95 ≤ 60 s e despacho p95 ≤ 30 s (RNF02 e RNF03). Esses números **não foram medidos em Prod** (`docs/PainelDeNumeros.md`, seção 3, "O que NÃO foi medido localmente"); este runbook não os usa para decidir se há incidente.
 
 ---
 
