@@ -71,7 +71,8 @@ export const TIMEOUT_GOTRUE_CHAMADA_DOCUMENTO_MS = 2_500;
 export const ORCAMENTO_GOTRUE_DOCUMENTO_MS = 6_000;
 
 function criarDbSql(dbUrl: string): AutenticarSenhaDb & { fechar(): Promise<void> } {
-  const sql = postgres(dbUrl, { max: 1, connect_timeout: 5, idle_timeout: 10 });
+  // Oito segundos por comando, como nas RPCs: abaixo do tempo em que o banco registra comando lento com os valores.
+  const sql = postgres(dbUrl, { max: 1, connect_timeout: 5, idle_timeout: 10, connection: { statement_timeout: 8_000 } });
   return {
     async consumirRateLimit(chave, limite, janelaSegundos) {
       const [row] = await sql`select privado.consumir_rate_limit_auth(${chave}, ${limite}, ${janelaSegundos}) as permitido`;
