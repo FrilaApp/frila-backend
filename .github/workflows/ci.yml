@@ -51,6 +51,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # As portas do Supabase local (54320 a 54329) ficam dentro da faixa em que o Linux sorteia a
+      # porta de saída de cada conexão (32768 a 60999). Enquanto as imagens baixam, uma conexão
+      # pode ficar com a porta do banco, e o `supabase start` cai com "failed to bind host port
+      # 0.0.0.0:54322/tcp: address already in use". Reservar a faixa tira essas portas do
+      # sorteio; quem pede a porta pelo número, como o Docker, continua podendo usá-la.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
       # Sobe Postgres, Auth e PostgREST. As migrações e o seed entram no start.
       - name: Subir o ambiente
         run: supabase start --exclude studio,realtime,storage-api,imgproxy,logflare,vector
@@ -325,6 +333,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Mesmo motivo do job `banco`: a porta do banco não entra no sorteio das portas de saída.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
       - name: Subir o ambiente
         run: supabase start --exclude studio,realtime,storage-api,imgproxy,logflare,vector
 
@@ -479,6 +491,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Mesmo motivo do job `banco`: a porta do banco não entra no sorteio das portas de saída.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
 
       # Só Postgres e PostgREST: o portão não faz HTTP nem Auth.
       - name: Subir o ambiente
