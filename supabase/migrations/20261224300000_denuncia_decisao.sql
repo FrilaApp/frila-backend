@@ -57,6 +57,18 @@ comment on column privado.denuncia_detalhe.fora_do_frila_em is 'Quando a equipe 
 
 -- ── 2. As perguntas ───────────────────────────────────────────────────────────
 
+-- Quem denunciou pode excluir a conta com o caso aberto, e a limpeza troca o motivo da denúncia. O caso continua com o motivo dele, que vem
+-- da guarda da apuração (20261224254000) ou do conteúdo escondido.
+create function privado.motivo_do_caso(p_ocorrencia uuid)
+returns text language sql stable security definer set search_path to '' as $$
+  select case when o.motivo <> '[removido por exclusão de conta]' then o.motivo
+              else coalesce((select g.dados ->> 'motivo' from privado.guarda_da_apuracao g where g.origem = 'ocorrencia' and g.origem_id = o.id),
+                            (select e.regra::text from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = o.id)) end
+    from public.ocorrencia o
+   where o.id = p_ocorrencia
+$$;
+comment on function privado.motivo_do_caso(uuid) is 'O motivo da denúncia, também depois que quem denunciou excluiu a conta e a limpeza passou.';
+
 create function privado.denuncia_espera_decisao(p_ocorrencia uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select exists (select 1 from privado.denuncia_detalhe d
@@ -135,7 +147,7 @@ returns uuid language sql stable security definer set search_path to '' as $$
        and not exists (select 1 from privado.denuncia_detalhe d where d.escondido_id = n.id)
        and k.decisao = 'manter' and k.voltou and k.impressao = privado.impressao_do_escondido(n.id)
   ), anteriores as (
-    select k.id, k.decidido_em, o.motivo, o.autor_id, d.papel
+    select k.id, k.decidido_em, privado.motivo_do_caso(o.id) as motivo, o.autor_id, d.papel
       from decididas k
       join privado.denuncia_detalhe d on d.escondido_id = k.id
       join public.ocorrencia o on o.id = d.ocorrencia_id
@@ -323,7 +335,7 @@ begin
     perform privado.exigir_equipe_sem_relacao(v_op, v_alvo);
   end loop;
   select * into v_o from public.ocorrencia o where o.id = v_id;
-  if not privado.motivo_urgente(v_o.motivo) then
+  if not privado.motivo_urgente(privado.motivo_do_caso(v_o.id)) then
     perform public.erro(422, 'campo_invalido', 'ocorrencia_id');
   end if;
 
@@ -414,7 +426,7 @@ begin
   if v_e.decisao is null then
     update privado.conteudo_escondido e
        set decisao = v_decisao, decisao_motivo = v_motivo, decidido_em = privado.agora(), decidido_por = v_op,
-           regra = v_o.motivo::public.motivo_denuncia, impressao = privado.impressao_do_escondido(e.id),
+           regra = privado.motivo_do_caso(v_o.id)::public.motivo_denuncia, impressao = privado.impressao_do_escondido(e.id),
            motivo_publico = v_decisao = 'manter' and coalesce(aplicar_decisao.motivo_publico, false)
      where e.id = v_e.id
     returning * into v_e;
@@ -528,7 +540,7 @@ begin
     update privado.denuncia_detalhe d set separada_em = null where d.ocorrencia_id = v_id or d.escondido_id = v_e.id;
     -- Escondido só pela separação, sem denúncia aberta que se possa decidir: volta.
     if v_e.decisao is null and not exists (select 1 from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
-                                            where d.escondido_id = v_e.id and o.resolvido_em is null and privado.motivo_urgente(o.motivo)) then
+                                            where d.escondido_id = v_e.id and o.resolvido_em is null and privado.motivo_urgente(privado.motivo_do_caso(o.id))) then
       perform privado.devolver_conteudo(v_e.id);
     end if;
     -- Alguém olhou: sai agora o que a separação segurou. Pedido sem nada devido se arquiva sozinho.
@@ -764,7 +776,7 @@ $a$insert into privado.conteudo_escondido (conteudo, referencia, original)
     values (v_d.conteudo, v_ref, v_original)
     returning id into v_id;$a$,
 $b$insert into privado.conteudo_escondido (conteudo, referencia, original, regra)
-    values (v_d.conteudo, v_ref, v_original, v_o.motivo::public.motivo_denuncia)
+    values (v_d.conteudo, v_ref, v_original, privado.motivo_do_caso(v_o.id)::public.motivo_denuncia)
     returning id into v_id;
     if not (v_original ? 'ja_escondido') then
       perform pgmq.send('email', jsonb_build_object('tipo', 'conteudo_escondido', 'escondido_id', v_id));
@@ -892,7 +904,7 @@ comment on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, u
 revoke execute on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) from public, anon;
 grant  execute on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) to authenticated, service_role;
 
-revoke execute on function privado.motivo_da_resposta_pronta(uuid), privado.aviso_segurado(uuid), privado.avisar_caso_separado(uuid), privado.denuncia_espera_decisao(uuid), privado.denuncia_de_conteudo_mantido(uuid), privado.conteudo_separado(uuid),
+revoke execute on function privado.motivo_do_caso(uuid), privado.motivo_da_resposta_pronta(uuid), privado.aviso_segurado(uuid), privado.avisar_caso_separado(uuid), privado.denuncia_espera_decisao(uuid), privado.denuncia_de_conteudo_mantido(uuid), privado.conteudo_separado(uuid),
   privado.denuncia_separada(uuid), privado.impressao_do_escondido(uuid), privado.decisao_anterior(uuid, uuid), privado.quem_publicou(text, uuid),
   privado.conferir_motivo_da_decisao(text, uuid[]), privado.exigir_equipe_sem_relacao(uuid, uuid), privado.travar_conteudo(text, uuid),
   privado.conteudo_no_ar(privado.conteudo_escondido), privado.aplicar_decisao(uuid, text, text, uuid, uuid[], boolean),

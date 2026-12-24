@@ -134,7 +134,9 @@ info:
     **Versão 0.2.140, de 24/12/2026.** `/exportar-meus-dados`: o arquivo passa a avisar que não traz tudo e a dizer as decisões
     sobre o conteúdo da pessoa. Só acréscimo; nenhum app precisa mudar, porque os três entregam o arquivo como ele vem.
     - **`MeusDados.aviso`** (texto) é a mesma frase em todas as contas, e **`MeusDados.decisoes`** (lista de frases prontas) traz
-      as decisões que atingiram o conteúdo da pessoa, só com o dia.
+      os conteúdos da pessoa que a equipe retirou, e os que voltaram depois disso, só com o dia.
+    - **`MeusDados.midias`**: `estado` passa a ser o da última decisão sobre a foto. O app continua lendo o estado do momento em
+      `/rpc/minhas_midias`, que não muda.
     - **`MeusDados.ocorrencias`** passa a sair por lista do que entra: o que a pessoa abriu, e a suspensão e o cancelamento que
       atingiram a conta dela. A forma de cada item não muda.
 
@@ -11419,7 +11421,7 @@ components:
                 oneOf:
                   - type: string
                   - type: 'null'
-                description: Nulo no cancelamento feito por outra pessoa. Na suspensão antiga, também pode vir nulo.
+                description: Nulo no cancelamento feito por outra pessoa.
               criada_em:
                 $ref: '#/components/schemas/Instante'
               resolvido_em:
@@ -11435,14 +11437,19 @@ components:
           type: string
         decisoes:
           description: |
-            0.2.140. As decisões que atingiram o conteúdo do titular (vaga, texto da vaga e foto), da mais antiga para a mais
-            nova, em frases prontas. Só o dia, no fuso de Brasília: sem hora e sem número de registro. As frases:
+            0.2.140. Os conteúdos do titular (vaga, texto da vaga e foto) que a equipe retirou, da decisão mais antiga para a
+            mais nova, em frases prontas. Só o dia, no fuso de Brasília: sem hora e sem número de registro. As frases:
 
-            - "Conteúdo escondido em DD/MM/AAAA, de forma provisória."
-            - "Conteúdo retirado em DD/MM/AAAA, pela regra [regra]. Você pode contestar."
-            - "Conteúdo voltou a aparecer em DD/MM/AAAA."
+            - "Conteúdo retirado em DD/MM/AAAA, porque as Regras da Comunidade [regra]. Você pode contestar." A regra é a que a
+              equipe gravou ao decidir.
+            - "Conteúdo retirado em DD/MM/AAAA, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."
+              Quando não há regra gravada.
+            - "Conteúdo voltou a aparecer em DD/MM/AAAA." Só depois de uma retirada desfeita.
 
-            Lista vazia quando não há nenhuma. O app não interpreta o texto. Há decisão que não sai no arquivo automático e só é
+            "Você pode contestar." sai até o quinto dia útil depois da retirada; passado o prazo, a frase vem sem ela.
+
+            O arquivo não diz se um conteúdo ficou escondido durante uma análise, e `aviso` conta isso a todas as contas. Lista
+            vazia quando não há nenhuma retirada. O app não interpreta o texto. Há decisão que não sai no arquivo automático e só é
             respondida por uma pessoa, em suporte@frilabr.com; `aviso` já diz a todos que o arquivo não é completo.
 
             Opcional nesta versão, pelo mesmo motivo de `midias`.
@@ -11565,6 +11572,9 @@ components:
             devolve, e com as mesmas exclusões: nunca o caminho no Storage, o código fino da análise,
             o classificador usado nem o hash. `url`, quando vem, vale 1 h, como lá. Mídia já expurgada
             (RN14) aparece só com o que sobrou do registro dela, sem `url`.
+
+            0.2.140: aqui, `estado` é o da última decisão sobre a foto, e não se ela está no ar neste momento. `ocultada` não
+            sai no arquivo; `aviso` diz a todas as contas o que ele não conta.
 
             Opcional nesta versão, como as sete coleções da 0.2.33 antes de o servidor devolvê-las
             sempre: passa a `required` na versão em que a exportação do backend publicado a montar.
