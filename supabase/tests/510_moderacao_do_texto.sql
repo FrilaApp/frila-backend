@@ -165,7 +165,7 @@ select is(
 
 select is(
   (select responsavel_local from public.vaga where id = (select id from v)),
-  '[removido pela moderação]',
+  'Texto não disponível',
   'o responsável, que é not null, recebe o marcador neutro');
 
 select is(privado.texto_da_vaga_oculto((select id from v)), true,

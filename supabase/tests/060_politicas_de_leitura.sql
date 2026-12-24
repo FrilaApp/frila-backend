@@ -287,7 +287,7 @@ select ana, '11111111-0000-0000-0000-000000000001', 'vaga', gen_random_uuid() fr
 
 insert into public.ocorrencia (tipo, autor_id, usuario_id, motivo)
 values ('suspensao','22222222-0000-0000-0000-000000000001',
-        '11111111-0000-0000-0000-000000000002','Denúncia grave confirmada');
+        '11111111-0000-0000-0000-000000000002','Agressão confirmada no turno');
 
 -- A posição confirmada vira turno, que os dois lados leem, e o turno vira avaliação.
 update public.posicao set estado = 'confirmada', confirmado_em = now(),
