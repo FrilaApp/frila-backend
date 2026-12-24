@@ -1,6 +1,6 @@
 -- Documento da conta: limite de tentativas ao informar e operações do suporte (20261224280000).
 begin;
-select plan(45);
+select plan(52);
 -- Fora dos primeiros 10 minutos da hora, para a janela de 1 hora não se confundir com uma menor.
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-12 12:35:00+00', true);
@@ -77,6 +77,10 @@ select is(pg_temp.informar_979(6, '52998224725', '203.0.113.9') ->> 'status', '4
 select is(pg_temp.chama_979(31, 'select public.criar_conta(''profissional'', ''Pessoa Inventada'', null, ''1990-01-01'', ''2026-12-16'', null, null)', '203.0.113.9') ->> 'status',
   '200', 'nessa rede, o cadastro sem documento continua aberto');
 select is(pg_temp.informar_979(7, '52998224725', '203.0.113.10') ->> 'status', '409', 'outra rede segue');
+select is((select distinct janela from privado.rate_limit_auth where chave = pg_temp.rede_979('203.0.113.9')),
+  '2027-01-12 12:00:00+00'::timestamptz, 'a contagem da rede também é por hora cheia');
+select pg_temp.informar_979(17, '52998224725', '::ffff:203.0.113.60');
+select is(pg_temp.contagem_979(pg_temp.rede_979('203.0.113.60')), 1, 'IPv4 escrito dentro de IPv6 conta na rede do IPv4');
 select pg_temp.informar_979(8, '52998224725', '2001:db8:1:2::1'), pg_temp.informar_979(9, '52998224725', '2001:db8:1:2:ffff::9'), pg_temp.informar_979(10, '52998224725', '2001:db8:1:3::1');
 select is(pg_temp.contagem_979(pg_temp.rede_979('2001:db8:1:2::/64')), 2, 'no IPv6, a rede é o /64');
 select is(pg_temp.informar_979(11, '52998224725', 'isto não é endereço') ->> 'status', '409', 'endereço que não se lê conta só por conta');
@@ -100,9 +104,20 @@ select is(pg_temp.contagem_979('documento:conta:' || pg_temp.conta_979(13)), 1, 
 select is((select count(*)::int from privado.rate_limit_auth where chave ~ '203\.0\.113|2001:db8|52998224725'), 0,
   'a contagem não guarda o endereço nem o documento');
 
--- A operação grava antes de responder: não aceita filtro sobre a resposta (o texto da consulta é o que a API mandaria).
+-- A operação responde sempre inteira e só pela sua rota.
 select is(pg_temp.informar_979(14, '52998224725') -> 'corpo' ->> 'details', 'filtro', 'chamada com filtro é recusada') /* pgrst_call where */;
 select is(pg_temp.criar_979(32, '52998224725') -> 'corpo' ->> 'details', 'filtro', 'também no cadastro com documento') /* pgrst_call where */;
+
+select set_config('request.path', '/rpc/graphql', true);
+select is(pg_temp.informar_979(15, '52998224725') ->> 'status', '422', 'por outra rota, a operação não responde');
+select is(pg_temp.criar_979(35, '52998224725') ->> 'status', '422', 'nem o cadastro com documento');
+select set_config('request.path', '/rpc/informar_documento', true);
+select is(pg_temp.informar_979(15, '52998224725') ->> 'status', '409', 'pela sua rota, responde');
+select set_config('request.path', '/rest/v1/rpc/informar_documento', true);
+select is(pg_temp.informar_979(16, '52998224725') ->> 'status', '409', 'também com o prefixo da API');
+select set_config('request.path', '/rpc/criar_conta', true);
+select is(pg_temp.criar_979(35, '52998224725') ->> 'status', '409', 'e o cadastro, pela dele');
+select set_config('request.path', '', true);
 
 -- criar_conta: a mesma recusa, sem conta pela metade.
 select is(pg_temp.criar_979(33, '52998224725') ->> 'status', '409', 'cadastro com documento de outra conta é recusado');

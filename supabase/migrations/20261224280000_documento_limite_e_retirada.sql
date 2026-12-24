@@ -30,12 +30,13 @@ grant execute on function privado.recusar_sem_desfazer(integer, text) to service
 create function privado.exigir_resposta_inteira()
 returns void language plpgsql set search_path = '' as $$
 begin
-  if strpos(current_query(), 'pgrst_') > 0 and current_query() ~* '\mwhere\M' then
+  if (strpos(current_query(), 'pgrst_') > 0 and current_query() ~* '\mwhere\M')
+     or coalesce(current_setting('request.path', true), '') !~ '^((/rest/v1)?/rpc/(informar_documento|criar_conta))?$' then
     perform public.erro(422, 'campo_invalido', 'filtro');
   end if;
 end $$;
 comment on function privado.exigir_resposta_inteira() is
-  'Recusa a chamada da API que pede filtro sobre a resposta. Para a operação que grava antes de responder: a gravação e a resposta valem juntas. Nenhum app usa filtro em operação.';
+  'A operação responde sempre inteira e só pela sua rota. Fora da API (sem rota), vale igual.';
 revoke all on function privado.exigir_resposta_inteira() from public, anon, authenticated;
 grant execute on function privado.exigir_resposta_inteira() to service_role;
 
