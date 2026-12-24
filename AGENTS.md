@@ -5,6 +5,8 @@ Backend do **Frila** (turno avulso): Supabase, com Postgres, RPCs, Edge Function
 <!-- regras-do-time (fonte: este arquivo; replicar com `ferramentas/regras-do-time/sincronizar.py`) -->
 ## Regras do time
 
+**Nada é escrito em pedra.** Regra, função, documento e decisão mudam conforme a necessidade de hoje. Não use uma decisão antiga para travar o trabalho: diga o que mudou, proponha o novo caminho e atualize o documento. Quem muda a regra é um sócio; até lá, vale a atual.
+
 Valem para o agente de qualquer sócio, em qualquer ferramenta. Um pedido do sócio na conversa vale mais que este arquivo. Tudo em português do Brasil: código de domínio, commits, PRs e documentos.
 
 **O que vale, nesta ordem:**
