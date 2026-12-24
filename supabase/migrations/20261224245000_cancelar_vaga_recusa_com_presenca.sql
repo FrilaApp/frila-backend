@@ -13,12 +13,12 @@ select set_config('lock_timeout', '2s', true);
 do $troca$
 declare
   c_antes constant text := E'  -- As confirmadas passam pelo mesmo caminho do cancelamento avulso, e **sem** reabrir:\n';
-  c_novo  constant text := $novo$  if v.inicio_em <= privado.agora() then
+  c_novo  constant text := $novo$  perform 1 from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;
+  if v.inicio_em <= privado.agora() then
     perform public.erro(409, 'vaga_encerrada');
   end if;
 
   -- Presença confirmada ou saída registrada em qualquer turno: a vaga não se cancela.
-  perform 1 from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;
   perform 1 from public.posicao p where p.vaga_id = cancelar_vaga.vaga_id and p.estado = 'confirmada' order by p.id for no key update;
   perform 1 from public.turno t join public.posicao p on p.id = t.posicao_id
     where p.vaga_id = cancelar_vaga.vaga_id and p.estado = 'confirmada' order by t.id for update of t;
