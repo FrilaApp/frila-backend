@@ -10,7 +10,7 @@
 -- Nunca sai: pedido sem resposta de conta aberta, suspensão em vigor, denúncia aberta, o que está ligado a caso aberto ou a ordem de autoridade, e
 -- todo registro que não se encaixa em nenhum tipo desta lista. O texto de quem exclui a conta continua saindo em 15 dias.
 --
--- A trava do caso aberto e da ordem é a da guarda da apuração (20261224243000: privado.casos_que_prendem e ordens_que_prendem). Sem
+-- A trava do caso aberto e da ordem é a da guarda da apuração (20261224254000: privado.casos_que_prendem e ordens_que_prendem). Sem
 -- ela no banco, esta rotina não apaga nada: tudo o que venceu aparece como preso por 'sem_guarda'.
 --
 -- Para ver o que a rotina vai apagar, sem apagar: select * from privado.ocorrencias_vencidas(). A rotina usa essa mesma lista. Na
