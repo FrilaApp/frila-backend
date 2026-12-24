@@ -6,11 +6,12 @@
 --   33  seleção: uma escolhida (13) e uma candidatura pendente (18)            34  a 14 exclui a conta depois
 --   35  a 15 é suspensa depois      36  a 16 não vem, e a casa marca o atraso      37  um lugar reaberto por atraso, aceito pela 17
 --   38  um lugar reaberto por atraso, sem ninguém      39  já cancelada      41  vaga direta, com a 28 chamada
+--   42  três lugares: a 12 já presente, a 19 que ainda não chegou e um vazio
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-973';
-select plan(44);
+select plan(49);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -64,6 +65,15 @@ select pg_temp.id(41), estabelecimento_id, funcao_id, '2027-01-13 21:00+00', '20
 insert into public.posicao (id, vaga_id, inicio_em, fim_em) values (pg_temp.id(4141), pg_temp.id(41), '2027-01-13 21:00+00', '2027-01-14 02:00+00');
 insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, expira_em, criada_em, chave, estado)
 values (pg_temp.id(7041), pg_temp.id(41), pg_temp.id(128), pg_temp.id(21), pg_temp.id(1), '2027-01-11 20:00+00', '2027-01-11 11:00+00', gen_random_uuid(), 'aberta');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(42), estabelecimento_id, funcao_id, '2027-01-11 12:30+00', '2027-01-11 17:30+00', local, ponto, regiao_administrativa, valor_centavos, 3, true, false, false,
+       responsavel_local, 'urgencia', gen_random_uuid(), publicado_por, publicado_em from public.vaga where id = pg_temp.id(32);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+select pg_temp.id(x.p), pg_temp.id(42), '2027-01-11 12:30+00', '2027-01-11 17:30+00', x.e::public.estado_posicao, pg_temp.id(x.quem), case when x.quem is not null then '2027-01-08 21:00+00'::timestamptz end
+  from (values (4212, 'confirmada', 112), (4217, 'confirmada', 119), (4242, 'aberta', null)) x(p, e, quem);
+insert into public.turno (id, posicao_id, valor_acordado_centavos, checkin_em, checkin_tipo, checkin_confirmado_em, verificacao)
+values (pg_temp.id(5212), pg_temp.id(4212), 15000, '2027-01-11 12:05+00', 'manual', '2027-01-11 12:06+00', 'verificado'), (pg_temp.id(5217), pg_temp.id(4217), 15000, null, null, null, default);
 create function pg_temp.no_painel(v int) returns jsonb language sql as
   $$ select x -> 'busca_encerrada_em' from jsonb_array_elements(pg_temp.como(1, format('select public.painel_estabelecimento(%L, %L, %L)', pg_temp.id(21), '2027-01-11 00:00+00', '2027-01-15 00:00+00')) -> 'vagas') x
       where x -> 'vaga' ->> 'id' = pg_temp.id(v)::text $$;
@@ -109,7 +119,12 @@ select is(pg_temp.parar(1, 34) || ', ' || pg_temp.parar(1, 35) || ', ' || pg_tem
 select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(14)), 'C5 a da 34 exclui a conta');
 select lives_ok(format('select privado.operacao_suspender_conta(%L, %L, %L)', pg_temp.id(15), 'Motivo sintético', pg_temp.id(3)), 'C6 a da 35 é suspensa');
 select is(pg_temp.estado(34) || ', ' || pg_temp.estado(35), 'encerrada: cancelada, encerrada: cancelada', 'C7 nos dois casos o lugar não reabre e a vaga se encerra');
-select is((select count(*) from pgmq.q_despacho), (select n from filas), 'C8 e nenhum despacho saiu até aqui');
+select is(pg_temp.como(1, format('select public.cancelar_vaga(%L, %L)', pg_temp.id(42), 'Motivo sintético')) - 'message' - 'hint', '{"code": "posicao_nao_cancelavel", "details": "presenca_confirmada"}'::jsonb, 'C8 com alguém presente, a vaga 42 inteira não se cancela');
+select is(pg_temp.parar(1, 42), 'ok preenchida', 'C9 mas a casa para de procurar');
+select is(pg_temp.como(1, format('select public.cancelar_posicao(%L, %L)', pg_temp.id(4217), 'Motivo sintético')) - 'posicao_id' - 'estado', '{"falta": false, "reaberta": false, "nova_posicao_id": null}'::jsonb, 'C10 e depois cancela quem não chegou: sem falta e sem reabrir');
+select is(pg_temp.estado(42), 'preenchida: confirmada cancelada cancelada', 'C11 fica só quem está presente');
+select is(pg_temp.avisos(19, 'cancelamento') || ' ' || pg_temp.avisos(12, 'cancelamento'), '1 0', 'C12 e só quem saiu é avisado');
+select is((select count(*) from pgmq.q_despacho), (select n from filas), 'C13 e nenhum despacho saiu até aqui');
 
 -- ── D. Depois do início ────────────────────────────────────────────────────────
 select pg_temp.agora('2027-01-11 21:15:00');
