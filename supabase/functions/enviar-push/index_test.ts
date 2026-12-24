@@ -4408,7 +4408,9 @@ Deno.test("push lazy 4/5: 401 do FCM renova o token UMA vez e não entra em laç
 
   assertEquals(res.status, 200);
   const json = await res.json();
-  assertEquals(json.relatorio[0].status, "falhou");
+  // 401 de token que persiste mesmo após a renovação é problema do lote, não falha permanente de
+  // aparelho: a notificação volta pela fila (passageira), nunca 'falhou' permanente (aviso perdido sem volta).
+  assertEquals(json.relatorio[0].status, "pendente");
   // Um envio, um 401, uma renovação, um segundo envio — e para. Nunca um terceiro.
   assertEquals(contadores.fcm, 2, "exatamente um reenvio após o 401, sem laço");
   assertEquals(contadores.token, 2, "o token é renovado uma vez após o 401");
@@ -4589,4 +4591,133 @@ Deno.test("push ressalva 4/4: o token guardado é por conta — a segunda conta 
   assertEquals(n, 2, "conta diferente força nova busca");
   assertEquals(a, "tok-1");
   assertEquals(b, "tok-2");
+});
+
+// ── Segunda rodada do #845: o 401 de token nunca vira falha permanente no lote ──────────────
+
+const HDR = { "Content-Type": "application/json", "x-agendador-secret": "frila-teste-segredo-agendador-local" };
+function reqLote() {
+  return new Request("http://localhost/functions/v1/enviar-push", { method: "POST", headers: HDR, body: JSON.stringify({}) });
+}
+function respJson(x: unknown, status = 200) {
+  return Promise.resolve(new Response(JSON.stringify(x), { status, headers: { "Content-Type": "application/json" } }));
+}
+
+Deno.test("push ressalva 1b/4: renovação falha no meio do lote — NENHUMA notificação fica permanente", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  let tokenCalls = 0;
+  const mockFetch: typeof fetch = (input: RequestInfo | URL) => {
+    const url = input.toString();
+    if (url.includes("/rest/v1/notificacao")) {
+      return respJson([
+        { id: "b1000000-0000-4000-8000-000000000001", usuario_id: "u1000000-0000-4000-8000-000000000001", tipo: "confirmacao", referencia_id: "r1000000-0000-4000-8000-000000000001", payload: {}, tentativas: 0, estado_entrega: "pendente", proxima_tentativa_em: null },
+        { id: "b1000000-0000-4000-8000-000000000002", usuario_id: "u1000000-0000-4000-8000-000000000002", tipo: "confirmacao", referencia_id: "r1000000-0000-4000-8000-000000000002", payload: {}, tentativas: 0, estado_entrega: "pendente", proxima_tentativa_em: null },
+      ]);
+    }
+    if (url.includes("/rest/v1/dispositivo")) {
+      const u = url.match(/usuario_id=eq\.([^&]+)/)?.[1] ?? "x";
+      return respJson([{ id: "a-" + u, token_fcm: "tok-" + u, plataforma: "ios" }]);
+    }
+    if (url === "http://mock-oauth/token") {
+      tokenCalls++;
+      if (tokenCalls === 1) return respJson({ access_token: "tok-1", expires_in: 3600 });
+      return Promise.reject(new Error("Google fora na renovação"));
+    }
+    if (url.includes("messages:send")) return respJson({ error: { status: "UNAUTHENTICATED" } }, 401);
+    return Promise.reject(new Error(`URL não tratada: ${url}`));
+  };
+  const chamadasFalha: GravarFalhaPushParams[] = [];
+  const res = await processarEnvioPush(reqLote(), { serviceAccount: sa, fetchFn: mockFetch, sqlClient: criarMockSqlClient({ chamadasFalha }), agendadorSecret: SEGREDO_TESTE });
+
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json.processadas, 2);
+  assertEquals(chamadasFalha.length, 2);
+  // Sem o conserto, a 2ª notificação saía com o token recusado e virava falha PERMANENTE 'UNAUTHENTICATED'.
+  assert(chamadasFalha.every((c) => c.permanente !== true), "nenhuma notificação do lote pode ficar permanente");
+  // deno-lint-ignore no-explicit-any
+  assert((json.relatorio as any[]).every((r) => r.status === "pendente"), "todas voltam pela fila");
+});
+
+Deno.test("push ressalva 1c/4: um aceita antes da falha, os outros depois — aceito grava, resto volta, nada permanente, aceito não reenvia", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  let tokenCalls = 0;
+  const fcmTokens: string[] = [];
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url.includes("/rest/v1/notificacao")) {
+      return respJson([
+        { id: "b1000000-0000-4000-8000-000000000001", usuario_id: "u1000000-0000-4000-8000-000000000001", tipo: "confirmacao", referencia_id: "r1000000-0000-4000-8000-000000000001", payload: {}, tentativas: 0, estado_entrega: "pendente", proxima_tentativa_em: null },
+        { id: "b1000000-0000-4000-8000-000000000002", usuario_id: "u1000000-0000-4000-8000-000000000002", tipo: "confirmacao", referencia_id: "r1000000-0000-4000-8000-000000000002", payload: {}, tentativas: 0, estado_entrega: "pendente", proxima_tentativa_em: null },
+      ]);
+    }
+    if (url.includes("/rest/v1/dispositivo")) {
+      const u = url.match(/usuario_id=eq\.([^&]+)/)?.[1] ?? "x";
+      if (u === "u1000000-0000-4000-8000-000000000001") {
+        return respJson([
+          { id: "a-A", token_fcm: "tokA", plataforma: "ios" },
+          { id: "a-B", token_fcm: "tokB", plataforma: "ios" },
+        ]);
+      }
+      return respJson([{ id: "a-C", token_fcm: "tokC", plataforma: "ios" }]);
+    }
+    if (url === "http://mock-oauth/token") {
+      tokenCalls++;
+      if (tokenCalls === 1) return respJson({ access_token: "tok-1", expires_in: 3600 });
+      return Promise.reject(new Error("Google fora na renovação"));
+    }
+    if (url.includes("messages:send")) {
+      const tok = JSON.parse(String(init?.body ?? "{}"))?.message?.token;
+      fcmTokens.push(tok);
+      if (tok === "tokA") return respJson({ name: "projects/p/messages/m" });
+      return respJson({ error: { status: "UNAUTHENTICATED" } }, 401);
+    }
+    return Promise.reject(new Error(`URL não tratada: ${url}`));
+  };
+  const chamadasAceite: GravarAceitePushParams[] = [];
+  const chamadasFalha: GravarFalhaPushParams[] = [];
+  const res = await processarEnvioPush(reqLote(), { serviceAccount: sa, fetchFn: mockFetch, sqlClient: criarMockSqlClient({ chamadasAceite, chamadasFalha }), agendadorSecret: SEGREDO_TESTE });
+
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  // n1: o aparelho que aceitou grava 'enviada'; n2: volta pela fila, sem permanente.
+  assertEquals(json.relatorio[0].status, "enviada");
+  assertEquals(json.relatorio[1].status, "pendente");
+  assertEquals(chamadasAceite.length, 1);
+  assert(chamadasFalha.every((c) => c.permanente !== true), "nada permanente no lote");
+  // tokA uma vez só; tokC nunca vai ao FCM (já se sabe que o token está recusado).
+  assertEquals(fcmTokens.filter((t) => t === "tokA").length, 1);
+  assertEquals(fcmTokens.includes("tokC"), false, "não manda ao FCM com o token já recusado");
+});
+
+Deno.test("push ressalva 1d/4: renovação que dá certo entrega o aparelho (linha feliz da tabela)", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  let tokenCalls = 0;
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url.includes("/rest/v1/notificacao")) {
+      return respJson([{ id: "b1000000-0000-4000-8000-000000000001", usuario_id: "u1000000-0000-4000-8000-000000000001", tipo: "confirmacao", referencia_id: "r1000000-0000-4000-8000-000000000001", payload: {}, tentativas: 0, estado_entrega: "pendente", proxima_tentativa_em: null }]);
+    }
+    if (url.includes("/rest/v1/dispositivo")) return respJson([{ id: "a-A", token_fcm: "tokA", plataforma: "ios" }]);
+    if (url === "http://mock-oauth/token") {
+      tokenCalls++;
+      return respJson({ access_token: tokenCalls === 1 ? "tok-velho" : "tok-novo", expires_in: 3600 });
+    }
+    if (url.includes("messages:send")) {
+      const auth = new Headers(init?.headers).get("Authorization");
+      // O token velho é recusado; o renovado é aceito.
+      if (auth === "Bearer tok-velho") return respJson({ error: { status: "UNAUTHENTICATED" } }, 401);
+      return respJson({ name: "projects/p/messages/m" });
+    }
+    return Promise.reject(new Error(`URL não tratada: ${url}`));
+  };
+  const res = await processarEnvioPush(reqPush(), { serviceAccount: sa, fetchFn: mockFetch, sqlClient: criarMockSqlClient(), agendadorSecret: SEGREDO_TESTE });
+
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json.relatorio[0].status, "enviada");
+  assertEquals(tokenCalls, 2, "renovou uma vez e o reenvio com o token novo foi aceito");
 });
