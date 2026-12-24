@@ -24,7 +24,7 @@ import {
   GravarAceitePushParams,
   VariaveisDoTexto,
 } from "./index.ts";
-import { FcmServiceAccount, FcmMessagePayload, sendFcmMessage, getAccessToken } from "./fcm.ts";
+import { FcmServiceAccount, FcmMessagePayload, sendFcmMessage, getAccessToken, reiniciarCacheDeToken } from "./fcm.ts";
 
 const SEGREDO_TESTE = "frila-teste-segredo-agendador-local";
 
@@ -2317,6 +2317,7 @@ Deno.test("kT7NhMGV / B5: carregarContaDeServico com JSON malformado nao lanca e
 });
 
 Deno.test("kT7NhMGV / B4: falha de autenticacao OAuth Google responde 500 sem detalhe interno", async () => {
+    reiniciarCacheDeToken();
   const sa: FcmServiceAccount = {
     client_email: "test@example.com",
     private_key: "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC...\n-----END PRIVATE KEY-----",
@@ -2344,7 +2345,17 @@ Deno.test("kT7NhMGV / B4: falha de autenticacao OAuth Google responde 500 sem de
         ),
       );
     }
-    // Falha o OAuth
+    if (url.includes("/rest/v1/dispositivo")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { id: "a1000000-0000-4000-8000-000000000001", token_fcm: "tok_fcm_teste", plataforma: "ios" },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    // Falha o OAuth (o token só é buscado agora, com aparelho capaz no lote)
     return Promise.reject(new Error("Falha de rede interna simulada com stack sensível"));
   };
 
@@ -2865,6 +2876,7 @@ Deno.test("enviar-push: clamp de limite protege a consulta de pendentes contra v
 });
 
 Deno.test("enviar-push: falha ao autenticar no Google OAuth loga mensagem tipada e não objeto bruto no console.error", async () => {
+    reiniciarCacheDeToken();
   const sa = await gerarContaDeServicoTeste();
 
   const mockFetch: typeof fetch = (input: RequestInfo | URL) => {
@@ -2887,7 +2899,17 @@ Deno.test("enviar-push: falha ao autenticar no Google OAuth loga mensagem tipada
         ),
       );
     }
-    // Falha simulada no OAuth
+    if (url.includes("/rest/v1/dispositivo")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { id: "a1000000-0000-4000-8000-000000000001", token_fcm: "tok_fcm_teste", plataforma: "ios" },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    // Falha simulada no OAuth (o token só é buscado agora, com aparelho capaz no lote)
     return Promise.reject(new TypeError("rede indisponivel"));
   };
 
@@ -2928,6 +2950,7 @@ Deno.test("enviar-push: falha ao autenticar no Google OAuth loga mensagem tipada
 // ── Lacuna 8: Resiliência a chave privada corrompida (PEM inválido) ───────────
 
 Deno.test("enviar-push: private_key com PEM corrompido (caracteres invalidos) resulta em 500 estruturado falha_oauth_google", async () => {
+    reiniciarCacheDeToken();
   const saInvalida = {
     project_id: "frila-test",
     client_email: "test@frila-test.iam.gserviceaccount.com",
@@ -2956,6 +2979,16 @@ Deno.test("enviar-push: private_key com PEM corrompido (caracteres invalidos) re
                 tentativas: 0,
                 estado_entrega: "pendente",
               },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("/rest/v1/dispositivo")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: "a1000000-0000-4000-8000-000000000001", token_fcm: "tok_fcm_teste", plataforma: "ios" },
             ]),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
@@ -2999,6 +3032,7 @@ Deno.test("enviar-push: private_key com PEM corrompido (caracteres invalidos) re
 });
 
 Deno.test("enviar-push: private_key com PEM contendo bytes invalidos de chave PKCS8 resulta em 500 falha_oauth_google", async () => {
+    reiniciarCacheDeToken();
   const saPkcs8Invalido = {
     project_id: "frila-test",
     client_email: "test@frila-test.iam.gserviceaccount.com",
@@ -3027,6 +3061,16 @@ Deno.test("enviar-push: private_key com PEM contendo bytes invalidos de chave PK
                 tentativas: 0,
                 estado_entrega: "pendente",
               },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("/rest/v1/dispositivo")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: "a1000000-0000-4000-8000-000000000001", token_fcm: "tok_fcm_teste", plataforma: "ios" },
             ]),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
@@ -3447,6 +3491,7 @@ Deno.test(
 Deno.test(
   "OAuth Google: getAccessToken e processarEnvioPush nao vazam corpo nem descricao de erro nos logs e mensagens de erro",
   async () => {
+    reiniciarCacheDeToken();
     const sa = await gerarContaDeServicoTeste();
     const MARCADOR_SEGREDO = "SEGREDO-DE-TESTE-OAUTH-TOKEN-12345";
     const MARCADOR_HTML = "SEGREDO-HTML-PROXY-ERROR-67890";
@@ -3534,6 +3579,17 @@ Deno.test(
                 estado_entrega: "pendente",
                 proxima_tentativa_em: null,
               },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+
+      if (urlStr.includes("/rest/v1/dispositivo")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: "a1000000-0000-4000-8000-000000000001", token_fcm: "tok_fcm_teste", plataforma: "ios" },
             ]),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
@@ -4181,4 +4237,208 @@ Deno.test("0.2.66: aviso que não é de chamada não passa pelo filtro de versã
   assertEquals((await res.json()).relatorio[0].status, "enviada");
   assertEquals(enviados.sort(), ["fcm_token_aparelho_novo", "fcm_token_aparelho_velho"], "os dois aparelhos recebem");
   assertEquals(perguntou, false);
+});
+
+// ── Token preguiçoso, cache por instância, renovação única no 401 e tempos no corpo ──────────
+// (cartão do push, 24/12/2026). Cada teste cai com o código de antes: antes o token era buscado
+// no início de toda invocação, sem cache, sem renovar no 401 e sem tempos/marca de instância fria.
+
+// Monta um mock de fetch que conta as idas ao OAuth e ao FCM. `aparelhos` vazio prova o lote sem
+// aparelho; `fcmStatus` controla a resposta do FCM. Devolve o mock e os contadores.
+function mockPushContado(opcoes: {
+  tipo?: string;
+  aparelhos?: Array<{ id: string; token_fcm: string; plataforma: string }>;
+  fcmStatus?: number;
+  accessToken?: string;
+} = {}) {
+  const contadores = { token: 0, fcm: 0 };
+  const aparelhos = opcoes.aparelhos ?? [
+    { id: "a1000000-0000-4000-8000-000000000001", token_fcm: "device-token-NAO-DEVE-VAZAR", plataforma: "ios" },
+  ];
+  const fcmStatus = opcoes.fcmStatus ?? 200;
+  const accessToken = opcoes.accessToken ?? "access-token-NAO-DEVE-VAZAR";
+  const mockFetch: typeof fetch = (input: RequestInfo | URL) => {
+    const url = input.toString();
+    if (url.includes("/rest/v1/notificacao")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              id: "b1000000-0000-4000-8000-000000000001",
+              usuario_id: "u1000000-0000-4000-8000-000000000001",
+              tipo: opcoes.tipo ?? "confirmacao",
+              referencia_id: "r1000000-0000-4000-8000-000000000001",
+              payload: {},
+              tentativas: 0,
+              estado_entrega: "pendente",
+              proxima_tentativa_em: null,
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/rest/v1/dispositivo")) {
+      return Promise.resolve(
+        new Response(JSON.stringify(aparelhos), { status: 200, headers: { "Content-Type": "application/json" } }),
+      );
+    }
+    if (url === "http://mock-oauth/token") {
+      contadores.token++;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ access_token: accessToken, token_type: "Bearer", expires_in: 3600 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("messages:send")) {
+      contadores.fcm++;
+      if (fcmStatus === 200) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ name: "projects/frila-test-project/messages/msg_1" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: { status: "UNAUTHENTICATED" } }), {
+          status: fcmStatus,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    return Promise.reject(new Error(`URL não tratada no mock contado: ${url}`));
+  };
+  return { mockFetch, contadores };
+}
+
+function reqPush() {
+  return new Request("http://localhost/functions/v1/enviar-push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-agendador-secret": SEGREDO_TESTE },
+    body: JSON.stringify({ notificacao_id: "b1000000-0000-4000-8000-000000000001" }),
+  });
+}
+
+Deno.test("push lazy 1/5: lote sem aparelho capaz NÃO chama o oauth2", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  const { mockFetch, contadores } = mockPushContado({ aparelhos: [] });
+
+  const res = await processarEnvioPush(reqPush(), {
+    serviceAccount: sa,
+    fetchFn: mockFetch,
+    sqlClient: criarMockSqlClient(),
+    agendadorSecret: SEGREDO_TESTE,
+  });
+
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json.relatorio[0].detalhe, "sem_dispositivo");
+  // O ponto do cartão: sem aparelho capaz, nenhuma ida ao OAuth (antes era buscado no início, sempre).
+  assertEquals(contadores.token, 0, "lote sem aparelho não deve buscar o token do FCM");
+});
+
+Deno.test("push lazy 2/5: duas invocações na mesma instância buscam o token uma vez só", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  const { mockFetch, contadores } = mockPushContado();
+
+  const deps = {
+    serviceAccount: sa,
+    fetchFn: mockFetch,
+    sqlClient: criarMockSqlClient(),
+    agendadorSecret: SEGREDO_TESTE,
+  };
+
+  const res1 = await processarEnvioPush(reqPush(), deps);
+  const res2 = await processarEnvioPush(reqPush(), deps);
+
+  assertEquals(res1.status, 200);
+  assertEquals(res2.status, 200);
+  assertEquals((await res1.json()).fria, true, "a primeira invocação da instância é fria");
+  assertEquals((await res2.json()).fria, false, "a segunda invocação da mesma instância não é fria");
+  // Cache por instância: o token guardado no módulo é reusado na segunda invocação.
+  assertEquals(contadores.token, 1, "o token deve ser buscado uma vez só entre invocações da mesma instância");
+});
+
+Deno.test("push lazy 3/5: token vencido é buscado de novo (reusa enquanto vale)", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  const { mockFetch, contadores } = mockPushContado();
+
+  let relogio = 0;
+  const deps = {
+    serviceAccount: sa,
+    fetchFn: mockFetch,
+    sqlClient: criarMockSqlClient(),
+    agendadorSecret: SEGREDO_TESTE,
+    agoraMs: () => relogio,
+  };
+
+  // Primeira invocação: busca e guarda (vale ~1h; expires_in 3600).
+  await processarEnvioPush(reqPush(), deps);
+  assertEquals(contadores.token, 1);
+
+  // Dentro da validade (com margem de 5 min): reusa o token guardado, sem nova ida ao OAuth.
+  relogio = 60_000;
+  await processarEnvioPush(reqPush(), deps);
+  assertEquals(contadores.token, 1, "dentro da validade o token é reusado");
+
+  // Passado o prazo: busca de novo.
+  relogio = 3_400_000;
+  await processarEnvioPush(reqPush(), deps);
+  assertEquals(contadores.token, 2, "token vencido deve ser buscado de novo");
+});
+
+Deno.test("push lazy 4/5: 401 do FCM renova o token UMA vez e não entra em laço", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  // FCM responde 401 sempre: a renovação é única por invocação, sem laço.
+  const { mockFetch, contadores } = mockPushContado({ fcmStatus: 401 });
+
+  const res = await processarEnvioPush(reqPush(), {
+    serviceAccount: sa,
+    fetchFn: mockFetch,
+    sqlClient: criarMockSqlClient(),
+    agendadorSecret: SEGREDO_TESTE,
+  });
+
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json.relatorio[0].status, "falhou");
+  // Um envio, um 401, uma renovação, um segundo envio — e para. Nunca um terceiro.
+  assertEquals(contadores.fcm, 2, "exatamente um reenvio após o 401, sem laço");
+  assertEquals(contadores.token, 2, "o token é renovado uma vez após o 401");
+});
+
+Deno.test("push lazy 5/5: o corpo traz só os números e a marca, sem token, e-mail ou aparelho", async () => {
+  reiniciarCacheDeToken();
+  const sa = await gerarContaDeServicoTeste();
+  const { mockFetch } = mockPushContado({ accessToken: "access-token-NAO-DEVE-VAZAR" });
+
+  const res = await processarEnvioPush(reqPush(), {
+    serviceAccount: sa,
+    fetchFn: mockFetch,
+    sqlClient: criarMockSqlClient(),
+    agendadorSecret: SEGREDO_TESTE,
+  });
+
+  assertEquals(res.status, 200);
+  const json = await res.json();
+
+  // tempos: só três números; fria: só o booleano.
+  assertEquals(typeof json.tempos.token_ms, "number");
+  assertEquals(typeof json.tempos.laco_ms, "number");
+  assertEquals(typeof json.tempos.total_ms, "number");
+  assertEquals(Object.keys(json.tempos).sort(), ["laco_ms", "token_ms", "total_ms"]);
+  assertEquals(typeof json.fria, "boolean");
+
+  // Nada de segredo nem dado de aparelho/conta de serviço no corpo devolvido.
+  const corpo = JSON.stringify(json);
+  assert(!corpo.includes("access-token-NAO-DEVE-VAZAR"), "o token do FCM não pode aparecer no corpo");
+  assert(!corpo.includes("device-token-NAO-DEVE-VAZAR"), "o token do aparelho não pode aparecer no corpo");
+  assert(!corpo.includes(sa.client_email), "o e-mail da conta de serviço não pode aparecer no corpo");
 });

@@ -95,10 +95,11 @@ export async function createSignedJwt(
   return `${unsignedToken}.${encodedSignature}`;
 }
 
-export async function getAccessToken(
+// A volta OAuth do Google: devolve o token e por quantos segundos ele vale (expires_in).
+async function trocarJwtPorToken(
   sa: FcmServiceAccount,
-  fetchFn: typeof fetch = fetch,
-): Promise<string> {
+  fetchFn: typeof fetch,
+): Promise<{ token: string; validoPorSegundos: number }> {
   const jwt = await createSignedJwt(sa);
   const tokenUri = sa.token_uri || "https://oauth2.googleapis.com/token";
 
@@ -126,7 +127,71 @@ export async function getAccessToken(
   }
 
   const json = await res.json();
-  return json.access_token;
+  const validoPorSegundos =
+    typeof json?.expires_in === "number" && Number.isFinite(json.expires_in)
+      ? json.expires_in
+      : 3600;
+  return { token: json.access_token, validoPorSegundos };
+}
+
+export async function getAccessToken(
+  sa: FcmServiceAccount,
+  fetchFn: typeof fetch = fetch,
+): Promise<string> {
+  return (await trocarJwtPorToken(sa, fetchFn)).token;
+}
+
+// ── Cache do token de acesso, por instância da função ──────────────────────────
+//
+// O token do FCM vale ~1 hora. Buscá-lo em toda invocação (e antes de olhar os aparelhos) é a volta de
+// rede que estoura o prazo numa instância nova (cartão do push, 24/12/2026). Guardamos o token em módulo —
+// uma instância viva da Edge Function reusa até perto de expirar — e só buscamos quando falta ou venceu.
+// Numa instância nova o módulo nasce zerado, então o primeiro uso ainda paga a volta, mas os seguintes não.
+
+const MARGEM_PADRAO_MS = 300_000; // 5 min antes de expirar: não usa um token que vence no meio do envio.
+
+interface TokenGuardado {
+  token: string;
+  expiraEmMs: number;
+}
+
+let tokenGuardado: TokenGuardado | null = null;
+let instanciaFria = true;
+
+/** Devolve true na primeira vez na instância (partida fria) e false nas seguintes. */
+export function marcarUsoDaInstancia(): boolean {
+  const fria = instanciaFria;
+  instanciaFria = false;
+  return fria;
+}
+
+/** Esquece o token guardado (ao renovar depois de um 401). */
+export function invalidarTokenDeAcesso(): void {
+  tokenGuardado = null;
+}
+
+/** Zera o cache e a marca de instância fria. Só para os testes simularem uma instância nova. */
+export function reiniciarCacheDeToken(): void {
+  tokenGuardado = null;
+  instanciaFria = true;
+}
+
+/**
+ * O token de acesso do FCM, do cache enquanto valer (com margem), senão buscado e guardado. `agoraMs` e
+ * `margemMs` são injetáveis para o teste controlar a expiração.
+ */
+export async function obterTokenDeAcesso(
+  sa: FcmServiceAccount,
+  fetchFn: typeof fetch = fetch,
+  agoraMs: number = Date.now(),
+  margemMs: number = MARGEM_PADRAO_MS,
+): Promise<string> {
+  if (tokenGuardado && tokenGuardado.expiraEmMs - margemMs > agoraMs) {
+    return tokenGuardado.token;
+  }
+  const { token, validoPorSegundos } = await trocarJwtPorToken(sa, fetchFn);
+  tokenGuardado = { token, expiraEmMs: agoraMs + validoPorSegundos * 1000 };
+  return token;
 }
 
 export async function sendFcmMessage(

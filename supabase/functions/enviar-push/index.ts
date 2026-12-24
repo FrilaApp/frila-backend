@@ -13,7 +13,9 @@ import postgres from "npm:postgres@3.4.4";
 import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
 import {
   FcmServiceAccount,
-  getAccessToken,
+  invalidarTokenDeAcesso,
+  marcarUsoDaInstancia,
+  obterTokenDeAcesso,
   sendFcmMessage,
   FcmSendResult,
 } from "./fcm.ts";
@@ -81,6 +83,8 @@ export interface Dependencias {
   fcmTokenUri?: string;
   dbUrl?: string;
   sqlClient?: SqlClient;
+  // Relógio injetável, só para o teste controlar a expiração do token em cache.
+  agoraMs?: () => number;
 }
 
 const AGENDADOR_SECRET = Deno.env.get("AGENDADOR_SECRET");
@@ -763,6 +767,13 @@ export async function processarEnvioPush(
     );
   }
 
+  // Tempos por etapa (só números) e marca de instância fria, para medir a causa das rajadas lentas.
+  // Nunca o token, nem conta de serviço, nem dado de pessoa: só ms e a marca.
+  const agoraMs = deps.agoraMs ?? (() => Date.now());
+  const fria = marcarUsoDaInstancia();
+  const tInicioMs = performance.now();
+  let msToken = 0;
+
   // Headers de acesso ao PostgREST com service_role
   const dbHeaders: Record<string, string> = {
     apikey: serviceRoleKey,
@@ -829,25 +840,43 @@ export async function processarEnvioPush(
 
   if (notificacoes.length === 0) {
     return new Response(
-      JSON.stringify({ ok: true, processadas: 0, mensagem: "nenhuma_notificacao_pendente" }),
+      JSON.stringify({
+        ok: true,
+        processadas: 0,
+        mensagem: "nenhuma_notificacao_pendente",
+        tempos: { token_ms: 0, laco_ms: 0, total_ms: Math.round(performance.now() - tInicioMs) },
+        fria,
+      }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
   }
 
-  // Obter token de acesso do Google OAuth
-  let accessToken = "";
-  try {
-    accessToken = await getAccessToken(sa, fetchFn);
-  } catch (err) {
-    const errMensagem = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    console.error("Erro ao autenticar no Google OAuth:", errMensagem);
-    return new Response(
-      JSON.stringify({ ok: false, erro: "falha_oauth_google" }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
-    );
+  // O token do FCM é buscado SÓ quando houver ao menos um aparelho capaz no lote (um lote 100%
+  // 'sem_dispositivo' ou 'versao_nao_suportada' nunca vai ao oauth2), e guardado em módulo entre
+  // invocações da mesma instância. Um erro ao obtê-lo é tratado como antes: 500 falha_oauth_google,
+  // e o lote volta pela fila. `foiToken` é 'falha' quando a obtenção falhou, para a resposta sair com os tempos.
+  const contaFcm: FcmServiceAccount = sa;
+  let accessToken: string | null = null;
+  let renovouToken = false;
+  class FalhaOAuth extends Error {}
+  async function garantirToken(forcar = false): Promise<string> {
+    if (forcar) invalidarTokenDeAcesso();
+    if (accessToken !== null && !forcar) return accessToken;
+    const ini = performance.now();
+    try {
+      accessToken = await obterTokenDeAcesso(contaFcm, fetchFn, agoraMs());
+    } catch (err) {
+      const errMensagem = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      console.error("Erro ao autenticar no Google OAuth:", errMensagem);
+      throw new FalhaOAuth();
+    } finally {
+      msToken += performance.now() - ini;
+    }
+    return accessToken;
   }
 
   sqlClient = sqlClient ?? criarSqlClient(deps);
+  const loopInicioMs = performance.now();
 
   const relatorio: Array<{
     notificacao_id: string;
@@ -855,6 +884,7 @@ export async function processarEnvioPush(
     detalhe?: string;
   }> = [];
 
+  try {
   for (const n of notificacoes) {
     // 0. Não reenvia antes do vencimento do backoff exponencial. O lote reivindicado já
     // passou por esse filtro no banco (proxima_tentativa_em <= agora) e a coluna agora guarda
@@ -1038,18 +1068,26 @@ export async function processarEnvioPush(
         dataParaDispositivo.titulo = title;
         dataParaDispositivo.corpo = body;
       }
-      const resultado: FcmSendResult = await sendFcmMessage(
-        sa.project_id,
-        accessToken,
-        {
-          token: disp.token_fcm,
-          title,
-          body,
-          data: dataParaDispositivo,
-          plataforma: disp.plataforma,
-        },
-        { apiUrl: deps.fcmApiUrl, fetchFn },
-      );
+      const enviarPara = (tok: string): Promise<FcmSendResult> =>
+        sendFcmMessage(
+          sa.project_id,
+          tok,
+          {
+            token: disp.token_fcm,
+            title,
+            body,
+            data: dataParaDispositivo,
+            plataforma: disp.plataforma,
+          },
+          { apiUrl: deps.fcmApiUrl, fetchFn },
+        );
+      // Busca o token só agora (há aparelho capaz). O FCM recusa com 401 um token vencido no meio do uso:
+      // descarta o do cache, renova UMA vez na invocação e tenta de novo (sem laço).
+      let resultado: FcmSendResult = await enviarPara(await garantirToken());
+      if (resultado.status === 401 && !renovouToken) {
+        renovouToken = true;
+        resultado = await enviarPara(await garantirToken(true));
+      }
 
       if (resultado.ok) {
         algumAceite = true;
@@ -1127,12 +1165,37 @@ export async function processarEnvioPush(
       });
     }
   }
+  } catch (err) {
+    if (err instanceof FalhaOAuth) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          erro: "falha_oauth_google",
+          tempos: {
+            token_ms: Math.round(msToken),
+            laco_ms: Math.round(performance.now() - loopInicioMs),
+            total_ms: Math.round(performance.now() - tInicioMs),
+          },
+          fria,
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    throw err;
+  }
 
   return new Response(
     JSON.stringify({
       ok: true,
       processadas: notificacoes.length,
       relatorio,
+      // Só números e a marca de instância fria — nunca token, conta de serviço, aparelho ou dado de pessoa.
+      tempos: {
+        token_ms: Math.round(msToken),
+        laco_ms: Math.round(performance.now() - loopInicioMs),
+        total_ms: Math.round(performance.now() - tInicioMs),
+      },
+      fria,
     }),
     { status: 200, headers: { "Content-Type": "application/json" } },
   );
