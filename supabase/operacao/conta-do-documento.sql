@@ -10,6 +10,6 @@
 \endif
 \prompt 'Documento contestado: ' documento
 begin read only;
-select privado.conta_do_documento($1, $2::public.perfil_conta) as conta \bind :'documento' :'perfil' \g
+select privado.conta_do_documento($1, $2::public.perfil_conta) as conta \bind :documento :perfil \g
 rollback;
 \unset documento
