@@ -1,8 +1,8 @@
 # Runbook: quem é o plantão e como é acionado
 
-O Frila tem quatro sócios (Cauê, Fabrício, Jota e Matheus; `AGENTS.md`, "Regras do time") e produção com usuários. Este documento diz o que **existe hoje** para alguém ser avisado e agir, o que **não existe**, e deixa a escala e os canais em branco, marcados **A DEFINIR (Caue)**, para o Cauê preencher. Nenhum nome, telefone ou horário foi inventado aqui.
+O Frila tem quatro sócios (Cauê, Fabrício, Jota e Matheus; `AGENTS.md`, "Regras do time") e produção com usuários. Este documento diz o que **existe hoje** para alguém ser avisado e agir, o que **não existe**, e deixa a escala e os canais em branco, marcados **A DEFINIR (um sócio)**, para o Cauê preencher. Nenhum nome, telefone ou horário foi inventado aqui.
 
-Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **MEDIDO** é o que foi lido de uma execução real; **DEDUZIDO** é raciocínio; **A DEFINIR (Caue)** é fato que só o Cauê sabe.
+Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **MEDIDO** é o que foi lido de uma execução real; **DEDUZIDO** é raciocínio; **A DEFINIR (um sócio)** é fato que só o Cauê sabe.
 
 ---
 
@@ -31,26 +31,26 @@ Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto d
 
 ---
 
-## 2. O que preencher (A DEFINIR (Caue))
+## 2. O que preencher (A DEFINIR (um sócio))
 
 A tabela é o formulário. Enquanto estiver em branco, **este runbook não define plantão**; ele só aponta a lacuna.
 
 | Item | Valor | Estado |
 |---|---|---|
-| Quem é o plantão em horário comercial | A DEFINIR (Caue) | em branco |
-| Quem é o plantão à noite e no fim de semana, ou se não há | A DEFINIR (Caue) | em branco |
-| Canal de acionamento (qual app, qual grupo, qual número) | A DEFINIR (Caue) | em branco |
-| Quem é acionado se o plantão não responder, e em quanto tempo | A DEFINIR (Caue) | em branco |
+| Quem é o plantão em horário comercial | A DEFINIR (um sócio) | em branco |
+| Quem é o plantão à noite e no fim de semana, ou se não há | A DEFINIR (um sócio) | em branco |
+| Canal de acionamento (qual app, qual grupo, qual número) | A DEFINIR (um sócio) | em branco |
+| Quem é acionado se o plantão não responder, e em quanto tempo | A DEFINIR (um sócio) | em branco |
 | Quem é o encarregado de dados (para `docs/RunbookVazamentoDeDadosPessoais.md`) | A própria FRILA TECNOLOGIA INOVA SIMPLES (I.S.), pelo `suporte@frilabr.com`, sem pessoa física nomeada (decisão do Cauê de 23/11/2026, cartão `ZRZrYYAe`) | decidido; falta confirmar a assinatura do ato de designação |
-| Quem é o advogado de referência e como acioná-lo | A DEFINIR (Caue) | em branco |
-| Quem é Owner/Admin do projeto `frila-prod` no Supabase | A DEFINIR (Caue) | em branco |
-| Quem tem acesso ao console do Firebase (push) | A DEFINIR (Caue) | em branco |
-| Quem guarda a chave privada `age` do backup | A DEFINIR (Caue) | em branco |
-| Valor de `EMAIL_EQUIPE` no Prod (quem recebe o alerta técnico) | A DEFINIR (Caue) | em branco |
-| Qual canal do Slack recebe os avisos de `notifica-slack.yml`, quem cria o segredo `SLACK_WEBHOOK_URL` e quem lê o canal | A DEFINIR (Caue) | em branco |
-| Quando e por quem roda a checagem diária (`scripts/checagem-diaria.sh`) | A DEFINIR (Caue) | em branco |
-| Onde se registra o plantão | A DEFINIR (Caue) | em branco |
-| Plano do Supabase de cada projeto (muda o suporte e o risco de pausa) | A DEFINIR (Caue) | em branco |
+| Quem é o advogado de referência e como acioná-lo | A DEFINIR (um sócio) | em branco |
+| Quem é Owner/Admin do projeto `frila-prod` no Supabase | A DEFINIR (um sócio) | em branco |
+| Quem tem acesso ao console do Firebase (push) | A DEFINIR (um sócio) | em branco |
+| Quem guarda a chave privada `age` do backup | A DEFINIR (um sócio) | em branco |
+| Valor de `EMAIL_EQUIPE` no Prod (quem recebe o alerta técnico) | A DEFINIR (um sócio) | em branco |
+| Qual canal do Slack recebe os avisos de `notifica-slack.yml`, quem cria o segredo `SLACK_WEBHOOK_URL` e quem lê o canal | A DEFINIR (um sócio) | em branco |
+| Quando e por quem roda a checagem diária (`scripts/checagem-diaria.sh`) | A DEFINIR (um sócio) | em branco |
+| Onde se registra o plantão | A DEFINIR (um sócio) | em branco |
+| Plano do Supabase de cada projeto (muda o suporte e o risco de pausa) | A DEFINIR (um sócio) | em branco |
 
 Sugestão de formato para a decisão (proposta, a confirmar): uma linha por dia e faixa horária, com titular e reserva, guardada **fora do repositório público** se contiver telefone ou e-mail pessoal. O repositório é público: não coloque número de telefone nem e-mail pessoal em arquivo versionado (`AGENTS.md`).
 
@@ -80,13 +80,13 @@ Esta é a sequência esperada. Cada passo aponta para o runbook certo.
 5. **Registrar** hora de início, hora de fim, causa, decisão e quem decidiu, no local da seção 2.
 6. **Passar o bastão:** quem sai do plantão diz o que ficou aberto.
 
-Mudança em Prod só a pedido do sócio dono (`AGENTS.md`). Agente de IA nunca conecta em Prod nem recebe segredo.
+Mudança em Prod só a pedido de um sócio (`AGENTS.md`). Agente de IA nunca conecta em Prod nem recebe segredo.
 
 ---
 
 ## 4. Quem age
 
-- **O plantão** (A DEFINIR (Caue): pessoa) executa os passos da seção 3.
+- **O plantão** (A DEFINIR (um sócio): pessoa) executa os passos da seção 3.
 - **O sócio que fez a entrega** que causou o incidente ajuda a diagnosticar e abre o PR de correção (`docs/RunbookHotfixERollback.md`, seção 1).
 - **Os revisores do Environment `frila-prod`** aprovam o job de Prod: Cauê, Fabrício, Jota e Matheus, com auto-aprovação proibida (`docs/RunbookHotfixERollback.md`, seção 1; medido via GitHub API em 30/10/2026, não reconferido hoje).
 - **Agente de IA:** apoio de leitura e redação; nenhuma ação em Prod.
@@ -94,5 +94,5 @@ Mudança em Prod só a pedido do sócio dono (`AGENTS.md`). Agente de IA nunca c
 ## 5. Quem decide
 
 - **Quem é o plantão, o canal e o escalonamento:** Cauê. É o item 1 da seção 2.
-- **Declarar incidente, voltar função, restaurar backup, comunicar usuário, ANPD ou titular:** Cauê, com os limites de cada runbook (**A DEFINIR (Caue)**: delegação quando ele estiver indisponível).
+- **Declarar incidente, voltar função, restaurar backup, comunicar usuário, ANPD ou titular:** Cauê, com os limites de cada runbook (**A DEFINIR (um sócio)**: delegação quando ele estiver indisponível).
 - **Aceitar o risco de ficar sem plantão noturno** (alternativa legítima, mas que precisa ser decisão escrita): Cauê.

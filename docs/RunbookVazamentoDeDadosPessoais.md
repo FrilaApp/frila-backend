@@ -4,7 +4,7 @@ O que fazer quando dado pessoal de usuários do Frila (profissionais e estabelec
 
 > **Este documento não é parecer jurídico.** Todo prazo e conteúdo de comunicação abaixo vem marcado com a fonte ou com **A CONFIRMAR com advogado**. Não use este texto como única base para decidir se comunica ou não.
 
-Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório; **DEDUZIDO** é raciocínio; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (Caue)** é fato que só o Cauê sabe.
+Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório; **DEDUZIDO** é raciocínio; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (um sócio)** é fato que só o Cauê sabe.
 
 **Execução do SQL (25/11/2026).** Os 10 blocos SQL deste documento foram executados em 25/11/2026 num Postgres local descartável (`supabase db start` sobre a `develop` em `6225a77`: migrações do zero, `seed.sql` e `cenarios.sql`), cada um dentro de `begin read only`; os 10 rodam sem erro (os três que usam `:'de'` e `:'ate'` rodam com `psql -v`). **Não executável fora do Prod:** a contagem real de contas e de acessos, `auth.users` real, `privado.registro_acesso` real e `public.pedido_de_exclusao` real. O banco local devolve dado sintético da semente ou vazio.
 
@@ -174,10 +174,10 @@ Ordem. O relógio da seção 1 corre durante todos estes passos.
    - Recurso que vaza (por exemplo foto): desligue a chave de recurso correspondente, se existir para o app em produção (`configuracao_do_app`). Como desligar em Prod hoje: **NAO MEDIDO** (os arquivos de operação citam migração e `update`; confirme o procedimento antes). Para exigir app novo: `supabase/operacao/subir-versao-minima.md`.
    - Não apague nada que sirva de prova (logs, e-mails, o commit com o segredo) antes de copiar. Limpeza de histórico do Git vem depois e é decisão registrada.
 3. **Preserve evidência.** Exporte os logs relevantes das Edge Functions e do Auth antes que expirem (retenção: NAO MEDIDO). O registro de acessos dura 6 meses (`20261108110000...sql`). Guarde fora do repositório, em local de acesso restrito.
-4. **Dimensione** com a seção 2: categorias de dado, número de titulares (limite superior e estimativa), janela, se há dado de menor (o banco guarda `nascimento`; consulta de menores de idade fora deste runbook: **A DEFINIR (Caue)**, junto do advogado).
-5. **Avalie o risco ao titular** com o advogado (**A DEFINIR (Caue)**: quem). A decisão "comunica ou não à ANPD e aos titulares" é do Cauê com o parecer; registre por escrito a decisão **e o motivo**, inclusive se for "não comunicar".
+4. **Dimensione** com a seção 2: categorias de dado, número de titulares (limite superior e estimativa), janela, se há dado de menor (o banco guarda `nascimento`; consulta de menores de idade fora deste runbook: **A DEFINIR (um sócio)**, junto do advogado).
+5. **Avalie o risco ao titular** com o advogado (**A DEFINIR (um sócio)**: quem). A decisão "comunica ou não à ANPD e aos titulares" é do sócio que assumir o incidente, com o parecer; registre por escrito a decisão **e o motivo**, inclusive se for "não comunicar".
 6. **Comunique, se a decisão for comunicar.**
-   - **À ANPD:** pelo canal oficial da página indicada na seção 1. Preencha com os números das seções 2.1 a 2.7. Controlador e encarregado: a FRILA TECNOLOGIA INOVA SIMPLES (I.S.), CNPJ 69.728.564/0001-41, que é também a encarregada, sem pessoa física nomeada (decisão do Cauê de 23/11/2026, cartão `ZRZrYYAe`; `frila-docs`, `juridico/canal-do-titular.md`, item "Encarregado"). Quem assina a comunicação: **A DEFINIR (Caue)**.
+   - **À ANPD:** pelo canal oficial da página indicada na seção 1. Preencha com os números das seções 2.1 a 2.7. Controlador e encarregado: a FRILA TECNOLOGIA INOVA SIMPLES (I.S.), CNPJ 69.728.564/0001-41, que é também a encarregada, sem pessoa física nomeada (decisão do Cauê de 23/11/2026, cartão `ZRZrYYAe`; `frila-docs`, `juridico/canal-do-titular.md`, item "Encarregado"). Quem assina a comunicação: **A DEFINIR (um sócio)**.
    - **Aos titulares:** por e-mail (`suporte@frilabr.com` é o canal do titular: `supabase/operacao/equipe-frila.md`, seção 1). **Push não leva conteúdo de incidente** (RN15: nada de dado pessoal em aviso). Contas `anonimizada` não têm e-mail (seção 2.2). O conteúdo mínimo exigido pela Resolução: **A CONFIRMAR com advogado**. Roteiro de texto, para o advogado revisar: o que aconteceu e quando; quais categorias de dado; qual o risco; o que o Frila já fez; o que o titular pode fazer; como falar com o encarregado. Não invente número nem causa no texto: use só o que está no registro do incidente.
    - Nome do encarregado e canal: o encarregado é a própria FRILA TECNOLOGIA INOVA SIMPLES (I.S.), pelo `suporte@frilabr.com`, sem pessoa física nomeada (decisão do Cauê de 23/11/2026, cartão `ZRZrYYAe`; Política de Privacidade, seção 1). O modelo de resposta ao titular (`supabase/operacao/equipe-frila.md`, Modelo D) assina "Equipe Frila", sem nome de pessoa e sem o título de encarregado ou DPO (mesma decisão). O ato formal de designação (`frila-docs`, `juridico/ato-designacao-encarregado.md`) é assinado pelo titular da empresa e guardado fora dos repositórios: **A CONFIRMAR (Caue)** que já foi assinado.
 7. **Depois de resolvido:** registro do incidente (quem soube, quando, o que foi feito, quem decidiu); correção da causa (PR com teste); revisão de `AGENTS.md` e dos runbooks se o caminho falhou; avisar o iOS se a correção exigir versão mínima nova.
@@ -189,14 +189,14 @@ Não existe hoje, no repositório, modelo de registro de incidente nem formulár
 ## 4. Quem age
 
 - **Quem descobre:** avisa os sócios na hora, **sem esperar certeza**, e anota a hora (`AGENTS.md`: "avise os sócios e troque a chave").
-- **Contenção técnica:** sócio de plantão com acesso ao Supabase e ao GitHub (`docs/RunbookPlantao.md`). **A DEFINIR (Caue)**: quem tem acesso a quê.
+- **Contenção técnica:** sócio de plantão com acesso ao Supabase e ao GitHub (`docs/RunbookPlantao.md`). **A DEFINIR (um sócio)**: quem tem acesso a quê.
 - **Consultas em Prod:** humano autorizado.
 - **Agente de IA:** pode ajudar a redigir o registro e a ler logs que um humano forneça **sem dado pessoal**; não acessa Prod e não recebe segredo (`AGENTS.md`).
-- **Comunicação à ANPD e aos titulares:** o encarregado, que é a própria empresa (`suporte@frilabr.com`), sem pessoa física nomeada. A decisão de comunicar e o texto são do Cauê (seção 5); **A DEFINIR (Caue)**: quem assina e envia, e a delegação quando ele estiver indisponível.
-- **Jurídico:** **A DEFINIR (Caue)**: quem é o advogado de referência e como acioná-lo fora do horário comercial.
+- **Comunicação à ANPD e aos titulares:** o encarregado, que é a própria empresa (`suporte@frilabr.com`), sem pessoa física nomeada. A decisão de comunicar e o texto são do sócio que assumir o incidente (seção 5); **A DEFINIR (um sócio)**: quem assina e envia.
+- **Jurídico:** **A DEFINIR (um sócio)**: quem é o advogado de referência e como acioná-lo fora do horário comercial.
 
 ## 5. Quem decide
 
-- **Comunicar ou não, e o texto:** Cauê, com parecer jurídico. **A DEFINIR (Caue)**: o que acontece se o Cauê estiver indisponível dentro dos 3 dias úteis.
-- **Desligar recurso ou tirar o produto do ar para conter:** Cauê, ou o sócio de plantão se não houver tempo de consultá-lo e o risco for imediato (**A DEFINIR (Caue)**: confirmar esta regra).
+- **Comunicar ou não, e o texto:** o sócio que assumir o incidente, com parecer jurídico. Se ele ficar indisponível dentro dos 3 dias úteis, outro sócio assume.
+- **Desligar recurso ou tirar o produto do ar para conter:** o sócio que assumir o incidente, avisando os outros sócios.
 - **Rotação de segredo por incidente:** qualquer sócio inicia; `docs/RunbookRotacaoDeSegredos.md`, seção 5.

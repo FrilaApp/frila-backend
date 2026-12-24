@@ -113,7 +113,7 @@ E o disco, fora do banco, pela Management API: `GET /v1/projects/hbjkkcenbudiezm
 ## 5. Quem decide e quem age
 
 - **Age:** o plantonista do dia roda a conferência e, no 🔴, desliga a coleta e segue o runbook do `pg_cron`.
-- **Decide:** o Cauê decide religar a coleta, apagar ou anotar um buraco, mudar o teto e subir de plano ou de disco. O que for mudança de banco vira migração nova (`docs/RunbookHotfixERollback.md`).
+- **Decide:** um sócio decide religar a coleta, apagar ou anotar um buraco, mudar o teto e subir de plano ou de disco. O que for mudança de banco vira migração nova (`docs/RunbookHotfixERollback.md`).
 
 ## 6. Vigia externo: Cloudflare Worker a cada 5 min → Slack (B-098, 23/11/2026)
 

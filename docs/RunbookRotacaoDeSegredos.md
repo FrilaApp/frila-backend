@@ -7,14 +7,14 @@ Convenção deste documento (a mesma do restante de `docs/`):
 - **LIDO** é o que está no repositório, com `arquivo:linha`. É fato sobre o texto; o comportamento em Prod é dedução até alguém medir.
 - **DEDUZIDO** é raciocínio sobre o código, sem execução.
 - **EXECUTADO** marca o SQL de leitura rodado em 25/11/2026 em banco local descartável (ver "Execução do SQL"); **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial, ou escreve (a rotação em si).
-- **A DEFINIR (Caue)** é um fato que só o Cauê sabe.
+- **A DEFINIR (um sócio)** é um fato que só o Cauê sabe.
 
 **Execução do SQL (25/11/2026).** Os 4 SQL de leitura deste documento foram executados em 25/11/2026 num Postgres local descartável (`supabase db start` sobre a `develop` em `6225a77`: migrações do zero, `seed.sql` e `cenarios.sql`), cada um dentro de `begin read only`; os 4 rodam sem erro. O 5º bloco (a escrita `vault.update_secret`) **não foi executado**: escreve e é só de humano autorizado em Prod. **Não executável fora do Prod:** o conteúdo real do Vault e os comandos de CLI (`supabase secrets set`).
 
 Regras que valem para todas as rotações (`AGENTS.md`, "Nunca" e "Segredos e dados pessoais"):
 
 - Repositório público: valor de segredo nunca entra em commit, PR, log, issue nem prompt. O PR diz só o **nome** da variável.
-- Mexer no Prod só a pedido do sócio dono. Operação em Prod é de humano autorizado (`docs/ChecagemDiariaProd.md`, seção 1).
+- Mexer no Prod só a pedido de um sócio. Operação em Prod é de humano autorizado (`docs/ChecagemDiariaProd.md`, seção 1).
 - Se o segredo vazou: avisar os sócios e **trocar a chave antes** de limpar o histórico. Se o vazamento atingiu dado pessoal, abra também `docs/RunbookVazamentoDeDadosPessoais.md`.
 - Gere o valor novo na própria máquina (`openssl rand -hex 32`) e passe-o por arquivo temporário com permissão `600`, apagado no fim. Não passe o valor como argumento de linha de comando: ele aparece em `ps` e no histórico do shell.
 
@@ -26,7 +26,7 @@ Quando abrir este runbook:
 
 - Suspeita ou certeza de que um segredo foi exposto (commit, log, print, e-mail, máquina perdida, pessoa que saiu do time).
 - Alerta ou erro que aponta para credencial: `nao_autorizado` (401) em Edge Function chamada pelo banco, `fcm_service_account_nao_configurada` ou `falha_oauth_google` no push, e-mail que não sai por autenticação SMTP recusada, `erro_configuracao` na moderação de mídia.
-- Rotina periódica combinada pelos sócios. Periodicidade: **A DEFINIR (Caue)**.
+- Rotina periódica combinada pelos sócios. Periodicidade: **A DEFINIR (um sócio)**.
 
 Efeitos colaterais conhecidos (todos LIDOS no repositório):
 
@@ -152,12 +152,12 @@ O procedimento oficial do fornecedor está em <https://supabase.com/docs/guides/
 O que é específico do Frila, por leitura do repositório (DEDUZIDO):
 
 - Sete Edge Functions leem `SUPABASE_SERVICE_ROLE_KEY` (tabela da seção 2). A documentação do fornecedor diz que a variável legada continua existindo no runtime mas carrega a chave legada. **NAO MEDIDO**: o que `SUPABASE_SERVICE_ROLE_KEY` passa a conter depois da rotação no `frila-prod`. Ensaie no `frila-dev` e confirme chamando uma função que a use (por exemplo, um `enviar-push` com notificação sintética) antes de desativar a chave antiga no Prod.
-- O app iOS usa a chave `anon`, não a `service_role` (DEDUZIDO; a documentação do fornecedor avisa que desativar a `service_role` legada desativa também a `anon` legada). **A DEFINIR (Caue)**: qual chave o app em produção embute e se trocar exige novo build na loja.
+- O app iOS usa a chave `anon`, não a `service_role` (DEDUZIDO; a documentação do fornecedor avisa que desativar a `service_role` legada desativa também a `anon` legada). **A DEFINIR (um sócio)**: qual chave o app em produção embute e se trocar exige novo build na loja.
 - Nenhum script do repositório guarda a chave; `scripts/demonstracao*.sh` leem de variável de ambiente.
 
 ### 3.3 `FCM_SERVICE_ACCOUNT`
 
-1. No console do Firebase do projeto do Frila, gere uma nova chave para a conta de serviço usada no envio (Configurações do projeto, Contas de serviço). **A DEFINIR (Caue)**: qual projeto Firebase e quem tem acesso ao console.
+1. No console do Firebase do projeto do Frila, gere uma nova chave para a conta de serviço usada no envio (Configurações do projeto, Contas de serviço). **A DEFINIR (um sócio)**: qual projeto Firebase e quem tem acesso ao console.
 2. Grave o JSON num arquivo `600` e suba: `supabase secrets set --env-file <arquivo> --project-ref <ref>` com a linha `FCM_SERVICE_ACCOUNT=<json-em-uma-linha-ou-base64>`. `carregarContaDeServico` aceita JSON ou base64 (`enviar-push/index.ts:96-111`).
 3. Confira: crie ou aguarde uma notificação sintética e rode o diagnóstico 2.4; o motivo de falha `NOT_FOUND` indica projeto ou credencial trocada errada (alerta `fcm_configuracao_suspeita`, `20261017181500_alerta_configuracao_fcm_saude.sql`).
 4. Só depois, no console do Firebase, **apague a chave antiga**. Apagar antes interrompe o push.
@@ -174,11 +174,11 @@ Há duas superfícies, e a rotação das duas é independente:
 
 O mesmo SMTP alimenta `scripts/notificar-equipe.sh` (`docs/NotificacaoDaEquipe.md`): quem opera esse script atualiza a variável local depois.
 
-Qual provedor o Prod usa hoje: o texto de `configurar-smtp-auth.md` diz Resend em produção e Gmail em dev, e o cabeçalho de `supabase/functions/enviar-email/provedor.ts` ainda diz que o provedor não foi escolhido. **A DEFINIR (Caue)**.
+Qual provedor o Prod usa hoje: o texto de `configurar-smtp-auth.md` diz Resend em produção e Gmail em dev, e o cabeçalho de `supabase/functions/enviar-email/provedor.ts` ainda diz que o provedor não foi escolhido. **A DEFINIR (um sócio)**.
 
 ### 3.5 Moderação de mídia
 
-1. Gere a chave nova no provedor (Azure Content Safety, segundo `moderar-midia/index.ts:476-481`). **A DEFINIR (Caue)**: quem é dono da conta Azure.
+1. Gere a chave nova no provedor (Azure Content Safety, segundo `moderar-midia/index.ts:476-481`). **A DEFINIR (um sócio)**: quem é dono da conta Azure.
 2. `supabase secrets set` com `AZURE_CONTENT_SAFETY_KEY` (e `AZURE_CONTENT_SAFETY_ENDPOINT` se a região mudar).
 3. **Não apague `MODERACAO_PROVEDOR` nem deixe a variável vazia.** Sem ela a função cai em `local`, que **aprova tudo** (`moderar-midia/index.ts:468`). Hoje não existe guarda em código contra foto ligada com moderador `local` (DEDUZIDO da leitura de `criarProvedor`, `:466-486`). Antes e depois da rotação, confirme que a chave de recurso `foto_de_perfil` está desligada ou que o provedor efetivo é o real.
 4. Confira que uma imagem sintética é processada pelo provedor real e não pelo `local`. NAO MEDIDO: não há consulta pronta para isso; o provedor efetivo aparece no log da função (`supabase functions logs moderar-midia`).
@@ -195,13 +195,13 @@ Qual provedor o Prod usa hoje: o texto de `configurar-smtp-auth.md` diz Resend e
 
 ## 4. Quem age
 
-- **Executa a rotação:** um sócio com acesso ao painel do Supabase e às variáveis do projeto. **A DEFINIR (Caue)**: quem tem hoje acesso de Owner/Admin ao projeto `frila-prod` e ao Environment `frila-prod` do GitHub (4 revisores cadastrados, `docs/RunbookHotfixERollback.md`, seção 1).
+- **Executa a rotação:** um sócio com acesso ao painel do Supabase e às variáveis do projeto. **A DEFINIR (um sócio)**: quem tem hoje acesso de Owner/Admin ao projeto `frila-prod` e ao Environment `frila-prod` do GitHub (4 revisores cadastrados, `docs/RunbookHotfixERollback.md`, seção 1).
 - **Agente de IA:** pode preparar o texto e o diagnóstico; **não** executa nada em Prod e **não** recebe valor de segredo (`AGENTS.md`).
 - **Quem confere depois:** outro sócio, com `scripts/checagem-diaria.sh` (humano, em Prod).
 
 ## 5. Quem decide
 
 - Rotação por vazamento suspeito: qualquer sócio pode iniciar; o sócio que descobriu avisa os demais na hora e não espera consenso para **trocar a chave** (`AGENTS.md`: "troque a chave antes de limpar o histórico").
-- Rotação de `service_role`, de `FCM_SERVICE_ACCOUNT` e de `SUPABASE_ACCESS_TOKEN` em Prod: Cauê (**A DEFINIR (Caue)**: confirmar que esta é a regra).
+- Rotação de `service_role`, de `FCM_SERVICE_ACCOUNT` e de `SUPABASE_ACCESS_TOKEN` em Prod: Cauê (**A DEFINIR (um sócio)**: confirmar que esta é a regra).
 - Girar `documento_pepper`: Cauê, com consequência explícita (perde a deduplicação da RN14).
-- Periodicidade de rotação preventiva: **A DEFINIR (Caue)**.
+- Periodicidade de rotação preventiva: **A DEFINIR (um sócio)**.
