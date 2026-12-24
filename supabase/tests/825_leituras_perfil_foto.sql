@@ -252,8 +252,8 @@ select has_function('public', 'candidatos_da_vaga', array['uuid'], 'candidatos_d
 select has_function('public', 'detalhe_chamada', array['uuid'], 'detalhe_chamada mantém a assinatura');
 select ok(not has_function_privilege('authenticated', 'privado.foto_de_perfil_projecao(uuid,uuid,uuid)', 'execute'),
   'o app não chama a projeção direto');
-select ok(not has_function_privilege('anon', 'privado.token_de_leitura_storage(text,text,integer)', 'execute'),
-  'o app não emite token de leitura direto');
+select hasnt_function('privado', 'token_de_leitura_storage', array['text', 'text', 'integer'],
+  'a assinatura de leitura do Storage, sem uso, não existe mais');
 select ok(has_function_privilege('authenticated', 'public.perfil_publico(uuid)', 'execute'),
   'perfil_publico segue executável por authenticated');
 
