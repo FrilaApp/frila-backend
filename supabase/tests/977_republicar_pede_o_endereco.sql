@@ -10,6 +10,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-977';
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
+alter table public.vaga alter column publicado_em set default privado.agora();
 select plan(23);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('97700000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
