@@ -123,6 +123,9 @@ intactas aos 14 dias, apagadas aos 16 e restauradas pela cópia; as 22 migraçõ
 catálogo da `develop` do zero; testes do banco: 9.987 em 370 arquivos, com uma falha esperada (943, teste 3, que lê no
 histórico o SQL que só a ferramenta grava; é a mesma do #773).
 
+**Depois do ensaio, a `main` andou** (a `20261224240000` chegou nela antes de chegar à `develop`). Os `.sql` gerados não mudaram.
+O passo 6 do ensaio, que compara com a `develop`, só volta a dar igual quando ela também a tiver.
+
 **Entrar com e-mail e senha** (`scripts/prova-entrada-email-senha.ts`, por HTTP): senha errada, aparelho novo com código,
 aparelho lembrado, cadastro sem documento e leitura da conta passaram em todos os estados abaixo.
 

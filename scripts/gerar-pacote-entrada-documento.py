@@ -42,7 +42,9 @@ na_main, na_develop = arquivos(REAL), arquivos(NOVO)
 por_versao = {versao(f): f for f in na_develop}
 texto = {v: git("show", f"{NOVO}:{f}") for v, f in por_versao.items()}
 for f in na_main:
-    assert f in na_develop and git("show", f"{REAL}:{f}") == texto[versao(f)], f"{f} mudou depois de aplicada"
+    # Um pacote pequeno pode ter chegado à `main` antes de chegar à `develop`: vale o texto da `main`.
+    aplicada = git("show", f"{REAL}:{f}")
+    assert texto.setdefault(versao(f), aplicada) == aplicada, f"{f} mudou depois de aplicada"
 
 CRIA = re.compile(r"^create\s+(?:or\s+replace\s+)?function\s+((?:public|privado)\.\w+)\s*\(", re.M | re.I)
 COMENTA = re.compile(r"^comment on function\s+((?:public|privado)\.\w+)\s*\([^)]*\)\s+is\s+(?:'(?:[^']|'')*'\s*)+;", re.M | re.I)
