@@ -15,7 +15,8 @@
 #   5. Argumento inválido (0/3, 4/3, 1/0, texto, falta de valor) sai 1 sem mutar nada.
 #   6. `--fatia` com `--regravar-mapa` sai 1 (regravaria o mapa com 1/N dele).
 #   7. A matrix da CI lista exatamente as fatias 1..N de MUTACAO_FATIAS=N, o passo da
-#      mutação usa as duas, e o job tem `timeout-minutes` e `fail-fast: false`.
+#      mutação usa as duas, e o job tem `timeout-minutes`, `fail-fast: false` e `max-parallel`
+#      entre 1 e 8 (as fatias todas juntas ocupam as vagas da organização inteira).
 #
 #   ./scripts/teste-mutacao-fatias.sh
 set -uo pipefail
@@ -222,6 +223,14 @@ if printf '%s\n' "$bloco" | grep -q 'timeout-minutes: *[0-9]' && printf '%s\n' "
   registrar "o job das fatias tem timeout-minutes e fail-fast: false" 1
 else
   registrar "o job das fatias tem timeout-minutes e fail-fast: false" 0
+fi
+# A organização tem 20 jobs simultâneos no plano grátis: as fatias todas juntas param a CI dos
+# outros repositórios (24/12/2026). O limite fica entre 1 e 8, para sobrar mais da metade.
+paralelas=$(printf '%s\n' "$bloco" | sed -n 's/^ *max-parallel: *\([0-9][0-9]*\) *$/\1/p')
+if [ -n "$paralelas" ] && [ "$paralelas" -ge 1 ] && [ "$paralelas" -le 8 ]; then
+  registrar "o job das fatias roda no máximo $paralelas de cada vez (max-parallel entre 1 e 8)" 1
+else
+  registrar "o job das fatias limita quantas rodam juntas (max-parallel entre 1 e 8)" 0 "max-parallel='$paralelas'"
 fi
 
 echo
