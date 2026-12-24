@@ -1,6 +1,6 @@
 # Painel de Métricas
 
-Documentação dos scripts de medição de requisitos não-funcionais de despacho e push (RNF02 e RNF03) e do gerador da página estática para a leitura semanal das métricas do Frila. A página gerada ainda diz "Piloto" no título: é só o rótulo antigo do `scripts/gerar-painel.sh`.
+Documentação dos scripts de medição de requisitos não-funcionais de despacho e push (RNF02 e RNF03) e do gerador da página estática para a leitura semanal das métricas do Frila.
 
 Origem: cartão `6ab26a53`.
 
@@ -46,25 +46,37 @@ fila.sh soltar banco <seu-nome>
 
 ---
 
-### 1.2 Gerador do Painel Semanal (`scripts/gerar-painel.sh`)
+### 1.2 Página semanal de números (`scripts/gerar-painel.sh`)
 
-O script `scripts/gerar-painel.sh` lê as 7 views do schema `metrica.*` via `psql` e gera um documento HTML único, moderno e totalmente autocontido (CSS embutido, zero JavaScript externo).
+Gera um HTML só, sem JavaScript, com os totais da última semana completa (segunda a domingo, horário de Brasília). As
+perguntas são as de [`frila-docs`](https://github.com/FrilaApp/frila-docs/blob/main/operacao/numeros-da-semana.md), que
+também diz onde a página fica, quem gera e em que dia.
 
-#### Execução:
 ```bash
-# Imprime o HTML na saída padrão
-./scripts/gerar-painel.sh
+# Toda segunda, no servidor real (só leitura). Numa pasta, o nome do arquivo sai da semana lida.
+# A lista de contas do time é obrigatória na prática: sem ela, conta do time conta como gente de verdade.
+FRILA_CONTAS_DO_TIME=/caminho/da/lista.txt ./scripts/gerar-painel.sh --real -o /pasta/privada/do/time/
 
-# Salva diretamente em arquivo temporário
+# Banco local, ou o de DATABASE_URL
 ./scripts/gerar-painel.sh -o /tmp/painel.html
 
-# Validação contratual de schema e colunas (usado na CI)
-./scripts/gerar-painel.sh --teste -o /tmp/painel.html
+# Só conferir, como a CI faz
+./scripts/gerar-painel.sh --teste
 ```
 
-> **Atenção:** Arquivos HTML gerados para inspeção ou teste devem ser salvos em diretórios efêmeros como `/tmp/painel.html`, nunca comitados na pasta `docs/`.
+- **Só totais.** Nenhum nome, e-mail ou identificador de pessoa, casa, vaga ou turno sai do banco. Função com menos de 5
+  profissionais prontos não aparece.
+- **Só leitura.** Tudo numa transação `read only`, na mesma foto do banco.
+- **Confere antes de gerar.** As colunas das 7 visões e 11 totais delas contra uma contagem à parte, feita direto nas
+  tabelas. Se algo não bater, sai com erro e não grava página.
+- **Contas de teste ficam fora.** Além das marcadas (`usuario.demonstracao` e `privado.conta_equipe`), saem as que a
+  [regra das contas de teste](../supabase/operacao/contas-de-teste/LEIA-ME.md) acha. A página diz quantas são. Nada é
+  gravado, e as visões `metrica.*` continuam a contá-las. Por isso o quadro "Conferência" inclui contas de teste.
+- **`--real`** lê a conexão de `~/.config/frila/prod-db-url` (ou de `FRILA_PROD_DB_URL_FILE`), exige `-o` e recusa pasta
+  que o git enxergue: este repositório é público.
 
-O script respeita a variável de ambiente `DATABASE_URL` se estiver definida; caso contrário, conecta-se automaticamente ao contêiner local `supabase_db_frila-backend` ou à porta padrão `54322`.
+Arquivos: `gerar-painel.sh` (roda), `gerar-painel.sql` (os números) e `gerar_painel.py` (a conferência e o HTML). Prova:
+`./scripts/teste-contas-de-teste.sh`.
 
 ---
 
@@ -83,7 +95,11 @@ Para visualização rápida textual ou estruturada em JSON no terminal:
 
 ## 2. Métricas Geradas e Views Existentes
 
-Todas as métricas são lidas estritamente do schema isolado `metrica.*` (com privilégio de leitura concedido exclusivamente a `service_role`, excluindo contas marcadas como demonstração e contas da equipe interna):
+Todas as métricas são lidas estritamente do schema isolado `metrica.*` (com privilégio de leitura concedido exclusivamente a `service_role`, excluindo contas marcadas como demonstração e contas da equipe interna).
+
+`funil_por_estabelecimento` lista também a casa que ficou sem ninguém dentro (todas as contas excluídas). A página semanal
+conta só casa com administrador ativo.
+
 
 | View | Descrição | Colunas |
 |---|---|---|

@@ -10,7 +10,7 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
 - **Prazos:** triagem em até 5 dias úteis. O acesso completo sai em até 15 dias corridos, contados do pedido (LGPD, art. 19, II). Correção e exclusão também saem em até 15 dias corridos, pelo SLA do Frila.
 - O anexo de acesso é gerado pela `exportar-meus-dados` da própria conta. Nunca copiar dado à mão para o corpo do e-mail.
 - Não citar dado de outra pessoa. Também não citar quem denunciou nem quem bloqueou (RN15).
-- **Se houve denúncia sobre a pessoa, a resposta é sempre a mesma, tenha havido ou não:** o bloco "Mais do que o arquivo traz" do Modelo D (Jurídico, 24/12/2026). O arquivo já diz isso a todas as contas, na chave `aviso`. Quem pedir mais recebe resposta de uma pessoa em até 15 dias, com o porquê do que não foi entregue.
+- **Se houve denúncia sobre a pessoa, a resposta é sempre a mesma, tenha havido ou não:** o bloco "Mais do que o arquivo traz" do Modelo D (Jurídico, 24/12/2026). O arquivo já diz isso a todas as contas, na chave `aviso`. A lista da resposta é a da chave `decisoes`: só o que foi retirado, e o que voltou depois de retirado. Nunca se responde se um conteúdo ficou escondido durante uma análise (Jurídico, J23). Quem pedir mais recebe resposta de uma pessoa em até 15 dias, com o porquê do que não foi entregue.
 - Há decisão que só uma pessoa responde. O roteiro está no documento interno.
 - Guardar o pedido e a resposta, que vão na mesma conversa, por 5 anos (`canal-do-titular.md`, 2.9). **Se a pessoa excluir a conta**, vale o 2.9: os e-mails dela saem 15 dias depois da anonimização, e fica só o pedido de exclusão, com a resposta, por 5 anos (decisão da Bússola, 17/11/2026: o 2.9 prevalece sobre esta regra geral).
 

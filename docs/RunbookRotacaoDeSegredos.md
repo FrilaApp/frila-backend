@@ -181,7 +181,7 @@ Qual provedor o Prod usa hoje: o texto de `configurar-smtp-auth.md` diz Resend e
 1. Gere a chave nova no provedor (Azure Content Safety, segundo `moderar-midia/index.ts:476-481`). **A DEFINIR (um sócio)**: quem é dono da conta Azure.
 2. `supabase secrets set` com `AZURE_CONTENT_SAFETY_KEY` (e `AZURE_CONTENT_SAFETY_ENDPOINT` se a região mudar).
 3. **Não apague `MODERACAO_PROVEDOR` nem deixe a variável vazia.** Sem ela a função cai em `local`, que **aprova tudo** (`moderar-midia/index.ts:468`). Hoje não existe guarda em código contra foto ligada com moderador `local` (DEDUZIDO da leitura de `criarProvedor`, `:466-486`). Antes e depois da rotação, confirme que a chave de recurso `foto_de_perfil` está desligada ou que o provedor efetivo é o real.
-4. Confira que uma imagem sintética é processada pelo provedor real e não pelo `local`. NAO MEDIDO: não há consulta pronta para isso; o provedor efetivo aparece no log da função (`supabase functions logs moderar-midia`).
+4. Teste a chave nova com uma imagem sintética e, se a moderação tiver parado, religue: `supabase/operacao/religar-moderacao.md`. Chave recusada pela Azure para a moderação sozinha.
 5. Revogue a chave antiga no provedor.
 
 ### 3.6 Outros segredos (resumo)
