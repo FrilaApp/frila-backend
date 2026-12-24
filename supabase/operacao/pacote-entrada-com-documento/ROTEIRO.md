@@ -29,16 +29,34 @@ exige CPF e o que o iPhone mostra. Consequências:
 - com a chave no cofre, a entrada por documento responde a quem chamar a função, mesmo com os apps desligados;
 - desligar para todos é `desligar.sql`: troca o nome da chave, sem apagar, e volta com `religar.sql`;
 - por plataforma, cada app tem a sua chave: iPhone, a linha acima, por versão mínima (e ela também torna o CPF
-  obrigatório no cadastro de profissional); Android, `FRILA_LOGIN_DOCUMENTO` na montagem; web, `LOGIN_DOCUMENTO`.
+  obrigatório, e por isso precisa ser separada antes de ligar); Android, `FRILA_LOGIN_DOCUMENTO` na montagem; web, `LOGIN_DOCUMENTO`.
 
 ## Condições
-**Para a parte 1 e a função:** ok de um sócio e cópia de segurança do dia.
+**Para a parte 1 e a função, desligadas:** ok de um sócio e cópia de segurança do dia.
 
-**Para a parte 2:** a Política conta o apagamento, no texto exato do Jurídico; as outras condições dele, listadas no
-ADR-004, estão cumpridas; e o ok de um sócio, porque não tem volta completa.
+**Para criar a chave e ligar** (resposta do Jurídico de 24/12/2026: OK com condição; a lista completa está no `frila-docs`,
+`juridico/entrada-com-cpf-cnpj.md`):
 
-**Para criar a chave:** a Política conta o CPF; a resposta do Jurídico sobre o CPF da casa pessoa física foi aplicada;
-as pendências "antes de ligar" do ADR-004 foram fechadas.
+| Nº | Condição | Situação neste pacote |
+|---|---|---|
+| 1 | CPF opcional nos apps, com "Agora não" | Fora do servidor. `documento_profissional_obrigatorio` fica **desligado**; nenhum passo daqui o liga. |
+| 2 | Política, Termos e página "Excluir conta" no mesmo dia | Texto pronto no `frila-docs`. |
+| 3 | O número digitado não fica em registro | Provado em banco local (#822, `scripts/prova-documento-fora-dos-registros.ts`). No real, conferir as linhas `registro do banco` do `conferir.sql`: `log_statement` em `none` ou `ddl`; as durações `log_min_duration_*` em `-1`; `log_parameter_max_length_on_error` em `0`; `auto_explain.log_min_duration` em `-1` ou `10000` ou mais; `pgaudit.log` em `none`. **Diferente: não crie a chave.** |
+| 4 e 5 | O suporte retira o documento, também o contestado | Migração `20261224280000`, #822. |
+| 6 | Limite de tentativas ao informar o documento | A mesma migração. |
+| 7 | Teste do legítimo interesse, registro das operações e formulários das lojas | No `frila-docs`. |
+
+**A migração `20261224280000` entra neste pacote antes de ligar.** Ela ainda não está na `develop`: depois de juntada, ponha a
+versão no fim da lista `1-entrada` do gerador, gere de novo e repita o ensaio. Ela troca `criar_conta` por trecho, e o gerador
+só lê corpo inteiro: o resumo de `criar_conta` depois da parte 1 tem de ser posto à mão, lido no banco do ensaio. Sem ela, a
+parte 1 pode ir ao real, mas a chave não.
+
+**A função também é a do #822:** publique `autenticar-senha` de um commit da `develop` que já o tenha.
+
+Faltam também as condições técnicas do ADR-004, seção "Antes de ligar".
+
+**Parte 2: não aplique por este roteiro.** O apagamento é tratado em outro trabalho, com condições próprias, e as funções
+desta parte ainda vão mudar. Ela fica aqui porque foi escrita e ensaiada junto, e serve de ponto de partida.
 
 ## Passos
 Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOKEN` só na memória da sessão.
@@ -59,7 +77,7 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
    `supabase functions deploy autenticar-senha --project-ref <ref> --use-api`. Sem o nome, a ferramenta publica todas.
 6. **Prova sem a chave,** com conta criada para isso: senha errada, aparelho novo com código, aparelho lembrado e sair,
    no iPhone e na web. Com um CPF inventado, a função responde 503.
-7. **Parte 2,** só com as condições dela: `2-apagamento/copia.sql` (a cópia fica dentro do banco e tem CPF e endereço),
+7. **Parte 2,** quando for a vez dela, com o pacote refeito: `2-apagamento/copia.sql` (a cópia fica dentro do banco e tem CPF e endereço),
    `2-apagamento/aplicar.sql`, `conferir.sql` (`2 de 2`; `0 antes, 6 depois`). Anotar a data: 15 dias depois a rotina
    diária apaga. Até o 14º dia, `apagar-copia.sql` ou, para desistir, `restaurar-casas.sql`.
 8. **PR espelho** das migrações aplicadas para a `main`.
