@@ -53,7 +53,7 @@ FORA_DO_ALCANCE = {
     "listarEspecialidades": "leitura de tabela pelo PostgREST: o corpo é dele, e não de função nossa",
     "exportarTurnos": "devolve text/csv e application/pdf, e não JSON: não há schema para conferir",
     "pedirCodigo": "a resposta não tem corpo",
-    "autenticarSenha": "Edge Function em Deno que orquestra Supabase Auth (GoTrue) e desafio de dispositivo; cobertura em supabase/functions/autenticar-senha/index_test.ts",
+    "autenticarSenha": "Edge Function em Deno que orquestra Supabase Auth (GoTrue) e desafio de dispositivo; cobertura em supabase/functions/autenticar-senha/",
     "confirmarDispositivoOtp": "Edge Function em Deno que valida OTP no Supabase Auth (GoTrue) e emite token de dispositivo; cobertura em supabase/functions/confirmar-dispositivo-otp/index_test.ts",
     "reenviarDispositivoOtp": "Edge Function em Deno que reenvia OTP de desafio via Supabase Auth (GoTrue); cobertura em supabase/functions/reenviar-dispositivo-otp/index_test.ts",
     "definirSenha": "Edge Function em Deno que atualiza senha via Supabase Auth Admin API; cobertura em supabase/functions/definir-senha/index_test.ts",
@@ -85,8 +85,8 @@ VIGIADAS = {
     # O caso que motivou o cartão. Contrato 0.2.28, cartão 1aGJPQK2.
     ("perfilPublico", "404"): "nao_encontrado",
     # Os 15 pares de maior risco (privacidade, dinheiro, exclusão, bloqueio, autorização, operações)
-    ("contatoDoTurno", "403"): "sem_permissao",
-    ("contatoDoTurno", "404"): "nao_encontrado",
+    # 0.2.122: contato_do_turno só recusa (410); os pares 403, 404 e 422 saíram do contrato.
+    ("contatoDoTurno", "410"): "contato_descontinuado",
     ("cancelarPosicao", "409"): "posicao_nao_cancelavel",
     ("cancelarVaga", "409"): "vaga_encerrada",
     ("excluirConta", "409"): "administrador_unico",
@@ -152,7 +152,15 @@ VIGIADAS = {
     ("minhaConta", "404"): "nao_encontrado",
     ("meuPerfilProfissional", "404"): "nao_encontrado",
     ("atualizarPerfilProfissional", "404"): "nao_encontrado",
-    ("criarConta", "409"): "conta_existente",
+    ("criarConta", "409"): ("conta_existente", "documento_ja_em_uso"),
+    ("criarConta", "422"): ("campo_obrigatorio", "documento_invalido"),
+    ("criarConta", "503"): "indisponivel",
+    ("informarDocumento", "401"): "nao_autenticado",
+    ("informarDocumento", "403"): "sem_permissao",
+    ("informarDocumento", "404"): "nao_encontrado",
+    ("informarDocumento", "409"): ("documento_ja_informado", "documento_ja_em_uso"),
+    ("informarDocumento", "422"): ("campo_obrigatorio", "documento_invalido", "perfil_incompativel"),
+    ("informarDocumento", "503"): "indisponivel",
     ("criarPerfilProfissional", "409"): "perfil_ja_existe",
     # Lote 5: mais 15 pares críticos por risco (despacho, suspensão, catálogo e validações de campos)
     ("pedirRevisaoDespacho", "409"): "contestacao_ja_aberta",
@@ -192,7 +200,6 @@ VIGIADAS = {
     ("retirarCandidatura", "422"): "campo_obrigatorio",
     ("reabrirPorAtraso", "422"): "campo_obrigatorio",
     ("confirmarCheckinManual", "422"): "campo_obrigatorio",
-    ("contatoDoTurno", "422"): "campo_obrigatorio",
     ("detalheVaga", "422"): "campo_obrigatorio",
     ("candidatosDaVaga", "422"): "campo_obrigatorio",
     ("republicarVaga", "422"): "campo_obrigatorio",
@@ -203,7 +210,6 @@ VIGIADAS = {
     ("minhasCandidaturas", "422"): "perfil_incompativel",
     ("meusEstabelecimentos", "422"): "perfil_incompativel",
     # Lote 8: mais 15 pares críticos por risco (422 de negócio, 403 e perímetro 401)
-    ("criarConta", "422"): "campo_obrigatorio",
     ("registrarEvento", "422"): "campo_obrigatorio",
     ("escolherCandidato", "401"): "nao_autenticado",
     ("minhasCandidaturas", "401"): "nao_autenticado",
@@ -440,6 +446,7 @@ ISENTAS = {
     ("autenticarSenha", "401"): "credenciais inválidas ou senha não definida são tratadas pela Edge Function autenticar-senha (Deno)",
     ("autenticarSenha", "422"): "validação de e-mail, senha e cabeçalhos é feita pela Edge Function autenticar-senha (Deno)",
     ("autenticarSenha", "429"): "rate limit por e-mail/IP é aplicado pela Edge Function autenticar-senha (Deno + pgTAP 901)",
+    ("autenticarSenha", "503"): "falha fechada do HMAC sem pepper e indisponibilidade/timeout do GoTrue são tratados pela Edge Function Deno, com testes em supabase/functions/autenticar-senha/; fora da colheita SQL",
     ("confirmarDispositivoOtp", "401"): "código OTP inválido ou sessão inválida são tratados pela Edge Function confirmar-dispositivo-otp (Deno)",
     ("confirmarDispositivoOtp", "409"): "desafio já consumido ou estado inválido é tratado pela Edge Function confirmar-dispositivo-otp (Deno + pgTAP 901)",
     ("confirmarDispositivoOtp", "410"): "desafio expirado ou limite de tentativas esgotado é tratado pela Edge Function confirmar-dispositivo-otp (Deno + pgTAP 901)",
@@ -475,6 +482,9 @@ PENDENTES = {
     # nomes de parâmetro do contrato.
     # Escala de evento (0.2.96): o espelho 0.2.100 entra antes da RPC, que chega no PR #537. Sai daqui
     # no PR que a implementa.
+    # Upload de mídia v2 (0.2.119, frila-docs#309): espelho 0.2.120 entra antes da RPC; sai daqui no PR
+    # que implementar solicitar_upload_midia_v2.
+    "solicitarUploadMidiaV2": "upload de mídia v2 (0.2.119, frila-docs#309), ainda sem implementação na develop",
 }
 
 def recusas_declaradas(doc):
@@ -590,6 +600,15 @@ def resolve(schema, doc):
     return schema if isinstance(schema, dict) else {}
 
 
+def codigos(valor):
+    """Normaliza um code ou uma lista de codes aceitos pelo mesmo par de status."""
+    if valor is None:
+        return set()
+    if isinstance(valor, (tuple, list, set)):
+        return set(valor)
+    return {valor}
+
+
 def main():
     doc = carrega_contrato()
     por_op = schemas_por_operacao(doc)
@@ -690,7 +709,8 @@ def main():
                 f"{', '.join(str(v) for v in status_vistos)}"
             )
         elif codigo_esperado is not None and not any(
-            str(st) == esperado and cd == codigo_esperado for st, cd in vistos
+            str(st) == esperado and bool(codigos(codigo_esperado) & codigos(cd))
+            for st, cd in vistos
         ):
             codigos_vistos = [cd for st, cd in vistos if str(st) == esperado]
             promessas_quebradas.append(
@@ -730,7 +750,11 @@ def main():
         and any(str(st) == par[1] for st, _ in observados[par])
         and (
             VIGIADAS[par] is None
-            or any(str(st) == par[1] and cd == VIGIADAS[par] for st, cd in observados[par])
+            or any(
+                str(st) == par[1]
+                and bool(codigos(VIGIADAS[par]) & codigos(cd))
+                for st, cd in observados[par]
+            )
         )
     )
 

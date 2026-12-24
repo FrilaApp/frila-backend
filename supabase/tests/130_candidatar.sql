@@ -8,7 +8,7 @@
 --
 --   RN19  uma posição nunca é confirmada para dois profissionais
 --   RN21  ninguém fica com dois turnos sobrepostos
---   RN10  o contato só existe depois da confirmação, e com prazo
+--   0.2.122  a confirmação não traz contato de ninguém (o Frila não troca contato entre as partes)
 --   RN11  o valor é copiado para o turno, não lido por junção
 --
 -- Ids próprios, começando em `ac000000`: o banco não nasce vazio.
@@ -220,26 +220,25 @@ select is(
   'preenchida',
   'a vaga passa a preenchida quando não sobra posição aberta');
 
--- ── O contato, que é o que o profissional espera ──────────────────────────────
-select is(
-  (select array_agg(k order by k) from r, jsonb_object_keys((select j->'contato' from r)) k),
-  array['nome','telefone','visivel_ate','whatsapp_url'],
-  'o contato vem com os quatro campos do schema Contato');
+-- ── Nenhum contato na confirmação ─────────────────────────────────────────────
+--
+-- Antes (RN10) a resposta trazia nome, telefone, link do WhatsApp e o prazo. Desde a 0.2.122 o Frila não troca
+-- contato entre as partes (decisão de 04/11/2026, issue #396): a chave `contato` fica, com `null`. As cinco
+-- asserções antigas, uma por campo, viraram a prova de que cada um deles não sai.
+select ok((select j ? 'contato' from r),
+  '0.2.122: a chave contato continua na resposta, para o app instalado');
 
-select is((select j->'contato'->>'nome' from r), 'Casa da Corrida',
-  'o nome do contato é o do estabelecimento, não o da pessoa física');
+select is((select j->'contato' from r), 'null'::jsonb,
+  '0.2.122: e vem null, sem objeto de contato');
 
-select is((select j->'contato'->>'telefone' from r), '+5561988880001',
-  'o telefone é o de quem publicou');
+select ok((select j::text not like '%+5561988880001%' from r),
+  '0.2.122: o telefone de quem publicou não sai em lugar nenhum da resposta');
 
-select is((select j->'contato'->>'whatsapp_url' from r), 'https://wa.me/5561988880001',
-  'e o link do WhatsApp sai pronto, sem o + que o wa.me não aceita');
+select ok((select j::text not like '%wa.me%' and j::text not like '%whatsapp%' from r),
+  '0.2.122: nem o link do WhatsApp');
 
--- RN10: o contato tem prazo, e ele é o fim previsto mais 7 dias.
-select is(
-  (select (j->'contato'->>'visivel_ate')::timestamptz from r),
-  (select fim + interval '7 days' from quando),
-  'RN10: o contato vale até 7 dias depois do fim previsto do turno');
+select ok((select j::text not like '%visivel_ate%' from r),
+  '0.2.122: nem prazo de contato');
 
 -- ── Reenviar é seguro ─────────────────────────────────────────────────────────
 --
