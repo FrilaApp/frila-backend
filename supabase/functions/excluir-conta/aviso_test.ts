@@ -7,7 +7,8 @@ import { pecaSemGuarda } from "./aviso.ts";
 import { handler } from "./index.ts";
 
 const CONTA = "a1111111-1111-4000-8000-000000000001";
-const DA_GUARDA = { code: "ZG001", message: "guarda_nao_gravada", detail: "vaga", where: "Rua Sintética 38", query: "select 1" };
+const DA_GUARDA = { code: "ZG001", message: "guarda_nao_gravada", detail: "vaga", hint: "ligacao_verificada", where: "Rua Sintética 38", query: "select 1" };
+const DA_GUARDA_NV = { ...DA_GUARDA, hint: "ligacao_nao_verificada" };
 type Global = { EdgeRuntime?: { waitUntil(t: Promise<unknown>): void } };
 
 /** Pede a exclusão com o banco falhando com `erro`. `enviar` faz o papel do SMTP. */
@@ -69,6 +70,7 @@ Deno.test("guarda: o aviso leva o código da conta e o tipo da peça, sem conte�
     assertEquals(emails[0].para, "casos@frila.test");
     assertEquals(emails[0].assunto, "[Frila] Exclusão de conta não concluída");
     assert(emails[0].texto.includes(`Conta: ${CONTA}\nTipo da peça: vaga\n`));
+    assert(!emails[0].texto.includes("não verificada"), "ligação conferida não leva a linha de não verificada");
     assert(!/Sintética|select|guarda_nao_gravada/.test(JSON.stringify(emails)));
     Deno.env.set("EMAIL_CASOS", "não é e-mail");
     assertEquals((await pedir(DA_GUARDA)).emails[0].para, "suporte@frilabr.com");
@@ -76,6 +78,15 @@ Deno.test("guarda: o aviso leva o código da conta e o tipo da peça, sem conte�
     Deno.env.delete("EMAIL_CASOS");
     Deno.env.delete("EMAIL_EQUIPE");
   }
+});
+
+Deno.test("guarda: consulta de caso/ordem falhou — o aviso diz 'ligação não verificada', e a resposta ao app é a mesma", async () => {
+  const verificada = await pedir(DA_GUARDA);
+  const naoVerif = await pedir(DA_GUARDA_NV);
+  assertEquals(naoVerif.resposta, verificada.resposta);
+  assert(naoVerif.emails[0].texto.includes("Ligação não verificada"));
+  assert(naoVerif.emails[0].texto.includes("Conta: ") && naoVerif.emails[0].texto.includes("Tipo da peça: vaga"));
+  assert(!JSON.stringify(naoVerif.emails).toLowerCase().includes("select 1"), "o aviso não leva o conteúdo do erro");
 });
 
 Deno.test("guarda: a resposta não espera o aviso", async () => {
@@ -102,7 +113,8 @@ Deno.test("guarda: o aviso que falha tenta mais uma vez, não muda a resposta, e
 });
 
 Deno.test("guarda: só o ZG001 é da guarda, e um tipo de peça fora do formato não vai para o e-mail", () => {
-  assertEquals(pecaSemGuarda(DA_GUARDA), "vaga");
-  assertEquals(pecaSemGuarda({ code: "ZG001", detail: "Rua Sintética 38" }), "desconhecida");
+  assertEquals(pecaSemGuarda(DA_GUARDA), { peca: "vaga", verificada: true });
+  assertEquals(pecaSemGuarda(DA_GUARDA_NV), { peca: "vaga", verificada: false });
+  assertEquals(pecaSemGuarda({ code: "ZG001", detail: "Rua Sintética 38" }), { peca: "desconhecida", verificada: true });
   assertEquals([{ code: "PGRST" }, { code: "40P01", detail: "vaga" }, null, new Error("x")].map(pecaSemGuarda), [null, null, null, null]);
 });

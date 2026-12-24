@@ -9,11 +9,15 @@ import { criarEnvioSmtp, Enviar, lerConfiguracaoSmtp, validarDestinatario } from
 
 const CAIXA_DE_SUPORTE = "suporte@frilabr.com";
 
-/** O tipo da peça, se a falha foi a da guarda; nulo em qualquer outra. */
-export function pecaSemGuarda(erro: unknown): string | null {
-  const { code, detail } = (erro ?? {}) as { code?: unknown; detail?: unknown };
+/**
+ * A peça da guarda que barrou a exclusão, se a falha foi essa; nulo em qualquer outra. `verificada` diz se a consulta de
+ * caso/ordem rodou (true) ou falhou e a peça foi tratada como ligada por precaução (false, "ligação não verificada").
+ */
+export function pecaSemGuarda(erro: unknown): { peca: string; verificada: boolean } | null {
+  const { code, detail, hint } = (erro ?? {}) as { code?: unknown; detail?: unknown; hint?: unknown };
   if (code !== "ZG001") return null;
-  return typeof detail === "string" && /^[a-z]{1,20}$/.test(detail) ? detail : "desconhecida";
+  const peca = typeof detail === "string" && /^[a-z]{1,20}$/.test(detail) ? detail : "desconhecida";
+  return { peca, verificada: hint !== "ligacao_nao_verificada" };
 }
 
 // A mesma regra da `caixaDosCasos`, que não dá para importar: o arquivo dela exige o segredo do agendador ao carregar.
@@ -23,7 +27,12 @@ function caixaDosCasos(): string {
 }
 
 /** Nunca lança. Sem conseguir avisar, o pedido continua em `privado.pedidos_de_exclusao_pendentes()`. */
-export async function avisarExclusaoParada(conta: string, peca: string, injetado?: Enviar): Promise<void> {
+export async function avisarExclusaoParada(
+  conta: string,
+  peca: string,
+  verificada: boolean,
+  injetado?: Enviar,
+): Promise<void> {
   let codigo: string | undefined;
   try {
     const smtp = injetado ? null : lerConfiguracaoSmtp();
@@ -41,6 +50,7 @@ export async function avisarExclusaoParada(conta: string, peca: string, injetado
           "",
           `Conta: ${conta}`,
           `Tipo da peça: ${peca}`,
+          ...(verificada ? [] : ["Ligação não verificada: a consulta de caso ou ordem falhou, e a peça foi tratada como ligada."]),
           "",
           "O que fazer: supabase/operacao/concluir-exclusao-que-nao-se-concluiu.md",
           "Não responda à pessoa sobre o motivo.",

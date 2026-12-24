@@ -2,7 +2,9 @@
 
 Quando usar: chegou à caixa dos casos o aviso **"Exclusão de conta não concluída"**, com o código da conta e o tipo da peça, e a pessoa não conseguiu excluir a conta em 24 horas.
 
-O que aconteceu: ao excluir a conta, um texto ligado a uma apuração ou a uma ordem de autoridade tinha de ser copiado para a guarda, e nem a cópia nem a pendência se gravaram. A exclusão inteira voltou atrás: nada foi apagado, e a pessoa ainda entra no app e pode tentar de novo.
+O que aconteceu: ao excluir a conta, um texto que **pode** estar ligado a uma apuração ou a uma ordem de autoridade tinha de ser copiado para a guarda, e nem a cópia nem a pendência se gravaram. A exclusão inteira voltou atrás: nada foi apagado, e a pessoa ainda entra no app e pode tentar de novo. A exclusão só é barrada quando a peça está ligada a um caso ou a uma ordem, ou quando a consulta dessa ligação falhou e não deu para saber; nesse último caso o aviso diz **"ligação não verificada"**. Nada fica gravado na conta como "ligada": cada tentativa (da pessoa ou da equipe) consulta de novo.
+
+**A ordem importa: primeiro conferir a ligação e guardar, só então concluir.** O passo 4 abaixo faz isso sozinho — `privado.excluir_conta` roda os mesmos gatilhos, que consultam a ligação e copiam para a guarda o que estiver ligado, antes de apagar. Por isso o passo 3 (ensaio) tem de passar antes: se a cópia da guarda não funciona, não conclua.
 
 ## Regras
 
@@ -47,9 +49,9 @@ SQL
 - `guarda_nao_gravada`: a falha continua. Volte ao passo 1.
 - `administrador_unico`: a pessoa é a única administradora de uma casa com mais gente. Não é este caso: peça que ela passe a administração antes, como o app já pede.
 
-## 4. Concluir
+## 4. Concluir (consulta a ligação, guarda e conclui, numa transação só)
 
-Os dados e o acesso saem numa transação só, como na `excluir-conta`: ou sai tudo, ou nada.
+Os dados e o acesso saem numa transação só, como na `excluir-conta`: ou sai tudo, ou nada. Nesta mesma transação, os gatilhos consultam de novo se a peça está ligada a um caso ou a uma ordem e copiam para a guarda o que estiver — primeiro guardar, só então apagar. Com o passo 3 passando, isto corre sem barrar.
 
 ```bash
 psql -v ON_ERROR_STOP=1 -v uid="<código da conta>" <<'SQL'

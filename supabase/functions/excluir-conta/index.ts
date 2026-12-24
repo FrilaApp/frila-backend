@@ -334,8 +334,8 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
   } catch (err: unknown) {
     // A resposta é a mesma de qualquer outra falha, e não espera o aviso: nem o corpo nem a demora dizem o motivo.
     const avisar = async (falha: unknown) => {
-      const peca = pecaSemGuarda(falha);
-      if (peca) await avisarExclusaoParada(userId, peca, deps?.enviar);
+      const g = pecaSemGuarda(falha);
+      if (g) await avisarExclusaoParada(userId, g.peca, g.verificada, deps?.enviar);
     };
     if (err instanceof SemRespostaDoBanco) {
       // Passou do teto, mas ainda pode se concluir: se a conta sair, a ligação com a Apple sai também.

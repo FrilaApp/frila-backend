@@ -135,14 +135,15 @@ select is((select nunca_antes_de from privado.guarda_da_apuracao where origem_id
 
 -- O que a excluir-conta faz: os dados e o acesso, tudo ou nada. Devolve 'ok' ou o erro com o tipo da peça.
 create function pg_temp.exclui(n int) returns text language plpgsql as $$
-declare v_peca text;
+declare v_peca text; v_hint text;
 begin
   perform privado.excluir_conta(pg_temp.id(n));
   delete from auth.users where id = pg_temp.id(n);
   return 'ok';
 exception when others then
-  get stacked diagnostics v_peca = pg_exception_detail;
-  return sqlstate || ' ' || v_peca;
+  get stacked diagnostics v_peca = pg_exception_detail, v_hint = pg_exception_hint;
+  -- 'verificada' quando a consulta de caso/ordem rodou; 'nao_verificada' quando ela falhou (pedido 40).
+  return sqlstate || ' ' || v_peca || ' ' || replace(coalesce(v_hint, '-'), 'ligacao_', '');
 end $$;
 
 -- ── F. Não dá para saber se há caso; e nem a pendência se grava ────────────────
@@ -186,7 +187,7 @@ alter table public.ocorrencia rename column chamada_id to chamada_id_993;
 create or replace function pg_temp.quebra() returns trigger language plpgsql as $$ begin raise exception 'falha sintética'; end $$;
 create trigger quebra before insert on privado.guarda_pendente for each row execute function pg_temp.quebra();
 select throws_ok(format('update public.vaga set local = %L where id = %L', '[removido por exclusão de conta]', pg_temp.id(36)), 'P0001', 'falha sintética', 'F3 se nem a pendência se grava, a rotina para sem apagar');
-select is(pg_temp.exclui(12), 'ZG001 email', 'F3b e sem dar para saber se há caso ou ordem, a exclusão da conta também não se conclui');
+select is(pg_temp.exclui(12), 'ZG001 email nao_verificada', 'F3b sem dar para saber (a consulta falha), trata como ligada e não conclui; o aviso dirá ligação não verificada');
 drop trigger quebra on privado.guarda_pendente;
 alter table public.ocorrencia rename column chamada_id_993 to chamada_id;
 select is(pg_temp.rotina(), '[]'::jsonb, 'F4 na rotina seguinte, dá para saber');
@@ -219,13 +220,13 @@ create function pg_temp.retrato(n int) returns text language sql as $$
 create temp table retratos as select n, pg_temp.retrato(n) as r from unnest(array[5, 6, 13]) n;
 alter table privado.guarda_da_apuracao add constraint falha_sintetica check (false) not valid;
 create trigger quebra before insert on privado.guarda_pendente for each row execute function pg_temp.quebra();
-select is(pg_temp.exclui(5), 'ZG001 vaga', 'G1 ligada a um caso, a exclusão não se conclui, e o erro só diz o tipo da peça');
-select is(pg_temp.exclui(6), 'ZG001 vaga', 'G2 ligada a uma ordem, também não');
-select is(pg_temp.exclui(13), 'ZG001 nome', 'G3 nem quando a peça é o nome, que sai no fim da exclusão');
+select is(pg_temp.exclui(5), 'ZG001 vaga verificada', 'G1 ligada a um caso, a exclusão não se conclui, e o erro só diz o tipo da peça');
+select is(pg_temp.exclui(6), 'ZG001 vaga verificada', 'G2 ligada a uma ordem, também não');
+select is(pg_temp.exclui(13), 'ZG001 nome verificada', 'G3 nem quando a peça é o nome, que sai no fim da exclusão');
 select is((select string_agg(n::text, ' ' order by n) from retratos where r = pg_temp.retrato(n)), '5 6 13', 'G4 e nada mudou: o cadastro, a casa, a vaga, a foto, o acesso e os arquivos a apagar');
 -- A peça sem caso nem ordem nem chega a ser copiada: para a falha alcançar também a dela, quem falha é a função inteira.
 alter function privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz) rename to guardar_peca_993;
-select is(pg_temp.exclui(7), 'ok', 'G5 sem caso nem ordem, a exclusão da casa segue');
+select is(pg_temp.exclui(7), 'ok', 'G5 limite 1: a consulta responde não-ligada e a exclusão da casa segue, mesmo na falha dupla');
 select is(pg_temp.exclui(14), 'ok', 'G6 e a do profissional também');
 select is(pg_temp.textos(40) || ' ' || (select count(*) from auth.users where id in (pg_temp.id(7), pg_temp.id(14))), '[removido por exclusão de conta]|[removido por exclusão de conta] 0', 'G7 com o texto fora do app e o acesso encerrado');
 alter function privado.guardar_peca_993(text, uuid, uuid, jsonb, timestamptz) rename to guardar_peca;

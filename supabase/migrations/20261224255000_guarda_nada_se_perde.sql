@@ -171,6 +171,7 @@ declare
   v_ate      timestamptz := privado.agora() + case when v_exclusao then interval '15 days' else interval '0' end;
   v_dados    jsonb;
   v_ligada   boolean;
+  v_consultou boolean;
 begin
   -- A chamada cujo recado ainda está pendente não se apaga: sem ela, não dá mais para saber de que caso o recado é.
   if tg_op = 'DELETE' and pg_trigger_depth() = 1 then
@@ -204,16 +205,21 @@ begin
         if not v_exclusao and v_origem not in ('nome', 'email') then
           raise;
         end if;
-        -- Na exclusão, só a peça ligada a um caso ou a uma ordem a segura. Sem dar para saber, conta como ligada: a pessoa tenta de
-        -- novo, e o texto apagado não volta.
+        -- Na exclusão, só a peça ligada a um caso ou a uma ordem a segura. Se a consulta responde "não está ligada", a exclusão
+        -- segue. Se a consulta FALHA (não dá para saber), conta como ligada: a pessoa tenta de novo, e o texto apagado não volta.
+        -- Cada tentativa consulta de novo; nada fica gravado como "ligada" na conta.
         begin
           v_ligada := cardinality(privado.casos_que_prendem(v_origem, old.id)) + cardinality(privado.ordens_que_prendem(v_origem, old.id)) > 0;
+          v_consultou := true;
         exception when others then
           v_ligada := true;
+          v_consultou := false;
         end;
         if v_ligada then
-          -- A excluir-conta reconhece o ZG001, avisa a equipe e responde à pessoa como em qualquer outra falha.
-          raise exception 'guarda_nao_gravada' using errcode = 'ZG001', detail = v_origem;
+          -- A excluir-conta reconhece o ZG001, avisa a equipe e responde à pessoa como em qualquer outra falha. O hint diz se a
+          -- ligação foi conferida ou não, só para o aviso interno; não muda a resposta ao app.
+          raise exception 'guarda_nao_gravada' using errcode = 'ZG001', detail = v_origem,
+            hint = case when v_consultou then 'ligacao_verificada' else 'ligacao_nao_verificada' end;
         end if;
         return case when tg_op = 'DELETE' then old else null end;
       end;
