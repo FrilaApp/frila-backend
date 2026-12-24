@@ -482,9 +482,8 @@ loja, de pessoa ou de decisão fora do repositório **não foi remedido em 23/11
    válido no ambiente. Não remedido em 23/11/2026.
 4. **Revisão da Júlia:** revisão da lista de termos bloqueados do filtro de texto ofensivo (`ggEzge6h`). Não remedido
    em 23/11/2026.
-5. **Segredos do Vault no `frila-prod` (08/11):** criar `documento_pepper` (uma vez, com cópia no cofre: girar invalida a
-   deduplicação da RN14) e `storage_url`; antes de `storage_jwt_secret`, medir no Prod o `alg` do token que o Storage
-   emite (o formato foi medido só no local). Era pré-requisito de ligar `foto_de_perfil` e de adotar a RN14 no app.
+5. **Segredos do Vault no `frila-prod` (08/11):** `storage_url` e `storage_jwt_secret` não se criam
+   (`docs/VerificacaoDeIdentidade.md`, seção 6). Eram pré-requisito de ligar `foto_de_perfil` e de adotar a RN14 no app.
    **A RN14 saiu do produto em 19/11/2026** (decisão do Cauê, `produto/AGORA.md`; função receptora do #578 revertida no #580),
    então "adotar a RN14 no app" deixou de ser motivo para este item; o `documento_pepper` só importa se a decisão mudar.
    O Vault do Prod **não foi remedido em 23/11/2026**: o `produto/AGORA.md` descreve a chave `foto_de_perfil` ligada no Prod
