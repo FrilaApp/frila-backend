@@ -436,8 +436,8 @@ select is(
   (pg_temp.como((select zelia from ids), format(
      $$ select to_jsonb(count(*)) from public.ocorrencia o where o.id = %L $$,
      (select j->>'ocorrencia_id' from d2))))::int,
-  1,
-  'quem denunciou lê a própria denúncia');
+  0,
+  'quem denunciou também não a lê pela tabela (20261224293000)');
 
 -- ── 8. denunciar: recusas ─────────────────────────────────────────────────────
 

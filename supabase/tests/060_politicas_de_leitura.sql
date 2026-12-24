@@ -394,14 +394,14 @@ select is(
 select is(
   pg_temp.contar_como('22222222-0000-0000-0000-000000000001',
     'select count(*)::int from public.ocorrencia'),
-  1,
-  'quem abriu a ocorrência a lê');
+  0,
+  'nem quem abriu a ocorrência a lê pela tabela: a leitura é pela função (20261224293000)');
 
 select is(
   pg_temp.contar_como('11111111-0000-0000-0000-000000000002',
     'select count(*)::int from public.ocorrencia'),
-  1,
-  'RN13: e o suspenso lê a própria suspensão, com o motivo e o caminho para contestar');
+  0,
+  'nem o suspenso: ele lê a suspensão por situacao_da_conta (520)');
 
 select is(
   pg_temp.contar_como('11111111-0000-0000-0000-000000000003',
