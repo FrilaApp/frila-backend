@@ -80,6 +80,35 @@ Deno.test("autenticar-social: iniciar_pkce cria transação vinculada ao provedo
   assertEquals(url.searchParams.get("code_challenge_method"), "s256");
 });
 
+Deno.test("autenticar-social: iniciar_pkce pede a escolha da conta só no Google", async () => {
+  for (const [provedor, esperado] of [["google", "select_account"], ["apple", null]] as const) {
+    const req = new Request("https://local/functions/v1/autenticar-social", {
+      method: "POST",
+      headers: await cabecalhosWeb("203.0.113.77"),
+      body: JSON.stringify({
+        provedor,
+        fluxo: "iniciar_pkce",
+        plataforma: "web",
+        code_challenge: "c".repeat(43),
+        redirect_to: `https://frila-web-dev.frilabr.workers.dev/app/entrar/${provedor}/retorno`,
+      }),
+    });
+
+    const res = await tratarAutenticarSocial(req, {
+      supabaseUrl: "https://proj.supabase.co",
+      anonKey: "anon-test",
+      opcoesIp: OPCOES_IP,
+      db: dbStub(),
+      loginSocialAtivo: true,
+    });
+
+    assertEquals(res.status, 200);
+    const url = new URL((await res.json()).url_autorizacao);
+    assertEquals(url.searchParams.get("provider"), provedor);
+    assertEquals(url.searchParams.get("prompt"), esperado);
+  }
+});
+
 Deno.test("autenticar-social: PKCE Web com B-116 válido consome transação, conclui sessão verificada e renova JWT", async () => {
   const chamadas: string[] = [];
   const chavesRate: string[] = [];
