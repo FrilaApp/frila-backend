@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-984';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(255);
+select plan(256);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -411,12 +411,13 @@ select is((select recado from public.chamada where id = pg_temp.id(41)), 'Recado
 update public.profissional set apresentacao = 'Texto sintético novo' where id = pg_temp.id(112);
 create trigger quebra_984 before update on public.profissional for each row execute function pg_temp.quebra();
 select is(pg_temp.denunciar('sep3', 14, pg_temp.pessoa(12, '{"conteudo": "texto_perfil"}')), 'false', 'J14 partida: o texto ficou no ar');
+select ok(pg_temp.separar('sep3')::jsonb @> '{"separada": true, "mudou": true, "conteudo_oculto": false}' and pg_temp.separar('sep3') like '%NADA FOI ESCONDIDO%', 'J14b separar com o servidor falhando: a separação vale, e a resposta grita');
 drop trigger quebra_984 on public.profissional;
 select ok(pg_temp.separar('sep3') like '%"conteudo_oculto": true%', 'J15 separar tira o conteúdo do ar');
 select is((select apresentacao from public.profissional where id = pg_temp.id(112)), null, 'J15b de verdade');
 select is(pg_temp.correio(), 'nada', 'J16 sem avisar ninguém');
 select pg_temp.denunciar('sepcomum', 15, pg_temp.casa('{"motivo": "outro"}'));
-select ok(pg_temp.separar('sepcomum')::jsonb @> '{"separada": true, "conteudo_oculto": false}' and pg_temp.separar('sepcomum') like '%O CONTEÚDO CONTINUA NO AR%', 'J17 denúncia de motivo comum também se separa; sem conteúdo apontado, a resposta grita que ele continua no ar');
+select ok(pg_temp.separar('sepcomum')::jsonb @> '{"separada": true, "conteudo_oculto": false}' and pg_temp.separar('sepcomum') like '%NADA FOI ESCONDIDO%', 'J17 denúncia de motivo comum também se separa; sem conteúdo apontado, a resposta grita que nada foi escondido');
 select is(privado.dados_do_email(pg_temp.oc('sepcomum')) ->> 'separada', 'true', 'J17b e o recebimento dela vira o recibo neutro');
 select privado.mudar_denuncia_urgente(false, 'Teste sintético');
 select pg_temp.denunciar('sepdes', 14, pg_temp.casa(jsonb_build_object('conteudo', 'recado_chamada', 'chamada_id', pg_temp.id(41))) || '{"alvo_tipo": "estabelecimento"}');

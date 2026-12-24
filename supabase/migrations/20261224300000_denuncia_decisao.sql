@@ -475,10 +475,19 @@ begin
 
   -- Separar é uma pessoa agindo: esconde sempre, com a chave ligada ou não, e também a foto denunciada por motivo comum.
   if v_separa and not privado.denuncia_esconde(v_id) then
+    -- Só na denúncia sem conteúdo dito, que ninguém decide: nas outras, a primeira trava é a do conteúdo.
     insert into privado.denuncia_detalhe as d (ocorrencia_id, conteudo)
-    select o.id, 'foto_perfil' from public.ocorrencia o where o.id = v_id and o.midia_id is not null
-    on conflict on constraint denuncia_detalhe_pkey do update set conteudo = coalesce(d.conteudo, excluded.conteudo);
-    v_e.id := privado.esconder_conteudo(v_id);
+    select o.id, 'foto_perfil' from public.ocorrencia o
+     where o.id = v_id and o.midia_id is not null
+       and not exists (select 1 from privado.denuncia_detalhe x where x.ocorrencia_id = o.id and x.conteudo is not null)
+    on conflict on constraint denuncia_detalhe_pkey do update set conteudo = excluded.conteudo;
+    -- Falhar ao esconder não desfaz a separação: os e-mails ficam seguros, e a resposta avisa.
+    begin
+      v_e.id := privado.esconder_conteudo(v_id);
+    exception when others then
+      v_e.id := null;
+      raise warning 'separar: o conteúdo não foi escondido (%)', sqlstate;
+    end;
   else
     select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = v_id;
     if found then
@@ -528,11 +537,11 @@ begin
                            from public.ocorrencia o left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
                           where o.id = v_id or d.escondido_id = v_e.id))
     || case when v_separa and not privado.denuncia_esconde(v_id)
-            then jsonb_build_object('ATENCAO', 'O CONTEÚDO CONTINUA NO AR. A denúncia não aponta um conteúdo que o servidor consiga esconder: tire-o do ar à mão, agora.')
+            then jsonb_build_object('ATENCAO', 'NADA FOI ESCONDIDO. O servidor não conseguiu, ou a denúncia não diz qual é o conteúdo. Confira agora e, se estiver no ar, tire à mão.')
             else '{}'::jsonb end;
 end $$;
 comment on function privado.operacao_separar_denuncia(uuid, text, uuid, boolean) is
-  'A equipe olhou o caso. separar verdadeiro: criança ou adolescente; o conteúdo fica escondido, quem publicou não recebe nada, quem denunciou recebe só o recibo neutro, a decisão comum é recusada e o alerta sai. Falso: não é; o caso segue o caminho comum, e o aviso segurado a quem publicou sai. Vale para todas as denúncias do mesmo conteúdo. A resposta diz o que já tinha saído para cada lado, com a hora, e avisa em ATENCAO se o conteúdo continua no ar.';
+  'A equipe olhou o caso. separar verdadeiro: criança ou adolescente; o conteúdo fica escondido, quem publicou não recebe nada, quem denunciou recebe só o recibo neutro, a decisão comum é recusada e o alerta sai. Falso: não é; o caso segue o caminho comum, e o aviso segurado a quem publicou sai. Vale para todas as denúncias do mesmo conteúdo. A resposta diz o que já tinha saído para cada lado, com a hora, e avisa em ATENCAO se nada foi escondido.';
 
 -- ── 6. Nenhum encerramento passa por cima da decisão ──────────────────────────
 

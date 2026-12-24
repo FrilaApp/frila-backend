@@ -56,7 +56,8 @@ DB=${DB_CONTAINER:-supabase_db_frila-backend}
 
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
 
-if ! psql -tAc 'select 1' >/dev/null 2>&1; then
+# Sem fechar a entrada, este teste engoliria o que se digita mais adiante.
+if ! psql -tAc 'select 1' </dev/null >/dev/null 2>&1; then
   echo "Banco '$DB' não responde. Suba com 'supabase start' ou aponte DB_CONTAINER." >&2
   exit 2
 fi
