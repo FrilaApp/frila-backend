@@ -27,6 +27,9 @@ export interface DadosDaOcorrencia {
   // Só na denúncia de motivo com prazo em lei (0.2.139): até quando decidir, e se o conteúdo já saiu do ar.
   decidir_ate?: string;
   conteudo_oculto?: boolean;
+  // O caso segue um roteiro próprio: quem denunciou recebe só um recibo. Ou o aviso a quem publicou espera a leitura da equipe.
+  separada?: boolean;
+  aviso_segurado?: boolean;
 }
 
 export interface Mensagem {
@@ -87,6 +90,12 @@ export function categoria(motivo: string): string {
 
 const ASSINATURA = "Equipe Frila\nfrilabr.com";
 
+// A primeira linha também aparece na tela bloqueada. Ela e o assunto não dizem do que se trata.
+function aberturaDoProtocolo(ocorrenciaId: string): string {
+  return `Olá! Este e-mail é da equipe do Frila e trata do protocolo ${protocoloCurto(ocorrenciaId)}. Se puder, leia os detalhes abaixo em um lugar reservado.`;
+}
+const ABERTURA_DE_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Os detalhes estão logo abaixo.";
+
 // ── Denúncia (RF26, RN13) ─────────────────────────────────────────────────────
 
 // O prazo de `privado.denuncia_decidir_ate`, em horas desde a abertura: 2, 6 ou 24. Nulo nos motivos sem prazo em lei.
@@ -95,6 +104,8 @@ function horasDoPrazoEmLei(d: DadosDaOcorrencia): number | null {
   const horas = Math.round((Date.parse(d.decidir_ate) - Date.parse(d.criada_em)) / 3_600_000);
   return Number.isFinite(horas) ? horas : null;
 }
+
+const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurídico e o Cauê.";
 
 // Fora dos motivos com prazo em lei, o prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que
 // tem 5 dias úteis. O modelo não sabe se há foto; em `outro`, diz os dois. Motivo desconhecido vale 24 horas.
@@ -126,6 +137,8 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
         ]
         : [`Prazo: até ${horas} horas da abertura (${limite})`]),
       ...(d.conteudo_oculto === undefined ? [] : [d.conteudo_oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho."]),
+      ...(d.separada ? [ROTEIRO_PROPRIO] : []),
+      ...(d.aviso_segurado ? ["Quem publicou ainda não foi avisado: olhe o conteúdo e decida, ou libere o aviso."] : []),
       "",
       "O relato não vai por e-mail. Abra a ocorrência pelo protocolo para lê-lo.",
       "",
@@ -139,18 +152,24 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
   const horas = horasDoPrazoEmLei(d);
 
-  // Motivo com prazo em lei: o texto T11 de frila-docs, juridico/textos-da-denuncia-urgente.md. O link para acompanhar entra com a página dele.
-  if (horas !== null) {
+  // Os textos T11 e o recibo de frila-docs, juridico/textos-da-denuncia-urgente.md. O link para acompanhar entra com a página dele.
+  if (d.separada || horas !== null) {
     return {
-      assunto: `Recebemos sua denúncia · protocolo ${curto}`,
+      assunto: `Recebemos o seu aviso, protocolo ${curto}`,
       texto: [
-        `Recebemos a sua denúncia, protocolo ${d.ocorrencia_id}. ` +
-        (d.conteudo_oculto
-          ? `O conteúdo já saiu do ar, e uma pessoa da equipe decide em até ${horas} horas. `
-          : `A equipe já foi avisada e responde em até ${horas} horas. `) +
-        "Não contamos a quem publicou quem fez a denúncia.",
+        aberturaDoProtocolo(d.ocorrencia_id),
         "",
-        "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
+        ...(d.separada
+          ? [`Recebemos o seu aviso, protocolo ${curto}. Uma pessoa da equipe vai olhar com prioridade. Guarde este número.`]
+          : [
+            `Recebemos a sua denúncia, protocolo ${curto}. ` +
+            (d.conteudo_oculto
+              ? `O conteúdo já saiu do ar, e uma pessoa da equipe decide em até ${horas} horas. `
+              : `A equipe já foi avisada e responde em até ${horas} horas. `) +
+            "Não contamos a quem publicou quem fez a denúncia.",
+            "",
+            "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
+          ]),
         "",
         ASSINATURA,
       ].join("\n"),
@@ -176,9 +195,9 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
 
 // ── Conteúdo escondido e decisão (0.2.139) ────────────────────────────────────
 //
-// Os textos T10, T12, T13 e T14 de frila-docs, juridico/textos-da-denuncia-urgente.md. Quem publicou lê o conteúdo, a regra e como
-// contestar, e nunca que houve denúncia: por isso o protocolo só vai a quem denunciou. A contestação é pela caixa de suporte, que
-// também é o endereço de resposta destes e-mails.
+// Os textos T10, T12, T13, T14 e os de quando não há conteúdo no ar, de frila-docs, juridico/textos-da-denuncia-urgente.md. Quem publicou
+// lê o conteúdo, a regra e como contestar, e nunca que houve denúncia: por isso o protocolo só vai a quem denunciou. A contestação é
+// pela caixa de suporte, que também é o endereço de resposta destes e-mails.
 
 const ONDE_CONTESTAR = "suporte@frilabr.com";
 
@@ -200,71 +219,110 @@ const REGRAS: Record<string, string> = {
   violencia_mulher: "proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa",
 };
 
+// Recado e motivo de cancelamento quase só uma pessoa leu: dizer o lugar apontaria quem avisou.
 function conteudoPublicado(d: DadosDaDecisao): string | null {
   switch (d.conteudo) {
     case "foto_perfil":
       return "a sua foto de perfil";
     case "texto_perfil":
-      return "o seu texto no seu perfil";
+      return "o texto do seu perfil";
     case "texto_vaga":
-      return d.inicio_em ? `o seu texto na vaga de ${formatarInstante(d.inicio_em).slice(0, 10)}` : "o seu texto na vaga";
+      return d.inicio_em ? `o texto da sua vaga de ${formatarInstante(d.inicio_em).slice(0, 10)}` : "o texto da sua vaga";
     case "recado_chamada":
-      return "o seu texto no recado da chamada";
     case "motivo_cancelamento":
-      return "o seu texto no motivo do cancelamento";
+      return "um texto seu no Frila";
     default:
       return null;
   }
 }
 
+const CONTESTE = `conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`;
+
+// O que fazer quando o conteúdo está em outro site ou aplicativo.
+const FORA_DO_FRILA = [
+  "1. Denuncie no próprio site ou aplicativo onde ele está. Procure a opção de imagem íntima ou de violência.",
+  "2. Guarde o link, a data e o nome do perfil. Se aparecer alguém com menos de 18 anos, não salve nem copie a imagem.",
+  "3. Registre ocorrência na Polícia Civil.",
+  "4. Se for imagem íntima sua, feita quando você já tinha 18 anos, o StopNCII ajuda a barrar cópias, de graça e sem você enviar a imagem: https://stopncii.org/?lang=pt-br",
+  "5. Se a pessoa tiver menos de 18 anos, ligue 100 (Disque 100).",
+  "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, grátis, a qualquer hora.",
+];
+
 // Nulo quando falta um dado: melhor não enviar do que enviar uma frase quebrada.
 export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
-  const mensagem = (assunto: string, corpo: string): Mensagem => ({ assunto, texto: [corpo, "", ASSINATURA].join("\n") });
+  return d.modelo.startsWith("denuncia_") ? decisaoParaQuemDenunciou(d) : avisoParaQuemPublicou(d);
+}
 
-  if (d.modelo === "denuncia_retirado" || d.modelo === "denuncia_mantido") {
-    if (!d.protocolo || !d.motivo) return null;
-    const assunto = `Decisão da sua denúncia · protocolo ${protocoloCurto(d.protocolo)}`;
-    const abertura = `A equipe analisou a denúncia de protocolo ${d.protocolo} e`;
-    return d.modelo === "denuncia_retirado"
-      ? mensagem(assunto, `${abertura} retirou o conteúdo do ar. Motivo: ${d.motivo}. Se você discorda de algo nesta decisão, conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`)
-      : mensagem(assunto, `${abertura} manteve o conteúdo no ar. Motivo: ${d.motivo}. Se você discorda, conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`);
-  }
+function decisaoParaQuemDenunciou(d: DadosDaDecisao): Mensagem | null {
+  if (!d.protocolo || (!d.motivo && d.modelo !== "denuncia_fora")) return null;
+  const curto = protocoloCurto(d.protocolo);
+  const corpos: Record<string, string[]> = {
+    denuncia_retirado: [
+      `A equipe analisou a denúncia de protocolo ${curto} e retirou o conteúdo do ar. Motivo: ${d.motivo}. Se você discorda de algo nesta decisão, ${CONTESTE}`,
+    ],
+    denuncia_mantido: [`A equipe analisou a denúncia de protocolo ${curto} e manteve o conteúdo no ar. Motivo: ${d.motivo}. Se você discorda, ${CONTESTE}`],
+    denuncia_apagado: [
+      `A equipe terminou a análise do protocolo ${curto} e não encontrou descumprimento das Regras da Comunidade. Motivo: ${d.motivo}. ` +
+      `O conteúdo que você apontou não está mais no Frila. Se você discorda, ${CONTESTE}`,
+    ],
+    denuncia_fora: [
+      `A equipe analisou o protocolo ${curto}. O conteúdo que você apontou não está no Frila, por isso não conseguimos tirá-lo do ar. O que fazer agora:`,
+      ...FORA_DO_FRILA,
+      "Se o conteúdo estiver no Frila, escreva para suporte@frilabr.com com o protocolo e diga onde ele aparece.",
+    ],
+  };
+  const corpo = corpos[d.modelo];
+  if (!corpo) return null;
+  return { assunto: `Decisão sobre o protocolo ${curto}`, texto: [aberturaDoProtocolo(d.protocolo), "", ...corpo, "", ASSINATURA].join("\n") };
+}
 
+function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
   const conteudo = conteudoPublicado(d);
   if (!conteudo) return null;
-  if (d.modelo === "voltou") {
-    return mensagem(
-      "O seu conteúdo voltou a aparecer no Frila",
-      `A equipe terminou a análise e ${conteudo} voltou a aparecer no Frila. Motivo: está de acordo com as Regras da Comunidade. Você não precisa fazer nada.`,
-    );
-  }
-
+  // "um texto seu no Frila" já traz o "no Frila" que o modelo escreveria de novo.
+  const noFrila = conteudo.endsWith(" no Frila") ? "" : " no Frila";
   const regra = REGRAS[d.regra ?? ""];
-  if (!regra) return null;
-  if (d.modelo === "escondido") {
-    return mensagem(
-      "Escondemos um conteúdo seu no Frila",
-      `Escondemos ${conteudo} no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${regra}. ` +
-        "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
-        `Se você discorda, conteste aqui: ${ONDE_CONTESTAR}.` +
-        (d.conteudo === "foto_perfil" ? " Até lá, uma foto nova também não aparece." : ""),
-    );
+  const mensagem = (assunto: string, corpo: string): Mensagem => ({ assunto, texto: [ABERTURA_DE_QUEM_PUBLICOU, "", corpo, "", ASSINATURA].join("\n") });
+  // O mesmo assunto em toda decisão: ele não adianta o resultado.
+  const decisao = (corpo: string) => mensagem("Decisão sobre um conteúdo seu no Frila", corpo);
+  const nadaAFazer = "Motivo: está de acordo com as Regras da Comunidade. Você não precisa fazer nada.";
+
+  switch (d.modelo) {
+    case "escondido":
+      if (!regra) return null;
+      return mensagem(
+        "Um conteúdo seu está em análise no Frila",
+        `Escondemos ${conteudo}${noFrila}, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${regra}. ` +
+          "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
+          `Se você discorda, conteste aqui: ${ONDE_CONTESTAR}.` +
+          (d.conteudo === "foto_perfil" ? " Até lá, uma foto nova também não aparece." : ""),
+      );
+    case "retirado":
+      if (!regra || !d.motivo) return null;
+      return decisao(`A equipe analisou e retirou do ar ${conteudo}. Motivo: ${d.motivo}. Regra: ${regra}. Se você discorda, ${CONTESTE}`);
+    case "voltou":
+      return decisao(`A equipe terminou a análise e ${conteudo} voltou a aparecer${noFrila}. ${nadaAFazer}`);
+    // O primeiro aviso não saiu: conta agora que o conteúdo ficou escondido.
+    case "voltou_sem_aviso":
+      return decisao(`Escondemos ${conteudo} por um período, para análise. A equipe terminou, e ${conteudo} voltou a aparecer${noFrila}. ${nadaAFazer}`);
+    case "apagado":
+      return decisao(
+        `A equipe terminou a análise ${`de ${conteudo}`.replace(/^de ([ao]) /, "d$1 ")} e não encontrou nada contra as Regras da Comunidade. ` +
+          "Como o conteúdo foi apagado ou trocado durante a análise, ele não volta a aparecer. Você não precisa fazer nada.",
+      );
+    default:
+      return null;
   }
-  if (d.modelo === "retirado" && d.motivo) {
-    return mensagem(
-      "Retiramos do ar um conteúdo seu no Frila",
-      `A equipe analisou e retirou do ar ${conteudo}. Motivo: ${d.motivo}. Regra: ${regra}. Se você discorda, conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`,
-    );
-  }
-  return null;
 }
 
 // T14: a quem avisou sem que desse para saber qual é o conteúdo. `onde` é o endereço em que a pessoa completa o aviso.
 export function avisoSemIdentificacao(protocolo: string, onde: string): Mensagem {
   return {
-    assunto: `Falta um dado no seu aviso · protocolo ${protocoloCurto(protocolo)}`,
+    assunto: `Falta um dado no seu aviso, protocolo ${protocoloCurto(protocolo)}`,
     texto: [
-      `Recebemos o seu aviso, protocolo ${protocolo}, mas ainda não conseguimos saber qual é o conteúdo. ` +
+      aberturaDoProtocolo(protocolo),
+      "",
+      `Recebemos o seu aviso, protocolo ${protocoloCurto(protocolo)}, mas ainda não conseguimos saber qual é o conteúdo. ` +
       `Diga o nome como aparece no Frila, a região ou o link em ${onde}. ` +
       "Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. " +
       "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
@@ -404,6 +462,7 @@ export function alertaParaEquipe(
       ...(ambiente ? [`Ambiente: ${ambiente}`] : []),
       `Código: ${codigo}`,
       ...(linhaValor ? [linhaValor] : []),
+      ...(/^caso_separado_[0-9a-f]{8}$/.test(codigo) ? [ROTEIRO_PROPRIO] : []),
       "",
       ASSINATURA,
     ].join("\n"),

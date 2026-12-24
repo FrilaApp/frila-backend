@@ -160,7 +160,7 @@ update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analis
 -- ── D. Ligada: cada conteúdo some de toda leitura, e volta igual ──────────────
 select throws_ok('select privado.mudar_denuncia_urgente(true, null)', '22023', null, 'D1 ligar pede o motivo');
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1b com condição por cumprir, não liga');
-select is(privado.falta_para_ligar_denuncia_urgente(), array['contestacao', 'copias', 'crianca', 'guarda', 'nome', 'reenvio', 'sem_conta'], 'D1c e diz quais faltam');
+select is(privado.falta_para_ligar_denuncia_urgente(), array['contestacao', 'copias', 'crianca', 'decisao', 'guarda', 'nome', 'reenvio', 'sem_conta'], 'D1c e diz quais faltam');
 update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'nome';
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1d basta uma');
 select ok(not privado.mudar_denuncia_urgente(false, 'Teste sintético'), 'D1e desligar não depende delas');
@@ -265,7 +265,7 @@ select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'H2 o app não e
                     'privado.denuncia_decidir_ate(uuid,interval)', 'privado.protocolo_da_denuncia(uuid)',
                     'privado.denuncia_esconde(uuid)', 'privado.falta_para_ligar_denuncia_urgente()']) f;
 select ok(has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'), 'H3 denunciar: só com login')
-  from (select 'public.denunciar(text,uuid,text,text,uuid,uuid,uuid,uuid,text,uuid,text,text)' as f) x;
+  from (select 'public.denunciar(text,uuid,text,text,uuid,uuid,uuid,uuid,text,uuid,text,text,text)' as f) x;
 select is((select count(*)::int from pg_proc where proname = 'denunciar' and pronamespace = 'public'::regnamespace), 1, 'H4 uma função só, sem a assinatura antiga ao lado');
 select is((select count(*)::int from pg_class where oid in ('privado.denuncia_urgente_chave'::regclass, 'privado.denuncia_urgente_condicao'::regclass, 'privado.conteudo_escondido'::regclass, 'privado.denuncia_detalhe'::regclass)
              and relrowsecurity), 4, 'H5 RLS ligada nas quatro');

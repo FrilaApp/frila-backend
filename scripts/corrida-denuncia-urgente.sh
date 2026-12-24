@@ -100,7 +100,8 @@ retrato() {
                   (select row(apresentacao, onde_trabalhei, cursos) from public.profissional where id = '$PERFIL'),
                   (select row(descricao_pacote, inclui) from public.profissional_servico where profissional_id = '$PERFIL')" </dev/null
 }
-devolver_tudo() { psql -c "select privado.devolver_conteudo(id) from privado.conteudo_escondido where referencia in ($CONTEUDOS) and devolvido_em is null" </dev/null >/dev/null; }
+# O que a equipe retirou não volta pela devolução. Para recomeçar, a corrida apaga a decisão antes: só o dono do banco consegue.
+devolver_tudo() { psql -c "update privado.conteudo_escondido set decisao = 'manter' where referencia in ($CONTEUDOS) and devolvido_em is null and decisao = 'retirar'" -c "select privado.devolver_conteudo(id) from privado.conteudo_escondido where referencia in ($CONTEUDOS) and devolvido_em is null" </dev/null >/dev/null; }
 partida=$(retrato)
 
 total=0
@@ -172,7 +173,7 @@ done
 #    lê outra vez, agora com o conteúdo travado. A impressão se apaga depois de cada decisão, para a próxima denúncia esconder outra vez.
 psql >/dev/null <<SQL || { echo "não montei a corrida C" >&2; exit 1; }
 create function privado.corrida_decidir_$RUN() returns boolean language plpgsql set search_path = '' as \$\$
-declare v_e privado.conteudo_escondido%rowtype; v_todas uuid[]; v_decisao text := (array['manter', 'retirar'])[1 + (random() < 0.3)::int];
+declare v_e privado.conteudo_escondido%rowtype; v_r jsonb; v_todas uuid[]; v_decisao text := (array['manter', 'retirar'])[1 + (random() < 0.3)::int];
 begin
   for tentativa in 1..2 loop
     select e.* into v_e from privado.conteudo_escondido e join privado.denuncia_detalhe d on d.escondido_id = e.id join public.ocorrencia o on o.id = d.ocorrencia_id
@@ -181,9 +182,14 @@ begin
     if tentativa = 2 then perform privado.travar_conteudo(v_e.conteudo, v_e.referencia); end if;
     select array_agg(o.id) into v_todas from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id where d.escondido_id = v_e.id and o.resolvido_em is null;
     begin
-      perform privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas);
-      if v_decisao = 'retirar' then perform privado.devolver_conteudo(v_e.id); end if;
-      update privado.conteudo_escondido set impressao = null where id = v_e.id;
+      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas);
+      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas, v_r ->> 'confirmacao');
+      if not (v_r ->> 'confirmada')::boolean then continue; end if;
+      if v_decisao = 'retirar' then
+        update privado.conteudo_escondido set decisao = 'manter' where id = v_e.id;
+        perform privado.devolver_conteudo(v_e.id);
+      end if;
+      update privado.conteudo_escondido set impressao = null, decisao = v_decisao where id = v_e.id;
       return true;
     exception when sqlstate 'PGRST' then
       if tentativa = 2 or sqlerrm::jsonb ->> 'code' <> 'outras_denuncias_abertas' then raise; end if;
@@ -232,10 +238,12 @@ SQL
     [ "$partida_em" = escondido ] || devolver_tudo
     # Esconder falhou na denúncia: ela fica sem registro, e quem decide é quem esconde.
     [ "$partida_em" != nunca_escondido ] || psql -c "update privado.denuncia_detalhe set escondido_id = null where ocorrencia_id = '$denuncia'" </dev/null
+    confirma() { psql -c "select privado.operacao_decidir_denuncia('$denuncia', '$1', '$2', '$3') ->> 'confirmacao'" </dev/null 2>/dev/null; }
+    codigo_retirar=$(confirma retirar 'O texto não segue as regras' "$EQUIPE1") codigo_manter=$(confirma manter 'O texto segue as regras' "$EQUIPE2")
     # As duas largam no mesmo instante: a subida de cada conexão leva mais do que uma decisão.
     largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
-    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:retirar' from privado.operacao_decidir_denuncia('$denuncia', 'retirar', 'O texto não segue as regras', '$EQUIPE1')" </dev/null > "$TMP/retirar" 2>&1 &
-    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:manter' from privado.operacao_decidir_denuncia('$denuncia', 'manter', 'O texto segue as regras', '$EQUIPE2')" </dev/null > "$TMP/manter" 2>&1 &
+    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:retirar' from privado.operacao_decidir_denuncia('$denuncia', 'retirar', 'O texto não segue as regras', '$EQUIPE1', '{}', '$codigo_retirar') r where (r ->> 'confirmada')::boolean" </dev/null > "$TMP/retirar" 2>&1 &
+    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:manter' from privado.operacao_decidir_denuncia('$denuncia', 'manter', 'O texto segue as regras', '$EQUIPE2', '{}', '$codigo_manter') r where (r ->> 'confirmada')::boolean" </dev/null > "$TMP/manter" 2>&1 &
     wait
     valeu=$(cat "$TMP/retirar" "$TMP/manter" | grep '^valeu:' | cut -d: -f2)
     recusas=$(cat "$TMP/retirar" "$TMP/manter" | grep -c '"code" : "denuncia_ja_decidida"')

@@ -62,6 +62,9 @@ const CASOS = "casos@frila.test";
 const RESPONDER = "resposta@frila.test";
 const SUPORTE = "suporte@frilabr.com";
 const OCORRENCIA = "3f2a1b9c-1111-4000-8000-000000000001";
+const ABERTURA_PROTOCOLO =
+  "Olá! Este e-mail é da equipe do Frila e trata do protocolo 3F2A1B9C. Se puder, leia os detalhes abaixo em um lugar reservado.";
+const ABERTURA_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Os detalhes estão logo abaixo.";
 
 // O relato nunca é devolvido por `privado.dados_do_email`; a constante existe para os
 // testes procurarem por ela em cada corpo enviado.
@@ -111,6 +114,7 @@ function espiao(
     registrarAvisoSocialEnviado: () => Promise.resolve(),
     dadosDaDecisao: () => Promise.resolve(null),
     registrarDecisaoEnviada: () => Promise.resolve(),
+    confirmarDecisoes: () => Promise.resolve(),
     dadosDoEmail: () => Promise.resolve(d),
     registrarEnviado: (ocorrencia, destino, prazo) => {
       registrados.push({ ocorrencia, destino, prazo });
@@ -834,9 +838,11 @@ Deno.test("denúncia com prazo em lei: categoria, horas certas e o que saiu do a
     assertStringIncludes(equipe.texto, c.oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho.");
 
     const autor = denunciaParaAutor(d);
+    assertEquals(autor.assunto, "Recebemos o seu aviso, protocolo 3F2A1B9C");
+    assert(autor.texto.startsWith(ABERTURA_PROTOCOLO + "\n\nRecebemos a sua denúncia"));
     assertStringIncludes(
       autor.texto,
-      `Recebemos a sua denúncia, protocolo ${OCORRENCIA}. ` +
+      `Recebemos a sua denúncia, protocolo 3F2A1B9C. ` +
         (c.oculto
           ? "O conteúdo já saiu do ar, e uma pessoa da equipe decide em até 24 horas."
           : `A equipe já foi avisada e responde em até ${c.horas} horas.`) +
@@ -875,6 +881,7 @@ Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou
     registrarAvisoSocialEnviado: () => Promise.resolve(),
     dadosDaDecisao: () => Promise.resolve(null),
     registrarDecisaoEnviada: () => Promise.resolve(),
+    confirmarDecisoes: () => Promise.resolve(),
     dadosDoEmail: () => Promise.resolve(null),
     registrarEnviado: () => Promise.resolve(),
     registrarFalha: () => Promise.resolve(0),
@@ -2228,70 +2235,140 @@ const REGRA_VIOLENCIA = "proíbem ofender, ameaçar, assediar ou perseguir qualq
 Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => {
   const para = "titular@frila.test";
   const motivo = "A foto mostra nudez";
+  const EM_ANALISE = "Um conteúdo seu está em análise no Frila";
+  const DECISAO = "Decisão sobre um conteúdo seu no Frila";
+  const PROTOCOLO = "Decisão sobre o protocolo 3F2A1B9C";
   const casos: Array<[DadosDaDecisao, string, string]> = [
     [
       { modelo: "escondido", para, conteudo: "foto_perfil", regra: "conteudo_intimo" },
-      "Escondemos um conteúdo seu no Frila",
+      EM_ANALISE,
       `Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_INTIMO}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste aqui: suporte@frilabr.com. Até lá, uma foto nova também não aparece.`,
     ],
     [
       // 22h de 12/01 em Brasília: a data é a de quem lê.
       { modelo: "escondido", para, conteudo: "texto_vaga", regra: "violencia_mulher", inicio_em: "2027-01-13T01:00:00+00:00" },
-      "Escondemos um conteúdo seu no Frila",
-      `Escondemos o seu texto na vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste aqui: suporte@frilabr.com.`,
+      EM_ANALISE,
+      `Escondemos o texto da sua vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste aqui: suporte@frilabr.com.`,
     ],
     [
       { modelo: "retirado", para, conteudo: "foto_perfil", regra: "conteudo_intimo", motivo },
-      "Retiramos do ar um conteúdo seu no Frila",
+      DECISAO,
       `A equipe analisou e retirou do ar a sua foto de perfil. Motivo: ${motivo}. Regra: ${REGRA_INTIMO}. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
     ],
     [
       { modelo: "voltou", para, conteudo: "texto_perfil", regra: "violencia_mulher" },
-      "O seu conteúdo voltou a aparecer no Frila",
-      "A equipe terminou a análise e o seu texto no seu perfil voltou a aparecer no Frila. Motivo: está de acordo com as Regras da Comunidade. Você não precisa fazer nada.",
+      DECISAO,
+      "A equipe terminou a análise e o texto do seu perfil voltou a aparecer no Frila. Motivo: está de acordo com as Regras da Comunidade. Você não precisa fazer nada.",
+    ],
+    [
+      { modelo: "voltou_sem_aviso", para, conteudo: "foto_perfil" },
+      DECISAO,
+      "Escondemos a sua foto de perfil por um período, para análise. A equipe terminou, e a sua foto de perfil voltou a aparecer no Frila. Motivo: está de acordo com as Regras da Comunidade. Você não precisa fazer nada.",
+    ],
+    [
+      { modelo: "apagado", para, conteudo: "texto_perfil" },
+      DECISAO,
+      "A equipe terminou a análise do texto do seu perfil e não encontrou nada contra as Regras da Comunidade. Como o conteúdo foi apagado ou trocado durante a análise, ele não volta a aparecer. Você não precisa fazer nada.",
     ],
     [
       { modelo: "denuncia_retirado", para, protocolo: OCORRENCIA, motivo },
-      "Decisão da sua denúncia · protocolo 3F2A1B9C",
-      `A equipe analisou a denúncia de protocolo ${OCORRENCIA} e retirou o conteúdo do ar. Motivo: ${motivo}. Se você discorda de algo nesta decisão, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+      PROTOCOLO,
+      `A equipe analisou a denúncia de protocolo 3F2A1B9C e retirou o conteúdo do ar. Motivo: ${motivo}. Se você discorda de algo nesta decisão, conteste em até 5 dias úteis: suporte@frilabr.com.`,
     ],
     [
       { modelo: "denuncia_mantido", para, protocolo: OCORRENCIA, motivo },
-      "Decisão da sua denúncia · protocolo 3F2A1B9C",
-      `A equipe analisou a denúncia de protocolo ${OCORRENCIA} e manteve o conteúdo no ar. Motivo: ${motivo}. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+      PROTOCOLO,
+      `A equipe analisou a denúncia de protocolo 3F2A1B9C e manteve o conteúdo no ar. Motivo: ${motivo}. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+    ],
+    [
+      { modelo: "denuncia_apagado", para, protocolo: OCORRENCIA, motivo },
+      PROTOCOLO,
+      `A equipe terminou a análise do protocolo 3F2A1B9C e não encontrou descumprimento das Regras da Comunidade. Motivo: ${motivo}. O conteúdo que você apontou não está mais no Frila. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+    ],
+    [
+      { modelo: "denuncia_fora", para, protocolo: OCORRENCIA },
+      PROTOCOLO,
+      [
+        "A equipe analisou o protocolo 3F2A1B9C. O conteúdo que você apontou não está no Frila, por isso não conseguimos tirá-lo do ar. O que fazer agora:",
+        "1. Denuncie no próprio site ou aplicativo onde ele está. Procure a opção de imagem íntima ou de violência.",
+        "2. Guarde o link, a data e o nome do perfil. Se aparecer alguém com menos de 18 anos, não salve nem copie a imagem.",
+        "3. Registre ocorrência na Polícia Civil.",
+        "4. Se for imagem íntima sua, feita quando você já tinha 18 anos, o StopNCII ajuda a barrar cópias, de graça e sem você enviar a imagem: https://stopncii.org/?lang=pt-br",
+        "5. Se a pessoa tiver menos de 18 anos, ligue 100 (Disque 100).",
+        "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, grátis, a qualquer hora.",
+        "Se o conteúdo estiver no Frila, escreva para suporte@frilabr.com com o protocolo e diga onde ele aparece.",
+      ].join("\n"),
     ],
   ];
-  for (const [d, assunto, corpo] of casos) assertEquals(decisaoSobreConteudo(d), { assunto, texto: corpo + FIM }, d.modelo);
+  for (const [d, assunto, corpo] of casos) {
+    const abertura = d.modelo.startsWith("denuncia_") ? ABERTURA_PROTOCOLO : ABERTURA_PUBLICOU;
+    assertEquals(decisaoSobreConteudo(d), { assunto, texto: `${abertura}\n\n${corpo}${FIM}` }, d.modelo);
+  }
 
-  const t14 = avisoSemIdentificacao(OCORRENCIA, "frilabr.com/exemplo");
-  assertEquals(
-    t14.texto,
-    `Recebemos o seu aviso, protocolo ${OCORRENCIA}, mas ainda não conseguimos saber qual é o conteúdo. Diga o nome como aparece no Frila, a região ou o link em frilabr.com/exemplo. Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`,
-  );
+  assertEquals(avisoSemIdentificacao(OCORRENCIA, "frilabr.com/exemplo"), {
+    assunto: "Falta um dado no seu aviso, protocolo 3F2A1B9C",
+    texto:
+      `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C, mas ainda não conseguimos saber qual é o conteúdo. Diga o nome como aparece no Frila, a região ou o link em frilabr.com/exemplo. Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`,
+  });
 });
 
-Deno.test("decisão: cada conteúdo tem o seu nome, e só a foto fala da foto nova", () => {
+Deno.test("caso separado: quem denunciou recebe só o recibo, em qualquer motivo, e a equipe lê quem chamar", () => {
+  for (const extra of [{ motivo: "conteudo_intimo", decidir_ate: "2026-09-30T14:00:00+00:00", conteudo_oculto: true }, { motivo: "outro" }]) {
+    const d = dados({ ...extra, separada: true });
+    assertEquals(denunciaParaAutor(d), {
+      assunto: "Recebemos o seu aviso, protocolo 3F2A1B9C",
+      texto: `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C. Uma pessoa da equipe vai olhar com prioridade. Guarde este número.${FIM}`,
+    });
+    assertStringIncludes(denunciaParaEquipe(d).texto, "Chame agora o Jurídico e o Cauê.");
+  }
+  assertStringIncludes(denunciaParaEquipe(dados({ aviso_segurado: true })).texto, "Quem publicou ainda não foi avisado");
+  assert(!denunciaParaEquipe(dados()).texto.includes("Jurídico"));
+  assertStringIncludes(alertaParaEquipe("caso_separado_3f2a1b9c", 1).texto, "Chame agora o Jurídico e o Cauê.");
+  assert(!alertaParaEquipe("moderacao_vencida", 1).texto.includes("Jurídico"));
+});
+
+Deno.test("decisão: o conteúdo se nomeia sem apontar quem leu, e sem repetir 'no Frila'", () => {
   for (const [conteudo, nome] of [
-    ["foto_perfil", "a sua foto de perfil"],
-    ["texto_perfil", "o seu texto no seu perfil"],
-    ["texto_vaga", "o seu texto na vaga"],
-    ["recado_chamada", "o seu texto no recado da chamada"],
-    ["motivo_cancelamento", "o seu texto no motivo do cancelamento"],
+    ["foto_perfil", "a sua foto de perfil no Frila"],
+    ["texto_perfil", "o texto do seu perfil no Frila"],
+    ["texto_vaga", "o texto da sua vaga no Frila"],
+    ["recado_chamada", "um texto seu no Frila"],
+    ["motivo_cancelamento", "um texto seu no Frila"],
   ]) {
-    const m = decisaoSobreConteudo({ modelo: "escondido", para: "x@frila.test", conteudo, regra: "conteudo_intimo" });
-    assertStringIncludes(m!.texto, `Escondemos ${nome} no Frila,`);
-    assertEquals(m!.texto.includes("uma foto nova"), conteudo === "foto_perfil");
+    const e = (modelo: string) => decisaoSobreConteudo({ modelo, para: "x@frila.test", conteudo, regra: "conteudo_intimo", motivo: "A foto mostra nudez" })!.texto;
+    assertStringIncludes(e("escondido"), `Escondemos ${nome}, de forma`);
+    assertEquals(e("escondido").includes("uma foto nova"), conteudo === "foto_perfil");
+    for (const modelo of ["escondido", "retirado", "voltou", "voltou_sem_aviso", "apagado"]) {
+      assertEquals(/no Frila no Frila|recado|cancelamento|chamada/.test(e(modelo)), false, `${conteudo} ${modelo}`);
+    }
   }
 });
 
-Deno.test("decisão: a quem publicou, nada diz que houve denúncia, nem o motivo escolhido, nem o protocolo", () => {
-  for (const modelo of ["escondido", "retirado", "voltou"]) {
+Deno.test("decisão: assunto e primeira linha não dizem do que se trata; a quem publicou, nada fala em denúncia", () => {
+  for (const modelo of ["escondido", "retirado", "voltou", "voltou_sem_aviso", "apagado", "denuncia_retirado", "denuncia_mantido", "denuncia_apagado", "denuncia_fora"]) {
     for (const regra of ["conteudo_intimo", "violencia_mulher"]) {
       const m = decisaoSobreConteudo({ modelo, para: "x@frila.test", conteudo: "foto_perfil", regra, motivo: "A foto mostra nudez", protocolo: OCORRENCIA })!;
+      const [primeira, vazia] = m.texto.split("\n");
+      assertEquals(vazia, "", "uma linha em branco depois da primeira");
+      assertEquals(/[ií]ntim|nudez|viol[eê]ncia|den[uú]nci|mulher|crian[cç]a|retir|mant/i.test(m.assunto + primeira), false, modelo);
+      if (modelo.startsWith("denuncia_")) continue;
       const tudo = `${m.assunto}\n${m.texto}`;
       assertEquals(/den[uú]nci|v[ií]tima|protocolo|violência|contra a mulher|conteudo_|violencia_/i.test(tudo), false, `${modelo}: ${tudo}`);
       assertEquals(tudo.includes(OCORRENCIA) || tudo.includes(protocoloCurto(OCORRENCIA)), false);
     }
+  }
+});
+
+Deno.test("decisão: a função diz ao banco que sabe mandar, e segue se o banco ainda não souber ouvir", async () => {
+  for (const falha of [false, true]) {
+    const e = espiao([pedido()]);
+    let vezes = 0;
+    e.sql.confirmarDecisoes = () => {
+      vezes++;
+      return falha ? Promise.reject(new Error("função não existe")) : Promise.resolve();
+    };
+    await chamar(e, sucesso);
+    assertEquals([vezes, e.enviados.length, e.arquivados], [1, 2, [1]]);
   }
 });
 
@@ -2303,6 +2380,7 @@ Deno.test("decisão: faltou um dado, não sai frase quebrada", () => {
     { ...base, modelo: "retirado", motivo: undefined },
     { ...base, modelo: "voltou", conteudo: "nome" },
     { ...base, modelo: "denuncia_mantido", motivo: undefined },
+    { ...base, modelo: "denuncia_fora", protocolo: undefined },
     { ...base, modelo: "denuncia_retirado", protocolo: undefined },
     { ...base, modelo: "outro" },
   ]) assertEquals(decisaoSobreConteudo(d), null, JSON.stringify(d));

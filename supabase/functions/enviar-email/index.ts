@@ -74,6 +74,8 @@ export interface SqlClient {
   // Nulo: nada a enviar. `aguardar`: o primeiro aviso ainda está a caminho.
   dadosDaDecisao: (tipo: string, id: string) => Promise<DadosDaDecisao | { aguardar: true } | null>;
   registrarDecisaoEnviada: (tipo: string, id: string) => Promise<void>;
+  // Diz ao banco que esta versão sabe mandar as decisões: é uma das condições para ligar a denúncia urgente.
+  confirmarDecisoes: () => Promise<void>;
   dadosDoEmail: (ocorrenciaId: string) => Promise<DadosDoEmail | null>;
   registrarEnviado: (
     ocorrenciaId: string,
@@ -223,6 +225,11 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         await sql`
           select privado.registrar_email_da_decisao(${tipo}::text, ${id}::uuid)
         `;
+      }),
+
+    confirmarDecisoes: () =>
+      com(async (sql) => {
+        await sql`select privado.confirmar_correio_das_decisoes()`;
       }),
 
     dadosDoEmail: (ocorrenciaId) =>
@@ -595,6 +602,13 @@ export async function processarEnvioEmail(
   const equipe = caixaDaEquipe(deps.caixaDaEquipe);
   const casos = caixaDosCasos(deps.caixaDosCasos);
   const responderParaAutor = caixaResponderPara(deps.caixaResponderPara);
+
+  try {
+    await sql.confirmarDecisoes();
+  } catch {
+    // Publicada antes da migração, a função do banco ainda não existe. Os e-mails seguem.
+    console.error("enviar-email: não confirmei ao banco o envio das decisões");
+  }
 
   const pedidos = await sql.lerFilaEmail(limite, vt);
   if (pedidos.length === 0) {

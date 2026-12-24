@@ -1,13 +1,16 @@
 -- Denúncia urgente: uma pessoa da equipe decide o conteúdo escondido, e os dois lados recebem a decisão com o motivo.
 --
--- Desenho: frila-docs, arquitetura/desenho-denuncia-urgente.md, seções 5 e 6. Textos: juridico/textos-da-denuncia-urgente.md (T10, T12, T13).
+-- Desenho: frila-docs, arquitetura/desenho-denuncia-urgente.md, seções 5 e 6. Textos: juridico/textos-da-denuncia-urgente.md. Contrato 0.2.141.
 --   * privado.operacao_decidir_denuncia: `retirar` ou `manter`, com motivo concreto. Encerra a denúncia pelo caminho de
 --     privado.operacao_encerrar_denuncia, que guarda quem decidiu e quando.
 --   * Denúncia com conteúdo escondido e sem decisão não se encerra, venha de onde vier o encerramento.
---   * O que a equipe já analisou e manteve só se esconde de novo com fato novo: a pessoa exposta avisa pela primeira vez, o motivo é
---     outro, ou o conteúdo mudou. Sem isso, quem denuncia recebe a decisão anterior.
+--   * Quem decide vê antes os e-mails como vão sair, e confirma. Sem a confirmação, nada muda.
+--   * O que a equipe já analisou e manteve só se esconde de novo com fato novo. Sem ele, a denúncia espera a leitura da equipe.
 --   * O texto do perfil que a pessoa apagou durante a análise não volta.
---   * privado.operacao_separar_denuncia: o caso com roteiro próprio (criança ou adolescente). Separado, ninguém recebe e-mail por aqui.
+--   * `denunciar` ganha `parece_menor` (sim, nao, nao_sei), opcional. "sim" já nasce separado: a equipe é avisada na hora, quem publicou não
+--     recebe nada e quem denunciou recebe um recibo neutro. "nao_sei" ou em branco: o aviso a quem publicou espera uma pessoa olhar.
+--   * privado.operacao_separar_denuncia: a equipe separa o caso com roteiro próprio (criança ou adolescente) ou diz que não é, e o aviso sai.
+--   * A condição `decisao` se cumpre quando a Edge Function enviar-email que sabe mandar estes e-mails roda pela primeira vez.
 --   * A fila de e-mail continua só com o tipo e o id. Quem publicou lê a regra e o motivo da decisão, nunca que houve denúncia.
 --   * Com a chave de privado.denuncia_urgente_chave desligada, nada se esconde e nenhum destes e-mails nasce.
 --
@@ -26,6 +29,7 @@ alter table privado.conteudo_escondido
   add column decidido_por       uuid references public.usuario (id) on delete set null,
   add column impressao          text,
   add column voltou             boolean,
+  add column aviso_liberado_em  timestamptz,
   add column email_escondido_em timestamptz,
   add column email_decisao_em   timestamptz,
   add constraint conteudo_escondido_decisao
@@ -35,10 +39,17 @@ comment on column privado.conteudo_escondido.apagado is 'Textos do perfil que a 
 comment on column privado.conteudo_escondido.impressao is 'Resumo sha256 do conteúdo decidido, para saber se ele mudou. Não traz o texto.';
 comment on column privado.conteudo_escondido.voltou is 'Se, decidido manter, o conteúdo ficou mesmo no ar. Falso quando quem publicou já o tinha apagado ou trocado.';
 
+comment on column privado.conteudo_escondido.aviso_liberado_em is 'Quando uma pessoa da equipe olhou e liberou o aviso a quem publicou, segurado enquanto alguém que denunciou não disse que é pessoa adulta.';
+comment on column privado.conteudo_escondido.email_escondido_em is 'A hora em que quem publicou foi avisado de que o conteúdo saiu do ar.';
+
 alter table privado.denuncia_detalhe
+  add column parece_menor     text constraint denuncia_detalhe_parece_menor check (parece_menor in ('sim', 'nao', 'nao_sei')),
   add column separada_em      timestamptz,
+  add column fora_do_frila_em timestamptz,
   add column email_decisao_em timestamptz;
 comment on column privado.denuncia_detalhe.separada_em is 'Desde quando o caso segue o roteiro próprio, fora dos e-mails e da decisão comum. Vale para todas as denúncias do mesmo conteúdo.';
+comment on column privado.denuncia_detalhe.parece_menor is 'A resposta de quem denuncia a "A pessoa que aparece no conteúdo parece ter menos de 18 anos?". Nulo: não respondeu.';
+comment on column privado.denuncia_detalhe.fora_do_frila_em is 'Quando a equipe concluiu que o conteúdo apontado não está no Frila.';
 
 -- ── 2. As perguntas ───────────────────────────────────────────────────────────
 
@@ -50,8 +61,8 @@ returns boolean language sql stable security definer set search_path to '' as $$
 $$;
 comment on function privado.denuncia_espera_decisao(uuid) is 'Verdadeiro enquanto o conteúdo que a denúncia tirou do ar espera a decisão da equipe.';
 
--- A denúncia que só repetiu a de um conteúdo já mantido: recebeu a decisão anterior ao chegar, e espera a leitura da equipe.
-create function privado.denuncia_ja_respondida(p_ocorrencia uuid)
+-- A denúncia que só repetiu a de um conteúdo já mantido: não escondeu nada, e espera a leitura da equipe.
+create function privado.denuncia_de_conteudo_mantido(p_ocorrencia uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select exists (select 1 from privado.denuncia_detalhe d
                    join privado.conteudo_escondido e on e.id = d.escondido_id
@@ -69,6 +80,20 @@ returns boolean language sql stable security definer set search_path to '' as $$
                   where d.ocorrencia_id = p_ocorrencia and (d.separada_em is not null or privado.conteudo_separado(d.escondido_id)))
 $$;
 
+-- O aviso a quem publicou sai na hora só quando todos os que denunciaram disseram que é pessoa adulta. Senão, espera a equipe olhar.
+create function privado.aviso_segurado(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.conteudo_escondido e join privado.denuncia_detalhe d on d.escondido_id = e.id
+                  where e.id = p_escondido and e.aviso_liberado_em is null and e.email_escondido_em is null and e.decisao is null
+                    and d.parece_menor is distinct from 'nao')
+$$;
+
+-- O alerta leva só o começo do protocolo. O texto do e-mail diz quem chamar.
+create function privado.avisar_caso_separado(p_ocorrencia uuid)
+returns void language sql security definer set search_path to '' as $$
+  select privado.emitir_alerta('caso_separado_' || left(replace(p_ocorrencia::text, '-', ''), 8), 1)
+$$;
+
 -- O resumo do que foi escondido. Lê o registro, que ainda tem o original. Nulo quando a equipe já tinha ocultado o texto à mão.
 create function privado.impressao_do_escondido(p_id uuid)
 returns text language sql stable security definer set search_path to '' as $$
@@ -79,9 +104,9 @@ returns text language sql stable security definer set search_path to '' as $$
    where e.id = p_id and not e.original ? 'ja_escondido'
 $$;
 
--- A decisão de manter que responde esta denúncia, ou nulo quando há fato novo. Só pergunta sobre o que acabou de sair do ar por causa
--- dela: conteúdo que outra denúncia já tinha escondido, ou que já estava fora do ar, segue para a equipe.
-create function privado.decisao_que_responde(p_ocorrencia uuid, p_escondido uuid)
+-- A decisão de manter que ainda vale para o conteúdo desta denúncia, ou nulo quando há fato novo. Só pergunta sobre o que acabou de sair
+-- do ar por causa dela: conteúdo que outra denúncia já tinha escondido, ou que já estava fora do ar, segue para a decisão.
+create function privado.decisao_anterior(p_ocorrencia uuid, p_escondido uuid)
 returns uuid language sql stable security definer set search_path to '' as $$
   with decididas as (
     select k.id, k.decidido_em
@@ -100,14 +125,15 @@ returns uuid language sql stable security definer set search_path to '' as $$
     from anteriores a
     join public.ocorrencia o on o.id = p_ocorrencia and o.motivo = a.motivo
     join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
-   -- Quem representa a pessoa exposta avisa por ela.
-   where d.papel is null or d.papel = 'outra_pessoa'
-      or exists (select 1 from anteriores x where x.autor_id = o.autor_id and x.papel in ('vitima', 'representante'))
+   -- Quem representa a pessoa exposta avisa por ela. O caso separado sempre esconde.
+   where d.separada_em is null
+     and (d.papel is null or d.papel = 'outra_pessoa'
+          or exists (select 1 from anteriores x where x.autor_id = o.autor_id and x.papel in ('vitima', 'representante')))
    order by a.decidido_em desc
    limit 1
 $$;
-comment on function privado.decisao_que_responde(uuid, uuid) is
-  'O registro de privado.conteudo_escondido com a decisão de manter que já responde esta denúncia. Nulo: há fato novo (a pessoa exposta avisa pela primeira vez, o motivo é outro ou o conteúdo mudou), e o conteúdo fica escondido até a decisão.';
+comment on function privado.decisao_anterior(uuid, uuid) is
+  'O registro de privado.conteudo_escondido com a decisão de manter que ainda vale para o conteúdo desta denúncia. Nulo: há fato novo, e o conteúdo fica escondido até outra decisão.';
 
 -- Quem recebe os e-mails de quem publicou: quem escreveu; no conteúdo da casa, se essa pessoa saiu, quem administra há mais tempo.
 create function privado.quem_publicou(p_conteudo text, p_referencia uuid)
@@ -141,7 +167,8 @@ returns uuid language sql stable security definer set search_path to '' as $$
 $$;
 
 -- ── 3. O que o motivo da decisão não pode dizer ───────────────────────────────
--- O mesmo motivo vai aos dois lados. A recusa diz o tipo do problema, e nunca o trecho.
+-- O mesmo motivo vai aos dois lados. A recusa diz o tipo do problema, e nunca o trecho. Do relato, não pode copiar seis palavras seguidas:
+-- menos que isso é coincidência ao descrever a mesma coisa.
 
 create function privado.conferir_motivo_da_decisao(p_motivo text, p_ocorrencias uuid[])
 returns text language plpgsql security definer set search_path to '' as $$
@@ -158,7 +185,9 @@ begin
   if length(v_motivo) > 500 then
     perform public.erro(422, 'campo_invalido', 'motivo');
   end if;
-  if v_liso ~ ' (denunci|vitima)|violencia contra (a )?mulher|intim[oa] sem autorizacao' then
+  -- Uma lista de palavras não pega tudo: quem decide ainda lê o texto pronto antes de confirmar.
+  if v_liso ~ ' (denunci|vitima|queix|notific|report(ad|ou|aram)|reclam(ou|aram|ac)|avis(ou|aram|ad[oa])|pedi(u|ram) )'
+     or v_liso ~ 'receb(emos|eu) (um |uma |o |a |seu )?(aviso|pedido|relato)|(mulher|pessoa|moca|menina|homem) expost|violencia contra (a )?mulher' then
     perform public.erro(422, 'motivo_revela', 'denuncia');
   end if;
   if not privado.texto_sem_contato_ou_pix(v_motivo) then
@@ -182,9 +211,13 @@ begin
   ) then
     perform public.erro(422, 'motivo_revela', 'nome');
   end if;
-  if exists (select 1 from public.ocorrencia o
-              where o.id = any (p_ocorrencias) and length(privado.normalizar(o.relato)) >= 10
-                and (v_liso like '%' || privado.normalizar(o.relato) || '%' or privado.normalizar(o.relato) like '%' || btrim(v_liso) || '%')) then
+  if exists (
+    select 1
+      from public.ocorrencia o
+     cross join lateral (select regexp_split_to_array(privado.normalizar(o.relato), ' ') as p) w
+     cross join lateral generate_series(1, cardinality(w.p) - 5) n
+     where o.id = any (p_ocorrencias) and v_liso like '% ' || array_to_string(w.p[n:n + 5], ' ') || ' %'
+  ) then
     perform public.erro(422, 'motivo_revela', 'relato');
   end if;
   return v_motivo;
@@ -242,26 +275,27 @@ returns boolean language sql stable security definer set search_path to '' as $$
   end
 $$;
 
-create function privado.operacao_decidir_denuncia(ocorrencia_id uuid, decisao text, motivo text, operador_id uuid, outras_ids uuid[] default '{}')
+create function privado.aplicar_decisao(ocorrencia_id uuid, decisao text, motivo text, operador_id uuid, outras_ids uuid[])
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
-  v_id      uuid := operacao_decidir_denuncia.ocorrencia_id;
-  v_decisao text := btrim(operacao_decidir_denuncia.decisao);
-  v_op      uuid := operacao_decidir_denuncia.operador_id;
+  v_id      uuid := aplicar_decisao.ocorrencia_id;
+  v_decisao text := btrim(aplicar_decisao.decisao);
+  v_op      uuid := aplicar_decisao.operador_id;
   v_todas   uuid[];
   v_motivo  text;
   v_o       public.ocorrencia%rowtype;
   v_e       privado.conteudo_escondido%rowtype;
+  v_d       privado.denuncia_detalhe%rowtype;
   v_faltam  text;
   v_alvo    uuid;
 begin
   if v_id is null then
     perform public.erro(422, 'campo_obrigatorio', 'ocorrencia_id');
   end if;
-  if v_decisao is null or v_decisao not in ('retirar', 'manter') then
+  if v_decisao is null or v_decisao not in ('retirar', 'manter', 'fora_do_frila') then
     perform public.erro(422, 'campo_invalido', 'decisao');
   end if;
-  v_todas := array(select distinct x from unnest(array_append(coalesce(operacao_decidir_denuncia.outras_ids, '{}'), v_id)) x where x is not null order by x);
+  v_todas := array(select distinct x from unnest(array_append(coalesce(aplicar_decisao.outras_ids, '{}'), v_id)) x where x is not null order by x);
   foreach v_alvo in array v_todas loop
     select * into v_o from public.ocorrencia o where o.id = v_alvo and o.tipo = 'denuncia';
     if not found then
@@ -281,9 +315,14 @@ begin
     perform 1 from privado.conteudo_escondido e where e.id = v_e.id for no key update;
   end if;
   select * into v_o from public.ocorrencia o where o.id = v_id;
-  select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = v_id;
+  select * into v_d from privado.denuncia_detalhe d where d.ocorrencia_id = v_id;
+  select * into v_e from privado.conteudo_escondido e where e.id = v_d.escondido_id;
 
   if v_o.resolvido_em is not null then
+    if v_d.fora_do_frila_em is not null then
+      v_e.decisao := 'fora_do_frila';
+      v_e.decidido_em := v_d.fora_do_frila_em;
+    end if;
     if v_e.decisao = v_decisao then
       return jsonb_build_object('ocorrencia_id', v_id, 'ja_estava_decidida', true, 'decisao', v_e.decisao, 'decidida_em', v_e.decidido_em);
     end if;
@@ -291,6 +330,26 @@ begin
   end if;
   if privado.denuncia_separada(v_id) then
     perform public.erro(409, 'caso_separado');
+  end if;
+
+  -- "Não está no Frila" só vale quando não há mesmo o que esconder. O nome do perfil sempre está.
+  if v_decisao = 'fora_do_frila' then
+    if cardinality(v_todas) > 1 then
+      perform public.erro(422, 'campo_invalido', 'outras_ids');
+    end if;
+    if not (select c.ligada from privado.denuncia_urgente_chave c where c.unica) then
+      perform public.erro(409, 'denuncia_urgente_desligada');
+    end if;
+    if v_d.conteudo = 'nome' or privado.esconder_conteudo(v_id) is not null then
+      perform public.erro(409, 'conteudo_no_frila');
+    end if;
+    if (privado.operacao_encerrar_denuncia(v_id, aplicar_decisao.motivo, v_op) ->> 'ja_estava_encerrada')::boolean then
+      perform public.erro(409, 'denuncia_ja_decidida');
+    end if;
+    update privado.denuncia_detalhe d set fora_do_frila_em = privado.agora(), email_decisao_em = null where d.ocorrencia_id = v_id;
+    perform pgmq.send('email', jsonb_build_object('tipo', 'decisao_denuncia', 'ocorrencia_id', v_id));
+    return jsonb_build_object('ocorrencia_id', v_id, 'ja_estava_decidida', false, 'decisao', v_decisao, 'decidida_em', privado.agora(),
+                              'denuncias_encerradas', to_jsonb(v_todas), 'conteudo_no_ar', false, 'emails', privado.emails_da_decisao(null, v_todas));
   end if;
 
   -- Com o conteúdo no ar, decidir é esconder primeiro: uma coisa só, com o mesmo registro.
@@ -331,7 +390,7 @@ begin
   if v_faltam is not null then
     perform public.erro(409, 'outras_denuncias_abertas', v_faltam);
   end if;
-  v_motivo := privado.conferir_motivo_da_decisao(operacao_decidir_denuncia.motivo, v_todas);
+  v_motivo := privado.conferir_motivo_da_decisao(aplicar_decisao.motivo, v_todas);
 
   if v_e.decisao is null then
     update privado.conteudo_escondido e
@@ -355,13 +414,36 @@ begin
   end loop;
 
   return jsonb_build_object('ocorrencia_id', v_id, 'ja_estava_decidida', false, 'decisao', v_e.decisao, 'decidida_em', v_e.decidido_em,
-                            'denuncias_encerradas', to_jsonb(v_todas), 'conteudo_no_ar', coalesce(v_e.voltou, false))
-         || case when v_e.voltou = false
-                 then jsonb_build_object('aviso', 'Quem publicou já tinha apagado ou trocado o conteúdo, e nada voltou ao ar. Nenhum e-mail sai: responda quem denunciou por suporte@frilabr.com.')
-                 else '{}'::jsonb end;
+                            'denuncias_encerradas', to_jsonb(v_todas), 'conteudo_no_ar', coalesce(v_e.voltou, false),
+                            'emails', privado.emails_da_decisao(v_e.id, v_todas));
 end $$;
-comment on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[]) is
-  'A Equipe Frila decide o conteúdo de uma denúncia urgente: retirar ou manter, com o motivo concreto que vai aos dois lados. Exige operador da equipe sem relação com o caso. outras_ids são as outras denúncias abertas do mesmo conteúdo que a decisão também responde; se faltar alguma, recusa e diz quais. Encerra as denúncias e enfileira os e-mails. Repetir não muda nada.';
+
+-- Aplica, monta os e-mails e, sem a confirmação daquele resultado exato, desfaz tudo. Mudou o motivo, as denúncias ou o que cada lado vai
+-- ler: o código muda, e a operação mostra de novo.
+create function privado.operacao_decidir_denuncia(ocorrencia_id uuid, decisao text, motivo text, operador_id uuid, outras_ids uuid[] default '{}',
+                                                  confirmacao text default null)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_r      jsonb;
+  v_codigo text;
+begin
+  begin
+    v_r := privado.aplicar_decisao(operacao_decidir_denuncia.ocorrencia_id, operacao_decidir_denuncia.decisao, operacao_decidir_denuncia.motivo,
+                                   operacao_decidir_denuncia.operador_id, operacao_decidir_denuncia.outras_ids);
+    if (v_r ->> 'ja_estava_decidida')::boolean then
+      return v_r;
+    end if;
+    v_codigo := left(md5((v_r - 'decidida_em')::text), 8);
+    if operacao_decidir_denuncia.confirmacao is distinct from v_codigo then
+      raise exception 'falta_confirmar' using errcode = 'FR002';
+    end if;
+  exception when sqlstate 'FR002' then
+    return (v_r - 'decidida_em') || jsonb_build_object('confirmada', false, 'confirmacao', v_codigo);
+  end;
+  return v_r || jsonb_build_object('confirmada', true);
+end $$;
+comment on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text) is
+  'A Equipe Frila decide o conteúdo de uma denúncia urgente: retirar ou manter, com o motivo concreto que vai aos dois lados, ou fora_do_frila, quando não há o que esconder (aí o motivo é só a justificativa interna). Exige operador da equipe sem relação com o caso. outras_ids são as outras denúncias abertas do mesmo conteúdo que a decisão também responde; se faltar alguma, recusa e diz quais. Sem confirmacao, nada muda: a resposta traz os e-mails que sairiam e o código que confirma aquele resultado. Com ele, encerra as denúncias e enfileira os e-mails. Repetir não muda nada.';
 
 -- ── 5. O caso com roteiro próprio ─────────────────────────────────────────────
 
@@ -375,6 +457,7 @@ declare
   v_agora  timestamptz := privado.agora();
   v_e      privado.conteudo_escondido%rowtype;
   v_muda   boolean;
+  v_segura boolean;
 begin
   if v_id is null then
     perform public.erro(422, 'campo_obrigatorio', 'ocorrencia_id');
@@ -390,42 +473,66 @@ begin
   end if;
   perform privado.exigir_equipe_sem_relacao(v_op, v_id);
 
-  if v_separa and not privado.denuncia_esconde(v_id) and (select c.ligada from privado.denuncia_urgente_chave c where c.unica) then
+  -- Separar é uma pessoa agindo: esconde sempre, com a chave ligada ou não, e também a foto denunciada por motivo comum.
+  if v_separa and not privado.denuncia_esconde(v_id) then
+    insert into privado.denuncia_detalhe as d (ocorrencia_id, conteudo)
+    select o.id, 'foto_perfil' from public.ocorrencia o where o.id = v_id and o.midia_id is not null
+    on conflict on constraint denuncia_detalhe_pkey do update set conteudo = coalesce(d.conteudo, excluded.conteudo);
     v_e.id := privado.esconder_conteudo(v_id);
   else
     select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = v_id;
     if found then
       perform privado.travar_conteudo(v_e.conteudo, v_e.referencia);
+      select * into v_e from privado.conteudo_escondido e where e.id = v_e.id;
     end if;
   end if;
 
-  v_muda := v_separa <> privado.denuncia_separada(v_id);
+  v_segura := privado.aviso_segurado(v_e.id);
+  v_muda := v_separa <> privado.denuncia_separada(v_id) or (not v_separa and v_segura);
   if v_separa then
     insert into privado.denuncia_detalhe as d (ocorrencia_id, escondido_id, separada_em) values (v_id, v_e.id, v_agora)
     on conflict on constraint denuncia_detalhe_pkey do update
-      set separada_em = coalesce(d.separada_em, excluded.separada_em), escondido_id = coalesce(excluded.escondido_id, d.escondido_id),
-          -- Escondido agora, espera outra decisão: a resposta que já saiu era a de antes.
-          email_decisao_em = case when coalesce(excluded.escondido_id, d.escondido_id) is not distinct from d.escondido_id then d.email_decisao_em end;
+      set separada_em = coalesce(d.separada_em, excluded.separada_em), escondido_id = coalesce(excluded.escondido_id, d.escondido_id);
   else
     update privado.denuncia_detalhe d set separada_em = null where d.ocorrencia_id = v_id or d.escondido_id = v_e.id;
-    -- Escondido só pela separação, sem denúncia aberta que peça decisão: volta.
+    -- Escondido só pela separação, sem denúncia aberta que se possa decidir: volta.
     if v_e.decisao is null and not exists (select 1 from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
-                                            where d.escondido_id = v_e.id and o.resolvido_em is null) then
+                                            where d.escondido_id = v_e.id and o.resolvido_em is null and privado.motivo_urgente(o.motivo)) then
       perform privado.devolver_conteudo(v_e.id);
+    end if;
+    -- Alguém olhou: sai agora o que a separação segurou. Pedido sem nada devido se arquiva sozinho.
+    if v_muda then
+      update privado.conteudo_escondido e set aviso_liberado_em = coalesce(e.aviso_liberado_em, v_agora) where e.id = v_e.id;
+      perform pgmq.send('email', jsonb_build_object('tipo', p.tipo, 'escondido_id', v_e.id))
+         from (values ('conteudo_escondido', privado.denuncia_espera_decisao(v_id)), ('decisao_conteudo', v_e.decisao is not null)) p (tipo, deve)
+        where p.deve;
+      perform pgmq.send('email', jsonb_build_object('tipo', 'decisao_denuncia', 'ocorrencia_id', d.ocorrencia_id))
+         from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
+        where (d.ocorrencia_id = v_id or d.escondido_id = v_e.id) and o.resolvido_em is not null and d.email_decisao_em is null;
     end if;
   end if;
   if v_muda then
     insert into public.ocorrencia (tipo, autor_id, motivo, criada_em, resolvido_em, resultado)
-    values ('suporte', v_op, case when v_separa then 'Caso separado, denúncia ' else 'Caso devolvido à fila comum, denúncia ' end || v_id || ': ' || v_just,
+    values ('suporte', v_op, case when v_separa then 'Caso separado, denúncia ' else 'Caso visto, segue o caminho comum, denúncia ' end || v_id || ': ' || v_just,
             v_agora, v_agora, 'Registro interno da Equipe Frila.');
+    if v_separa then
+      perform privado.avisar_caso_separado(v_id);
+    end if;
   end if;
 
   select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = v_id;
-  return jsonb_build_object('ocorrencia_id', v_id, 'separada', v_separa, 'mudou', v_muda, 'conteudo_oculto', privado.denuncia_esconde(v_id),
-                            'quem_publicou_ja_foi_avisado', v_e.email_escondido_em is not null or v_e.email_decisao_em is not null);
+  return jsonb_build_object(
+      'ocorrencia_id', v_id, 'separada', v_separa, 'mudou', v_muda, 'conteudo_oculto', privado.denuncia_esconde(v_id),
+      'quem_publicou_avisado_em', coalesce(v_e.email_escondido_em, v_e.email_decisao_em),
+      'quem_denunciou', (select jsonb_agg(jsonb_build_object('ocorrencia_id', o.id, 'recebimento_em', o.email_autor_em, 'decisao_em', d.email_decisao_em) order by o.criada_em, o.id)
+                           from public.ocorrencia o left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+                          where o.id = v_id or d.escondido_id = v_e.id))
+    || case when v_separa and not privado.denuncia_esconde(v_id)
+            then jsonb_build_object('ATENCAO', 'O CONTEÚDO CONTINUA NO AR. A denúncia não aponta um conteúdo que o servidor consiga esconder: tire-o do ar à mão, agora.')
+            else '{}'::jsonb end;
 end $$;
 comment on function privado.operacao_separar_denuncia(uuid, text, uuid, boolean) is
-  'Tira a denúncia do caminho comum (criança ou adolescente) ou a devolve a ele. Separada: o conteúdo fica escondido, nenhum e-mail do caso sai para quem publicou nem para quem denunciou, e a decisão comum é recusada. Vale para todas as denúncias do mesmo conteúdo. A resposta diz se quem publicou já tinha sido avisado.';
+  'A equipe olhou o caso. separar verdadeiro: criança ou adolescente; o conteúdo fica escondido, quem publicou não recebe nada, quem denunciou recebe só o recibo neutro, a decisão comum é recusada e o alerta sai. Falso: não é; o caso segue o caminho comum, e o aviso segurado a quem publicou sai. Vale para todas as denúncias do mesmo conteúdo. A resposta diz o que já tinha saído para cada lado, com a hora, e avisa em ATENCAO se o conteúdo continua no ar.';
 
 -- ── 6. Nenhum encerramento passa por cima da decisão ──────────────────────────
 
@@ -458,17 +565,23 @@ declare
   v_e     privado.conteudo_escondido%rowtype;
   v_d     privado.denuncia_detalhe%rowtype;
   v_email text;
+  v_modelo text;
 begin
   if p_tipo = 'decisao_denuncia' then
     select * into v_d from privado.denuncia_detalhe d where d.ocorrencia_id = p_id;
     select * into v_e from privado.conteudo_escondido e where e.id = v_d.escondido_id;
     select u.email::text into v_email from public.ocorrencia o join public.usuario u on u.id = o.autor_id
      where o.id = p_id and u.estado <> 'anonimizada';
-    if v_email is null or v_e.decisao is null or v_d.email_decisao_em is not null or privado.denuncia_separada(p_id)
-       or (v_e.decisao = 'manter' and not v_e.voltou) then
+    if v_email is null or v_d.email_decisao_em is not null or privado.denuncia_separada(p_id) then
       return null;
     end if;
-    return jsonb_build_object('modelo', case v_e.decisao when 'retirar' then 'denuncia_retirado' else 'denuncia_mantido' end,
+    if v_d.fora_do_frila_em is not null then
+      return jsonb_build_object('modelo', 'denuncia_fora', 'para', v_email, 'protocolo', p_id);
+    end if;
+    if v_e.decisao is null then
+      return null;
+    end if;
+    return jsonb_build_object('modelo', case when v_e.decisao = 'retirar' then 'denuncia_retirado' when v_e.voltou then 'denuncia_mantido' else 'denuncia_apagado' end,
                               'para', v_email, 'protocolo', p_id, 'motivo', v_e.decisao_motivo);
   end if;
 
@@ -478,22 +591,27 @@ begin
   end if;
   if p_tipo = 'conteudo_escondido' then
     -- Decidido ou devolvido antes de o aviso sair, ele perde o sentido.
-    if v_e.email_escondido_em is not null or v_e.decisao is not null or v_e.devolvido_em is not null then
+    if v_e.email_escondido_em is not null or v_e.decisao is not null or v_e.devolvido_em is not null or privado.aviso_segurado(p_id) then
       return null;
     end if;
+    v_modelo := 'escondido';
   elsif p_tipo = 'decisao_conteudo' then
     if v_e.decisao is null or v_e.email_decisao_em is not null then
       return null;
     end if;
-    if v_e.decisao = 'manter' then
-      -- "Voltou a aparecer" só para quem soube que tinha saído. Se o primeiro aviso ainda está a caminho, espera por ele.
-      if v_e.email_escondido_em is null and exists (select 1 from pgmq.q_email q
-                                                     where q.message ->> 'tipo' = 'conteudo_escondido' and q.message ->> 'escondido_id' = p_id::text) then
-        return jsonb_build_object('aguardar', true);
-      end if;
-      if v_e.email_escondido_em is null or not v_e.voltou then
-        return null;
-      end if;
+    if v_e.decisao = 'retirar' then
+      v_modelo := 'retirado';
+    -- O texto depende de o primeiro aviso ter saído. Se ele ainda está a caminho, espera.
+    elsif v_e.email_escondido_em is null and exists (select 1 from pgmq.q_email q
+                                                      where q.message ->> 'tipo' = 'conteudo_escondido' and q.message ->> 'escondido_id' = p_id::text) then
+      return jsonb_build_object('aguardar', true);
+    elsif v_e.email_escondido_em is not null then
+      v_modelo := case when v_e.voltou then 'voltou' else 'apagado' end;
+    -- Nunca avisado: conta que ficou escondido, se ficou mesmo. Apagado por quem publicou, não há o que contar.
+    elsif v_e.voltou and v_e.escondido_em < v_e.decidido_em then
+      v_modelo := 'voltou_sem_aviso';
+    else
+      return null;
     end if;
   else
     return null;
@@ -503,13 +621,30 @@ begin
   if v_email is null then
     return null;
   end if;
-  return jsonb_build_object('modelo', case when p_tipo = 'conteudo_escondido' then 'escondido' when v_e.decisao = 'retirar' then 'retirado' else 'voltou' end,
-                            'para', v_email, 'conteudo', v_e.conteudo, 'regra', v_e.regra,
+  return jsonb_build_object('modelo', v_modelo, 'para', v_email, 'conteudo', v_e.conteudo, 'regra', v_e.regra,
                             'inicio_em', (select v.inicio_em from public.vaga v where v_e.conteudo = 'texto_vaga' and v.id = v_e.referencia))
-         || case when p_tipo = 'decisao_conteudo' and v_e.decisao = 'retirar' then jsonb_build_object('motivo', v_e.decisao_motivo) else '{}'::jsonb end;
+         || case when v_modelo = 'retirado' then jsonb_build_object('motivo', v_e.decisao_motivo) else '{}'::jsonb end;
 end $$;
 comment on function privado.dados_do_email_da_decisao(text, uuid) is
   'O que a Edge Function enviar-email precisa para escrever o aviso de conteúdo escondido (conteudo_escondido) e a decisão (decisao_conteudo, a quem publicou; decisao_denuncia, a quem denunciou). Nulo: nada a enviar. A quem publicou, nunca o protocolo nem quem denunciou; o campo regra só escolhe a frase da regra.';
+
+-- Os e-mails de uma decisão como vão sair, sem o endereço, para quem decide ler antes de confirmar.
+create function privado.emails_da_decisao(p_escondido uuid, p_ocorrencias uuid[])
+returns jsonb language sql stable security definer set search_path to '' as $$
+  select coalesce(jsonb_agg((x.dados - 'para') || jsonb_build_object('lado', x.lado) order by x.n), '[]'::jsonb)
+    from (select 0 as n, 'quem_publicou' as lado, privado.dados_do_email_da_decisao('decisao_conteudo', p_escondido) as dados
+          union all
+          select o.n::int, 'quem_denunciou', privado.dados_do_email_da_decisao('decisao_denuncia', o.id) from unnest(p_ocorrencias) with ordinality o (id, n)) x
+   where x.dados is not null
+$$;
+
+-- Quem chama é a Edge Function enviar-email, na versão que sabe mandar estes e-mails. Sem ela publicada, a condição não se cumpre.
+create function privado.confirmar_correio_das_decisoes()
+returns void language sql security definer set search_path to '' as $$
+  update privado.denuncia_urgente_condicao c set cumprida_em = privado.agora() where c.codigo = 'decisao' and c.cumprida_em is null
+$$;
+comment on function privado.confirmar_correio_das_decisoes() is
+  'Cumpre a condição `decisao` da denúncia urgente. A Edge Function enviar-email a chama ao rodar. Voltou a publicar uma versão anterior dela? Desligue a chave antes.';
 
 create function privado.registrar_email_da_decisao(p_tipo text, p_id uuid)
 returns void language plpgsql security definer set search_path to '' as $$
@@ -521,6 +656,29 @@ begin
   end case;
 end $$;
 comment on function privado.registrar_email_da_decisao(text, uuid) is 'Marca que um e-mail de privado.dados_do_email_da_decisao saiu. Guarda só o instante do primeiro envio.';
+
+-- O conteúdo escondido e sem decisão avisa a equipe duas vezes: a 4 horas e a 1 hora do fim das 24. Vencido, é o alerta moderacao_vencida.
+create function privado.avisar_decisao_perto_do_prazo()
+returns integer language plpgsql security definer set search_path to '' as $$
+declare
+  v_agora  timestamptz := privado.agora();
+  v_avisos int := 0;
+  v_codigo text;
+begin
+  for v_codigo in
+    select case when v_agora >= p.ate - interval '1 hour' then 'denuncia_23_horas_' else 'denuncia_20_horas_' end || left(replace(p.id::text, '-', ''), 8)
+      from (select distinct on (d.escondido_id) o.id, privado.denuncia_decidir_ate(o.id) as ate
+              from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+             where o.tipo = 'denuncia' and o.resolvido_em is null and privado.denuncia_espera_decisao(o.id) and not privado.denuncia_separada(o.id)
+             order by d.escondido_id, o.criada_em, o.id) p
+     where v_agora between p.ate - interval '4 hours' and p.ate
+  loop
+    if not exists (select 1 from privado.alerta_emitido a where a.codigo = v_codigo) and privado.emitir_alerta(v_codigo, 1) then
+      v_avisos := v_avisos + 1;
+    end if;
+  end loop;
+  return v_avisos;
+end $$;
 
 -- ── 8. O texto que a pessoa apagou durante a análise ──────────────────────────
 
@@ -537,10 +695,20 @@ comment on function privado.marcar_texto_apagado(uuid, text[]) is
 
 do $troca$
 declare
-  c_denunciar constant regprocedure := 'public.denunciar(text,uuid,text,text,uuid,uuid,uuid,uuid,text,uuid,text,text)';
+  c_antiga constant regprocedure := 'public.denunciar(text,uuid,text,text,uuid,uuid,uuid,uuid,text,uuid,text,text)';
+  c_fim    constant text := 'representacao text DEFAULT NULL::text)';
+  c_denunciar regprocedure;
   v_alvo  record;
-  v_antes text;
+  v_antes text := pg_get_functiondef(c_antiga);
 begin
+  -- `denunciar` com o parâmetro novo no fim. A assinatura antiga sai: com as duas, a chamada por nome ficaria ambígua.
+  if length(v_antes) - length(replace(v_antes, c_fim, '')) <> length(c_fim) then
+    raise exception '%: a assinatura não está como esperado', c_antiga;
+  end if;
+  execute replace(v_antes, c_fim, 'representacao text DEFAULT NULL::text, parece_menor text DEFAULT NULL::text)');
+  drop function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text);
+  c_denunciar := 'public.denunciar(text,uuid,text,text,uuid,uuid,uuid,uuid,text,uuid,text,text,text)';
+
   for v_alvo in
     select *
       from (values
@@ -560,17 +728,41 @@ $b$insert into privado.conteudo_escondido (conteudo, referencia, original, regra
         ('privado.devolver_conteudo(uuid)'::regprocedure, 1,
 $a$  select case v_e.conteudo
            when 'foto_perfil' $a$,
-$b$  v_e.original := v_e.original - v_e.apagado;
+$b$  -- O que a equipe retirou não volta por aqui.
+  if v_e.decisao = 'retirar' then
+    perform public.erro(409, 'conteudo_retirado');
+  end if;
+  v_e.original := v_e.original - v_e.apagado;
 
   select case v_e.conteudo
            when 'foto_perfil' $b$),
 
-        -- A denúncia de conteúdo já mantido: desfaz o esconder e responde com a decisão anterior.
-        (c_denunciar, 1, E'  v_escondido uuid;\n', E'  v_escondido uuid;\n  v_resposta  uuid;\n'),
+        -- A pergunta sobre a idade. "sim" separa o caso ao nascer, em qualquer motivo, e avisa a equipe na hora.
+        (c_denunciar, 1, E'  v_represent text := denunciar.representacao;\n', E'  v_represent text := denunciar.representacao;\n  v_menor     text := denunciar.parece_menor;\n'),
+        (c_denunciar, 1, E'  if v_tipo = ''estabelecimento'' then\n    select e.id into v_estab',
+$b$  if v_menor not in ('sim', 'nao', 'nao_sei') then
+    perform public.erro(422, 'campo_invalido', 'parece_menor');
+  end if;
+
+  if v_tipo = 'estabelecimento' then
+    select e.id into v_estab$b$),
+        (c_denunciar, 1, $a$  if v_conteudo is not null or v_vaga is not null or v_papel is not null then
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, papel, representacao)
+    values (v_id, v_conteudo, v_vaga, v_papel, v_represent);
+  end if;$a$,
+$b$  if v_conteudo is not null or v_vaga is not null or v_papel is not null or v_menor is not null then
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, papel, representacao, parece_menor, separada_em)
+    values (v_id, v_conteudo, v_vaga, v_papel, v_represent, v_menor, case when v_menor = 'sim' then privado.agora() end);
+  end if;
+  if v_menor = 'sim' then
+    perform privado.avisar_caso_separado(v_id);
+  end if;$b$),
+        -- A denúncia de conteúdo já mantido: desfaz o esconder e guarda qual foi a decisão. Uma pessoa a lê em 24 horas.
+        (c_denunciar, 1, E'  v_escondido uuid;\n', E'  v_escondido uuid;\n  v_anterior  uuid;\n'),
         (c_denunciar, 1, E'v_escondido := privado.esconder_conteudo(v_id);\n',
 $b$v_escondido := privado.esconder_conteudo(v_id);
-        v_resposta := privado.decisao_que_responde(v_id, v_escondido);
-        if v_resposta is not null then
+        v_anterior := privado.decisao_anterior(v_id, v_escondido);
+        if v_anterior is not null then
           raise exception 'conteudo_ja_analisado' using errcode = 'FR001';
         end if;
 $b$),
@@ -578,14 +770,13 @@ $b$),
 $b$exception
       when sqlstate 'FR001' then
         v_escondido := null;
-        update privado.denuncia_detalhe d set escondido_id = v_resposta where d.ocorrencia_id = v_id;
-        perform pgmq.send('email', jsonb_build_object('tipo', 'decisao_denuncia', 'ocorrencia_id', v_id));
+        update privado.denuncia_detalhe d set escondido_id = v_anterior where d.ocorrencia_id = v_id;
       when others then
         v_escondido := null;
-        v_resposta := null;$b$),
-        (c_denunciar, 1, 'if v_escondido is null then', 'if v_escondido is null and v_resposta is null then'),
+        v_anterior := null;$b$),
+        (c_denunciar, 1, 'if v_escondido is null then', 'if v_escondido is null and v_anterior is null then'),
         ('privado.denuncia_decidir_ate(uuid,interval)'::regprocedure, 1,
-         'and not privado.denuncia_esconde(o.id)', 'and not privado.denuncia_esconde(o.id) and not privado.denuncia_ja_respondida(o.id)'),
+         'and not privado.denuncia_esconde(o.id)', 'and not privado.denuncia_esconde(o.id) and not privado.denuncia_de_conteudo_mantido(o.id)'),
 
         -- Na soma das denúncias comuns da foto, só entra o que veio depois da decisão de manter, e por outro motivo.
         ('privado.processar_denuncia_midia()'::regprocedure, 1, E'  v_distintas bigint;\n', E'  v_distintas bigint;\n  v_mantida   timestamptz;\n'),
@@ -598,29 +789,22 @@ $b$),
         ('privado.processar_denuncia_midia()'::regprocedure, 2, E'       and u.estado = ''ativa''\n',
          E'       and u.estado = ''ativa''\n       and (v_mantida is null or (o.criada_em > v_mantida and not privado.motivo_urgente(o.motivo)))\n'),
 
-        -- O recebimento não sai no caso separado nem depois da decisão, que já responde.
+        -- O recebimento não sai depois da decisão, que já responde. No caso separado, é um recibo neutro.
         ('privado.dados_do_email(uuid)'::regprocedure, 1, 'and v_estado <> ''anonimizada'',',
 $b$and v_estado <> 'anonimizada'
-                            and not privado.denuncia_separada(v_o.id)
-                            and not exists (select 1 from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id
-                                             where d.ocorrencia_id = v_o.id and e.decisao is not null),$b$),
+                            and not exists (select 1 from privado.denuncia_detalhe d left join privado.conteudo_escondido e on e.id = d.escondido_id
+                                             where d.ocorrencia_id = v_o.id and v_o.resolvido_em is not null and (e.decisao is not null or d.fora_do_frila_em is not null)),$b$),
+        ('privado.dados_do_email(uuid)'::regprocedure, 1, '''conteudo_oculto'', privado.denuncia_esconde(v_o.id)) end;',
+$b$'conteudo_oculto', privado.denuncia_esconde(v_o.id)) end
+    || case when privado.denuncia_separada(v_o.id) then '{"separada": true}'::jsonb
+            when exists (select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.id and privado.denuncia_espera_decisao(v_o.id) and privado.aviso_segurado(d.escondido_id))
+            then '{"aviso_segurado": true}'::jsonb else '{}'::jsonb end;$b$),
 
         ('privado.verificar_saude()'::regprocedure, 1, E'     and not privado.denuncia_esconde(o.id);\n',
-         E'     and not privado.denuncia_esconde(o.id)\n     and not privado.denuncia_ja_respondida(o.id);\n'),
+         E'     and not privado.denuncia_esconde(o.id)\n     and not privado.denuncia_de_conteudo_mantido(o.id);\n'),
         ('privado.verificar_saude()'::regprocedure, 1, '  -- 8. Contestações de suspensão abertas',
-$b$  -- 7c. Conteúdo escondido, sem decisão e a menos de 4 horas do fim das 24: a equipe ainda decide no prazo. Vencido, é o item 7.
-  select count(*) into v_moderacoes_vencidas
-    from public.ocorrencia o
-   where o.tipo = 'denuncia'
-     and o.resolvido_em is null
-     and privado.denuncia_espera_decisao(o.id)
-     and not privado.denuncia_separada(o.id)
-     and v_agora between privado.denuncia_decidir_ate(o.id) - interval '4 hours' and privado.denuncia_decidir_ate(o.id);
-  if v_moderacoes_vencidas > 0 then
-    if privado.emitir_alerta('denuncia_perto_das_24_horas', v_moderacoes_vencidas) then
-      v_alertas := v_alertas + 1;
-    end if;
-  end if;
+$b$  -- 7c. Conteúdo escondido e sem decisão perto do fim das 24 horas.
+  v_alertas := v_alertas + privado.avisar_decisao_perto_do_prazo();
 
   -- 8. Contestações de suspensão abertas$b$),
 
@@ -637,15 +821,14 @@ $b$    if exists (select 1 from privado.conteudo_escondido e
 
     delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id;$b$),
 
+        -- Tela que manda todos os campos leva vazio o que está escondido. Com algum texto no mesmo pedido, não dá para dizer que o vazio é de
+        -- propósito, e nada se marca. Na lista de serviços não há como distinguir: a descrição que não veio volta com a devolução.
         ('public.atualizar_apresentacao_profissional(jsonb)'::regprocedure, 1, 'return privado.perfil_com_servicos(v_prof);',
 $b$perform privado.marcar_texto_apagado(v_prof.id, campos.vazios)
     from (select array_agg(k) as vazios from jsonb_each(v_c) c (k, v)
            where k in ('apresentacao', 'onde_trabalhei', 'cursos') and v in ('null', '""', '[]')) campos
-   where campos.vazios is not null;
- return privado.perfil_com_servicos(v_prof);$b$),
-        -- A lista de serviços é substituída inteira: a descrição que não veio nela foi apagada.
-        ('public.definir_servicos(jsonb)'::regprocedure, 1, 'return privado.perfil_com_servicos(v_prof);',
-         E'perform privado.marcar_texto_apagado(v_prof.id, array[''servicos'']);\n return privado.perfil_com_servicos(v_prof);')
+   where campos.vazios is not null and not exists (select 1 from jsonb_each(v_c) c (k, v) where k in ('apresentacao', 'onde_trabalhei', 'cursos') and v not in ('null', '""', '[]'));
+ return privado.perfil_com_servicos(v_prof);$b$)
       ) t (funcao, vezes, trecho, novo)
   loop
     v_antes := pg_get_functiondef(v_alvo.funcao);
@@ -656,17 +839,27 @@ $b$perform privado.marcar_texto_apagado(v_prof.id, campos.vazios)
   end loop;
 end $troca$;
 
--- ── 10. Quem executa, e a condição ────────────────────────────────────────────
+-- ── 10. Quem executa ───────────────────────────────────────────────────────────
 
-revoke execute on function privado.denuncia_espera_decisao(uuid), privado.denuncia_ja_respondida(uuid), privado.conteudo_separado(uuid),
-  privado.denuncia_separada(uuid), privado.impressao_do_escondido(uuid), privado.decisao_que_responde(uuid, uuid), privado.quem_publicou(text, uuid),
+comment on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) is
+  'Registra denúncia contra a outra parte (RF26, RN13, RN15, UC17), opcionalmente ligada a turno, foto, chamada ou vaga, e enfileira o e-mail à Equipe Frila só com o id (RN15). Nos motivos conteudo_intimo e violencia_mulher, com a chave ligada, esconde na hora o conteúdo indicado (0.2.139). parece_menor (0.2.141): sim separa o caso. Idempotente pela chave do app. Devolve o Protocolo.';
+revoke execute on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) from public, anon;
+grant  execute on function public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text) to authenticated, service_role;
+
+revoke execute on function privado.aviso_segurado(uuid), privado.avisar_caso_separado(uuid), privado.denuncia_espera_decisao(uuid), privado.denuncia_de_conteudo_mantido(uuid), privado.conteudo_separado(uuid),
+  privado.denuncia_separada(uuid), privado.impressao_do_escondido(uuid), privado.decisao_anterior(uuid, uuid), privado.quem_publicou(text, uuid),
   privado.conferir_motivo_da_decisao(text, uuid[]), privado.exigir_equipe_sem_relacao(uuid, uuid), privado.travar_conteudo(text, uuid),
-  privado.conteudo_no_ar(privado.conteudo_escondido), privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[]),
+  privado.conteudo_no_ar(privado.conteudo_escondido), privado.aplicar_decisao(uuid, text, text, uuid, uuid[]),
+  privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text), privado.emails_da_decisao(uuid, uuid[]), privado.confirmar_correio_das_decisoes(),
+  privado.avisar_decisao_perto_do_prazo(),
   privado.operacao_separar_denuncia(uuid, text, uuid, boolean), privado.denuncia_exige_decisao(), privado.dados_do_email_da_decisao(text, uuid),
   privado.registrar_email_da_decisao(text, uuid), privado.marcar_texto_apagado(uuid, text[])
   from public, anon, authenticated;
-grant execute on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[]), privado.operacao_separar_denuncia(uuid, text, uuid, boolean),
+grant execute on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text), privado.confirmar_correio_das_decisoes(), privado.operacao_separar_denuncia(uuid, text, uuid, boolean),
   privado.dados_do_email_da_decisao(text, uuid), privado.registrar_email_da_decisao(text, uuid)
   to service_role;
 
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo = 'decisao';
+-- Devolver agora é consequência da decisão, e não um caminho ao lado dela.
+revoke execute on function privado.devolver_conteudo(uuid) from service_role;
+comment on function privado.devolver_conteudo(uuid) is
+  'Põe de volta no ar um conteúdo de privado.conteudo_escondido e apaga o original da guarda. Falso: não existe ou já foi devolvido. Recusa o que a equipe retirou. Só as operações da equipe a chamam: decidir por manter, ou dizer que o caso separado não era.';

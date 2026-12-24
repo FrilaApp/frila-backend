@@ -67,13 +67,17 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 ./scripts/moderar.sh manter  <protocolo> <operador> "<motivo concreto>"
 ```
 
+- **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
 - **Outras denúncias do mesmo conteúdo:** a recusa `outras_denuncias_abertas` lista os protocolos. Leia cada uma e repita com todos, separados por vírgula.
 - **Encerrar não decide.** Com o conteúdo escondido, `encerrar` é recusado (`conteudo_sem_decisao`).
-- **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada. Quem denunciou recebe a decisão anterior na hora, e a denúncia fica na fila para alguém ler e encerrar.
-- **Quem publicou apagou antes:** ao manter, se a resposta trouxer `aviso`, nada voltou ao ar e nenhum e-mail saiu. Responda quem denunciou por `suporte@frilabr.com`.
-- **Criança ou adolescente:** não decida. Rode `./scripts/moderar.sh separar <protocolo> <operador> "<justificativa>"`, que esconde o conteúdo e segura os e-mails do caso, e chame o Jurídico na hora. A resposta diz se quem publicou já tinha sido avisado.
-- **Alerta `denuncia_perto_das_24_horas`:** faltam 4 horas ou menos para o fim do prazo.
+- **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila. Leia e decida: quem denunciou recebe a resposta.
+- **Quem publicou apagou ou trocou antes:** `manter` vale do mesmo jeito. Cada lado recebe o texto próprio para esse caso, sem dizer quem apagou.
+- **Não está no Frila:** `./scripts/moderar.sh fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder.
+- **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> "<justificativa>"`.
+- **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
+- **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar` e `moderar.sh liberar`, com protocolo, operador e justificativa. Se a resposta trouxer `ATENCAO`, o conteúdo continua no ar.
+- **Publicação.** A condição `decisao` se cumpre quando a função `enviar-email` desta versão roda. Se for preciso voltar a uma versão anterior dela, desligue antes a chave da denúncia urgente.
 
 ---
 

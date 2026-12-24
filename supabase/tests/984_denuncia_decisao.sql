@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-984';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(179);
+select plan(255);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -72,7 +72,7 @@ declare r jsonb;
 begin
   r := pg_temp.como(conta, 'select public.denunciar(' ||
     (select string_agg(format('%I => %L', k, v), ', ')
-       from jsonb_each_text(jsonb_build_object('relato', 'O relato sintético de quem avisou', 'chave', gen_random_uuid(), 'motivo', 'violencia_mulher') || corpo) e (k, v)) || ')');
+       from jsonb_each_text(jsonb_build_object('relato', 'Vi que a foto mostra a colega de trabalho e a foto mostra nudez', 'chave', gen_random_uuid(), 'motivo', 'violencia_mulher', 'parece_menor', 'nao') || corpo) e (k, v)) || ')');
   insert into g values (denunciar.chave, r);
   return coalesce(r ->> 'conteudo_oculto', r ->> 'code');
 end $$;
@@ -92,8 +92,17 @@ begin
 exception when sqlstate 'PGRST' then
   return (sqlerrm::jsonb ->> 'code') || ' ' || coalesce(sqlerrm::jsonb ->> 'details', '-');
 end $$;
-create function pg_temp.decidir(k text, decisao text, op int default 8, motivo text default 'O texto está dentro das regras', outras text[] default '{}') returns text language sql as $$
-  select pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L, %L)', pg_temp.oc(k), decisao, motivo, pg_temp.id(op), (select coalesce(array_agg(pg_temp.oc(x)), '{}') from unnest(outras) x))) $$;
+-- Como quem decide faz: pede, lê a prévia e confirma com o código dela. `previa` é só o primeiro passo.
+create function pg_temp.previa(k text, decisao text, op int default 8, motivo text default 'O texto está dentro das regras', outras text[] default '{}', codigo text default null) returns text language sql as $$
+  select pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L, %L, %L)', pg_temp.oc(k), decisao, motivo, pg_temp.id(op), (select coalesce(array_agg(pg_temp.oc(x)), '{}') from unnest(outras) x), codigo)) $$;
+create function pg_temp.decidir(k text, decisao text, op int default 8, motivo text default 'O texto está dentro das regras', outras text[] default '{}') returns text language plpgsql as $$
+declare v text := pg_temp.previa(k, decisao, op, motivo, outras);
+begin
+  if v like '{%' and v::jsonb ? 'confirmacao' then
+    v := pg_temp.previa(k, decisao, op, motivo, outras, v::jsonb ->> 'confirmacao');
+  end if;
+  return v;
+end $$;
 create function pg_temp.encerrar(k text) returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_encerrar_denuncia(%L, %L, %L)', pg_temp.oc(k), 'Analisada, caso sintético', pg_temp.id(8))) $$;
 create function pg_temp.separar(k text, op int default 8, separar boolean default true, just text default 'Roteiro próprio, caso sintético') returns text language sql as
@@ -125,13 +134,16 @@ create function pg_temp.vaga(v int) returns text language sql as $$ select conca
 create temp table antes as select pg_temp.perfil() as perfil, pg_temp.vaga(31) as vaga;
 
 -- ── A. A condição, e a chave desligada ────────────────────────────────────────
-select isnt((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A1 a condição da decisão está cumprida');
+select is((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A0 sem a função de e-mail que sabe mandar as decisões, a condição não se cumpre');
+select privado.confirmar_correio_das_decisoes();
+select isnt((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A1 quando ela roda, sim');
 select is((select count(*)::int from privado.denuncia_urgente_condicao where cumprida_em is not null), 1, 'A2 e só ela');
 select ok(not (select ligada from privado.denuncia_urgente_chave), 'A3 a chave continua desligada');
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'A4 e o servidor recusa ligar');
 select is(pg_temp.denunciar('desligada', 14, pg_temp.pessoa(11, '{"conteudo": "foto_perfil"}')), 'false', 'A5 desligada, a denúncia não esconde');
 select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' in ('conteudo_escondido', 'decisao_conteudo', 'decisao_denuncia')), 0, 'A6 nem cria e-mail novo');
 select is(pg_temp.decidir('desligada', 'retirar'), 'denuncia_urgente_desligada -', 'A7 não há o que decidir');
+select is(pg_temp.decidir('desligada', 'fora_do_frila', motivo => 'O link é de outro aplicativo'), 'denuncia_urgente_desligada -', 'A7b nem por fora do Frila');
 select ok(pg_temp.encerrar('desligada') like '%"ja_estava_encerrada": false%', 'A8 e a denúncia se encerra como antes');
 select is(pg_temp.foto(51), 'aprovada', 'A9 com a foto no ar');
 select is(pg_temp.correio(), 'nada', 'A10 e ninguém recebe nada novo');
@@ -161,8 +173,12 @@ select is(pg_temp.decidir('foto', 'retirar', motivo => m, outras => array['foto2
                ('fala da denúncia', 'A foto foi denunciada e mostra nudez', 'motivo_revela denuncia'), ('fala da vítima', 'A foto expõe a vítima sem roupa', 'motivo_revela denuncia'),
                ('traz o motivo escolhido', 'Foto com violência contra a mulher', 'motivo_revela denuncia'), ('traz contato', 'Mostra nudez, fale com a@frila.test', 'motivo_revela contato'),
                ('nome de quem denunciou', 'A foto mostra a JANAINA sem roupa', 'motivo_revela nome'), ('nome da outra que denunciou', 'A foto mostra Otávio sem roupa', 'motivo_revela nome'),
-               ('nome de quem publicou', 'A foto da Marcela mostra nudez', 'motivo_revela nome'), ('trecho do relato', 'relato sintético de quem', 'motivo_revela relato'),
-               ('o relato inteiro', 'Segundo consta: o relato sintético de quem avisou, com nudez', 'motivo_revela relato')) x (nome, m, codigo);
+               ('nome de quem publicou', 'A foto da Marcela mostra nudez', 'motivo_revela nome'), ('fala de quem avisou', 'Quem avisou disse que a foto tem nudez', 'motivo_revela denuncia'), ('foi reportada', 'A foto foi reportada por uma pessoa', 'motivo_revela denuncia'),
+               ('alguém reclamou', 'Uma pessoa reclamou desta foto', 'motivo_revela denuncia'), ('recebemos um aviso', 'Recebemos um aviso sobre esta foto', 'motivo_revela denuncia'),
+               ('a pessoa exposta', 'A mulher exposta na foto não autorizou', 'motivo_revela denuncia'), ('alguém pediu', 'Quem aparece pediu para tirar', 'motivo_revela denuncia'),
+               ('trecho do relato', 'A foto mostra a colega de trabalho sem roupa', 'motivo_revela relato')) x (nome, m, codigo);
+select ok(pg_temp.previa('foto', 'retirar', motivo => m, outras => array['foto2']) like '{%', 'C7b motivo aceito: ' || m)
+  from unnest(array['A foto mostra nudez', 'Imagem íntima sem autorização', 'O texto avisa que vai bater em alguém', 'A foto mostra partes íntimas expostas']) m;
 select is((select count(*)::int from privado.conteudo_escondido where decisao is not null), 0, 'C8 nada foi decidido');
 select ok((select bool_and(resolvido_em is null) from public.ocorrencia where id in (pg_temp.oc('foto'), pg_temp.oc('foto2'))), 'C9 nem encerrado');
 
@@ -175,12 +191,29 @@ select is(pg_temp.tenta(format('select privado.operacao_moderar_texto(%L, %L, %L
 select ok(pg_temp.tenta(format('select privado.operacao_moderar_conteudo(%L, %L, %L, %L)', pg_temp.id(31), 'ocultar', 'Teste sintético', pg_temp.id(8))) like '%"oculta": true%', 'D6 ocultar a vaga inteira é permitido');
 select is((select resolvido_em from public.ocorrencia where id = pg_temp.oc('vaga')), null, 'D7 e a denúncia continua aberta, à espera da decisão');
 select privado.operacao_moderar_conteudo(pg_temp.id(31), 'reexibir', 'Teste sintético', pg_temp.id(8));
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em) values (pg_temp.id(315), pg_temp.id(32), '2027-01-14 21:00+00', '2027-01-15 02:00+00', 'confirmada', pg_temp.id(115), '2027-01-10 13:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(415), pg_temp.id(315), 15000, 'pendente');
+select pg_temp.denunciar('fototurno', 15, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'turno_id', pg_temp.id(415))));
+select privado.operacao_moderar_texto(pg_temp.id(32), 'ocultar', 'Teste sintético', pg_temp.id(8));
+select is((select resolvido_em from public.ocorrencia where id = pg_temp.oc('fototurno')), null, 'D8 ocultar o texto da vaga também não encerra a denúncia da foto');
+select privado.operacao_moderar_texto(pg_temp.id(32), 'reexibir', 'Teste sintético', pg_temp.id(8));
+select pg_temp.decidir('fototurno', 'manter');
+delete from privado.conteudo_escondido where id = (pg_temp.esc('fototurno')).id;
+delete from pgmq.q_email where message ->> 'tipo' like 'decisao%';
 
 -- ── E. Retirar ────────────────────────────────────────────────────────────────
 select is(pg_temp.decidir('foto', 'retirar'), 'outras_denuncias_abertas ' || pg_temp.oc('foto2'), 'E1 há outra denúncia da mesma foto: a recusa diz qual, para alguém a ler');
 select is(pg_temp.decidir('foto', 'retirar', outras => array['foto2', 'vaga']), 'campo_invalido outras_ids', 'E2 denúncia de outro conteúdo não entra na mesma decisão');
-select is(pg_temp.decidir('foto', 'retirar', 8, E'  A foto mostra nudez.\n ', array['foto2'])::jsonb - 'decidida_em',
-  jsonb_build_object('ocorrencia_id', pg_temp.oc('foto'), 'ja_estava_decidida', false, 'decisao', 'retirar', 'conteudo_no_ar', false,
+create temp table previa as select pg_temp.previa('foto', 'retirar', 8, 'A foto mostra nudez', array['foto2'])::jsonb as v;
+select is((select v -> 'emails' from previa), jsonb_build_array('{"lado": "quem_publicou", "modelo": "retirado", "conteudo": "foto_perfil", "regra": "conteudo_intimo", "inicio_em": null, "motivo": "A foto mostra nudez"}'::jsonb)
+  || (select jsonb_agg(jsonb_build_object('lado', 'quem_denunciou', 'modelo', 'denuncia_retirado', 'protocolo', x, 'motivo', 'A foto mostra nudez') order by x) from unnest(array[pg_temp.oc('foto'), pg_temp.oc('foto2')]) x),
+  'E2b antes de decidir, a resposta mostra o que cada lado vai ler, sem endereço');
+select is(row((select v ->> 'confirmada' from previa), (pg_temp.esc('foto')).decisao, (select count(*) from public.ocorrencia where resolvido_em is not null and id in (pg_temp.oc('foto'), pg_temp.oc('foto2'))),
+              (select count(*) from pgmq.q_email where message ->> 'tipo' like 'decisao%'))::text, '(false,,0,0)', 'E2c e nada mudou');
+select is((pg_temp.previa('foto', 'retirar', 8, 'A foto mostra outra coisa', array['foto2'], (select v ->> 'confirmacao' from previa)))::jsonb ->> 'confirmada', 'false', 'E2d o código de um texto não confirma outro');
+select is((pg_temp.previa('foto', 'manter', 8, 'A foto mostra nudez', array['foto2'], (select v ->> 'confirmacao' from previa)))::jsonb ->> 'confirmada', 'false', 'E2e nem a decisão contrária');
+select is(pg_temp.decidir('foto', 'retirar', 8, E'  A foto mostra nudez.\n ', array['foto2'])::jsonb - 'decidida_em' - 'emails',
+  jsonb_build_object('ocorrencia_id', pg_temp.oc('foto'), 'ja_estava_decidida', false, 'confirmada', true, 'decisao', 'retirar', 'conteudo_no_ar', false,
                      'denuncias_encerradas', (select jsonb_agg(x order by x) from unnest(array[pg_temp.oc('foto'), pg_temp.oc('foto2')]) x)), 'E3 lidas as duas, a decisão vale para as duas');
 select is((select row(decisao, decisao_motivo, decidido_em, decidido_por, devolvido_em)::text from privado.conteudo_escondido where id = (pg_temp.esc('foto')).id),
   row('retirar', 'A foto mostra nudez', privado.agora(), pg_temp.id(8), null)::text, 'E4 fica quem decidiu, quando e por quê');
@@ -193,8 +226,11 @@ select ok(pg_temp.decidir('foto', 'retirar', outras => array['foto2']) like '%"j
 select is(pg_temp.decidir('foto', 'manter'), 'denuncia_ja_decidida -', 'E10 e a decisão contrária é recusada');
 select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' like 'decisao%'), 3, 'E11 sem e-mail novo');
 select is(pg_temp.correio(), 'denuncia_retirado>14 denuncia_retirado>15 escondido>1 retirado>11', 'E12 um e-mail por lado: quem publicou e cada pessoa que denunciou');
+select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc('foto')), null, 'E12b e nenhum se repete para quem denunciou');
 select is((select dados from carta where tipo = 'retirado'), '{"modelo": "retirado", "para": "c984-11@frila.test", "conteudo": "foto_perfil", "regra": "conteudo_intimo", "inicio_em": null, "motivo": "A foto mostra nudez"}'::jsonb, 'E13 a quem publicou: o conteúdo, a regra e o motivo da decisão');
 select is((select dados from carta where tipo = 'denuncia_retirado' and para = 15), jsonb_build_object('modelo', 'denuncia_retirado', 'para', 'c984-15@frila.test', 'protocolo', pg_temp.oc('foto2'), 'motivo', 'A foto mostra nudez'), 'E14 a quem denunciou: o próprio protocolo e o motivo');
+select throws_like(format('select privado.devolver_conteudo(%L)', (pg_temp.esc('foto')).id), '%conteudo_retirado%', 'E14b o que foi retirado não volta pela devolução');
+select ok(not has_function_privilege('service_role', 'privado.devolver_conteudo(uuid)', 'execute'), 'E14c que a conta de serviço nem executa: devolver é consequência da decisão');
 -- Denúncia nova de conteúdo já retirado: responde-se a ela, sem avisar de novo quem publicou.
 select is(pg_temp.denunciar('foto3', 12, pg_temp.pessoa(11, '{"conteudo": "foto_perfil"}')), 'true', 'E15 outra denúncia da foto já retirada: está fora do ar');
 select is(pg_temp.decidir('foto3', 'manter'), 'conteudo_ja_decidido -', 'E16 não se mantém o que já foi retirado');
@@ -231,14 +267,14 @@ select is(pg_temp.avisos('denuncia\_urgente\_%'), 0, 'G6 sem alerta de urgência
 select is((select row((v ->> 'decidir_ate')::timestamptz)::text from g where k = 'casa2'), row('2027-01-12 15:00+00'::timestamptz)::text, 'G7 a equipe a lê em 24 horas');
 select ok(exists (select 1 from privado.moderacao_pendente() where ocorrencia_id = pg_temp.oc('casa2')), 'G8 e ela está na fila');
 select is(privado.dados_do_email(pg_temp.oc('casa2')) ->> 'equipe_pendente', 'true', 'G9 com o e-mail da equipe');
-select is(pg_temp.correio(), 'denuncia_mantido>15', 'G10 quem denunciou recebe a decisão anterior, e quem publicou não recebe nada');
-select is((select dados ->> 'motivo' from carta where tipo = 'denuncia_mantido' and para = 15), 'A foto mostra o salão vazio', 'G11 com o motivo dela');
+select is(privado.dados_do_email(pg_temp.oc('casa2')) ->> 'autor_pendente', 'true', 'G10 e o recebimento a quem denunciou');
+select is(pg_temp.correio(), 'nada', 'G11 sem resposta automática: ninguém leu esta denúncia ainda');
 delete from privado.alerta_emitido;
 select privado.verificar_saude();
 select is(pg_temp.avisos('denuncia\_urgente\_aberta'), 0, 'G12 o vigia não a trata como conteúdo por tirar do ar');
 delete from pgmq.q_email;
-select ok(pg_temp.encerrar('casa2') like '%"ja_estava_encerrada": false%', 'G13 lida, a equipe a encerra');
-select is(pg_temp.correio(), 'nada', 'G14 sem outro e-mail');
+select ok(pg_temp.decidir('casa2', 'manter', motivo => 'A foto mostra o salão vazio') like '%"conteudo_no_ar": true%', 'G13 lida, a equipe decide');
+select is(pg_temp.correio(), 'denuncia_mantido>15', 'G14 e só então quem denunciou recebe; quem publicou não soube de nada');
 -- Os três fatos novos.
 select is(pg_temp.denunciar('vit1', 12, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52), 'papel', 'vitima'))), 'true', 'G15 a pessoa exposta avisa pela primeira vez: esconde');
 select ok(pg_temp.decidir('vit1', 'manter') like '%"conteudo_no_ar": true%', 'G16 a equipe mantém de novo');
@@ -275,18 +311,28 @@ select is(pg_temp.denunciar('perfil', 14, pg_temp.pessoa(11, '{"conteudo": "text
 select pg_temp.como(11, $$ select public.atualizar_apresentacao_profissional('{"apresentacao": null, "idiomas": []}') $$);
 select is((pg_temp.esc('perfil')).apagado, array['apresentacao'], 'H2 a pessoa apaga o "Sobre mim"');
 select ok((pg_temp.esc('perfil')).original ->> 'apresentacao' = 'Sobre mim sintético', 'H3 que fica guardado até a equipe decidir');
-select pg_temp.como(11, $$ select public.atualizar_apresentacao_profissional('{"onde_trabalhei": "Lugar novo"}') $$);
+select pg_temp.como(11, $$ select public.atualizar_apresentacao_profissional('{"onde_trabalhei": "Lugar novo", "cursos": []}') $$);
 select ok(pg_temp.decidir('perfil', 'manter') like '%"conteudo_no_ar": true%', 'H4 a equipe mantém');
-select is(pg_temp.perfil(), 'Lugar novo|{"Curso um","Curso dois"}|Inclui sintético', 'H5 volta o que não foi mexido; o apagado não volta, e o novo não se perde');
+select is(pg_temp.perfil(), 'Lugar novo|{"Curso um","Curso dois"}|Inclui sintético', 'H5 o apagado não volta, o novo não se perde, e o campo que a tela mandou vazio junto de um texto volta');
 select is((pg_temp.esc('perfil')).original, '{}'::jsonb, 'H6 e o apagado sai da guarda');
 select pg_temp.correio();
+select pg_temp.como(11, $$ select public.atualizar_apresentacao_profissional('{"onde_trabalhei": null}') $$);
+select is((pg_temp.esc('perfil')).apagado, array['apresentacao'], 'H6b apagar depois da decisão não mexe no registro já devolvido');
 select is(pg_temp.denunciar('perfil2', 14, pg_temp.pessoa(11, '{"conteudo": "texto_perfil"}')), 'true', 'H7 os textos mudaram: a denúncia nova esconde');
 select pg_temp.como(11, $$ select public.atualizar_apresentacao_profissional('{"apresentacao": null, "onde_trabalhei": null, "cursos": []}') $$);
-select pg_temp.como(11, format('select public.definir_servicos(%L)', jsonb_build_array(jsonb_build_object('funcao_id', (select id from public.funcao where nome = 'garçom'), 'unidade', 'hora', 'valor_centavos', 6000))));
+select pg_temp.como(11, 'select public.definir_servicos(''[]'')');
 select is(pg_temp.correio(), 'escondido>11', 'H8 quem publicou recebe o primeiro aviso');
-select ok(pg_temp.decidir('perfil2', 'manter')::jsonb ->> 'aviso' like 'Quem publicou já tinha apagado%', 'H9 apagado tudo, nada volta, e a resposta diz');
+select ok(pg_temp.decidir('perfil2', 'manter')::jsonb @> '{"decisao": "manter", "conteudo_no_ar": false}', 'H9 apagado tudo, nada volta, e a resposta diz');
 select is(pg_temp.perfil(), '', 'H10 o perfil fica vazio');
-select is(pg_temp.correio(), 'nada', 'H11 e ninguém lê que o conteúdo ficou ou voltou ao ar');
+select is(pg_temp.correio(), 'apagado>11 denuncia_apagado>14', 'H11 e cada lado recebe o texto de quem não tem mais conteúdo no ar');
+-- Quem apagou escreve o mesmo de novo: aquele "manter" não chegou a valer, porque nada voltou ao ar.
+update public.profissional set cursos = array['Curso um', 'Curso dois'] where id = pg_temp.id(111);
+insert into public.profissional_servico (profissional_id, funcao_id, unidade, valor_centavos, inclui) select pg_temp.id(111), f.id, 'hora', 5000, 'Inclui sintético' from public.funcao f where f.nome = 'garçom';
+select is(pg_temp.denunciar('perfil2b', 15, pg_temp.pessoa(11, '{"conteudo": "texto_perfil"}')), 'true', 'H11b escrito de novo, a denúncia esconde');
+select pg_temp.como(11, format('select public.definir_servicos(%L)', jsonb_build_array(jsonb_build_object('funcao_id', (select id from public.funcao where nome = 'garçom'), 'unidade', 'hora', 'valor_centavos', 6000))));
+select pg_temp.decidir('perfil2b', 'manter');
+select is(pg_temp.perfil(), '{"Curso um","Curso dois"}|Inclui sintético', 'H11c mudar só o preço não apaga a descrição do serviço');
+select pg_temp.correio();
 update public.profissional set apresentacao = 'Texto para retirar' where id = pg_temp.id(111);
 select pg_temp.denunciar('perfil3', 14, pg_temp.pessoa(11, '{"conteudo": "texto_perfil"}'));
 select pg_temp.como(11, $$ select public.atualizar_apresentacao_profissional('{"apresentacao": ""}') $$);
@@ -303,8 +349,23 @@ select ok(pg_temp.decidir('falhou', 'retirar', motivo => 'O texto ameaça uma pe
 select is(pg_temp.correio(), 'denuncia_retirado>14 retirado>1', 'I3 com um e-mail por lado');
 select pg_temp.denunciar('nenhum', 14, pg_temp.casa('{"conteudo": "nenhum"}'));
 select is(pg_temp.decidir('nenhum', 'manter'), 'sem_conteudo_para_decidir -', 'I4 sem conteúdo do Frila, não há o que decidir');
-select ok(pg_temp.encerrar('nenhum') like '%"ja_estava_encerrada": false%', 'I5 e a denúncia se encerra');
-select is(pg_temp.decidir('nenhum', 'manter'), 'denuncia_encerrada -', 'I6 encerrada sem decisão não ganha uma depois');
+select is(pg_temp.decidir('nenhum', 'fora_do_frila', motivo => 'Curta'), 'justificativa_insuficiente -', 'I5 "não está no Frila" pede justificativa');
+select ok(pg_temp.decidir('nenhum', 'fora_do_frila', motivo => 'O link é de outro aplicativo') like '%"ja_estava_decidida": false%', 'I5b e encerra a denúncia');
+select ok(pg_temp.decidir('nenhum', 'fora_do_frila', motivo => 'O link é de outro aplicativo') like '%"ja_estava_decidida": true%', 'I5c repetir não muda nada');
+select is(pg_temp.decidir('nenhum', 'manter'), 'denuncia_ja_decidida -', 'I5d e outra decisão é recusada');
+select is(pg_temp.correio(), 'denuncia_fora>14', 'I5e só quem denunciou recebe, uma vez');
+select is((select dados from carta where tipo = 'denuncia_fora'), jsonb_build_object('modelo', 'denuncia_fora', 'para', 'c984-14@frila.test', 'protocolo', pg_temp.oc('nenhum')), 'I5f sem a justificativa da equipe');
+select pg_temp.denunciar('nome', 14, pg_temp.casa('{"conteudo": "nome"}'));
+select is(pg_temp.decidir('nome', 'fora_do_frila', motivo => 'O link é de outro aplicativo'), 'conteudo_no_frila -', 'I5g o nome do perfil está no Frila');
+create trigger quebra_984 before update on public.vaga for each row execute function pg_temp.quebra();
+select pg_temp.denunciar('existe', 14, pg_temp.casa(jsonb_build_object('conteudo', 'texto_vaga', 'vaga_id', pg_temp.id(33))));
+drop trigger quebra_984 on public.vaga;
+select is(pg_temp.decidir('existe', 'fora_do_frila', motivo => 'O link é de outro aplicativo'), 'conteudo_no_frila -', 'I5h o texto da vaga também');
+select is(pg_temp.vaga(33), (select vaga from antes), 'I5i e a recusa não o esconde');
+select pg_temp.denunciar('nenhum2', 14, pg_temp.casa('{"conteudo": "nenhum"}'));
+select ok(pg_temp.encerrar('nenhum2') like '%"ja_estava_encerrada": false%', 'I5j encerrar sem responder continua possível');
+select is(pg_temp.decidir('nenhum2', 'manter'), 'denuncia_encerrada -', 'I6 encerrada sem decisão não ganha uma depois');
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada' where id in (pg_temp.oc('nome'), pg_temp.oc('existe'));
 select is(pg_temp.decidir('comum', 'retirar'), 'campo_invalido ocorrencia_id', 'I7 motivo comum não passa por aqui');
 select privado.operacao_moderar_texto(pg_temp.id(33), 'ocultar', 'Teste sintético', pg_temp.id(8));
 select pg_temp.denunciar('equipe', 14, pg_temp.casa(jsonb_build_object('conteudo', 'texto_vaga', 'vaga_id', pg_temp.id(33))));
@@ -321,10 +382,13 @@ select pg_temp.denunciar('sep1', 14, pg_temp.pessoa(12, '{"conteudo": "foto_perf
 select is(pg_temp.separar('sep1', 14), 'sem_permissao operador_id', 'J1 só a equipe separa');
 select is(pg_temp.separar('vaga', 9), 'sem_permissao operador_id', 'J1b sem relação com o caso');
 select is(pg_temp.separar('sep1', just => 'Curta'), 'justificativa_insuficiente -', 'J2 com justificativa');
-select is(pg_temp.separar('sep1')::jsonb, jsonb_build_object('ocorrencia_id', pg_temp.oc('sep1'), 'separada', true, 'mudou', true, 'conteudo_oculto', true, 'quem_publicou_ja_foi_avisado', false), 'J3 separado antes de o aviso sair');
+select is(pg_temp.separar('sep1')::jsonb, jsonb_build_object('ocorrencia_id', pg_temp.oc('sep1'), 'separada', true, 'mudou', true, 'conteudo_oculto', true, 'quem_publicou_avisado_em', null,
+  'quem_denunciou', jsonb_build_array(jsonb_build_object('ocorrencia_id', pg_temp.oc('sep1'), 'recebimento_em', null, 'decisao_em', null))), 'J3 separado antes de o aviso sair');
 select is(pg_temp.denunciar('sep2', 15, pg_temp.pessoa(12, '{"conteudo": "foto_perfil"}')), 'true', 'J4 outra denúncia da mesma foto');
 select is(array[privado.dados_do_email(pg_temp.oc('sep1')) ->> 'autor_pendente', privado.dados_do_email(pg_temp.oc('sep2')) ->> 'autor_pendente', privado.dados_do_email(pg_temp.oc('sep1')) ->> 'equipe_pendente'],
-  array['false', 'false', 'true'], 'J5 nenhuma das duas pessoas recebe o recebimento; a equipe, sim');
+  array['true', 'true', 'true'], 'J5 as duas pessoas e a equipe recebem');
+select is(array[privado.dados_do_email(pg_temp.oc('sep1')) ->> 'separada', privado.dados_do_email(pg_temp.oc('sep2')) ->> 'separada', privado.dados_do_email(pg_temp.oc('casa2')) ->> 'separada'], array['true', 'true', null], 'J5b as duas, só o recibo neutro');
+select is(pg_temp.avisos('caso\_separado\_' || left(pg_temp.oc('sep1')::text, 8)), 1, 'J5c e a equipe é avisada na hora, só com o começo do protocolo');
 select is(pg_temp.correio(), 'nada', 'J6 e quem publicou não recebe aviso');
 select is(array[pg_temp.decidir('sep1', 'retirar', outras => array['sep2']), pg_temp.decidir('sep2', 'manter')], array['caso_separado -', 'caso_separado -'], 'J7 a decisão comum é recusada nas duas');
 select is(pg_temp.encerrar('sep1'), 'conteudo_sem_decisao ocorrencia_id', 'J8 e a denúncia não se encerra');
@@ -335,6 +399,10 @@ select ok(not privado.denuncia_separada(pg_temp.oc('sep2')), 'J11b com a outra d
 select ok(pg_temp.decidir('sep1', 'retirar', motivo => 'A foto mostra nudez', outras => array['sep2']) like '%"decisao": "retirar"%', 'J12 e se decide');
 select pg_temp.separar('sep2');
 select is(pg_temp.correio(), 'nada', 'J13 separado depois da decisão: os e-mails ainda na fila não saem');
+select pg_temp.separar('sep2', separar => false);
+select is(pg_temp.correio(), 'denuncia_retirado>14 denuncia_retirado>15 retirado>12', 'J13a desfeito, saem os que ficaram devidos, um por lado');
+select ok(pg_temp.separar('sep2')::jsonb @> jsonb_build_object('quem_publicou_avisado_em', privado.agora(), 'quem_denunciou', jsonb_build_array(jsonb_build_object('ocorrencia_id', pg_temp.oc('sep1'), 'decisao_em', privado.agora()))), 'J13a2 e separar de novo diz o que cada lado já recebeu');
+select pg_temp.separar('sep2', separar => false);
 -- Denúncia já encerrada, com o texto mantido: separar esconde de novo, e o engano desfeito devolve.
 select ok(pg_temp.separar('recado') like '%"conteudo_oculto": true%', 'J13b separar uma denúncia já encerrada esconde o recado que tinha ficado');
 select ok(pg_temp.separar('recado', separar => false) like '%"conteudo_oculto": false%', 'J13c e desfazer o põe de volta');
@@ -348,16 +416,79 @@ select ok(pg_temp.separar('sep3') like '%"conteudo_oculto": true%', 'J15 separar
 select is((select apresentacao from public.profissional where id = pg_temp.id(112)), null, 'J15b de verdade');
 select is(pg_temp.correio(), 'nada', 'J16 sem avisar ninguém');
 select pg_temp.denunciar('sepcomum', 15, pg_temp.casa('{"motivo": "outro"}'));
-select ok(pg_temp.separar('sepcomum') like '%"separada": true%', 'J17 denúncia de motivo comum também se separa');
-select is(privado.dados_do_email(pg_temp.oc('sepcomum')) ->> 'autor_pendente', 'false', 'J17b e o recebimento dela não sai');
+select ok(pg_temp.separar('sepcomum')::jsonb @> '{"separada": true, "conteudo_oculto": false}' and pg_temp.separar('sepcomum') like '%O CONTEÚDO CONTINUA NO AR%', 'J17 denúncia de motivo comum também se separa; sem conteúdo apontado, a resposta grita que ele continua no ar');
+select is(privado.dados_do_email(pg_temp.oc('sepcomum')) ->> 'separada', 'true', 'J17b e o recebimento dela vira o recibo neutro');
 select privado.mudar_denuncia_urgente(false, 'Teste sintético');
 select pg_temp.denunciar('sepdes', 14, pg_temp.casa(jsonb_build_object('conteudo', 'recado_chamada', 'chamada_id', pg_temp.id(41))) || '{"alvo_tipo": "estabelecimento"}');
 select is((select v ->> 'code' from g where k = 'sepdes'), 'campo_invalido', 'J18 recado de outra pessoa: a recusa de sempre');
 delete from g where k = 'sepdes';
 select pg_temp.denunciar('sepdes', 12, pg_temp.casa(jsonb_build_object('conteudo', 'recado_chamada', 'chamada_id', pg_temp.id(41))));
-select ok(pg_temp.separar('sepdes') like '%"conteudo_oculto": false%', 'J19 com a chave desligada, separar segura os e-mails, não esconde, e a resposta diz');
+select is((select v ->> 'conteudo_oculto' from g where k = 'sepdes'), 'false', 'J18b partida: com a chave desligada, a denúncia não esconde');
+select ok(pg_temp.separar('sepdes')::jsonb @> '{"conteudo_oculto": true}' and not pg_temp.separar('sepdes')::jsonb ? 'ATENCAO', 'J19 separar esconde mesmo com a chave desligada');
+select is((select recado from public.chamada where id = pg_temp.id(41)), null, 'J19b de verdade');
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (pg_temp.id(56), pg_temp.id(15), 'profissional', 'foto_perfil', 'perfil/984-56.jpg', 'image/jpeg', 1000, 'aprovada');
+select pg_temp.denunciar('sepfoto', 1, pg_temp.pessoa(15, jsonb_build_object('motivo', 'assedio', 'midia_id', pg_temp.id(56), 'parece_menor', null)));
+select ok(pg_temp.separar('sepfoto')::jsonb @> '{"conteudo_oculto": true}', 'J19c e esconde a foto denunciada por motivo comum');
+select is(pg_temp.foto(56), 'ocultada', 'J19d de verdade');
+select ok(pg_temp.separar('sepfoto', separar => false)::jsonb @> '{"conteudo_oculto": false}', 'J19e não era: a denúncia comum não tem decisão a esperar, e a foto volta');
+select is(pg_temp.foto(56), 'aprovada', 'J19f ao ar');
+select ok(pg_temp.encerrar('sepfoto') like '%"ja_estava_encerrada": false%', 'J19g e a denúncia se encerra');
+select is(pg_temp.correio(), 'nada', 'J19h sem e-mail novo');
+update privado.midia set estado = 'removida' where id = pg_temp.id(56);
+select pg_temp.separar('sepdes', separar => false);
+select ok(pg_temp.decidir('sepdes', 'manter') like '%"conteudo_no_ar": true%', 'J19i escondido por separação e liberado, decide-se também com a chave desligada');
+select pg_temp.correio();
 select ok(pg_temp.decidir('casa4', 'manter', motivo => 'A foto mostra o salão vazio') like '%"conteudo_no_ar": true%', 'J20 desligada, o que já estava escondido ainda se decide');
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
+
+-- ── N. "A pessoa que aparece no conteúdo parece ter menos de 18 anos?" ─────────
+select is(pg_temp.denunciar('inv', 14, pg_temp.pessoa(12, '{"conteudo": "foto_perfil", "parece_menor": "talvez"}')), 'campo_invalido', 'N1 resposta fora da lista');
+delete from g where k = 'inv';
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+select pg_temp.id(60 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'perfil/984-6' || n || '.jpg', 'image/jpeg', 1000, 'aprovada' from unnest(array[11, 14, 15]) n;
+delete from pgmq.q_email;
+-- "Não sei": esconde, e o aviso a quem publicou espera alguém olhar.
+select is(pg_temp.denunciar('nsei', 14, pg_temp.pessoa(11, '{"conteudo": "foto_perfil", "parece_menor": "nao_sei"}')), 'true', 'N2 "não sei" esconde do mesmo jeito');
+select is(row(privado.dados_do_email(pg_temp.oc('nsei')) ->> 'autor_pendente', privado.dados_do_email(pg_temp.oc('nsei')) ->> 'aviso_segurado', privado.dados_do_email(pg_temp.oc('nsei')) ->> 'separada')::text, '(true,true,)', 'N3 quem denunciou recebe na hora, e a equipe lê que o aviso está segurado');
+select is(pg_temp.correio(), 'nada', 'N4 quem publicou ainda não recebe');
+select ok(pg_temp.separar('nsei', separar => false)::jsonb @> '{"separada": false, "mudou": true, "conteudo_oculto": true, "quem_publicou_avisado_em": null}', 'N5 alguém olha e libera');
+select is(pg_temp.correio(), 'escondido>11', 'N6 e o aviso sai');
+select ok(pg_temp.separar('nsei', separar => false)::jsonb @> jsonb_build_object('mudou', false, 'quem_publicou_avisado_em', privado.agora()), 'N7 liberar de novo não muda nada, e a resposta traz a hora do aviso');
+select is(privado.dados_do_email(pg_temp.oc('nsei')) ->> 'aviso_segurado', null, 'N8 nada mais segurado');
+-- "Sim" depois do aviso: separa todas, e a hora do aviso fica.
+select pg_temp.denunciar('sim1', 12, pg_temp.pessoa(11, '{"conteudo": "foto_perfil", "parece_menor": "sim"}'));
+select ok(privado.denuncia_separada(pg_temp.oc('sim1')) and privado.denuncia_separada(pg_temp.oc('nsei')), 'N9 "sim" separa o caso ao nascer, com as outras do mesmo conteúdo');
+select is(pg_temp.avisos('caso\_separado\_' || left(pg_temp.oc('sim1')::text, 8)), 1, 'N10 e avisa a equipe na hora');
+select is(pg_temp.decidir('sim1', 'retirar', outras => array['nsei']), 'caso_separado -', 'N11 sem decisão comum');
+select isnt((pg_temp.esc('sim1')).email_escondido_em, null, 'N12 a hora do aviso que já tinha saído está guardada');
+-- "Sim" primeiro: quem publicou não recebe nada, até alguém dizer que não é o caso.
+delete from pgmq.q_email;
+select is(pg_temp.denunciar('sim2', 12, pg_temp.pessoa(14, '{"conteudo": "foto_perfil", "parece_menor": "sim"}')), 'true', 'N13 "sim" esconde');
+select is(row(privado.dados_do_email(pg_temp.oc('sim2')) ->> 'autor_pendente', privado.dados_do_email(pg_temp.oc('sim2')) ->> 'separada')::text, '(true,true)', 'N14 quem denunciou recebe só o recibo');
+select is(pg_temp.correio(), 'nada', 'N15 e quem publicou, nada');
+select ok(pg_temp.separar('sim2', separar => false) like '%"mudou": true%', 'N16 não era');
+select is(pg_temp.correio(), 'escondido>14', 'N17 volta ao caminho comum, e o aviso sai');
+-- Em branco, com a decisão antes de liberar.
+select is(pg_temp.denunciar('branco', 12, pg_temp.pessoa(15, '{"conteudo": "foto_perfil", "parece_menor": null}')), 'true', 'N18 em branco esconde');
+select is(pg_temp.correio(), 'nada', 'N19 e segura o aviso');
+select pg_temp.agora('2027-01-11 17:00:00');
+select ok(pg_temp.decidir('branco', 'manter', motivo => 'A foto mostra o salão vazio') like '%"conteudo_no_ar": true%', 'N20 uma hora depois, a equipe mantém');
+select is(pg_temp.correio(), 'denuncia_mantido>12 voltou_sem_aviso>15', 'N21 quem publicou fica sabendo do período e da volta num e-mail só');
+select is(pg_temp.denunciar('rep1', 2, pg_temp.pessoa(15, '{"conteudo": "foto_perfil", "parece_menor": "nao_sei"}')), 'false', 'N22 a foto mantida, denunciada de novo: não esconde');
+select is(pg_temp.denunciar('rep2', 1, pg_temp.pessoa(15, '{"conteudo": "foto_perfil", "parece_menor": "sim"}')), 'true', 'N23 com "sim", esconde sempre');
+select ok(privado.denuncia_separada(pg_temp.oc('rep2')) and not privado.denuncia_separada(pg_temp.oc('rep1')), 'N24 e separa só o que está escondido agora');
+delete from pgmq.q_email;
+-- Uma pessoa disse que é adulta, a outra não sabe: espera.
+update privado.midia set estado = 'aprovada' where id = pg_temp.id(53);
+delete from privado.conteudo_escondido where referencia = pg_temp.id(53);
+select pg_temp.denunciar('mix1', 1, pg_temp.pessoa(12, '{"conteudo": "foto_perfil"}'));
+select pg_temp.denunciar('mix2', 2, pg_temp.pessoa(12, '{"conteudo": "foto_perfil", "parece_menor": "nao_sei"}'));
+select is(pg_temp.correio(), 'nada', 'N25 uma dúvida basta para segurar o aviso que ainda não saiu');
+select ok(pg_temp.decidir('mix1', 'retirar', motivo => 'A foto mostra nudez', outras => array['mix2']) like '%"decisao": "retirar"%', 'N26 decidir é olhar');
+select is(pg_temp.correio(), 'denuncia_retirado>1 denuncia_retirado>2 retirado>12', 'N27 e a decisão sai para os dois lados');
+select is(pg_temp.denunciar('simcomum', 15, pg_temp.casa('{"motivo": "outro", "parece_menor": "sim"}')), null, 'N28 em motivo comum, a resposta é a de sempre');
+select ok(privado.denuncia_separada(pg_temp.oc('simcomum')) and pg_temp.avisos('caso\_separado\_' || left(pg_temp.oc('simcomum')::text, 8)) = 1, 'N29 mas o caso nasce separado');
+select throws_ok(format($$ update privado.denuncia_detalhe set parece_menor = 'talvez' where ocorrencia_id = %L $$, pg_temp.oc('sim1')), '23514', null, 'N30 denuncia_detalhe_parece_menor');
 
 -- ── K. A equipe é avisada antes de o prazo acabar ─────────────────────────────
 delete from pgmq.q_email;
@@ -369,20 +500,24 @@ delete from g where k = 'alerta';
 select is(pg_temp.denunciar('alerta', 12, pg_temp.casa(jsonb_build_object('conteudo', 'recado_chamada', 'chamada_id', pg_temp.id(41), 'motivo', 'conteudo_intimo', 'papel', 'vitima'))), 'true', 'K2 escondido às 10h');
 create function pg_temp.vigia(em text) returns text language plpgsql as $$
 begin
-  perform pg_temp.agora(em); delete from privado.alerta_emitido; delete from pgmq.q_email; perform privado.verificar_saude();
-  return coalesce((select string_agg(message ->> 'codigo' || ':' || (message ->> 'valor'), ' ' order by message ->> 'codigo') from pgmq.q_email
-                    where message ->> 'codigo' in ('denuncia_perto_das_24_horas', 'moderacao_vencida', 'denuncia_urgente_aberta')), 'nada');
+  perform pg_temp.agora(em); delete from privado.alerta_emitido where codigo not like 'denuncia\_2%'; delete from pgmq.q_email; perform privado.verificar_saude();
+  return coalesce((select string_agg(replace(message ->> 'codigo', '_' || left(pg_temp.oc('alerta')::text, 8), ''), ' ' order by message ->> 'codigo') from pgmq.q_email
+                    where message ->> 'codigo' ~ '^(denuncia_2|moderacao_vencida|denuncia_urgente_aberta)'), 'nada');
 end $$;
 select pg_temp.separar('sep3', separar => false);
 select pg_temp.decidir('sep3', 'retirar', motivo => 'O texto ameaça uma pessoa');
 select is(pg_temp.vigia('2027-01-13 05:59:59'), 'nada', 'K3 a mais de 4 horas do fim, silêncio');
-select is(pg_temp.vigia('2027-01-13 06:00:00'), 'denuncia_perto_das_24_horas:1', 'K4 às 20 horas, a equipe é avisada');
-select is(pg_temp.vigia('2027-01-13 10:00:00'), 'denuncia_perto_das_24_horas:1', 'K5 até o último instante');
-select is(pg_temp.vigia('2027-01-13 10:00:01'), 'moderacao_vencida:1', 'K6 vencido, vale o alerta de sempre');
+select is(pg_temp.vigia('2027-01-13 06:00:00'), 'denuncia_20_horas', 'K4 às 20 horas, a equipe é avisada');
+select is(pg_temp.vigia('2027-01-13 07:30:00'), 'nada', 'K4b uma vez só');
+select is(pg_temp.vigia('2027-01-13 09:00:00'), 'denuncia_23_horas', 'K5 às 23 horas, outra vez');
+select is(pg_temp.vigia('2027-01-13 10:00:00'), 'nada', 'K5b também uma vez só');
+select is(pg_temp.vigia('2027-01-13 10:00:01'), 'moderacao_vencida', 'K6 vencido, vale o alerta de sempre');
+delete from privado.alerta_emitido;
 select pg_temp.separar('alerta');
 select is(pg_temp.vigia('2027-01-13 07:00:00'), 'nada', 'K7 caso separado não entra nesta conta');
 select pg_temp.separar('alerta', separar => false);
 select pg_temp.decidir('alerta', 'manter');
+delete from privado.alerta_emitido;
 select is(pg_temp.vigia('2027-01-13 07:00:00'), 'nada', 'K8 decidido, também não');
 
 -- ── L. Quem publicou, quando a pessoa saiu ────────────────────────────────────
@@ -399,18 +534,18 @@ select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc('sep3
 
 -- ── M. Sigilo e permissões ────────────────────────────────────────────────────
 select ok((select string_agg(privado.meus_dados(pg_temp.id(n))::text || pg_temp.como(n, 'select public.situacao_da_conta()')::text, ' ') from unnest(array[4, 11, 12]) n)
-  not like all (array['%Janaína%', '%Otávio%', '%c984-14@%', '%c984-15@%', '%A foto mostra%', '%O texto ameaça%', '%Caso separado%', '%conteúdo retirado%']), 'M1 nem a exportação nem a conta de quem publicou falam de quem denunciou, da decisão ou da auditoria');
-select ok((select string_agg(dados::text, ' ') from carta where tipo in ('escondido', 'retirado', 'voltou')) not like all (array['%protocolo%', '%relato%', '%c984-14@%', '%c984-15@%', '%Janaína%', '%Otávio%', '%papel%', '%vitima%'])
+  not like all (array['%Janaína%', '%c984-14@%', '%c984-15@%', '%A foto mostra%', '%O texto ameaça%', '%Caso separado%', '%conteúdo retirado%']), 'M1 nem a exportação nem a conta de quem publicou falam de quem denunciou, da decisão ou da auditoria');
+select ok((select string_agg(dados::text, ' ') from carta where tipo not like 'denuncia%') not like all (array['%protocolo%', '%relato%', '%Janaína%', '%Otávio%', '%papel%', '%vitima%'])
   and (select count(*) from carta where tipo in ('escondido', 'retirado', 'voltou')) > 5, 'M2 nem os e-mails');
-select ok((select string_agg(dados::text, ' ') from carta where tipo like 'denuncia%') not like all (array['%relato%', '%c984-1@%', '%Marcela%', '%Cantina%', '%conteudo_intimo%']), 'M3 e quem denunciou não lê nada de quem publicou');
+select ok((select string_agg(dados::text, ' ') from carta where tipo like 'denuncia%') not like all (array['%relato%', '%Marcela%', '%Cantina%', '%conteudo_intimo%']), 'M3 e quem denunciou não lê nada de quem publicou');
 select ok(not bool_or(has_function_privilege(r, p.oid, 'execute')), 'M4 o app não executa nenhuma função nova')
   from unnest(array['anon', 'authenticated']) r, pg_proc p
  where p.pronamespace = 'privado'::regnamespace
-   and p.proname in ('denuncia_espera_decisao', 'denuncia_ja_respondida', 'conteudo_separado', 'denuncia_separada', 'impressao_do_escondido', 'decisao_que_responde', 'quem_publicou',
-                     'conferir_motivo_da_decisao', 'exigir_equipe_sem_relacao', 'travar_conteudo', 'conteudo_no_ar', 'operacao_decidir_denuncia', 'operacao_separar_denuncia',
-                     'denuncia_exige_decisao', 'dados_do_email_da_decisao', 'registrar_email_da_decisao', 'marcar_texto_apagado');
+   and p.proname in ('denuncia_espera_decisao', 'denuncia_de_conteudo_mantido', 'conteudo_separado', 'denuncia_separada', 'impressao_do_escondido', 'decisao_anterior', 'quem_publicou',
+                     'aplicar_decisao', 'emails_da_decisao', 'confirmar_correio_das_decisoes', 'avisar_decisao_perto_do_prazo', 'conferir_motivo_da_decisao', 'exigir_equipe_sem_relacao', 'travar_conteudo', 'conteudo_no_ar', 'operacao_decidir_denuncia', 'operacao_separar_denuncia',
+                     'aviso_segurado', 'avisar_caso_separado', 'denuncia_exige_decisao', 'dados_do_email_da_decisao', 'registrar_email_da_decisao', 'marcar_texto_apagado');
 select ok(bool_and(has_function_privilege('service_role', f, 'execute')), 'M5 a operação e o correio, só com a conta de serviço')
-  from unnest(array['privado.operacao_decidir_denuncia(uuid,text,text,uuid,uuid[])', 'privado.operacao_separar_denuncia(uuid,text,uuid,boolean)',
+  from unnest(array['privado.operacao_decidir_denuncia(uuid,text,text,uuid,uuid[],text)', 'privado.confirmar_correio_das_decisoes()', 'privado.operacao_separar_denuncia(uuid,text,uuid,boolean)',
                     'privado.dados_do_email_da_decisao(text,uuid)', 'privado.registrar_email_da_decisao(text,uuid)']) f;
 select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original, decisao, decisao_motivo, decidido_em) values ('foto_perfil', gen_random_uuid(), '{}', 'apagar', 'x', privado.agora()) $$, '23514', null, 'M6 conteudo_escondido_decisao: só as duas decisões');
 select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original, decisao) values ('foto_perfil', gen_random_uuid(), '{}', 'manter') $$, '23514', null, 'M7 e nunca sem motivo e hora');

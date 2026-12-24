@@ -9,8 +9,9 @@
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh fora           <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh separar        <protocolo da denúncia> <operador> <justificativa…>
-#   ./scripts/moderar.sh juntar         <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh liberar        <protocolo da denúncia> <operador> <justificativa…>
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -27,8 +28,13 @@
 # e-mail a quem publicou e a quem denunciou: não pode citar a denúncia, o relato, um contato nem o nome de alguém do caso. Se a recusa
 # listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
 #
-# `separar` tira do caminho comum o caso com criança ou adolescente: os e-mails dele não saem, e a decisão segue o roteiro próprio.
-# `juntar` desfaz, quando a separação foi engano.
+# Antes de decidir, o script mostra os e-mails como vão sair e pede a confirmação. Se algo mudar no meio, nada é feito, e a resposta vem com
+# `"confirmada": false`: rode de novo.
+#
+# `fora` responde a quem denunciou algo que não está no Frila, com o caminho a seguir, e encerra. A justificativa fica com a equipe.
+#
+# `separar` tira do caminho comum o caso com criança ou adolescente: quem publicou não recebe nada, e a decisão segue o roteiro próprio.
+# `liberar` diz que alguém olhou e não é esse caso: a denúncia segue o caminho comum, e o aviso a quem publicou, se estava segurado, sai.
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -91,17 +97,28 @@ select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'just
 SQL
     ;;
 
-  retirar|manter)
-    psql -tA -v denuncias="{${2:?protocolo}}" -v decisao="$1" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
-select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:]));
+  retirar|manter|fora)
+    decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
+    decidir() {
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', '')));
 SQL
+    }
+    previa=$(decidir "${2:-}" "${3:-}" "${*:4}" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    printf '\nLeia os textos acima. Nada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
+    read -r resposta
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    decidir "$2" "$3" "${*:4}" "$codigo"
     ;;
 
-  separar|juntar)
+  separar|liberar)
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" -v acao="$1" <<'SQL'
 select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'acao' = 'separar'));
 SQL
     ;;
 
-  *) sed -n '2,45p' "$0"; exit 2 ;;
+  *) sed -n '2,51p' "$0"; exit 2 ;;
 esac
