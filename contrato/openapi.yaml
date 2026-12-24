@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.131
+  version: 0.2.132
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,11 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.132, de 24/12/2026.** Os metros entre o profissional e o local são só do profissional. Para a casa,
+    `Turno.checkin_distancia_m`, `Turno.checkout_distancia_m` e o `distancia_m` de `confirmar_checkin_manual` vêm
+    sempre nulos; ela segue sabendo como está a presença por `checkin_tipo` e `verificacao`. Os campos continuam na
+    resposta e já aceitavam nulo: nada quebra. A 0.2.128 é a do chat do turno e tem o seu PR.
 
     **Versão 0.2.131, de 24/12/2026.** O que a vaga mostra antes da confirmação do turno. Para o profissional
     sem turno confirmado nela: em toda casa, `responsavel_local` vem com um texto no lugar do nome; na casa
@@ -10251,6 +10256,7 @@ components:
         registrado_em:
           $ref: '#/components/schemas/Instante'
         distancia_m:
+          description: Metros até o local. Em `confirmar_checkin_manual`, que é da casa, sempre nulo (0.2.132).
           oneOf:
             - type: integer
               minimum: 0
@@ -10346,6 +10352,7 @@ components:
             - $ref: '#/components/schemas/TipoRegistro'
             - type: 'null'
         checkin_distancia_m:
+          description: Metros até o local na chegada. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         checkin_confirmado_em:
           oneOf:
@@ -10356,6 +10363,7 @@ components:
             - $ref: '#/components/schemas/Instante'
             - type: 'null'
         checkout_distancia_m:
+          description: Metros até o local na saída. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         verificacao:
           $ref: '#/components/schemas/Verificacao'
