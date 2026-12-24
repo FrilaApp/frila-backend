@@ -2175,3 +2175,15 @@ Deno.test("aviso social descarta erros brutos no relatório, na sonda e nos logs
     [console.log, console.warn, console.error] = originais;
   }
 });
+
+// O assunto e a primeira linha aparecem na tela bloqueada, onde outra pessoa pode ler.
+Deno.test("denúncia, para quem denuncia: assunto e primeira linha não dizem que é uma denúncia", () => {
+  for (const motivo of ["assedio", "discriminacao", "risco_seguranca", "outro"]) {
+    const m = denunciaParaAutor(dados({ motivo }));
+    assertEquals(m.assunto, "Recebemos o seu aviso, protocolo 3F2A1B9C");
+    assert(m.texto.startsWith(
+      "Olá! Este e-mail é da equipe do Frila e trata do protocolo 3F2A1B9C. Se puder, leia os detalhes abaixo em um lugar reservado.\n\nRecebemos sua denúncia",
+    ));
+    assertStringIncludes(m.texto, OCORRENCIA);
+  }
+});
