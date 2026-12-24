@@ -148,7 +148,7 @@ insert into public.ocorrencia (id, tipo, chamada_id, estabelecimento_id, autor_i
 select pg_temp.agora('2027-07-20 06:30:00');
 select pg_temp.rotina();
 select is((select count(*)::int from public.chamada where id in (pg_temp.id(45), pg_temp.id(46))), 0, 'F3b as duas chamadas são apagadas no prazo');
-select is(pg_temp.g('chamada', 45) ->> 'recado' || ' ' || pg_temp.casos('chamada', 45), 'Recado sintético 45 68', 'F3c o recado da denunciada vai para a guarda antes');
+select is(pg_temp.g('chamada', 45) ->> 'recado' || ' ' || pg_temp.casos('chamada', 45), 'Recado sintético 45 67,68', 'F3c o recado da denunciada vai para a guarda antes, preso também pela denúncia da casa feita por quem a recebeu');
 select is(pg_temp.g('chamada', 46), null, 'F3d o da outra, não');
 select pg_temp.agora('2027-04-15 06:30:00');
 alter table privado.guarda_da_apuracao add constraint falha_sintetica check (false) not valid;
