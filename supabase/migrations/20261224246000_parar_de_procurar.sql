@@ -136,6 +136,8 @@ $b$],
     insert into public.posicao$b$],
     ['public.painel_estabelecimento(uuid,timestamptz,timestamptz)', $a$           'estado', v.estado,
 $a$, $b$           'estado', v.estado,
+           -- Quantos lugares ainda estão em oferta, pela regra de Vaga.posicoes_abertas, e quando a casa parou de procurar.
+           'posicoes_abertas', privado.posicoes_candidataveis(v.id, v_agora),
            'busca_encerrada_em', v.busca_encerrada_em,
 $b$],
     ['privado.republicacao_da_selecao(uuid)', $a$  if v_sobras <= 0 then

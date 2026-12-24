@@ -11,7 +11,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-973';
-select plan(49);
+select plan(53);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -77,12 +77,16 @@ values (pg_temp.id(5212), pg_temp.id(4212), 15000, '2027-01-11 12:05+00', 'manua
 create function pg_temp.no_painel(v int) returns jsonb language sql as
   $$ select x -> 'busca_encerrada_em' from jsonb_array_elements(pg_temp.como(1, format('select public.painel_estabelecimento(%L, %L, %L)', pg_temp.id(21), '2027-01-11 00:00+00', '2027-01-15 00:00+00')) -> 'vagas') x
       where x -> 'vaga' ->> 'id' = pg_temp.id(v)::text $$;
+create function pg_temp.em_oferta(v int) returns int language sql as
+  $$ select (x ->> 'posicoes_abertas')::int from jsonb_array_elements(pg_temp.como(1, format('select public.painel_estabelecimento(%L, %L, %L)', pg_temp.id(21), '2027-01-11 00:00+00', '2027-01-15 00:00+00')) -> 'vagas') x
+      where x -> 'vaga' ->> 'id' = pg_temp.id(v)::text $$;
 create function pg_temp.na_lista() returns int language sql as
   $$ select count(*)::int from jsonb_array_elements(pg_temp.como(12, 'select public.vagas_abertas()')) x where x ->> 'id' in (pg_temp.id(31)::text, pg_temp.id(32)::text) $$;
 create temp table filas as select count(*) as n from pgmq.q_despacho;
 
 -- ── A. Antes do início ─────────────────────────────────────────────────────────
 select is(pg_temp.no_painel(31) || to_jsonb(pg_temp.na_lista()), '[null, 2]'::jsonb, 'A0 antes, o painel não traz a hora, e as duas vagas estão na lista de abertas');
+select is(pg_temp.em_oferta(31) || ' ' || pg_temp.em_oferta(34), '1 0', 'A0b o painel conta o lugar em oferta da 31, e nenhum na 34, completa');
 select is(pg_temp.parar(1, 31), 'ok preenchida', 'A1 com alguém confirmado, a vaga fica preenchida');
 select is(pg_temp.estado(31), 'preenchida: confirmada cancelada', 'A2 sai só o lugar vazio');
 select is((select estado from public.chamada where id = pg_temp.id(7019)) || pg_temp.avisos(19, 'chamada_cancelada'), 'encerrada1', 'A3 a chamada aberta se encerra, com aviso');
@@ -94,6 +98,7 @@ select is((select restantes || ' ' || motivo from privado.republicacao_da_seleca
 select is(pg_temp.como(12, format('select public.candidatar(%L)', pg_temp.id(31))) ->> 'code', 'posicao_ja_preenchida', 'A9 ninguém mais entra na vaga preenchida');
 select is(pg_temp.como(12, format('select public.candidatar(%L)', pg_temp.id(32))) ->> 'code', 'vaga_encerrada', 'A10 nem na encerrada');
 select is(pg_temp.na_lista(), 0, 'A11 as duas saem na hora da lista de abertas');
+select is(pg_temp.em_oferta(31), 0, 'A11b e o painel não conta mais lugar em oferta na 31');
 select is(pg_temp.no_painel(31), to_jsonb('2027-01-11 12:00+00'::timestamptz), 'A12 o painel traz a hora em que a casa parou');
 select is(pg_temp.parar(1, 41) || ' ' || pg_temp.avisos(28, 'chamada_cancelada'), 'ok encerrada 1', 'A13 na vaga direta, a chamada se encerra, com aviso, e a vaga acaba');
 select is(pg_temp.estado(41) || ' ' || (select estado from public.chamada where id = pg_temp.id(7041)), 'encerrada: cancelada encerrada', 'A14 sem lugar aberto nem chamada de pé');
@@ -131,9 +136,13 @@ select pg_temp.agora('2027-01-11 21:15:00');
 select is(pg_temp.como(1, format('select public.reabrir_por_atraso(%L)', pg_temp.id(4036))) - 'posicao_id', '{"falta": true, "reaberta": false, "nova_posicao_id": null}'::jsonb, 'D1 a casa marca o atraso da 36: a falta vale, e o lugar não reabre');
 select is(pg_temp.estado(36), 'preenchida: cancelada', 'D2 nenhum lugar novo');
 select is((select count(*)::int from unnest(array[4037, 4038]) p where (pg_temp.como(1, format('select public.reabrir_por_atraso(%L)', pg_temp.id(p))) ->> 'reaberta')::boolean), 2, 'D3 sem parar de procurar, o atraso reabre, como antes');
+-- A 37 ganha um lugar comum que ninguém pegou: depois do início ele não está mais em oferta.
+insert into public.posicao (id, vaga_id, inicio_em, fim_em) values (pg_temp.id(4237), pg_temp.id(37), '2027-01-11 21:00+00', '2027-01-12 02:00+00');
+select is(pg_temp.em_oferta(37), 1, 'D3b depois do início, só o lugar reaberto da 37 está em oferta, e não o comum vazio');
 select is(pg_temp.como(17, format('select public.candidatar(%L)', pg_temp.id(37))) ->> 'estado', 'confirmada', 'D4 alguém aceita o lugar reaberto da 37');
+select is(pg_temp.em_oferta(37), 0, 'D4b aceito o reaberto, o comum vazio não conta como em oferta');
 select is(pg_temp.parar(1, 37) || ', ' || pg_temp.parar(1, 38), 'ok preenchida, ok encerrada', 'D5 a casa para de procurar nas duas');
-select is(pg_temp.estado(37) || ', ' || pg_temp.estado(38), 'preenchida: confirmada cancelada, encerrada: cancelada cancelada', 'D6 quem aceitou segue confirmado, e o lugar sem ninguém fecha');
+select is(pg_temp.estado(37) || ', ' || pg_temp.estado(38), 'preenchida: confirmada cancelada cancelada, encerrada: cancelada cancelada', 'D6 quem aceitou segue confirmado, e o lugar sem ninguém fecha');
 select is(pg_temp.avisos(17, 'confirmacao') || ' ' || pg_temp.avisos(17, 'cancelamento'), '1 0', 'D7 com o aviso da confirmação e nenhum de cancelamento');
 select pg_temp.agora('2027-01-12 02:01:00');
 select lives_ok('select privado.fechar_turnos_e_vagas()', 'D8 o fechamento roda');

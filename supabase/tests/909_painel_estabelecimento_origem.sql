@@ -64,7 +64,7 @@ select is((select array_agg(k order by k) from (select distinct jsonb_object_key
   array['fim_em', 'funcao', 'id', 'inicio_em', 'local', 'origem', 'regiao_administrativa', 'valor_centavos'],
   'B1 vaga tem as 7 chaves de antes mais origem');
 select is((select array_agg(k order by k) from (select distinct jsonb_object_keys(item) k from vagas_do_painel) x),
-  array['alerta_vaga_vazia', 'busca_encerrada_em', 'candidatos_pendentes', 'estado', 'modo', 'oculta', 'posicoes', 'republicavel_em_urgencia', 'vaga'],
+  array['alerta_vaga_vazia', 'busca_encerrada_em', 'candidatos_pendentes', 'estado', 'modo', 'oculta', 'posicoes', 'posicoes_abertas', 'republicavel_em_urgencia', 'vaga'],
   'B2 o item do painel tem as mesmas chaves de antes');
 select is((select array_agg(k order by k) from painel, jsonb_object_keys(j) k),
   array['checkins_pendentes', 'estabelecimento_id', 'vagas'], 'B3 a raiz tem as mesmas chaves de antes');

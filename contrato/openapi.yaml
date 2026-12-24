@@ -124,7 +124,7 @@ info:
     **Versão 0.2.138, de 24/12/2026.** Operação nova `parar_de_procurar`: a casa fecha só os lugares vazios da vaga, com as
     candidaturas e as chamadas, antes ou depois do início. Quem já aceitou não muda, e nenhum lugar reabre depois. Com isso,
     `reabrir_por_atraso` e `cancelar_posicao` podem responder `reaberta: false` também nessa vaga. O painel ganha
-    `busca_encerrada_em` em cada vaga. Nenhum código de erro novo.
+    `busca_encerrada_em` e `posicoes_abertas` em cada vaga. Nenhum código de erro novo.
 
     **Versão 0.2.137, de 24/12/2026.** `cancelar_vaga` recusa quando alguém da vaga já tem a presença confirmada ou a
     saída registrada: `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, e nada muda. Depois do início, a
@@ -10646,6 +10646,14 @@ components:
           $ref: '#/components/schemas/ModoPreenchimento'
         estado:
           $ref: '#/components/schemas/EstadoVaga'
+        posicoes_abertas:
+          type: integer
+          minimum: 0
+          description: |
+            0.2.138. Quantos lugares ainda estão em oferta agora, pela mesma regra de `Vaga.posicoes_abertas`: o lugar
+            comum vale até o início, e o reaberto por atraso, até `fim_em - 1 h`. A tela usa este número, e não o relógio
+            do aparelho nem o `estado` de cada posição, para dizer que a vaga está aberta e para mostrar "Parar de
+            procurar" (só quando é maior que zero). Ausente: servidor anterior à 0.2.138.
         busca_encerrada_em:
           description: |
             0.2.138. Quando a casa parou de procurar gente para esta vaga (`parar_de_procurar`), ou nulo. Preenchido,
