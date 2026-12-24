@@ -2,7 +2,7 @@
 --
 -- Uso:  psql -v usuario_id="<uuid>" -v motivo="correcao" -v operador_id="<uuid de quem executa>" \
 --            -f supabase/operacao/retirar-documento-da-conta.sql
---   motivo: pedido_do_titular, correcao ou contestado.
+--   motivo: pedido_do_titular, correcao ou contestado. Quem executa tem de estar na Equipe Frila (privado.conta_equipe).
 \set ON_ERROR_STOP on
 \if :{?usuario_id}
 \else

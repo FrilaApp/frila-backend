@@ -1,4 +1,4 @@
--- Qual conta informou este documento? Só leitura, e só para documento contestado (documento-da-conta.md).
+-- Qual conta informou este documento? Só leitura. Quando usar: frila-docs, operacao/documento-contestado.md.
 -- O número é digitado na hora: não vai na linha de comando, no comando registrado nem em arquivo.
 --
 -- Uso (psql 16 ou mais novo):  psql -v perfil=profissional -f supabase/operacao/conta-do-documento.sql

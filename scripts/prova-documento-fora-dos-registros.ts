@@ -75,6 +75,7 @@ usados.push(torto);
 confere("dígito errado", (await informar(b.token, torto)).status, 422);
 confere("tipo errado no corpo", (await informar(b.token, { numero: cpf() })).status, 422);
 confere("operação com nome de campo errado", (await chama("/rest/v1/rpc/informar_documento", { cpf: cpf() }, b.token)).status, 404);
+confere("com filtro sobre a resposta", (await chama("/rest/v1/rpc/informar_documento?pgrst_scalar->>code=eq.x", { documento: dela }, b.token)).status, 422);
 confere("entrar com documento sem conta", (await entrar(cpf())).status, 401);
 confere("entrar com senha errada", (await entrar(com)).status, 401);
 for (let i = 0; i < 4; i++) await informar(b.token, dela);

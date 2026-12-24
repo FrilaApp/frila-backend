@@ -1,11 +1,16 @@
 -- Documento da conta (CPF ou CNPJ): limite de tentativas ao informar e operações do suporte.
 --
--- 1. informar_documento e criar_conta com documento passam a contar as tentativas: 5 por hora por conta e 20 por hora por
---    endereço de rede. Acima disso, 429 limite_excedido. Repetir o documento que a conta já tem não conta.
+-- 1. informar_documento e criar_conta com documento passam a contar as tentativas: 5 por hora por conta e 200 por hora por
+--    rede. Acima disso, 429 limite_excedido. Repetir o documento que a conta já tem não conta.
 -- 2. A recusa documento_ja_em_uso passa a responder por response.status, sem exceção, para a contagem não ser desfeita
---    junto (o mesmo motivo de validar_codigo_checkin, 20261111201000). O app recebe o mesmo status e o mesmo corpo.
+--    junto (o mesmo motivo de validar_codigo_checkin, 20261111201000). O app recebe o mesmo status e o mesmo corpo. Em
+--    criar_conta, o documento só é comparado depois de a conta poder ser gravada.
 -- 3. O suporte passa a poder retirar o documento de uma conta, a pedido da pessoa, para corrigir ou por contestação. A
 --    pessoa continua entrando com o e-mail e pode informar o documento de novo.
+--
+-- Por que 200 por rede: uma equipe inteira pode informar o documento na mesma rede, no mesmo dia. A escala de evento vai a
+-- 100 posições, e 200 dá duas tentativas a cada pessoa. Quem passar disso recebe o 429, continua entrando com o e-mail e
+-- pode se cadastrar sem documento; na hora seguinte, informa.
 --
 -- Nada é apagado por esta migração, e nenhum recurso é ligado.
 
@@ -22,27 +27,63 @@ comment on function privado.recusar_sem_desfazer(integer, text) is
 revoke all on function privado.recusar_sem_desfazer(integer, text) from public, anon, authenticated;
 grant execute on function privado.recusar_sem_desfazer(integer, text) to service_role;
 
-create function privado.limite_de_documento_excedido(p_uid uuid)
-returns boolean language plpgsql security definer set search_path = '' as $$
+create function privado.exigir_resposta_inteira()
+returns void language plpgsql set search_path = '' as $$
+begin
+  if strpos(current_query(), 'pgrst_') > 0 and current_query() ~* '\mwhere\M' then
+    perform public.erro(422, 'campo_invalido', 'filtro');
+  end if;
+end $$;
+comment on function privado.exigir_resposta_inteira() is
+  'Recusa a chamada da API que pede filtro sobre a resposta. Para a operação que grava antes de responder: a gravação e a resposta valem juntas. Nenhum app usa filtro em operação.';
+revoke all on function privado.exigir_resposta_inteira() from public, anon, authenticated;
+grant execute on function privado.exigir_resposta_inteira() to service_role;
+
+create function privado.rede_da_requisicao(p_uid uuid)
+returns text language plpgsql stable security definer set search_path = '' as $$
 declare
   v_cabecalhos text := nullif(current_setting('request.headers', true), '');
   v_ip         text;
+  v_motivo     text;
+  v_inet       inet;
 begin
-  -- O mesmo endereço do registro de acessos: o da borda ou, na web, o assinado pelo servidor dela.
-  if v_cabecalhos is not null then
-    v_ip := case when strpos(v_cabecalhos, 'x-frila-ip-') > 0
-                 then (select a.p_ip from privado.avaliar_ip_do_acesso(v_cabecalhos::json, p_uid) a)
-                 else v_cabecalhos::json ->> 'cf-connecting-ip' end;
+  if v_cabecalhos is null then return null; end if;
+  if strpos(v_cabecalhos, 'x-frila-ip-') > 0 then
+    -- Pela web, só vale o endereço assinado. Sem assinatura válida, o endereço é o do servidor da web, de todo mundo.
+    select a.p_ip, a.p_motivo into v_ip, v_motivo from privado.avaliar_ip_do_acesso(v_cabecalhos::json, p_uid) a;
+    if v_motivo is not null then return null; end if;
+  else
+    v_ip := v_cabecalhos::json ->> 'cf-connecting-ip';
   end if;
+  if v_ip is null or not pg_input_is_valid(v_ip, 'inet') then return null; end if;
+  v_inet := v_ip::inet;
+  if family(v_inet) = 6 then
+    if v_inet << '::ffff:0.0.0.0/96'::inet then
+      return host('0.0.0.0'::inet + (v_inet - '::ffff:0.0.0.0'::inet));
+    end if;
+    return network(set_masklen(v_inet, 64))::text;  -- a mesma casa ou aparelho troca de endereço dentro do /64
+  end if;
+  return host(v_inet);
+end $$;
+comment on function privado.rede_da_requisicao(uuid) is
+  'A rede de quem chama: o IPv4, ou o /64 do IPv6. Na web, só o endereço assinado pelo servidor dela. Nulo quando não dá para saber.';
+revoke all on function privado.rede_da_requisicao(uuid) from public, anon, authenticated;
+grant execute on function privado.rede_da_requisicao(uuid) to service_role;
+
+create function privado.limite_de_documento_excedido(p_uid uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_rede text := privado.rede_da_requisicao(p_uid);
+begin
   if not privado.consumir_rate_limit_auth('documento:conta:' || p_uid::text, 5, 3600) then
     return true;
   end if;
-  return v_ip is not null
+  return v_rede is not null
      and not privado.consumir_rate_limit_auth(
-           'documento:ip:' || encode(sha256(convert_to(v_ip, 'UTF8')), 'hex'), 20, 3600);
+           'documento:rede:' || encode(sha256(convert_to(v_rede, 'UTF8')), 'hex'), 200, 3600);
 end $$;
 comment on function privado.limite_de_documento_excedido(uuid) is
-  'Conta uma tentativa de informar documento e diz se passou do limite: 5 por hora por conta e 20 por hora por endereço de rede. Guarda só o id da conta e o endereço embaralhado, em privado.rate_limit_auth, nunca o documento.';
+  'Conta uma tentativa de informar documento e diz se passou do limite: 5 por hora por conta e 200 por hora por rede. Sem rede conhecida, conta só por conta. Guarda só o id da conta e a rede embaralhada, em privado.rate_limit_auth, nunca o documento.';
 revoke all on function privado.limite_de_documento_excedido(uuid) from public, anon, authenticated;
 grant execute on function privado.limite_de_documento_excedido(uuid) to service_role;
 
@@ -62,6 +103,7 @@ declare
   v_inserida integer;
 begin
   if v_uid is null then perform public.erro(401, 'nao_autenticado'); end if;
+  perform privado.exigir_resposta_inteira();
   select * into v_linha from public.usuario u where u.id = v_uid for update;
   if not found then perform public.erro(404, 'nao_encontrado'); end if;
   if v_linha.estado = 'anonimizada' then perform public.erro(401, 'nao_autenticado'); end if;
@@ -115,25 +157,38 @@ revoke execute on function public.informar_documento(text) from public, anon;
 grant execute on function public.informar_documento(text) to authenticated;
 
 -- criar_conta: a troca é feita sobre a definição em vigor, porque outra migração (20261224190000) também mexe num trecho dela.
--- Para se o trecho não estiver lá exatamente uma vez.
+-- Para se algum trecho não estiver lá exatamente uma vez. A conta e o documento passam a ser gravados num bloco só: com o
+-- documento já em uso, a conta sai junto e a contagem fica.
 do $troca$
 declare
   v_funcao constant regprocedure := 'public.criar_conta(public.perfil_conta,text,text,date,text,text,text,text,text)'::regprocedure;
-  v_trecho constant text := E'  begin\n    insert into public.usuario (';
-  v_novo   constant text := $novo$  if v_hmac is not null then
-    if privado.limite_de_documento_excedido(v_uid) then perform public.erro(429, 'limite_excedido'); end if;
-    if exists (select 1 from privado.identificador_documento d
-                where d.documento_hmac = v_hmac and d.perfil = criar_conta.perfil and d.origem = 'conta') then
-      return privado.recusar_sem_desfazer(409, 'documento_ja_em_uso');
-    end if;
-  end if;
-$novo$;
-  v_antes  text := pg_get_functiondef(v_funcao);
+  v_def text := pg_get_functiondef(v_funcao);
+  v_par text[];
 begin
-  if (length(v_antes) - length(replace(v_antes, v_trecho, ''))) <> length(v_trecho) then
-    raise exception 'public.criar_conta: confira onde entra o limite do documento';
+  foreach v_par slice 1 in array array[
+    [E'  begin\n    insert into public.usuario (',
+     $novo$  if v_hmac is not null then
+    perform privado.exigir_resposta_inteira();
+    if privado.limite_de_documento_excedido(v_uid) then perform public.erro(429, 'limite_excedido'); end if;
   end if;
-  execute replace(v_antes, v_trecho, v_novo || v_trecho);
+  begin
+  begin
+    insert into public.usuario ($novo$],
+    [E'      perform public.erro(409, ''documento_ja_em_uso'');\n    end;\n  end if;\n',
+     $novo$      raise exception using errcode = 'FRDUP', message = 'documento_ja_em_uso';
+    end;
+  end if;
+  exception when sqlstate 'FRDUP' then
+    return privado.recusar_sem_desfazer(409, 'documento_ja_em_uso');
+  end;
+$novo$]]
+  loop
+    if (length(v_def) - length(replace(v_def, v_par[1], ''))) <> length(v_par[1]) then
+      raise exception 'public.criar_conta mudou: não achei uma vez só %', v_par[1];
+    end if;
+    v_def := replace(v_def, v_par[1], v_par[2]);
+  end loop;
+  execute v_def;
 end $troca$;
 
 -- ── Operações do suporte (supabase/operacao/documento-da-conta.md) ───────────
@@ -156,25 +211,42 @@ grant execute on function privado.conta_do_documento(text, public.perfil_conta) 
 
 create function privado.retirar_documento_da_conta(p_usuario uuid, p_motivo text, p_operador uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_agora constant timestamptz := privado.agora();
+  v_hmac  bytea;
+  v_casa  boolean;
+  v_audit uuid;
 begin
+  if p_usuario is null then perform public.erro(422, 'campo_obrigatorio', 'usuario_id'); end if;
   if p_motivo is null or p_motivo not in ('pedido_do_titular', 'correcao', 'contestado') then
-    raise exception 'motivo_invalido: use pedido_do_titular, correcao ou contestado' using errcode = '22023';
+    perform public.erro(422, 'campo_invalido', 'motivo');
   end if;
-  if p_operador is null or p_operador = p_usuario
-     or not exists (select 1 from public.usuario u where u.id = p_operador and u.estado = 'ativa') then
-    raise exception 'operador_invalido: diga a conta ativa de quem executa, que não pode ser a própria conta atendida' using errcode = '22023';
+  perform privado.operacao_exigir_operador(p_operador, p_usuario);
+  if not exists (select 1 from privado.conta_equipe c where c.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
   end if;
 
   -- A mesma trava de informar_documento.
   perform 1 from public.usuario u where u.id = p_usuario for update;
-  if not found then raise exception 'conta_inexistente' using errcode = 'P0002'; end if;
+  if not found then perform public.erro(404, 'nao_encontrado', 'usuario_id'); end if;
 
-  delete from privado.identificador_documento where usuario_id = p_usuario and origem = 'conta';
-  if not found then raise exception 'conta_sem_documento' using errcode = 'P0002'; end if;
+  delete from privado.identificador_documento where usuario_id = p_usuario and origem = 'conta' returning documento_hmac into v_hmac;
+  if v_hmac is null then perform public.erro(404, 'nao_encontrado', 'documento'); end if;
+  v_casa := exists (select 1 from privado.identificador_documento d
+                     where d.usuario_id = p_usuario and d.origem = 'estabelecimento' and d.documento_hmac = v_hmac);
 
-  return jsonb_build_object('conta', p_usuario, 'motivo', p_motivo, 'operador', p_operador, 'retirado_em', privado.agora());
+  -- Sem apontar a pessoa atendida em usuario_id: quem é apontado lê a ocorrência.
+  insert into public.ocorrencia (tipo, autor_id, motivo, criada_em, resolvido_em, resultado)
+  values ('suporte', p_operador, 'Retirada do documento da conta ' || p_usuario || ': ' || p_motivo, v_agora, v_agora,
+          'Documento retirado pela Equipe Frila via procedimento operacional.')
+  returning id into v_audit;
+
+  return jsonb_build_object('conta', p_usuario, 'motivo', p_motivo, 'retirado_em', v_agora, 'auditoria_id', v_audit)
+    || case when v_casa then jsonb_build_object('aviso',
+         'A casa desta pessoa usa o mesmo documento: ela continua podendo entrar com ele. O documento da casa segue o procedimento do estabelecimento.')
+       else '{}'::jsonb end;
 end $$;
 comment on function privado.retirar_documento_da_conta(uuid, text, uuid) is
-  'Suporte: tira o código e a máscara do documento da conta (motivo pedido_do_titular, correcao ou contestado). A pessoa segue entrando com o e-mail e pode informar de novo. Não toca o documento da casa. Devolve o registro para guardar no atendimento, sem o número.';
+  'Suporte: tira o código e a máscara do documento da conta (motivo pedido_do_titular, correcao ou contestado). Exige operador da Equipe Frila e grava a ocorrência, sem o número. A pessoa segue entrando com o e-mail e pode informar de novo. Não toca o documento da casa, e avisa quando ele é o mesmo.';
 revoke all on function privado.retirar_documento_da_conta(uuid, text, uuid) from public, anon, authenticated;
 grant execute on function privado.retirar_documento_da_conta(uuid, text, uuid) to service_role;
