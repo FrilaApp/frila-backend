@@ -6,6 +6,13 @@
 #   ./scripts/moderar.sh reexibir       <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
+#   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh fora           <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh separar        <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh liberar        <protocolo da denúncia> <operador> <justificativa…>
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -14,6 +21,23 @@
 #
 # As duas gravam `ocorrencia` de `suporte` assinada pelo **operador**, e não pelo alvo. As
 # duas são reversíveis, e a reexibição devolve o texto inteiro.
+#
+# `encerrar` termina a análise que não pediu nenhuma dessas ações. Não avisa ninguém, e a falta que a denúncia
+# suspendia volta a contar. Para tirar a falta de vez, `privado.anular_falta`, que também encerra a denúncia.
+#
+# `retirar` e `manter` decidem o conteúdo de uma denúncia de imagem íntima ou de violência contra a mulher, e a encerram. O motivo vai por
+# e-mail a quem publicou e a quem denunciou: não pode citar a denúncia, o relato, um contato nem o nome de alguém do caso. Se a recusa
+# listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
+#
+# Ao retirar, o script mostra as Regras da Comunidade e pede qual delas o conteúdo descumpre. Quem publicou lê essa regra.
+#
+# Antes de decidir, o script mostra os e-mails como vão sair e pede a confirmação. Se algo mudar no meio, nada é feito, e a resposta vem com
+# `"confirmada": false`: rode de novo.
+#
+# `fora` responde a quem denunciou algo que não está no Frila, com o caminho a seguir, e encerra. A justificativa fica com a equipe.
+#
+# `separar` tira do caminho comum o caso com criança ou adolescente: quem publicou não recebe nada, e a decisão segue o roteiro próprio.
+# `liberar` diz que alguém olhou e não é esse caso: a denúncia segue o caminho comum, e o aviso a quem publicou, se estava segurado, sai.
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -35,7 +59,8 @@ DB=${DB_CONTAINER:-supabase_db_frila-backend}
 
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
 
-if ! psql -tAc 'select 1' >/dev/null 2>&1; then
+# Sem fechar a entrada, este teste engoliria o que se digita mais adiante.
+if ! psql -tAc 'select 1' </dev/null >/dev/null 2>&1; then
   echo "Banco '$DB' não responde. Suba com 'supabase start' ou aponte DB_CONTAINER." >&2
   exit 2
 fi
@@ -70,5 +95,56 @@ SQL
   ocultar-texto)  acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" ocultar  "${*:4}" ;;
   reexibir-texto) acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
 
-  *) sed -n '2,30p' "$0"; exit 2 ;;
+  # A regra que a equipe aplicou, lida por quem publicou no arquivo dos dados. As chaves estão em supabase/operacao/equipe-frila.md.
+  regra)
+    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid);
+SQL
+    ;;
+
+  encerrar)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
+select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid));
+SQL
+    ;;
+
+  retirar|manter|fora)
+    decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
+    decidir() {
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', '')));
+SQL
+    }
+    publico=false regra=""
+    if [ "$decisao" = retirar ]; then
+      lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
+      printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
+      sed 's/^[a-z_]* //' <<<"$lista" | cat -n
+      printf 'Número: '
+      read -r numero
+      [[ "$numero" =~ ^[1-9]$ ]] && regra=$(sed -n "${numero}p" <<<"$lista" | cut -d' ' -f1)
+      [ -n "$regra" ] || { echo "Nada foi feito: escolha um número da lista." >&2; exit 1; }
+    fi
+    if [ "$decisao" = manter ]; then
+      printf 'Quem denunciar o mesmo conteúdo depois pode receber este motivo na hora. Ele cita alguém, ou algo que só esta denúncia contou? (s/n) '
+      read -r cita
+      [ "$cita" != n ] || publico=true
+    fi
+    previa=$(decidir "${2:-}" "${3:-}" "${*:4}" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    printf '\nLeia os textos acima. Nada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
+    read -r resposta
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    decidir "$2" "$3" "${*:4}" "$codigo"
+    ;;
+
+  separar|liberar)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" -v acao="$1" <<'SQL'
+select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'acao' = 'separar'));
+SQL
+    ;;
+
+  *) sed -n '2,54p' "$0"; exit 2 ;;
 esac
