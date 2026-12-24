@@ -10,10 +10,14 @@
 -- `privado.meus_dados` continua com a mesma assinatura, e a Edge Function não muda. Esta migração não depende de nenhuma outra que
 -- ainda não esteja no real, e pode ir antes ou depois de 20261216153000.
 --
--- Volta: devolver a situacao_da_conta o coalesce que estava no lugar de privado.motivo_da_suspensao; apagar os gatilhos
--- ocorrencia_motivo_da_suspensao e midia_anota_decisao, privado.meus_dados e as funções criadas aqui; renomear
--- privado.meus_dados_colecoes para privado.meus_dados; e `grant execute on function privado.meus_dados(uuid) to service_role;`. As tabelas privado.ocorrencia_fora_do_arquivo,
--- privado.regra_da_decisao e privado.decisao_da_foto só saem depois de conferir que estão vazias.
+-- Volta, nesta ordem, numa transação só:
+--   1. devolver a situacao_da_conta o coalesce que estava no lugar de privado.motivo_da_suspensao;
+--   2. apagar os gatilhos ocorrencia_motivo_da_suspensao e midia_anota_decisao;
+--   3. apagar privado.meus_dados, renomear privado.meus_dados_colecoes para privado.meus_dados e dar
+--      `grant execute on function privado.meus_dados(uuid) to service_role;`;
+--   4. conferir que privado.ocorrencia_fora_do_arquivo, privado.regra_da_decisao e privado.decisao_da_foto estão vazias e apagá-las. Com
+--      linha dentro, elas e as funções que as usam ficam, porque guardam decisões;
+--   5. apagar as outras funções criadas aqui. Antes das tabelas não dá: regra_da_decisao usa privado.regra_da_comunidade.
 
 select set_config('lock_timeout', '2s', true);
 
