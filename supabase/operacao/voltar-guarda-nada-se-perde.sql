@@ -7,6 +7,9 @@
 -- pendência, a tentativa diária e as regras que prendem essas peças, até acabarem. Sem nada disso, o banco fica como na 20261224254000.
 -- Pode rodar de novo quando acabarem. A conferência de relação com o caso, a contagem das pendências e o filtro das listas de chamadas
 -- só saem nesse segundo momento. A chamada que espera uma pendência continua esperando.
+-- Esta volta APAGA as duas colunas de contagem das conferências já feitas (pendentes_antigas e casos_ocultos): esses números das
+-- conferências antigas se perdem. As conferências em si (operador, data, casos abertos, cópias, casos antigos) ficam.
+-- Se a 20261225130000 (corte e conferência atrasada) estiver no banco, volte antes a dela.
 
 select set_config('lock_timeout', '2s', true);
 
