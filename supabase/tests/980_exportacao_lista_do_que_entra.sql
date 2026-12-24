@@ -5,12 +5,13 @@
 --   A  com e sem denúncia, o arquivo é o mesmo      B  o aviso, igual para todos
 --   C  a lista do que entra, tipo por tipo          D  as decisões sobre a vaga, o texto e a foto
 --   E  o caso que não é listado                     F  o motivo da suspensão
+--   I  a foto que volta ou é retirada               J  a mesma conta, com e sem denúncia aberta
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-980';
-select plan(66);
+select plan(84);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -77,7 +78,7 @@ select is(pg_temp.sem_identidade(11), pg_temp.sem_identidade(12), 'A7 suporte, r
 
 -- ── B. O aviso ─────────────────────────────────────────────────────────────────
 select is(array(select distinct pg_temp.arquivo(n) ->> 'aviso' from unnest(array[1, 2, 11, 12, 13, 14]) n),
-  array['Este arquivo não traz tudo o que o Frila guarda. Para proteger outras pessoas, ele não diz se houve denúncia sobre você nem quem denunciou. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.'],
+  array['Este arquivo não traz tudo o que o Frila guarda. Para proteger outras pessoas, ele não diz se houve denúncia sobre você, quem denunciou nem se um conteúdo seu ficou escondido durante uma análise. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.'],
   'B1 a frase é a do Jurídico, igual para quem denunciou, para quem foi denunciado e para os outros');
 select is((select count(*)::int from public.usuario u where privado.meus_dados(u.id) ->> 'aviso' is null), 0, 'B2 nenhuma conta do banco fica sem ela');
 select is((select count(*)::int from public.usuario u, jsonb_array_elements(privado.meus_dados(u.id) -> 'ocorrencias') o where o ->> 'papel' = 'alvo' and o ->> 'tipo' not in ('suspensao', 'cancelamento')), 0,
@@ -122,15 +123,20 @@ select is(pg_temp.denunciar(13, 'profissional', 111, 611), 'sem erro', 'D6 uma p
 select is(pg_temp.arquivo(11) -> 'decisoes', '[]'::jsonb, 'D7 a foto segue no ar, e o arquivo não diz nada');
 select set_config('frila.agora', '2027-01-15 15:00:00+00', true);
 select is(pg_temp.denunciar(14, 'profissional', 111, 611), 'sem erro', 'D8 a segunda pessoa denuncia, e a foto sai do ar');
-select is(pg_temp.arquivo(11) -> 'decisoes', '["Conteúdo escondido em 15/01/2027, de forma provisória."]'::jsonb, 'D9 o arquivo diz o dia em que ela foi escondida');
+select is((select estado from privado.midia where id = pg_temp.id(611)), 'ocultada', 'D9 partida: a foto está fora do ar');
+select is(pg_temp.arquivo(11) -> 'decisoes', '[]'::jsonb, 'D9b e o arquivo não diz nada');
 select set_config('frila.agora', '2027-01-20 15:00:00+00', true);
 select is(pg_temp.denunciar(2, 'profissional', 111, 611), 'sem erro', 'D10 uma terceira denuncia depois');
-select is(pg_temp.arquivo(11) -> 'decisoes', '["Conteúdo escondido em 15/01/2027, de forma provisória."]'::jsonb, 'D11 e o dia não muda');
+select is(pg_temp.arquivo(11) -> 'decisoes', '[]'::jsonb, 'D11 nem assim');
+select is(pg_temp.arquivo(2) -> 'decisoes', '["Conteúdo retirado em 11/01/2027, com base na seção 8 dos Termos de Uso (regras de conduta).",
+  "Conteúdo retirado em 13/01/2027, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar.", "Conteúdo voltou a aparecer em 13/01/2027."]'::jsonb, 'D12 o prazo de contestar a primeira retirada acabou em 18/01, e a frase sai sem ele; o da segunda vai até hoje, 20/01');
+select set_config('frila.agora', '2027-01-21 15:00:00+00', true);
+select ok(not (pg_temp.arquivo(2) -> 'decisoes')::text ~ 'contestar', 'D13 no dia seguinte, a segunda também');
 
 -- ── E. O caso que não é listado ────────────────────────────────────────────────
 select is(privado.operacao_tirar_do_arquivo((select oc from oculta), pg_temp.id(1)) and privado.operacao_tirar_do_arquivo(pg_temp.id(511), pg_temp.id(1))
   and privado.operacao_tirar_do_arquivo((select id from public.ocorrencia where midia_id = pg_temp.id(611) and autor_id = pg_temp.id(13)), pg_temp.id(1)), true, 'E1 a equipe tira do arquivo uma vaga, uma suspensão e uma foto');
-select ok(not (pg_temp.arquivo(2) -> 'decisoes')::text ~ '11/01/2027' and jsonb_array_length(pg_temp.arquivo(2) -> 'decisoes') = 2, 'E2 a decisão marcada some, e as outras ficam');
+select ok(not (pg_temp.arquivo(2) -> 'decisoes')::text ~ '11/01/2027' and not (pg_temp.arquivo(2) -> 'decisoes')::text ~ 'voltou' and jsonb_array_length(pg_temp.arquivo(2) -> 'decisoes') = 1, 'E2 a retirada marcada some, com a volta dela, e a outra fica');
 select ok(pg_temp.arquivo(11) -> 'decisoes' = '[]' and not exists (select 1 from jsonb_array_elements(pg_temp.arquivo(12) -> 'ocorrencias') o where o ->> 'tipo' = 'suspensao'), 'E3 a foto e a suspensão também');
 select ok(not has_function_privilege('authenticated', 'privado.operacao_tirar_do_arquivo(uuid,uuid)', 'execute')
   and not has_table_privilege('service_role', 'privado.ocorrencia_fora_do_arquivo', 'select')
@@ -158,9 +164,9 @@ select ok(jsonb_array_length(pg_temp.arquivo(1) -> 'ocorrencias') = 0 and pg_tem
 create temp table texto32 as select id from public.ocorrencia where tipo = 'suporte' and resultado like 'Texto livre da vaga ocultado%' and usuario_id = pg_temp.id(2);
 select is((select count(*)::int from texto32), 1, 'G0 partida: uma retirada de texto');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'contato', pg_temp.id(1))), 'sem erro', 'G1 a equipe grava a regra');
-select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem inserir dados de contato direto em textos livres. Você pode contestar.'::text), 'G2 e o arquivo diz essa regra');
+select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem inserir dados de contato direto em textos livres.'::text), 'G2 e o arquivo diz essa regra');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'conteudo_intimo', pg_temp.id(1))), 'sem erro', 'G3 gravar de novo corrige');
-select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização. Você pode contestar.'::text), 'G4 com a frase do Jurídico');
+select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização.'::text), 'G4 com a frase do Jurídico');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'risco_seguranca', pg_temp.id(1))), 'campo_invalido regra', 'G5 motivo de denúncia não é regra');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', pg_temp.id(511), 'ofensa', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'G6 suspensão não recebe regra de conteúdo');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from public.ocorrencia where resultado like 'Vaga reexibida%' and usuario_id = pg_temp.id(2)), 'ofensa', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'G6b nem a decisão de devolver');
@@ -176,35 +182,73 @@ create function pg_temp.foto(em text, novo text) returns jsonb language plpgsql 
   return pg_temp.arquivo(14) -> 'decisoes';
 end $$;
 select is(pg_temp.foto('2027-02-01', 'aprovada'), '[]'::jsonb, 'I1 a foto aprovada na conferência não é decisão sobre o conteúdo');
-select is(jsonb_array_length(pg_temp.foto('2027-02-02', 'ocultada')), 1, 'I2 escondida');
-select isnt(pg_temp.foto('2027-02-03', 'aprovada'), null, 'I2b a equipe a devolve');
-select is(pg_temp.arquivo(14) -> 'decisoes', '["Conteúdo escondido em 02/02/2027, de forma provisória.", "Conteúdo voltou a aparecer em 03/02/2027."]'::jsonb, 'I3 voltou: o dia em que saiu e o dia em que voltou');
-select is(jsonb_array_length(pg_temp.foto('2027-02-04', 'ocultada')), 3, 'I4 escondida de novo');
-select isnt(pg_temp.foto('2027-02-05', 'recusada'), null, 'I4b a equipe a recusa');
-select ok((pg_temp.arquivo(14) -> 'decisoes' ->> 3) like 'Conteúdo retirado em 05/02/2027, com base%', 'I5 recusada: retirada, no dia dela');
+select is(pg_temp.foto('2027-02-02', 'ocultada'), '[]'::jsonb, 'I2 escondida: o arquivo não diz');
+select is(pg_temp.foto('2027-02-03', 'aprovada'), '[]'::jsonb, 'I3 devolvida sem ter sido retirada: também não');
+select is(pg_temp.foto('2027-02-04', 'ocultada'), '[]'::jsonb, 'I4 escondida de novo');
+select is(pg_temp.foto('2027-02-05', 'recusada'), '["Conteúdo retirado em 05/02/2027, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."]'::jsonb, 'I5 recusada: retirada, no dia dela');
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, midia_id) values (pg_temp.id(701), 'denuncia', pg_temp.id(2), pg_temp.id(14), 'assedio', pg_temp.id(614));
 select ok(privado.operacao_gravar_regra(pg_temp.id(701), 'conteudo_intimo', pg_temp.id(1)), 'I6 a equipe grava a regra pela denúncia da foto');
-select ok((pg_temp.arquivo(14) -> 'decisoes' ->> 3) like 'Conteúdo retirado em 05/02/2027, porque as Regras da Comunidade proíbem nudez%', 'I7 e a pessoa lê essa regra, e não o motivo da denúncia');
+select ok((pg_temp.arquivo(14) -> 'decisoes' ->> 0) like 'Conteúdo retirado em 05/02/2027, porque as Regras da Comunidade proíbem nudez%', 'I7 e a pessoa lê essa regra, e não o motivo da denúncia');
+select is(jsonb_array_length(pg_temp.foto('2027-02-06', 'em_analise')), 1, 'I7b a pessoa pede nova análise: a retirada continua');
+select is(pg_temp.foto('2027-02-07', 'aprovada') -> 1, to_jsonb('Conteúdo voltou a aparecer em 07/02/2027.'::text), 'I7c aprovada depois da retirada: voltou');
+select is(jsonb_array_length(pg_temp.foto('2027-02-08', 'ocultada')), 2, 'I7d escondida outra vez: nada muda');
+select is(jsonb_array_length(pg_temp.foto('2027-02-09', 'aprovada')), 2, 'I7e e devolvida: também não');
 update privado.midia set estado = 'removida' where id = pg_temp.id(614);
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (pg_temp.id(615), pg_temp.id(14), 'profissional', 'foto_perfil', 'sintetico/980-615.jpg', 'image/jpeg', 1000, 'aprovada');
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(615);
 update privado.midia set estado = 'removida' where id = pg_temp.id(615);
-select is((select string_agg(situacao, ',' order by id) from privado.decisao_da_foto where midia_id in (pg_temp.id(614), pg_temp.id(615))), 'escondido,voltou,escondido,retirado,escondido', 'I8 apagar a própria foto não é decisão');
-select throws_ok(format('insert into privado.decisao_da_foto (midia_id, situacao) values (%L, ''outra'')', pg_temp.id(615)), '23514', null, 'I9 só há três situações');
+select is((select string_agg(situacao, ',' order by id) from privado.decisao_da_foto where midia_id in (pg_temp.id(614), pg_temp.id(615))), 'retirado,voltou', 'I8 só ficam os dias da retirada e da volta, e apagar a própria foto não é decisão');
+select throws_ok(format('insert into privado.decisao_da_foto (midia_id, situacao) values (%L, ''escondido'')', pg_temp.id(615)), '23514', null, 'I9 só há duas situações');
 
 -- ── H. O encaixe da denúncia urgente ───────────────────────────────────────────
 select is((select count(*)::int from public.usuario u, privado.decisoes_da_denuncia(u.id)), 0, 'H1 vazio até a decisão da denúncia chegar');
 create or replace function privado.decisoes_da_denuncia(p_usuario uuid) returns table (referencia uuid, situacao text, em timestamptz, regra text)
 language sql stable security definer set search_path to '' as $$
   select * from (values ('98000000-0000-4000-8000-000000000612'::uuid, 'escondido', '2027-01-16 12:00:00+00'::timestamptz, null),
+                        ('98000000-0000-4000-8000-000000000613', 'voltou', '2027-01-16 13:00:00+00', null),
                         ('98000000-0000-4000-8000-000000000612', 'retirado', '2027-01-17 12:00:00+00', 'ofensa'),
                         ('98000000-0000-4000-8000-000000000613', 'tipo_novo', '2027-01-18 12:00:00+00', null)) x (r, s, e, g)
    where p_usuario = '98000000-0000-4000-8000-000000000012' $$;
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(612);
-select is(pg_temp.arquivo(12) -> 'decisoes', '["Conteúdo escondido em 16/01/2027, de forma provisória.",
-  "Conteúdo retirado em 17/01/2027, porque as Regras da Comunidade proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa. Você pode contestar."]'::jsonb, 'H2 o que o encaixe traz sai nas mesmas frases, a foto sai uma vez só, e o que não é conhecido não sai');
+select is(pg_temp.arquivo(12) -> 'decisoes', '["Conteúdo retirado em 17/01/2027, porque as Regras da Comunidade proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa."]'::jsonb, 'H2 a retirada que o encaixe traz sai na mesma frase, a foto sai uma vez só, e o que foi escondido, voltou sem retirada ou não é conhecido não sai');
+select is(pg_temp.arquivo(12) -> 'midias' -> 0 ->> 'estado', 'recusada', 'H2b a foto retirada pelo encaixe sai como recusada');
 select ok(not has_function_privilege('service_role', 'privado.decisoes_da_denuncia(uuid)', 'execute') and not has_table_privilege('service_role', 'privado.regra_da_decisao', 'select')
   and not has_function_privilege('authenticated', 'privado.operacao_gravar_regra(uuid,text,uuid)', 'execute'), 'H3 ninguém do app grava nem lê a regra');
+
+-- ── J. A mesma conta, com e sem denúncia aberta ────────────────────────────────
+-- Duas pessoas (15 e 16) e a casa, com foto no ar. O arquivo é tirado antes e depois, no mesmo instante.
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética', 'c980-' || n || '@frila.test', '1990-01-01', '2026-11-13', '2026-12-01 12:00:00+00'
+  from unnest(array[3, 15, 16, 17, 18]) n;
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(22), 'Casa 980 B', '98000000000122', 'food_service', 'Rua Sintética 980', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(3), pg_temp.id(22), 'administrador');
+insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[15, 16, 17, 18]) n;
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em)
+values (pg_temp.id(715), pg_temp.id(15), null, 'profissional', 'foto_perfil', 'sintetico/980-715.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 12:00:00+00'),
+       (pg_temp.id(716), pg_temp.id(16), null, 'profissional', 'foto_perfil', 'sintetico/980-716.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 12:00:00+00'),
+       (pg_temp.id(703), pg_temp.id(3), pg_temp.id(22), 'estabelecimento', 'foto_perfil', 'sintetico/980-703.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-01 12:00:00+00');
+create temp table j_antes as select n, pg_temp.arquivo(n) as j from unnest(array[3, 15]) n;
+create function pg_temp.igual(conta int) returns boolean language sql as $$ select pg_temp.arquivo(conta) = (select j from j_antes where n = conta) $$;
+select is(pg_temp.denunciar(17, 'profissional', 115, 715) || ', ' || pg_temp.denunciar(17, 'estabelecimento', 22, 703), 'sem erro, sem erro', 'J1 uma denúncia sobre a foto da pessoa e uma sobre a da casa');
+select ok(pg_temp.igual(15) and pg_temp.igual(3), 'J2 com uma denúncia aberta, os dois arquivos são idênticos aos de antes');
+select is(pg_temp.denunciar(18, 'profissional', 115, 715) || ', ' || pg_temp.denunciar(18, 'estabelecimento', 22, 703), 'sem erro, sem erro', 'J3 chega a segunda de cada');
+select is((select string_agg(estado, ',') from privado.midia where id in (pg_temp.id(715), pg_temp.id(703))), 'ocultada,ocultada', 'J4 e as duas fotos saem do ar');
+select is(pg_temp.arquivo(15), (select j from j_antes where n = 15), 'J5 o arquivo da pessoa é idêntico ao de antes');
+select is(pg_temp.arquivo(3), (select j from j_antes where n = 3), 'J6 e o da casa também');
+select ok(pg_temp.arquivo(15)::text !~* 'ocultad|escondid[oa] em|em análise|removido pela' and pg_temp.arquivo(15) -> 'midias' -> 0 ->> 'estado' = 'aprovada', 'J7 a foto sai com o estado da última análise');
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'improcedente' where tipo = 'denuncia' and midia_id in (pg_temp.id(715), pg_temp.id(703));
+update privado.midia set estado = 'aprovada' where id = pg_temp.id(703);
+select ok(pg_temp.igual(3), 'J8 devolvida a foto e encerradas as denúncias, continua idêntico');
+-- A pessoa troca a foto com a antiga escondida. A 16 faz a mesma troca sem denúncia nenhuma: a antiga dela sai como removida.
+update privado.midia set estado = 'removida' where id = pg_temp.id(716);
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em)
+select pg_temp.id(720 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'sintetico/980-nova-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-08 12:00:00+00' from unnest(array[15, 16]) n;
+select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), 'aprovada,removida', 'J9 a foto nova está no ar, e a antiga já deu lugar a ela');
+select is((select jsonb_agg(m - 'id') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), (select jsonb_agg(m - 'id') from jsonb_array_elements(pg_temp.arquivo(16) -> 'midias') m), 'J10 igual a quem trocou de foto sem denúncia nenhuma');
+update privado.midia set estado = 'ocultada' where id = pg_temp.id(735);
+select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), 'aprovada,removida', 'J11 com as duas escondidas, também');
+select is(privado.textos_do_arquivo(pg_temp.id(15), '{"a": 1}'), '{"a": 1}'::jsonb, 'J12 o encaixe dos textos ainda não muda nada');
 
 select * from finish();
 rollback;
