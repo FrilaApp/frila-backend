@@ -1,6 +1,6 @@
 -- 950_endereco_da_vaga_na_confirmacao.sql
 --
--- Contrato 0.2.129: o que da vaga aparece antes e depois da confirmação do turno.
+-- Contrato 0.2.131: o que da vaga aparece antes e depois da confirmação do turno.
 --   A  casa com CPF, profissional sem turno: sem endereço, ponto, distância exata nem quem recebe, em todos os caminhos
 --   B  casa com CNPJ, profissional sem turno: endereço, ponto e distância sim; quem recebe não
 --   C  turno confirmado: recebe tudo; cancelado, volta à regra de quem não confirmou
@@ -15,7 +15,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste';
 select set_config('frila.agora', '2027-03-01 12:00:00+00', true);
-select plan(87);
+select plan(91);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('95000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -115,7 +115,7 @@ select is((select array_agg(distinct i->'vaga'->>'local') from jsonb_array_eleme
 create temp table b as select pg_temp.detalhe(11, 33) d, pg_temp.na_lista(11, 33) l;
 select is((select array[d->>'local', l->>'local'] from b), array['Rua Sintética 23', 'Rua Sintética 23'], 'B1 o endereço aparece na lista e no detalhe');
 select is((select d->'ponto' from b), '{"latitude": -15.520000, "longitude": -47.720000}'::jsonb, 'B2 o ponto é o da vaga');
-select is((select d->'distancia_km' from b), (select to_jsonb(round((extensions.st_distance(ponto, 'POINT(-47.88 -15.79)'::extensions.geography) / 1000)::numeric, 2)) from public.vaga where id = pg_temp.id(33)), 'B3 a distância é a exata');
+select is((select d->'distancia_km' from b), (select to_jsonb(round((extensions.st_distance(ponto, 'POINT(-47.88 -15.79)'::extensions.geography, false) / 1000)::numeric, 2)) from public.vaga where id = pg_temp.id(33)), 'B3 a distância é a exata');
 select is((select l->'distancia_km' from b), (select d->'distancia_km' from b), 'B4 e a da lista é a mesma');
 select is((select array[d->'endereco_liberado', l->'endereco_liberado'] from b), array['true', 'true']::jsonb[], 'B5 endereco_liberado é verdadeiro');
 select is((select d->>'responsavel_local' from b), 'Informado após a confirmação', 'B6 detalhe: sem quem recebe');
@@ -230,6 +230,36 @@ select is(pg_temp.daqui(11, ', limite => 100, distancia_max_km => 1'), '34 31 32
 select is((select string_agg(right(l.id::text, 2), ' ' order by l.ordem) from pg_temp.lista(11, -15.52, -47.72, ', limite => 100, distancia_max_km => 2') l where l.id in (pg_temp.id(31), pg_temp.id(32), pg_temp.id(33))), '33',
   'G7 filtro de 2 km em cima da casa com CPF: ela não aparece; a CNPJ no mesmo ponto, sim');
 select is((select l.km from pg_temp.lista(12, -15.52, -47.72, ', limite => 100, distancia_max_km => 2') l where l.id = pg_temp.id(31)), 0.00, 'G8 para quem está confirmado nela, o filtro usa a distância até a vaga');
+
+-- As bordas da página. 45 vagas a mais na casa com CPF: todas no mesmo ponto, o centro. E duas casas com CNPJ longe
+-- das outras, a 11 km do ponto (-47.30, -15.30), uma ao norte e outra a leste: na esfera a do leste é a mais perto, no
+-- elipsoide é a do norte. O corte da página e a ordem usam a mesma medida.
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values
+  (pg_temp.id(61), 'Bar Norte', '95000000000161', 'food_service', 'Rua Sintética 61', 'POINT(-47.30 -15.20)', 'Planaltina'),
+  (pg_temp.id(62), 'Bar Leste', '95000000000162', 'food_service', 'Rua Sintética 62', 'POINT(-47.19654 -15.30)', 'Planaltina');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+                         posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo,
+                         chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(600 + e.n), x.id, g.funcao_id, g.inicio_em, g.fim_em, x.endereco, x.ponto, x.regiao_administrativa, 20000, 1,
+       true, false, false, 'Pessoa Sintética', 'urgencia', gen_random_uuid(), pg_temp.id(1), g.publicado_em, 'publicada'
+  from generate_series(1, 47) e(n)
+  join public.estabelecimento x on x.id = pg_temp.id(case e.n when 46 then 61 when 47 then 62 else 21 end)
+  join public.vaga g on g.id = pg_temp.id(31);
+insert into public.posicao (vaga_id, inicio_em, fim_em, estado)
+select id, inicio_em, fim_em, 'aberta' from public.vaga where id between pg_temp.id(601) and pg_temp.id(647);
+create temp table inteira as
+  select l.* from centro c, pg_temp.lista(11, (c.ponto->>'latitude')::numeric, (c.ponto->>'longitude')::numeric, ', limite => 100') l;
+create temp table em_paginas as
+  select row_number() over (order by p.pg, l.ordem) as ordem, l.id, l.km from centro c, generate_series(0, 60) p(pg),
+    pg_temp.lista(11, (c.ponto->>'latitude')::numeric, (c.ponto->>'longitude')::numeric, format(', limite => 1, deslocamento => %s', p.pg)) l;
+select ok((select count(*) from inteira where id between pg_temp.id(601) and pg_temp.id(647)) = 47, 'G9 as 47 vagas novas entram na lista');
+select is((select string_agg(p.id::text, ' ' order by p.ordem) from em_paginas p), (select string_agg(i.id::text, ' ' order by i.ordem) from inteira i where i.ordem <= 61),
+  'G10 de uma em uma, as páginas são a lista inteira: o empate de dezenas de vagas no centro não repete nem pula nenhuma');
+select is((select count(*)::int from inteira a join inteira b on b.ordem = a.ordem + 1 where b.km < a.km), 0, 'G11 e a distância mostrada segue sem diminuir');
+select is((select string_agg(right(l.id::text, 3), ' ' order by p.pg) from generate_series(0, 1) p(pg), pg_temp.lista(11, -15.30, -47.30, format(', limite => 1, deslocamento => %s', p.pg)) l),
+  '647 646', 'G12 com o corte entre as casas do norte e do leste, cada página traz uma: a medida do corte é a da ordem');
+delete from public.posicao where vaga_id between pg_temp.id(601) and pg_temp.id(647);
+delete from public.vaga where id between pg_temp.id(601) and pg_temp.id(647);
 
 -- ── H. Chamada direta em casa com CPF ──────────────────────────────────────────
 update privado.recurso set ligado = true where chave = 'chamada_direta';

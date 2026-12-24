@@ -1,4 +1,4 @@
--- Endereço da vaga antes da confirmação do turno (contrato 0.2.129).
+-- Endereço da vaga antes da confirmação do turno (contrato 0.2.131).
 --
 -- A regra, para o profissional que não tem turno confirmado na vaga:
 --   * casa com CNPJ (documento de 14 caracteres): endereço, ponto e distância;
@@ -162,7 +162,9 @@ create trigger estabelecimento_documento_refaz_vagas
 
 -- Um índice por caso, para a ordem da lista; o do ponto da vaga perde o único leitor.
 create index vaga_publicada_com_endereco on public.vaga using gist (ponto_publico) where estado = 'publicada' and mostra_endereco;
-create index vaga_publicada_sem_endereco on public.vaga using gist (ponto_publico) where estado = 'publicada' and not mostra_endereco;
+-- Sem endereço à mostra, todas as vagas da região têm o mesmo ponto: o índice por distância empataria milhares de linhas.
+-- A lista ordena as regiões e, dentro de cada uma, lê por `id`.
+create index vaga_publicada_sem_endereco on public.vaga (regiao_administrativa, id) where estado = 'publicada' and not mostra_endereco;
 drop index public.vaga_ponto_publicada;
 
 -- ── 4. O que cada leitor recebe ────────────────────────────────────────────────
@@ -185,11 +187,13 @@ returns text language sql stable security definer set search_path to '' as $$
 $$;
 
 -- Com o endereço à mostra, a distância até a vaga; sem ele, a distância até o centro da região, em degraus de 5 km.
+-- A medida é na esfera (`false`), a mesma do operador `<->` que o índice usa. No elipsoide o número muda até 0,5%, e a
+-- página cortada pelo índice deixaria de bater com a ordem que a pessoa lê.
 create function privado.distancia_da_vaga_km(v public.vaga, tudo boolean, ref extensions.geography)
 returns numeric language sql stable security definer set search_path to '' as $$
   select case when tudo or v.mostra_endereco
-              then round((extensions.st_distance(v.ponto, ref) / 1000)::numeric, 2)
-              else greatest(5, ceil(extensions.st_distance(v.ponto_publico, ref) / 5000) * 5)::numeric end
+              then round((extensions.st_distance(v.ponto, ref, false) / 1000)::numeric, 2)
+              else greatest(5, ceil(extensions.st_distance(v.ponto_publico, ref, false) / 5000) * 5)::numeric end
    where ref is not null
 $$;
 
@@ -277,33 +281,43 @@ begin
           and v.origem = 'publicacao'
           and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
           and (vagas_abertas.data is null or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
-          and (v_raio is null or extensions.st_dwithin(v.ponto_publico, v_ref, v_raio))
+          and (v_raio is null or extensions.st_dwithin(v.ponto_publico, v_ref, v_raio, false))
           and privado.vaga_na_lista(v.*, v_uid, v_demo, v_agora)
         order by v.ponto_publico operator(extensions.<->) v_ref, v.id
         limit vagas_abertas.limite + vagas_abertas.deslocamento)
       union all
-      -- 2. Sem endereço à mostra: ordem e filtro pelo centro da região.
-      (select v.id, false, v.ponto_publico operator(extensions.<->) v_ref
-         from public.vaga v
-        where v.estado = 'publicada' and not v.mostra_endereco
-          and v.origem = 'publicacao'
-          and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
-          and (vagas_abertas.data is null or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
-          and (v_raio is null or extensions.st_dwithin(v.ponto_publico, v_ref, v_raio))
-          and not privado.turno_confirmado_na_vaga(v.id, v_prof)
-          and privado.vaga_na_lista(v.*, v_uid, v_demo, v_agora)
-        order by v.ponto_publico operator(extensions.<->) v_ref, v.id
+      -- 2. Sem endereço à mostra: da região de centro mais perto para a mais longe, até encher a página.
+      (select x.id, false, c.metros
+         from (select r.nome, k.ponto operator(extensions.<->) v_ref as metros
+                 from privado.centro_da_regiao k
+                 join public.regiao_administrativa r on r.id = k.regiao_id
+                where v_raio is null or extensions.st_dwithin(k.ponto, v_ref, v_raio, false)
+                order by metros
+               offset 0) c
+        cross join lateral (
+               select v.id
+                 from public.vaga v
+                where v.regiao_administrativa = c.nome
+                  and v.estado = 'publicada' and not v.mostra_endereco
+                  and v.origem = 'publicacao'
+                  and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
+                  and (vagas_abertas.data is null or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
+                  and not privado.turno_confirmado_na_vaga(v.id, v_prof)
+                  and privado.vaga_na_lista(v.*, v_uid, v_demo, v_agora)
+                order by v.id
+                limit vagas_abertas.limite + vagas_abertas.deslocamento) x
+        order by c.metros, x.id
         limit vagas_abertas.limite + vagas_abertas.deslocamento)
       union all
       -- 3. As deste grupo em que a pessoa já tem o turno confirmado: ela recebe a distância até a vaga.
-      (select v.id, true, extensions.st_distance(v.ponto, v_ref)
+      (select v.id, true, extensions.st_distance(v.ponto, v_ref, false)
          from public.vaga v
         where v.id in (select p.vaga_id from public.posicao p where p.profissional_id = v_prof and p.estado in ('confirmada', 'cumprida'))
           and v.estado = 'publicada' and not v.mostra_endereco
           and v.origem = 'publicacao'
           and (vagas_abertas.funcao_id is null or v.funcao_id = vagas_abertas.funcao_id)
           and (vagas_abertas.data is null or (v.inicio_em at time zone 'America/Sao_Paulo')::date = vagas_abertas.data)
-          and (v_raio is null or extensions.st_dwithin(v.ponto, v_ref, v_raio))
+          and (v_raio is null or extensions.st_dwithin(v.ponto, v_ref, v_raio, false))
           and privado.vaga_na_lista(v.*, v_uid, v_demo, v_agora))
     ), pagina as (
       select p.id, p.confirmado, d.km, row_number() over (order by d.km, p.metros, p.id) as ordem
@@ -320,7 +334,7 @@ begin
              'regiao_administrativa', v.regiao_administrativa,
              'distancia_km', g.km,
              'distancia_faixa', privado.faixa_de_distancia(
-               extensions.st_distance(privado.ponto_da_vaga(v.*, g.confirmado), v_ref)),
+               extensions.st_distance(privado.ponto_da_vaga(v.*, g.confirmado), v_ref, false)),
              'endereco_liberado', g.confirmado or v.mostra_endereco,
              'valor_centavos', v.valor_centavos,
              'posicoes_abertas', privado.posicoes_candidataveis(v.id, v_agora),
@@ -393,7 +407,7 @@ begin
 
   select p.ponto_base into v_ref from public.profissional p where p.usuario_id = v_uid;
 
-  -- 0.2.129: o endereço da casa com CPF e o nome de quem recebe vêm com a confirmação do turno.
+  -- 0.2.131: o endereço da casa com CPF e o nome de quem recebe vêm com a confirmação do turno.
   v_tudo := privado.eh_membro(v.estabelecimento_id)
             or privado.turno_confirmado_na_vaga(v.id, privado.meu_profissional_id());
 
@@ -407,7 +421,7 @@ begin
     'regiao_administrativa', v.regiao_administrativa,
     'ponto',                 privado.ponto_em_json(privado.ponto_da_vaga(v, v_tudo)),
     'distancia_km',          privado.distancia_da_vaga_km(v, v_tudo, v_ref),
-    'distancia_faixa',       privado.faixa_de_distancia(extensions.st_distance(privado.ponto_da_vaga(v, v_tudo), v_ref)),
+    'distancia_faixa',       privado.faixa_de_distancia(extensions.st_distance(privado.ponto_da_vaga(v, v_tudo), v_ref, false)),
     'endereco_liberado',     v_tudo or v.mostra_endereco,
     'valor_centavos',        v.valor_centavos,
     'posicoes',              v.posicoes,
@@ -618,7 +632,7 @@ begin
                      || privado.foto_de_perfil_projecao(null, v_c.estabelecimento_id, v_uid);
     if v_prof.ponto_base is not null and v_v.ponto is not null then
       v_faixa := privado.faixa_de_distancia(
-        extensions.st_distance(v_prof.ponto_base, privado.ponto_da_vaga(v_v, v_tudo)));
+        extensions.st_distance(v_prof.ponto_base, privado.ponto_da_vaga(v_v, v_tudo), false));
     end if;
   else
     v_outra_parte := privado.perfil_publico_profissional(v_c.profissional_id)

@@ -170,7 +170,7 @@ select is(
   0,
   'o contratante de outro estabelecimento não vê vaga nenhuma da casa do vizinho');
 
--- 0.2.129: a linha da vaga é da casa e de quem tem o turno confirmado nela. Quem procura
+-- 0.2.131: a linha da vaga é da casa e de quem tem o turno confirmado nela. Quem procura
 -- turno lê por `vagas_abertas` e `detalhe_vaga` (120 e 950).
 select is(
   pg_temp.contar_como('11111111-0000-0000-0000-000000000002',

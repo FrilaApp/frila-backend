@@ -4,7 +4,7 @@
 --   1. Vaga Ocultada (privado.vaga_oculta(id)):
 --      - O estabelecimento criador da vaga continua conseguindo ler a vaga ocultada;
 --      - Profissional sem turno confirmado não lê a linha, oculta ou não, com ou sem
---        candidatura (0.2.129): ele lê por `vagas_abertas` e `detalhe_vaga`.
+--        candidatura (0.2.131): ele lê por `vagas_abertas` e `detalhe_vaga`.
 --   2. Vaga Encerrada:
 --      - Profissional com o turno confirmado lê a vaga encerrada;
 --      - Profissional sem turno não lê (0 linhas).
