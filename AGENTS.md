@@ -36,6 +36,8 @@ Requisito, RN e critério de aceite antigos **não são norma**. Foram apagados 
 **Revisão.** Quando o PR toca dinheiro, dado pessoal, autenticação, permissões e RLS, migração, segredo ou check-in, outra pessoa (ou um agente em contexto limpo) lê o diff inteiro antes da mescla. No resto, o dono decide. Revisão é conselho com prova (`arquivo:linha`), não trava.
 
 **Fatos.** Todo número tem uma fonte que você abriu. Conta sua vai como "Inferência:". O que não achou vai como "não encontrado (buscado em: …)".
+
+**Cartão do Trello.** Siga o [manual](https://github.com/FrilaApp/frila-docs/blob/main/operacao/trello-e-slack.md). Revisão só recebe cartão sem nada por fazer: critérios de aceite cumpridos, faltando apenas outra pessoa conferir. Feito, só com todos os itens marcados e a prova no cartão. Entrega parcial fica em Fazendo, com a lista do que falta. Se falta resposta, decisão ou acesso de alguém, vai para Depende de algo.
 <!-- /regras-do-time -->
 
 ## Neste repositório
