@@ -10,7 +10,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-980';
-select plan(51);
+select plan(52);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -156,6 +156,7 @@ select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L
 select is(pg_temp.arquivo(2) -> 'decisoes' -> 0, to_jsonb('Conteúdo retirado em 13/01/2027, porque as Regras da Comunidade proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização. Você pode contestar.'::text), 'G4 com a frase do Jurídico');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'risco_seguranca', pg_temp.id(1))), 'campo_invalido regra', 'G5 motivo de denúncia não é regra');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', pg_temp.id(511), 'ofensa', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'G6 suspensão não recebe regra de conteúdo');
+select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from public.ocorrencia where resultado like 'Vaga reexibida%' and usuario_id = pg_temp.id(2)), 'ofensa', pg_temp.id(1))), 'nao_encontrado ocorrencia_id', 'G6b nem a decisão de devolver');
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', (select id from texto32), 'ofensa', pg_temp.id(2))), 'campo_invalido operador_id', 'G7 quem publicou não escolhe a regra');
 select is((select count(*)::int from unnest(array['conteudo_intimo', 'ofensa', 'discriminacao', 'violencia', 'contato', 'golpe', 'dado_de_terceiro']) k where privado.regra_da_comunidade(k) like 'proíbem %' and privado.regra_da_comunidade(k) !~* 'crian|adolesc|den[uú]nci'), 7,
   'G8 as sete regras completam a frase, e nenhuma fala de criança nem de denúncia');
