@@ -1,6 +1,6 @@
 -- 966_moderacao_avisa_falta_suspensa.sql
 --
--- Ao ocultar a vaga ou o texto dela, a operação diz quais faltas suspensas voltam a contar (20261224234000).
+-- Ao ocultar a vaga ou o texto dela, a operação diz quais faltas suspensas voltam a contar (20261224253000).
 --   Vagas amanhã: 31 e 32, cada uma com uma pessoa que desistiu e denunciou   33 com denúncia sem falta   34 sem denúncia
 -- Só dados sintéticos.
 begin;

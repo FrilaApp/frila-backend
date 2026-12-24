@@ -1,6 +1,6 @@
 -- 965_operacao_encerrar_denuncia.sql
 --
--- A equipe encerra uma denúncia analisada (20261224233000).
+-- A equipe encerra uma denúncia analisada (20261224252000).
 --   1 casa (21)   2 equipe   3 equipe e da casa denunciada   11 desistiu e denunciou a casa   12 denunciada pela casa, e da equipe
 -- Só dados sintéticos.
 begin;
