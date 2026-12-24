@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-960';
-select plan(14);
+select plan(17);
 alter table public.vaga alter column publicado_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -67,6 +67,14 @@ select ok(not (pg_temp.sem_ponto(32) or pg_temp.sem_ponto(42)), 'B7 e o ponto');
 update public.vaga set ponto = 'POINT(-47.72 -15.52)' where id = pg_temp.id(31);
 select ok(pg_temp.sem_ponto(31), 'C1 gravar o ponto de novo numa vaga sem endereço não o traz de volta');
 select ok(not has_function_privilege('authenticated', 'privado.ponto_sai_com_o_endereco()', 'execute'), 'C2 a função não é executável pelo app');
+
+-- ── D. A regra não depende da coluna ponto_publico ─────────────────────────────
+drop trigger vaga_ponto_publico on public.vaga;
+alter table public.vaga drop column ponto_publico cascade;
+update public.vaga set ponto = 'POINT(-47.72 -15.52)' where id = pg_temp.id(32);
+select ok(not pg_temp.sem_ponto(32), 'D1 sem a coluna, a vaga com endereço aceita o ponto dela');
+select lives_ok($$ update public.vaga set local = '[removido por exclusão de conta]' where id = pg_temp.id(32) $$, 'D2 e a troca do endereço funciona');
+select ok(pg_temp.sem_ponto(32), 'D3 e leva o ponto junto');
 
 select * from finish();
 rollback;
