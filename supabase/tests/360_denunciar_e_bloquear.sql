@@ -425,18 +425,14 @@ select is(
                      'motivo', 'risco_seguranca'),
   'denúncia de profissional aponta a conta dele');
 
-select is(
-  (pg_temp.como((select felipe from ids), format(
-     $$ select to_jsonb(count(*)) from public.ocorrencia o where o.id = %L $$,
-     (select j->>'ocorrencia_id' from d2))))::int,
-  0,
+select throws_ok(
+  $$ select pg_temp.como((select felipe from ids), 'select to_jsonb(count(*)) from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
   'o denunciado não lê a denúncia');
 
-select is(
-  (pg_temp.como((select zelia from ids), format(
-     $$ select to_jsonb(count(*)) from public.ocorrencia o where o.id = %L $$,
-     (select j->>'ocorrencia_id' from d2))))::int,
-  0,
+select throws_ok(
+  $$ select pg_temp.como((select zelia from ids), 'select to_jsonb(count(*)) from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
   'quem denunciou também não a lê pela tabela (20261224293000)');
 
 -- ── 8. denunciar: recusas ─────────────────────────────────────────────────────
