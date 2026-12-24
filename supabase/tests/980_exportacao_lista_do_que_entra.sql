@@ -11,7 +11,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-980';
-select plan(85);
+select plan(86);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -134,6 +134,8 @@ select set_config('frila.agora', '2027-01-21 15:00:00+00', true);
 select ok(not (pg_temp.arquivo(2) -> 'decisoes')::text ~ 'contestar', 'D13 no dia seguinte, a segunda também');
 
 -- ── E. O caso que não é listado ────────────────────────────────────────────────
+update privado.midia set estado = 'recusada' where id = pg_temp.id(611);
+select is(jsonb_array_length(pg_temp.arquivo(11) -> 'decisoes'), 1, 'E0 partida: a foto foi retirada');
 select is(privado.operacao_tirar_do_arquivo((select oc from oculta), pg_temp.id(1)) and privado.operacao_tirar_do_arquivo(pg_temp.id(511), pg_temp.id(1))
   and privado.operacao_tirar_do_arquivo((select id from public.ocorrencia where midia_id = pg_temp.id(611) and autor_id = pg_temp.id(13)), pg_temp.id(1)), true, 'E1 a equipe tira do arquivo uma vaga, uma suspensão e uma foto');
 select ok(not (pg_temp.arquivo(2) -> 'decisoes')::text ~ '11/01/2027' and not (pg_temp.arquivo(2) -> 'decisoes')::text ~ 'voltou' and jsonb_array_length(pg_temp.arquivo(2) -> 'decisoes') = 1, 'E2 a retirada marcada some, com a volta dela, e a outra fica');
@@ -212,6 +214,9 @@ language sql stable security definer set search_path to '' as $$
                         ('98000000-0000-4000-8000-000000000617', 'escondido', '2027-01-19 13:00:00+00', null),
                         ('98000000-0000-4000-8000-000000000617', 'voltou', '2027-01-20 13:00:00+00', null)) x (r, s, e, g)
    where p_usuario = '98000000-0000-4000-8000-000000000012' $$;
+update privado.midia set estado = 'ocultada' where id = pg_temp.id(612);
+-- A foto também tem uma retirada anotada pelo gatilho: a que sai é a do encaixe.
+update privado.midia set estado = 'recusada' where id = pg_temp.id(612);
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(612);
 select is(pg_temp.arquivo(12) -> 'decisoes', '["Conteúdo retirado em 17/01/2027, porque as Regras da Comunidade proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa.",
   "Conteúdo retirado em 18/01/2027, porque as Regras da Comunidade proíbem pedir adiantamentos financeiros, códigos de verificação, senhas de acesso, dados bancários ou divulgar vagas falsas.", "Conteúdo voltou a aparecer em 20/01/2027."]'::jsonb, 'H2 a retirada que o encaixe traz sai na mesma frase, a foto sai uma vez só, e o que foi escondido, voltou sem retirada ou não é conhecido não sai');
