@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.136
+  version: 0.2.137
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -72,7 +72,7 @@ info:
     | 409 | `checkin_pendente` | Check-out ou confirmação de um turno que ainda não teve check-in. O código diz qual é o passo que falta |
     | 409 | `checkin_ja_confirmado` | Confirmação de um check-in geolocalizado, que já nasceu verificado. Desde a 0.2.68, também o código pedido ou lido num turno com a presença já verificada; desde a 0.2.69, a confirmação manual de turno verificado pelo código |
     | 409 | `codigo_bloqueado` | Check-in por código bloqueado no turno (0.2.68); `details`: `temporario` (3 tentativas erradas: espere o bloqueio) ou `encerrado` (2 bloqueios: o código fecha para o turno e vale a confirmação manual) |
-    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Com `details: presenca_confirmada` (0.2.136), a presença já foi confirmada ou a saída já foi registrada. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
+    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Com `details: presenca_confirmada` (0.2.136), a presença já foi confirmada ou a saída já foi registrada; em `cancelar_vaga` (0.2.137), em qualquer turno da vaga. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
     | 409 | `candidatura_indisponivel` | A candidatura foi retirada, expirou ou já foi escolhida |
     | 409 | `avaliacao_ja_registrada` | Já existe avaliação **deste lado** do turno, com outra resposta — de quem chama ou de outro membro do mesmo estabelecimento |
     | 409 | `conta_existente`, `documento_ja_cadastrado` | Cadastro repetido |
@@ -120,6 +120,10 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.137, de 24/12/2026.** `cancelar_vaga` recusa quando alguém da vaga já tem a presença confirmada ou a
+    saída registrada: `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, e nada muda. Depois do início, a
+    resposta é `409 vaga_encerrada`, como já estava escrito. Nenhum campo e nenhum código de erro novos.
 
     **Versão 0.2.136, de 24/12/2026.** Com a presença confirmada, ou com a saída registrada, o turno não se cancela
     mais: `cancelar_posicao` responde `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, para o
@@ -4559,6 +4563,11 @@ paths:
         confirmados são avisados (`cancelamento`, com `reaberta = false`). Cancelamento pelo
         contratante não gera falta para ninguém.
 
+        **Quando a vaga não se cancela (0.2.137):** com a presença confirmada ou a saída registrada em qualquer
+        turno dela, `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. A casa ainda pode cancelar, um a
+        um, quem não teve a presença confirmada (`cancelar_posicao`). Depois de `inicio_em`, `409 vaga_encerrada`: quem
+        não veio segue por `reabrir_por_atraso`. Nos dois casos nada muda e ninguém é avisado.
+
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
         cancelamentos nem disparar notificações repetidas. Continua sendo `409 vaga_encerrada` se a
@@ -6329,7 +6338,8 @@ paths:
         partes, antes ou depois do início. Quem foi não recebe falta, e o turno termina `cumprida`. A
         tela não mostra "Cancelar" nesse caso; se o `409` chegar, ela relê o turno. A chegada com
         `verificacao = pendente` e sem saída ainda pode ser cancelada, com a regra de falta de sempre.
-        `cancelar_vaga`, a exclusão e a suspensão da conta não mudam.
+        `cancelar_vaga` recusa no mesmo caso (0.2.137). A exclusão e a suspensão da conta não mudam: cancelam
+        também o turno futuro com presença confirmada.
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
         diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`: a tela pede para
