@@ -4573,6 +4573,11 @@ paths:
         `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. Sem ninguém presente, a vaga vai a
         `cancelada`, como antes.
 
+        A vaga fechada assim não volta ao ar: se quem ficou excluir a conta ou for suspenso antes do início,
+        o lugar não reabre, e a vaga vai a `cancelada` quando não resta ninguém. A de seleção não oferece
+        republicar (`422 republicacao_indisponivel`, `details: vaga_cancelada`). O reenvio por quem a fechou
+        responde `200` com a contagem da primeira vez e o `estado` de agora; por outro membro da casa, `409`.
+
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
         cancelamentos nem disparar notificações repetidas. Continua sendo `409 vaga_encerrada` se a
