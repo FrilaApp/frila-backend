@@ -400,19 +400,18 @@ real**. Com o mesmo e-mail, o Auth liga sozinho na conta que já existe, e o tes
 ### 4a. Abrir
 
 1. **Política 1.8 e Termos 1.2.3 no ar**, com o texto exato e a data do dia (condições provadas).
-   **Antes de trocar a
-   data e publicar, confira os dois arquivos** aprovados, na pasta `juridico/` do `frila-docs`, na `main` (frila-docs #384).
-   Antes de publicar, conferir se há versão mais nova da 1.8 aprovada pelo Jurídico.
+   **Antes de trocar a data e publicar, abra `juridico/politica-1.8-e-termos-1.2.3-LEIA-ME.md` no `frila-docs`, na
+   `main` do dia.** É ele que diz quais são os dois arquivos aprovados e o sha256 de cada um.
+   - Se o LEIA-ME disser que algum dos textos volta ao Jurídico, ou que não deve ser publicado como está, **pare: não
+     publique.** Peça ao Jurídico o texto fechado.
+   - Senão, confira os dois arquivos contra os sha256 que estiverem no LEIA-ME nesse dia:
 
    ```bash
-   (cd <pasta do frila-docs>/juridico && shasum -a 256 -c <<'FIM'
-   de7ebc224352f02c8f4d84c50a08347db3fbd9dc43da09f54275675818b1cc2d  politica-privacidade-v1.8.md
-   6c4fcaed5f6402101943965fb9b3180b8c11736342ef8f301094bec3b234b67d  termos-de-uso-v1.2.3.html
-   FIM
-   )
+   (cd <pasta do frila-docs>/juridico && shasum -a 256 <os dois arquivos que o LEIA-ME aponta>)
    ```
 
-   Os dois têm que responder `OK`. Senão, pare: não é o texto aprovado (o `fdb98829…` e o `a4759124…` não valem mais).
+   Os dois resumos têm que ser iguais aos do LEIA-ME. Senão, pare: não é o texto aprovado. Este roteiro não guarda
+   sha256 de propósito: o texto aprovado muda, e um número antigo aqui confirmaria texto velho.
    Só depois o resto.
 2. **Apple:** ligar, com *Client IDs* `com.frila.org.app.web,com.frila.org.app` (o primeiro é o da web; o segundo, o do
    iPhone) e o *Secret Key* da seção "Segredo da Apple". **Google:** já está ligado; não mexer.
