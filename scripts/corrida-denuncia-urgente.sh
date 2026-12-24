@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# Corridas da denúncia urgente (20261224261000, contrato 0.2.139). O pgTAP roda numa sessão só e não vê uma transação esperar pela
+# outra.
+#
+# A. Denunciar × denunciar: PESSOAS conexões denunciam o mesmo conteúdo ao mesmo tempo. Em cada rodada, uma vez com a foto da casa
+#    (com midia_id) e outra com o texto da vaga:
+#   1. as seis respostas dizem que o conteúdo saiu do ar;
+#   2. fica um registro só em privado.conteudo_escondido;
+#   3. a devolução põe o conteúdo de volta.
+# B. Denunciar × devolver: duas conexões, por SEGUNDOS, com a foto, o texto da vaga e os textos de um perfil. Uma só denuncia, a outra
+#    só devolve. Nenhuma pode cair em impasse, toda denúncia diz que o conteúdo saiu do ar, e no fim ele volta idêntico.
+# C. Denunciar × decidir (20261224300000): duas conexões, por SEGUNDOS, com os mesmos três conteúdos. Nenhuma cai em impasse, nenhuma
+#    denúncia se encerra sem ter sido lida por quem decidiu, e cada uma tem um pedido de e-mail só.
+# D. Decidir × decidir: duas pessoas da equipe decidem o contrário ao mesmo tempo, com o conteúdo escondido e com ele no ar. Vale uma.
+# E. Separar × ocultar: uma pessoa separa a denúncia comum de um turno enquanto outra oculta o texto daquela vaga. O caso separado não se
+#    encerra.
+#
+# Liga a chave no banco LOCAL e a deixa como estava no fim, com tudo o que criou apagado.
+#
+# Uso: ./scripts/corrida-denuncia-urgente.sh        PESSOAS=2 RODADAS=4 SEGUNDOS=5 ./scripts/corrida-denuncia-urgente.sh
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+
+DB=${DB_CONTAINER:-supabase_db_frila-backend}
+RODADAS=${RODADAS:-10}
+PESSOAS=${PESSOAS:-6}      # de 2 a 6
+SEGUNDOS=${SEGUNDOS:-5}
+psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
+
+TMP=$(mktemp -d)
+falha=0
+falhou() { printf '  ✗ %s\n' "$1" >&2; falha=1; }
+
+RUN=$(( (RANDOM % 90000) + 10000 ))   # marca desta execução: reexecutar não colide com a anterior
+id() { printf 'de%06d-0000-4000-8000-%012d' "$RUN" "$1"; }
+DONO=$(id 1) CASA=$(id 2) VAGA=$(id 3) FOTO=$(id 4) PERFIL=$(id 5)   # quem denuncia: id 11 a 16; o perfil é de 16
+EQUIPE1=$(id 17) EQUIPE2=$(id 18) TURNO=$(id 6)
+CONTEUDOS="'$FOTO', '$VAGA', '$PERFIL'"
+
+chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; exit 1; }
+
+limpar() {
+  psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
+begin;
+set local session_replication_role = 'replica';
+create temp table denuncias on commit drop as select id from public.ocorrencia where estabelecimento_id = '$CASA' or usuario_id = '$(id 16)';
+insert into denuncias select id from public.ocorrencia where tipo = 'suporte' and autor_id in ('$EQUIPE1', '$EQUIPE2');
+delete from pgmq.q_email where message ->> 'escondido_id' in (select id::text from privado.conteudo_escondido where referencia in ($CONTEUDOS));
+delete from privado.denuncia_detalhe where ocorrencia_id in (select id from denuncias);
+delete from privado.conta_equipe where usuario_id in ('$EQUIPE1', '$EQUIPE2');
+delete from privado.conteudo_escondido where referencia in ($CONTEUDOS);
+delete from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA';
+delete from pgmq.q_email where message ->> 'ocorrencia_id' in (select id::text from denuncias);
+create temp table avisos on commit drop as
+  select 'denuncias_urgentes_em_volume' as codigo union all select x || left(id::text, 8) from denuncias, unnest(array['denuncia_urgente_', 'caso_separado_']) x;
+delete from pgmq.q_email where message ->> 'codigo' in (select codigo from avisos);
+delete from privado.alerta_emitido where codigo in (select codigo from avisos);
+delete from pgmq.q_moderacao_midia where message ->> 'midia_id' = '$FOTO';
+delete from public.ocorrencia where id in (select id from denuncias);
+delete from privado.midia where id = '$FOTO';
+delete from public.turno where id = '$TURNO';
+delete from public.posicao where id = '$TURNO';
+delete from public.vaga where id = '$VAGA';
+delete from public.profissional_servico where profissional_id = '$PERFIL';
+delete from public.profissional_funcao where profissional_id = '$PERFIL';
+delete from public.profissional where id = '$PERFIL';
+delete from public.membro_estabelecimento where estabelecimento_id = '$CASA';
+delete from public.estabelecimento where id = '$CASA';
+delete from public.usuario where id::text like 'de$(printf %06d "$RUN")-%';
+update privado.denuncia_urgente_chave set ligada = '${chave_antes:-f}';
+commit;
+SQL
+  rm -rf "$TMP"
+}
+trap limpar EXIT
+
+psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select ('de$(printf %06d "$RUN")-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, case when n = 1 then 'contratante' else 'profissional' end::public.perfil_conta,
+       'Pessoa Sintética', 'corrida-denuncia-$RUN-' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
+  from unnest(array[1, 11, 12, 13, 14, 15, 16, 17, 18]) n;
+insert into privado.conta_equipe (usuario_id) values ('$EQUIPE1'), ('$EQUIPE2');
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values ('$CASA', 'Casa da corrida', '979000000$RUN', 'food_service', 'Rua Sintética', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values ('$DONO', '$CASA', 'administrador');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, chave_cliente, publicado_por, publicado_em, estado)
+select '$VAGA', '$CASA', f.id, now() + interval '2 days', now() + interval '2 days 5 hours', 'Rua Sintética', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1,
+       false, false, false, 'Recebe Sintético', 'Traje sintético', 'Observação sintética', 'urgencia', gen_random_uuid(), '$DONO', now(), 'cancelada'
+  from public.funcao f where f.nome = 'garçom';
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values ('$FOTO', '$DONO', '$CASA', 'estabelecimento', 'foto_perfil', 'perfil/corrida-$RUN.jpg', 'image/jpeg', 1000, 'aprovada');
+insert into public.profissional (id, usuario_id, ponto_base, apresentacao, onde_trabalhei, cursos)
+values ('$PERFIL', '$(id 16)', 'POINT(-47.8822 -15.7852)', 'Sobre mim sintético', 'Lugares sintéticos', array['Curso um', 'Curso dois']);
+insert into public.profissional_funcao (profissional_id, funcao_id) select '$PERFIL', f.id from public.funcao f where f.nome = 'garçom';
+insert into public.profissional_servico (profissional_id, funcao_id, unidade, valor_centavos, descricao_pacote, inclui)
+select '$PERFIL', f.id, 'pacote', 20000, 'Pacote sintético', 'Inclui sintético' from public.funcao f where f.nome = 'garçom';
+update privado.denuncia_urgente_chave set ligada = true;
+SQL
+
+# Tudo o que os leitores veriam dos três conteúdos.
+retrato() {
+  psql -c "select (select estado from privado.midia where id = '$FOTO'), (select row(responsavel_local, traje, observacoes) from public.vaga where id = '$VAGA'),
+                  (select row(apresentacao, onde_trabalhei, cursos) from public.profissional where id = '$PERFIL'),
+                  (select row(descricao_pacote, inclui) from public.profissional_servico where profissional_id = '$PERFIL')" </dev/null
+}
+# O que a equipe retirou não volta pela devolução. Para recomeçar, a corrida apaga a decisão antes: só o dono do banco consegue.
+devolver_tudo() { psql -c "update privado.conteudo_escondido set decisao = 'manter' where referencia in ($CONTEUDOS) and devolvido_em is null and decisao = 'retirar'" -c "select privado.devolver_conteudo(id) from privado.conteudo_escondido where referencia in ($CONTEUDOS) and devolvido_em is null" </dev/null >/dev/null; }
+partida=$(retrato)
+
+total=0
+for rodada in $(seq 1 "$RODADAS"); do
+  for alvo in "conteudo => 'foto_perfil', midia_id => '$FOTO'" "conteudo => 'texto_vaga', vaga_id => '$VAGA'"; do
+    nome="rodada $rodada, $(cut -d"'" -f2 <<<"$alvo")"
+    for n in $(seq 1 $PESSOAS); do
+      psql > "$TMP/$n" 2>&1 <<SQL &
+select set_config('request.jwt.claims', '{"sub":"$(id $((10 + n)))","role":"authenticated"}', false) is null;
+set role authenticated;
+select 'oculto:' || (public.denunciar(alvo_tipo => 'estabelecimento', alvo_id => '$CASA', motivo => 'violencia_mulher', relato => 'Relato sintético',
+                                      chave => gen_random_uuid(), $alvo) ->> 'conteudo_oculto');
+SQL
+    done
+    wait
+    certas=$(cat "$TMP"/* | grep -c '^oculto:true$')
+    total=$((total + PESSOAS))
+    [ "$certas" = "$PESSOAS" ] || { falhou "$nome: $certas de $PESSOAS disseram que saiu do ar"; grep -hE 'WARNING|ERROR' "$TMP"/* | sort | uniq -c >&2; }
+    registros=$(psql -c "select count(*) from privado.conteudo_escondido where referencia in ($CONTEUDOS) and devolvido_em is null" </dev/null)
+    [ "$registros" = 1 ] || falhou "$nome: $registros registros abertos, esperava 1"
+    devolver_tudo
+    [ "$(retrato)" = "$partida" ] || { falhou "$nome: a devolução não pôs o conteúdo no ar"; exit 1; }
+  done
+done
+
+# B. Cada lado repete o seu gesto, uma transação por vez, e conta o que deu certo e o que caiu.
+# lado <arquivo> <papel do banco> <sql que devolve verdadeiro quando deu certo>
+lado() {
+  psql > "$1" 2>&1 <<SQL
+set client_min_messages = error;
+select set_config('request.jwt.claims', '{"sub":"$(id 11)","role":"authenticated"}', false) is null;
+set role $2;
+do \$\$
+declare v_fim timestamptz := clock_timestamp() + interval '$SEGUNDOS seconds'; v_certo boolean; v_certas int := 0; v_erradas int := 0; v_erro text := '';
+begin
+  while clock_timestamp() < v_fim loop
+    begin
+      v_certo := ($3);
+    exception when others then
+      v_certo := false; v_erro := sqlstate;
+    end;
+    commit;
+    if v_certo then v_certas := v_certas + 1; elsif v_certo = false then v_erradas := v_erradas + 1; end if;
+  end loop;
+  perform set_config('corrida.conta', v_certas || ' ' || v_erradas || ' ' || v_erro, false);
+end \$\$;
+select 'conta: ' || current_setting('corrida.conta');
+SQL
+}
+disputa=""
+for alvo in "'estabelecimento', '$CASA', conteudo => 'foto_perfil', midia_id => '$FOTO'" "'estabelecimento', '$CASA', conteudo => 'texto_vaga', vaga_id => '$VAGA'" \
+            "'profissional', '$PERFIL', conteudo => 'texto_perfil'"; do
+  nome="denunciar × devolver, $(sed "s/.*conteudo => '\([a-z_]*\)'.*/\1/" <<<"$alvo")"
+  lado "$TMP/denunciar" authenticated "public.denunciar($alvo, motivo => 'violencia_mulher', relato => 'Relato sintético', chave => gen_random_uuid()) ->> 'conteudo_oculto' = 'true'" &
+  # Nulo quando não há nada a devolver: não conta.
+  lado "$TMP/devolver" postgres "select privado.devolver_conteudo(e.id) from privado.conteudo_escondido e where e.referencia in ($CONTEUDOS) and e.devolvido_em is null limit 1" &
+  wait
+  read -r _ certas erradas erro < <(grep '^conta: ' "$TMP/denunciar" || echo "conta: 0 0 sem_resposta")
+  read -r _ voltas presas erro_volta < <(grep '^conta: ' "$TMP/devolver" || echo "conta: 0 0 sem_resposta")
+  [ "$certas" -gt 0 ] && [ "$voltas" -gt 0 ] || { falhou "$nome: a disputa não aconteceu ($certas denúncias, $voltas devoluções)"; cat "$TMP/denunciar" "$TMP/devolver" >&2; }
+  [ "$erradas" = 0 ] || falhou "$nome: $erradas de $((certas + erradas)) denúncias não tiraram o conteúdo do ar ${erro:-}"
+  [ "$presas" = 0 ] || falhou "$nome: $presas de $((voltas + presas)) devoluções caíram ${erro_volta:-}"
+  devolver_tudo
+  [ "$(retrato)" = "$partida" ] || falhou "$nome: o conteúdo não voltou idêntico: $(retrato)"
+  disputa+="; ${nome##*, }: $certas denúncias × $voltas devoluções"
+done
+
+# C. Quem decide lê as denúncias abertas daquele conteúdo e responde a todas. Chegou outra no meio: a recusa manda ler de novo, e ela
+#    lê outra vez, agora com o conteúdo travado. A impressão se apaga depois de cada decisão, para a próxima denúncia esconder outra vez.
+psql >/dev/null <<SQL || { echo "não montei a corrida C" >&2; exit 1; }
+create function privado.corrida_decidir_$RUN() returns boolean language plpgsql set search_path = '' as \$\$
+declare v_e privado.conteudo_escondido%rowtype; v_r jsonb; v_todas uuid[]; v_decisao text := (array['manter', 'retirar'])[1 + (random() < 0.3)::int];
+begin
+  for tentativa in 1..2 loop
+    select e.* into v_e from privado.conteudo_escondido e join privado.denuncia_detalhe d on d.escondido_id = e.id join public.ocorrencia o on o.id = d.ocorrencia_id
+     where e.referencia in ($CONTEUDOS) and e.devolvido_em is null and o.resolvido_em is null limit 1;
+    if not found then return null; end if;
+    if tentativa = 2 then perform privado.travar_conteudo(v_e.conteudo, v_e.referencia); end if;
+    select array_agg(o.id) into v_todas from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id where d.escondido_id = v_e.id and o.resolvido_em is null;
+    begin
+      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas, regra => case v_decisao when 'retirar' then 'ofensa' end);
+      v_r := privado.operacao_decidir_denuncia(v_todas[1], v_decisao, 'O conteúdo segue as regras', '$EQUIPE1', v_todas, v_r ->> 'confirmacao', regra => case v_decisao when 'retirar' then 'ofensa' end);
+      if not (v_r ->> 'confirmada')::boolean then continue; end if;
+      if v_decisao = 'retirar' then
+        update privado.conteudo_escondido set decisao = 'manter' where id = v_e.id;
+        perform privado.devolver_conteudo(v_e.id);
+      end if;
+      update privado.conteudo_escondido set impressao = null, decisao = v_decisao where id = v_e.id;
+      return true;
+    exception when sqlstate 'PGRST' then
+      if tentativa = 2 or sqlerrm::jsonb ->> 'code' <> 'outras_denuncias_abertas' then raise; end if;
+    end;
+  end loop;
+end \$\$;
+SQL
+decisoes=""
+for alvo in "'estabelecimento', '$CASA', conteudo => 'foto_perfil', midia_id => '$FOTO'" "'estabelecimento', '$CASA', conteudo => 'texto_vaga', vaga_id => '$VAGA'" \
+            "'profissional', '$PERFIL', conteudo => 'texto_perfil'"; do
+  nome="denunciar × decidir, $(sed "s/.*conteudo => '\([a-z_]*\)'.*/\1/" <<<"$alvo")"
+  lado "$TMP/denunciar" authenticated "public.denunciar($alvo, motivo => 'violencia_mulher', relato => 'Relato sintético', chave => gen_random_uuid()) ? 'conteudo_oculto'" &
+  lado "$TMP/decidir" postgres "privado.corrida_decidir_$RUN()" &
+  wait
+  read -r _ certas erradas erro < <(grep '^conta: ' "$TMP/denunciar" || echo "conta: 0 0 sem_resposta")
+  read -r _ feitas presas erro_volta < <(grep '^conta: ' "$TMP/decidir" || echo "conta: 0 0 sem_resposta")
+  [ "$certas" -gt 0 ] && [ "$feitas" -gt 0 ] || { falhou "$nome: a disputa não aconteceu ($certas denúncias, $feitas decisões)"; cat "$TMP/denunciar" "$TMP/decidir" >&2; }
+  [ "$erradas" = 0 ] || falhou "$nome: $erradas denúncias caíram ${erro:-}"
+  [ "$presas" = 0 ] || falhou "$nome: $presas decisões caíram ${erro_volta:-}"
+  psql -c "set client_min_messages = error" -c "select privado.corrida_decidir_$RUN()" </dev/null >/dev/null || falhou "$nome: a última decisão caiu"
+  [ "$(retrato)" = "$partida" ] || falhou "$nome: o conteúdo não voltou idêntico: $(retrato)"
+  decisoes+="; ${nome##*, }: $certas denúncias × $feitas decisões"
+done
+psql -c "drop function privado.corrida_decidir_$RUN()" </dev/null >/dev/null
+# Sem decisão, só a denúncia que repetiu um conteúdo já mantido pode ficar aberta. Encerrada, tem decisão. Um pedido de e-mail por denúncia.
+sobras=$(psql -c "
+  with d as (select o.id, o.resolvido_em, e.decisao, (select count(*) from pgmq.q_email q where q.message ->> 'tipo' = 'decisao_denuncia' and q.message ->> 'ocorrencia_id' = o.id::text) as emails
+               from public.ocorrencia o join privado.denuncia_detalhe x on x.ocorrencia_id = o.id join privado.conteudo_escondido e on e.id = x.escondido_id
+              where o.tipo = 'denuncia' and e.referencia in ($CONTEUDOS) and o.criada_em >= (select min(decidido_em) from privado.conteudo_escondido where referencia in ($CONTEUDOS)))
+  select count(*) filter (where resolvido_em is null and decisao is distinct from 'manter') || ' ' || count(*) filter (where resolvido_em is not null and decisao is null) || ' '
+         || count(*) filter (where decisao is not null and emails <> 1) from d" </dev/null)
+[ "$sobras" = "0 0 0" ] || falhou "denunciar × decidir: abertas sem decisão, encerradas sem decisão e com e-mail a mais ou a menos: $sobras"
+
+# D. Uma manda retirar, a outra manda manter. Uma vale, a outra é recusada, e o conteúdo fica como a que valeu mandou.
+for rodada in $(seq 1 "$RODADAS"); do
+  for partida_em in escondido devolvido nunca_escondido; do
+    nome="decidir × decidir, rodada $rodada, $partida_em"
+    psql -c "update privado.conteudo_escondido set impressao = null where referencia in ($CONTEUDOS)" </dev/null >/dev/null
+    denuncia=$(psql <<SQL | grep '^id:' | cut -d: -f2
+set client_min_messages = error;
+select set_config('request.jwt.claims', '{"sub":"$(id 12)","role":"authenticated"}', false) is null;
+set role authenticated;
+select 'id:' || (public.denunciar('estabelecimento', '$CASA', 'violencia_mulher', 'Relato sintético', gen_random_uuid(), conteudo => 'texto_vaga', vaga_id => '$VAGA') ->> 'ocorrencia_id');
+SQL
+)
+    [ "$partida_em" = escondido ] || devolver_tudo
+    # Esconder falhou na denúncia: ela fica sem registro, e quem decide é quem esconde.
+    [ "$partida_em" != nunca_escondido ] || psql -c "update privado.denuncia_detalhe set escondido_id = null where ocorrencia_id = '$denuncia'" </dev/null
+    confirma() { psql -c "select privado.operacao_decidir_denuncia('$denuncia', '$1', '$2', '$3', regra => nullif('${4:-}', '')) ->> 'confirmacao'" </dev/null 2>/dev/null; }
+    codigo_retirar=$(confirma retirar 'O texto não segue as regras' "$EQUIPE1" ofensa) codigo_manter=$(confirma manter 'O texto segue as regras' "$EQUIPE2")
+    # As duas largam no mesmo instante: a subida de cada conexão leva mais do que uma decisão.
+    largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
+    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:retirar' from privado.operacao_decidir_denuncia('$denuncia', 'retirar', 'O texto não segue as regras', '$EQUIPE1', '{}', '$codigo_retirar', regra => 'ofensa') r where (r ->> 'confirmada')::boolean" </dev/null > "$TMP/retirar" 2>&1 &
+    psql -c "select pg_sleep_until('$largada')" -c "select 'valeu:manter' from privado.operacao_decidir_denuncia('$denuncia', 'manter', 'O texto segue as regras', '$EQUIPE2', '{}', '$codigo_manter') r where (r ->> 'confirmada')::boolean" </dev/null > "$TMP/manter" 2>&1 &
+    wait
+    valeu=$(cat "$TMP/retirar" "$TMP/manter" | grep '^valeu:' | cut -d: -f2)
+    recusas=$(cat "$TMP/retirar" "$TMP/manter" | grep -c '"code" : "denuncia_ja_decidida"')
+    oculto=$(psql -c "select privado.texto_da_vaga_oculto('$VAGA')" </dev/null)
+    case "$valeu $recusas $oculto" in
+      "retirar 1 t" | "manter 1 f") ;;
+      *) falhou "$nome: valeu '$valeu', $recusas recusa, texto oculto: $oculto"; cat "$TMP/retirar" "$TMP/manter" >&2 ;;
+    esac
+    devolver_tudo
+  done
+done
+
+# E. Quem separa segura a transação aberta enquanto a outra pessoa oculta.
+psql >/dev/null <<SQL || { echo "não montei a corrida E" >&2; exit 1; }
+begin;
+set local session_replication_role = 'replica';
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+select '$TURNO', id, inicio_em, fim_em, 'confirmada', '$PERFIL', now() from public.vaga where id = '$VAGA';
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values ('$TURNO', '$TURNO', 15000, 'pendente');
+commit;
+SQL
+for rodada in $(seq 1 "$RODADAS"); do
+  denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, estabelecimento_id, turno_id, motivo, relato) values ('denuncia', '$(id 12)', '$CASA', '$TURNO', 'outro', 'Relato sintético') returning id" </dev/null)
+  largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
+  psql -c "begin" -c "select pg_sleep_until('$largada')" -c "select 'separada' from privado.operacao_separar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" \
+       -c "select pg_sleep(1)" -c "commit" </dev/null > "$TMP/separar" 2>&1 &
+  psql -c "select pg_sleep_until(timestamptz '$largada' + interval '0.5 seconds')" -c "select 'ocultou' from privado.operacao_moderar_texto('$VAGA', 'ocultar', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null > "$TMP/ocultar" 2>&1 &
+  wait
+  fim=$(psql -c "select resolvido_em is null, privado.denuncia_separada(id) from public.ocorrencia where id = '$denuncia'" </dev/null)
+  if [ "$fim" != "t|t" ] || ! grep -q '"code" : "caso_separado"' "$TMP/ocultar"; then falhou "separar × ocultar, rodada $rodada: aberta|separada = $fim"; cat "$TMP/separar" "$TMP/ocultar" >&2; fi
+  psql -c "select privado.operacao_separar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', false)" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
+  psql -c "select privado.operacao_moderar_texto('$VAGA', 'reexibir', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null >/dev/null 2>&1
+done
+[ "$falha" = 0 ] && echo "✓ separar × ocultar: em $RODADAS disputas, o caso separado não se encerrou"
+
+[ "$falha" = 0 ] && echo "✓ denunciar × devolver, sem impasse e sem perda${disputa}"
+[ "$falha" = 0 ] && echo "✓ denunciar × decidir, sem impasse e sem denúncia esquecida${decisoes}"
+[ "$falha" = 0 ] && echo "✓ decidir × decidir: em $((RODADAS * 3)) disputas, uma decisão valeu e a outra foi recusada"
+[ "$falha" = 0 ] && echo "✓ denúncia urgente: $total denúncias em $PESSOAS conexões, todas tiraram o conteúdo do ar, um registro por conteúdo"
+exit "$falha"

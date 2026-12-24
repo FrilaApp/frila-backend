@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.140
+  version: 0.2.141
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,16 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.141, de 24/12/2026.** Na denúncia de imagem íntima e de violência contra a mulher, uma pergunta a mais: se a pessoa
+    que aparece no conteúdo parece ter menos de 18 anos. E, na de violência, quem avisa. Um campo opcional e um enum novo; nenhum app
+    precisa mudar.
+    - **`denunciar`** e **`notificar_conteudo`** ganham `parece_menor` (`sim`, `nao` ou `nao_sei`). A resposta não trava nem atrasa o
+      envio. Sem ela, vale o mesmo que `nao_sei`.
+    - **Com `sim`,** o caso segue um roteiro próprio: quem publicou não recebe aviso, e quem denunciou recebe só um recibo.
+    - **`papel` também em `violencia_mulher`,** opcional como antes. O app pergunta "Este conteúdo é sobre você?". Sem a resposta, a
+      denúncia vale igual, mas o servidor não sabe que é a pessoa exposta quem avisa.
+    - **Sem código de erro novo.** `campo_invalido` ganha `details: parece_menor`.
 
     **Versão 0.2.140, de 24/12/2026.** `/exportar-meus-dados`: o arquivo passa a avisar que não traz tudo e a dizer as decisões
     sobre o conteúdo da pessoa. Só acréscimo; nenhum app precisa mudar, porque os três entregam o arquivo como ele vem.
@@ -6673,11 +6683,17 @@ paths:
           `conteudo_oculto: true`. Vaga, chamada e turno continuam valendo; some só o texto ou a foto.
         - `conteudo_oculto: false` quer dizer que nada saiu do ar sozinho: a equipe foi avisada e responde até `decidir_ate`.
         - `papel` é obrigatório em `conteudo_intimo`, e `representacao`, quando `papel` é `representante`.
+        - Em `violencia_mulher`, `papel` é opcional (0.2.141). A tela pergunta "Este conteúdo é sobre você?": "Sim" envia `vitima`;
+          "Represento a pessoa", `representante`, com `representacao`; "Não", `outra_pessoa`. Sem resposta, não envie o campo.
+        - Conteúdo que a equipe já analisou e manteve só sai do ar de novo com fato novo. Sem ele, `conteudo_oculto` é `false`, e uma
+          pessoa da equipe lê a denúncia.
         - Em `texto_vaga`, `vaga_id` é obrigatório; em `recado_chamada`, `chamada_id`; em `motivo_cancelamento`, `turno_id`.
           Em `foto_perfil`, sem `midia_id`, vale a foto que está no ar no perfil do alvo.
         - Mais recusas: `campo_obrigatorio` com `conteudo`, `vaga_id`, `chamada_id`, `turno_id`, `papel` ou `representacao` em
           `details`; `campo_invalido` com `conteudo` (fora da lista, ou que o alvo não tem), `vaga_id` (não é da casa
           denunciada), `papel` ou `representacao`.
+        - `parece_menor` (0.2.141) é opcional e não muda a resposta. Com `sim`, a tela mostra o texto próprio, com `conteudo_oculto`
+          dizendo se o conteúdo já saiu do ar. Fora da lista: `campo_invalido` com `details: parece_menor`.
       x-requisitos: [RF26, RN13, RN15, UC17, CD-S13]
       requestBody:
         required: true
@@ -6731,11 +6747,14 @@ paths:
                   description: 0.2.139. A vaga cujo texto se denuncia. Tem de ser da casa denunciada.
                   $ref: '#/components/schemas/Uuid'
                 papel:
-                  description: 0.2.139. Quem avisa. Obrigatório em `conteudo_intimo`.
+                  description: 0.2.139. Quem avisa. Obrigatório em `conteudo_intimo`; opcional em `violencia_mulher`, e a tela pergunta (0.2.141).
                   $ref: '#/components/schemas/PapelDeQuemAvisa'
                 representacao:
                   description: 0.2.139. Só com `papel` `representante`, e aí obrigatório.
                   $ref: '#/components/schemas/RepresentacaoDeQuemAvisa'
+                parece_menor:
+                  description: 0.2.141. Opcional. O app pergunta em `conteudo_intimo` e `violencia_mulher`.
+                  $ref: '#/components/schemas/PareceMenor'
       responses:
         '200':
           description: Denúncia registrada.
@@ -6796,6 +6815,9 @@ paths:
                   $ref: '#/components/schemas/PapelDeQuemAvisa'
                 representacao:
                   $ref: '#/components/schemas/RepresentacaoDeQuemAvisa'
+                parece_menor:
+                  description: 0.2.141. Opcional.
+                  $ref: '#/components/schemas/PareceMenor'
                 motivo:
                   $ref: '#/components/schemas/MotivoDenuncia'
                 conteudo:
@@ -8773,6 +8795,12 @@ components:
       description: 0.2.139. A resposta a "Como você representa essa pessoa?". Nenhum documento é pedido.
       type: string
       enum: [advogado, autoridade, responsavel_legal, pessoa_autorizada]
+    PareceMenor:
+      description: |
+        0.2.141. A resposta a "A pessoa que aparece no conteúdo parece ter menos de 18 anos?". Ajuda da tela: "Na dúvida, escolha
+        "Não sei". Isso não atrasa a denúncia."
+      type: string
+      enum: [sim, nao, nao_sei]
     SituacaoDaDenuncia:
       type: object
       required: [protocolo, estado, contestacao]

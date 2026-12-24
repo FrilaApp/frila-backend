@@ -2,7 +2,7 @@
 --
 -- Consulta a fila de ocorrências da Equipe Frila ordenadas por prioridade:
 -- denúncias (24 h da Diretriz 1.2 para foto e motivo grave; 5 dias úteis só para motivo `outro` sem foto,
--- pela mesma regra do alerta moderacao_vencida: privado.denuncia_prazo_ate), suporte por e-mail (RF23/UC14)
+-- pela mesma regra do alerta moderacao_vencida: privado.denuncia_decidir_ate), suporte por e-mail (RF23/UC14)
 -- e chamados pelo prazo legal (5 dias úteis).
 --
 -- Exibe protocolo curto (8 hexadecimais), origem ('app'/'operacao'), turno_id,
@@ -29,10 +29,10 @@ select o.id as ocorrencia_id,
        o.criada_em,
        privado.prazo_de_resposta(o.criada_em) as prazo_limite,
        case
-         when o.tipo = 'denuncia' and privado.agora() > privado.denuncia_prazo_ate(o.motivo, o.midia_id, o.criada_em)
+         when o.tipo = 'denuncia' and privado.agora() > privado.denuncia_decidir_ate(o.id)
            then 'URGENTE: prazo da denúncia vencido'
          when o.tipo = 'denuncia'
-           and privado.denuncia_prazo_ate(o.motivo, o.midia_id, o.criada_em) - o.criada_em <= interval '24 hours'
+           and privado.denuncia_decidir_ate(o.id) - o.criada_em <= interval '24 hours'
            then 'Moderação 24h (Diretriz 1.2)'
          when o.tipo = 'denuncia' then 'Denúncia até 5 dias úteis (RN13)'
          when o.tipo = 'suporte' and o.origem = 'app' and u_autor.estado = 'anonimizada' and o.motivo <> '[removido por exclusão de conta]'
@@ -45,12 +45,14 @@ select o.id as ocorrencia_id,
        u_alvo.nome as alvo_nome,
        u_alvo.id as alvo_usuario_id,
        e.nome as estabelecimento_alvo,
-       o.relato
+       o.relato,
+       privado.denuncia_separada(o.id) as separada
   from public.ocorrencia o
   join public.usuario u_autor on u_autor.id = o.autor_id
   left join public.usuario u_alvo on u_alvo.id = o.usuario_id
   left join public.estabelecimento e on e.id = o.estabelecimento_id
  where o.resolvido_em is null
+    or privado.denuncia_separada(o.id) -- separada depois de encerrada: continua à vista até alguém liberar
  order by
    case when o.tipo = 'denuncia' then 0 else 1 end,
    o.criada_em asc;

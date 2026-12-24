@@ -605,6 +605,12 @@ select pg_temp.guarda('denunciar', pg_temp.como('cc000000-0000-4000-8000-0000000
        'Relato do teste de contrato.', gen_random_uuid()) $$,
   (select p.id from public.profissional p
     where p.usuario_id = 'cc000000-0000-4000-8000-000000000002'))));
+-- Motivo com prazo em lei (0.2.139): o Protocolo ganha conteudo_oculto e decidir_ate.
+select pg_temp.guarda('denunciar', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.denunciar(alvo_tipo => 'profissional', alvo_id => %L::uuid, motivo => 'violencia_mulher',
+       relato => 'Relato do teste de contrato.', chave => gen_random_uuid(), conteudo => 'nenhum') $$,
+  (select p.id from public.profissional p
+    where p.usuario_id = 'cc000000-0000-4000-8000-000000000002'))));
 
 -- ── Suspensão e contestação (0.2.27) ─────────────────────────────────────────
 --

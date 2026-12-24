@@ -16,6 +16,9 @@ function sqlRegistrando(chamadas: string[]): SqlClient {
     },
     emailDoAvisoSocial: () => Promise.resolve(null),
     registrarAvisoSocialEnviado: () => Promise.resolve(),
+    dadosDaDecisao: () => Promise.resolve(null),
+    registrarDecisaoEnviada: () => Promise.resolve(),
+    confirmarDecisoes: () => Promise.resolve(),
     dadosDoEmail: () => {
       chamadas.push("dadosDoEmail");
       return Promise.resolve(null);
