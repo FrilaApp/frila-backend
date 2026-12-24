@@ -1,4 +1,5 @@
 {
+  "mailer_autoconfirm": false,
   "site_url": "http://localhost:3000",
   "mailer_otp_length": 6,
   "smtp_host": "smtp.resend.com",

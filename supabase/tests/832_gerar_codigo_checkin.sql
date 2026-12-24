@@ -2,7 +2,7 @@
 --
 -- gerar_codigo_checkin (contrato 0.2.68, `gerarCodigoCheckin`; migração 20261111200000). Cobre:
 --   · as recusas do contrato, na ordem do molde: 401 (sem sessão e conta que não existe mais),
---     403 conta_suspensa, 422 campo_obrigatorio, 404 (turno inexistente e bloqueio), 403 para quem
+--     403 conta_suspensa, 422 campo_obrigatorio, 404 (turno inexistente), 403 para quem
 --     não é membro (o profissional inclusive) e 403 recurso_desligado sem escrever nada;
 --   · o estado: 409 checkin_pendente, 409 checkin_ja_confirmado, 409 codigo_bloqueado (encerrado)
 --     e 422 fora_da_janela, que a conta de demonstração atravessa (D9);
@@ -130,8 +130,8 @@ select is(pg_temp.recusa((select suspenso from ids), pg_temp.t('a')), 'sem_permi
 select is(pg_temp.recusa((select dono from ids), null), 'campo_obrigatorio:turno_id', 'sem turno_id: 422');
 select is(pg_temp.recusa((select dono from ids), 'c8320000-0000-4000-8000-0000000000ee'), 'nao_encontrado',
   'turno que não existe: 404');
-select is(pg_temp.recusa((select dono from ids), pg_temp.t('bloqueado')), 'nao_encontrado',
-  'bloqueio entre o profissional e a casa: 404');
+select is(pg_temp.recusa((select dono from ids), pg_temp.t('bloqueado')), pg_temp.recusa((select dono from ids), pg_temp.t('a')),
+  'bloqueio entre o profissional e a casa: a resposta é a do turno sem bloqueio (0.2.133; o ciclo inteiro está no 955)');
 select is(pg_temp.recusa((select usuario from turnos where nome = 'a'), pg_temp.t('a')), 'sem_permissao',
   'o profissional do turno não gera o próprio código: 403');
 select is(pg_temp.recusa((select outro from ids), pg_temp.t('a')), 'sem_permissao',

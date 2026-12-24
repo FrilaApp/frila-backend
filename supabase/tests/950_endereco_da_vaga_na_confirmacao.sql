@@ -15,7 +15,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste';
 select set_config('frila.agora', '2027-03-01 12:00:00+00', true);
-select plan(91);
+select plan(96);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('95000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -148,6 +148,14 @@ create temp table d as
     from refs r, jsonb_array_elements(pg_temp.como(11, format('select public.vagas_abertas(latitude => %s, longitude => %s, limite => 100)', r.lat, r.lon))) i
    where i->>'id' in (pg_temp.id(31)::text, pg_temp.id(32)::text);
 select is((select count(*)::int from d), 2 * (select count(*)::int from refs), 'D0 as duas casas aparecem em toda consulta');
+-- A ordem entre as duas também não pode dizer de que lado cada uma está: no mesmo centro, quem desempata é o id.
+create temp table ordem_das_duas as
+  select r.n, string_agg(right(i.v->>'id', 2), ' ' order by i.o) as ordem
+    from refs r, jsonb_array_elements(pg_temp.como(11, format('select public.vagas_abertas(latitude => %s, longitude => %s, limite => 100)', r.lat, r.lon))) with ordinality i(v, o)
+   where i.v->>'id' in (pg_temp.id(31)::text, pg_temp.id(32)::text)
+   group by r.n;
+select is((select array_agg(distinct ordem) from ordem_das_duas), array['31 32'], 'D0b a ordem entre as duas casas é a mesma de qualquer ponto de referência');
+select is((select count(*) from ordem_das_duas), (select count(*) from refs), 'D0c conferida em todos os pontos');
 select is((select count(*)::int from (select n from d group by n having count(distinct (km, faixa)) > 1) x), 0, 'D1 de 77 pontos, a distância e a faixa das duas são sempre iguais');
 select ok((select count(distinct km) from d) >= 5, 'D2 e a distância varia com a referência: a prova não é de um valor fixo');
 select is((select count(*)::int from d where (km::text)::numeric % 5 <> 0), 0, 'D3 sempre em degraus de 5 km');
@@ -230,6 +238,12 @@ select is(pg_temp.daqui(11, ', limite => 100, distancia_max_km => 1'), '34 31 32
 select is((select string_agg(right(l.id::text, 2), ' ' order by l.ordem) from pg_temp.lista(11, -15.52, -47.72, ', limite => 100, distancia_max_km => 2') l where l.id in (pg_temp.id(31), pg_temp.id(32), pg_temp.id(33))), '33',
   'G7 filtro de 2 km em cima da casa com CPF: ela não aparece; a CNPJ no mesmo ponto, sim');
 select is((select l.km from pg_temp.lista(12, -15.52, -47.72, ', limite => 100, distancia_max_km => 2') l where l.id = pg_temp.id(31)), 0.00, 'G8 para quem está confirmado nela, o filtro usa a distância até a vaga');
+
+select is(pg_temp.como(11, 'select public.vagas_abertas(latitude => -15.6, longitude => -47.6, deslocamento => 10000)'), '[]'::jsonb, 'G8b deslocamento de 10.000: página vazia, sem erro');
+select throws_ok($$ select pg_temp.como(11, 'select public.vagas_abertas(latitude => -15.6, longitude => -47.6, deslocamento => 10001)') $$, 'PGRST', null, 'G8c acima disso, recusado');
+reset role;
+select throws_ok($$ select pg_temp.como(11, 'select public.vagas_abertas(latitude => -15.6, longitude => -47.6, limite => 100, deslocamento => 2147483647)') $$, 'PGRST', null, 'G8d no maior inteiro, recusado, e não um erro do servidor');
+reset role;
 
 -- As bordas da página. 45 vagas a mais na casa com CPF: todas no mesmo ponto, o centro. E duas casas com CNPJ longe
 -- das outras, a 11 km do ponto (-47.30, -15.30), uma ao norte e outra a leste: na esfera a do leste é a mais perto, no
