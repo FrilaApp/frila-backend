@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-995';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(113);
+select plan(119);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99500000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -389,10 +389,20 @@ select ok(not bool_or(has_function_privilege(r, p.oid, 'execute')), 'K4 o app n�
                      'soltar_fotos_que_esperam', 'recusar_texto_retirado', 'conferir_texto_retirado', 'acompanhar_escondido', 'exigir_equipe', 'exigir_motivo_da_equipe', 'operacao_rever_foto_barrada', 'operacao_rever_codigos', 'vigiar_reenvio');
 select ok(bool_and(has_function_privilege('service_role', f, 'execute')), 'K5 a função e a equipe, só com a conta de serviço')
   from unnest(array['privado.guardar_codigo_da_foto(uuid,text,text)', 'privado.confirmar_codigo_das_fotos()', 'privado.foto_ja_retirada(uuid,text[],text)', 'privado.operacao_rever_foto_barrada(uuid,boolean,text,uuid)', 'privado.operacao_rever_codigos(uuid[],boolean,text,uuid)']) f;
-select throws_ok(format('insert into privado.codigo_de_reenvio (tipo, exato, marca) values (%L, %L, %s)', t, e, m), '23514', null, 'K6 ' || nome)
-  from (values ('codigo_de_reenvio_tipo', 'video', repeat('0', 64), 'null'), ('codigo_de_reenvio_exato', 'texto', 'Um texto por extenso', 'null'), ('codigo_de_reenvio_marca', 'texto', repeat('0', 64), '0::bit(64)')) x (nome, t, e, m);
-select throws_ok(format('insert into privado.foto_barrada (midia_id, liberada) values (%L, true)', pg_temp.id(544)), '23514', null, 'K7 foto_barrada_revista');
-select ok(pg_get_functiondef('privado.guardar_codigo_da_foto(uuid,text,text)'::regprocedure) !~* 'for\s+update', 'K8 guardar o código não pede trava que espere uma denúncia');
+select throws_ok(sql, codigo, case codigo when '23514' then format('new row for relation "%s" violates check constraint "%s"', tabela, nome)
+                                          when '23505' then format('duplicate key value violates unique constraint "%s"', nome)
+                                          else format('insert or update on table "%s" violates foreign key constraint "%s"', tabela, nome) end, 'K6 ' || nome)
+  from (values ('codigo_de_reenvio', 'codigo_de_reenvio_tipo', '23514', 'insert into privado.codigo_de_reenvio (tipo, exato) values (''video'', repeat(''0'', 64))'),
+               ('codigo_de_reenvio', 'codigo_de_reenvio_exato', '23514', 'insert into privado.codigo_de_reenvio (tipo, exato) values (''texto'', ''Um texto por extenso'')'),
+               ('codigo_de_reenvio', 'codigo_de_reenvio_marca', '23514', 'insert into privado.codigo_de_reenvio (tipo, exato, marca) values (''texto'', repeat(''0'', 64), 0::bit(64))'),
+               ('codigo_de_reenvio', 'codigo_de_reenvio_pkey', '23505', 'insert into privado.codigo_de_reenvio (id, tipo, exato) select pg_temp.id(9901), ''texto'', repeat(''0'', 64) from generate_series(1, 2)'),
+               ('codigo_de_reenvio', 'codigo_de_reenvio_escondido_id_fkey', '23503', 'insert into privado.codigo_de_reenvio (tipo, exato, escondido_id) values (''texto'', repeat(''0'', 64), pg_temp.id(9902))'),
+               ('foto_barrada', 'foto_barrada_revista', '23514', 'insert into privado.foto_barrada (midia_id, liberada) values (pg_temp.id(544), true)'),
+               ('foto_barrada', 'foto_barrada_pkey', '23505', 'insert into privado.foto_barrada (midia_id) select pg_temp.id(544) from generate_series(1, 2)'),
+               ('foto_barrada', 'foto_barrada_midia_id_fkey', '23503', 'insert into privado.foto_barrada (midia_id) values (pg_temp.id(9902))'),
+               ('foto_barrada', 'foto_barrada_codigo_id_fkey', '23503', 'insert into privado.foto_barrada (midia_id, codigo_id) values (pg_temp.id(544), pg_temp.id(9902))'),
+               ('foto_barrada', 'foto_barrada_revista_por_fkey', '23503', 'insert into privado.foto_barrada (midia_id, revista_por) values (pg_temp.id(544), pg_temp.id(9902))')) x (tabela, nome, codigo, sql);
+select ok(pg_get_functiondef('privado.guardar_codigo_da_foto(uuid,text,text)'::regprocedure) !~* 'for\s+update', 'K7 guardar o código não pede trava que espere uma denúncia');
 
 select * from finish();
 rollback;
