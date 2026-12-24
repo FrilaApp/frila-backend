@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.126
+  version: 0.2.129
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,21 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.129, de 24/12/2026.** O que a vaga mostra antes da confirmação do turno. Para o profissional
+    sem turno confirmado nela: em toda casa, `responsavel_local` vem com um texto no lugar do nome; na casa
+    sem CNPJ, `local` vem com um texto no lugar do endereço, `ponto` é o centro da região administrativa e
+    `distancia_km` é medida até esse centro, em degraus de 5 km. Casa com CNPJ continua mostrando endereço,
+    ponto e distância. O profissional com o turno confirmado e a casa recebem tudo, como antes; o turno
+    cancelado volta à regra de quem não confirmou. `Vaga` e `VagaNaLista` ganham dois campos **opcionais**,
+    `distancia_faixa` e `endereco_liberado`. Nenhum campo muda de tipo nem deixa de vir: o app antigo mostra
+    os textos como vieram. A 0.2.128 é a do chat do turno e tem o seu PR.
+
+    **Versão 0.2.127, de 24/12/2026.** `MeusDados` ganha duas coleções **opcionais**, os registros da entrada
+    na conta que a Política 1.7.7 descreve e que hoje a pessoa só recebe pedindo ao suporte:
+    `aparelhos_lembrados` e `pedidos_de_confirmacao`. Nada quebra: os apps entregam o arquivo como ele vem.
+    O código do aparelho, o do e-mail e as versões embaralhadas deles nunca saem. Este PR muda só o contrato; o
+    servidor tem o seu PR, e a frase da Política que manda pedir ao suporte só muda depois de ele estar no ar.
 
     **Versão 0.2.126, de 20/12/2026.** Só a descrição de `excluirConta`: a revogação da Apple passa a terminar em
     segundo plano, com prazo próprio. Pedido e resposta não mudam.
@@ -4559,7 +4574,8 @@ paths:
 
         Todas as vagas abertas, ordenadas pela distância até o ponto informado (ou até o ponto base do
         profissional, se nenhum for enviado). A distância aqui **ordena**, não filtra: o limite de
-        15 km vale só para a notificação (B07). Vagas de estabelecimentos com bloqueio entre as partes
+        15 km vale só para a notificação (B07). Para a casa sem CNPJ, a ordem, o filtro
+        `distancia_max_km` e o limite da notificação contam do centro da região administrativa (0.2.129). Vagas de estabelecimentos com bloqueio entre as partes
         não aparecem (RF26), nem a vaga ocultada pela moderação da Equipe Frila (diretriz 1.2, 0.2.23).
         A ordem não pode ser comprada (RN06).
 
@@ -4644,6 +4660,9 @@ paths:
         indistinguível de vaga inexistente, a quem não é membro do estabelecimento nem o
         profissional com turno confirmado nela. Antes do aceite, o profissional chamado lê o
         trabalho só por `detalhe_chamada`, sem endereço (RN28, RN36).
+
+        **Antes da confirmação (0.2.129):** quem recebe no local vem só para o profissional com o turno
+        confirmado; o endereço e o ponto também, quando a casa não tem CNPJ. Veja `endereco_liberado`.
 
         Tudo o que o profissional vê antes de se candidatar (UC03, passo 2). Sem documento do
         estabelecimento e sem contato de ninguém: o Frila não troca contato entre as partes, antes ou
@@ -9160,6 +9179,7 @@ components:
       description: |
         0.2.56. A chamada por inteiro. `local`, `ponto` e `responsavel_local` só vêm com
         `estado = aceita`; antes, o profissional decide pela região e pela faixa de distância.
+        Cancelado o turno, o profissional volta a ver o que `Vaga` mostra antes da confirmação (0.2.129).
       allOf:
         - $ref: '#/components/schemas/ChamadaResumo'
         - type: object
@@ -9173,7 +9193,9 @@ components:
             regiao_administrativa:
               type: string
             distancia_faixa:
-              description: Do ponto base do profissional ao local; só para o profissional.
+              description: |
+                Do ponto base do profissional ao local; só para o profissional. Na casa sem CNPJ, antes do aceite,
+                até o centro da região administrativa (0.2.129).
               type: string
               enum: [ate_5_km, de_5_a_15_km, mais_de_15_km]
             inclui_refeicao:
@@ -9870,14 +9892,30 @@ components:
         fim_em:
           $ref: '#/components/schemas/Instante'
         local:
+          description: |
+            Com `endereco_liberado: false` (0.2.129), um texto no lugar do endereço. Mostre como veio.
           type: string
         regiao_administrativa:
           type: string
           description: Região Administrativa do Distrito Federal onde o turno será executado.
           example: Plano Piloto
         distancia_km:
+          description: |
+            Até a vaga. Com `endereco_liberado: false` (0.2.129), até o centro da região administrativa,
+            arredondada para cima de 5 em 5 km.
           type: number
           minimum: 0
+        distancia_faixa:
+          description: |
+            0.2.129. A distância em faixa, contada como `distancia_km`. Opcional: o servidor anterior não a
+            manda.
+          type: string
+          enum: [ate_5_km, de_5_a_15_km, mais_de_15_km]
+        endereco_liberado:
+          description: |
+            0.2.129. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa. Ausente vale `true`.
+          type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'
         posicoes_abertas:
@@ -9912,15 +9950,31 @@ components:
         fim_em:
           $ref: '#/components/schemas/Instante'
         local:
+          description: |
+            Com `endereco_liberado: false` (0.2.129), um texto no lugar do endereço. Mostre como veio.
           type: string
         regiao_administrativa:
           type: string
           description: Região Administrativa do Distrito Federal onde o turno será executado.
           example: Plano Piloto
         ponto:
+          description: |
+            O ponto da vaga. Com `endereco_liberado: false` (0.2.129), o centro da região administrativa.
           $ref: '#/components/schemas/Coordenada'
         distancia_km:
+          description: Como em `VagaNaLista.distancia_km`; nula sem ponto base no perfil.
           type: [number, 'null']
+        distancia_faixa:
+          description: |
+            0.2.129. A distância em faixa, contada como `distancia_km`. Opcional: o servidor anterior não a
+            manda. Nula sem ponto base no perfil.
+          type: [string, 'null']
+          enum: [ate_5_km, de_5_a_15_km, mais_de_15_km, null]
+        endereco_liberado:
+          description: |
+            0.2.129. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa. Ausente vale `true`.
+          type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'
         posicoes:
@@ -9930,6 +9984,9 @@ components:
         inclusos:
           $ref: '#/components/schemas/Inclusos'
         responsavel_local:
+          description: |
+            Quem recebe o profissional. Só o profissional com o turno confirmado e a casa recebem o nome
+            (0.2.129); os outros recebem um texto no lugar. Mostre como veio.
           type: string
         traje:
           type: [string, 'null']
@@ -9970,6 +10027,9 @@ components:
         funcao:
           type: string
         local:
+          description: |
+            Na casa sem CNPJ, vem um texto no lugar do endereço enquanto o turno não está confirmado e depois
+            de cancelado (0.2.129). A casa recebe sempre o endereço.
           type: string
         regiao_administrativa:
           type: string
@@ -11074,6 +11134,75 @@ components:
                       oneOf:
                         - $ref: '#/components/schemas/Instante'
                         - type: 'null'
+        aparelhos_lembrados:
+          description: |
+            0.2.127. Os aparelhos e navegadores em que a pessoa marcou "Lembrar este dispositivo por 30 dias"
+            (LGPD, art. 18, II): o tipo e as datas. Vêm todos os que ainda estão guardados, inclusive os
+            vencidos e os cancelados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de
+            vencerem ou de serem cancelados, salvo enquanto houver sessão aberta no aparelho.
+
+            **Sem nada que reconheça o aparelho:** nem o código dele, nem a versão embaralhada desse código, nem
+            o id do registro. Não confundir com `dispositivos`, que são os que recebem avisos.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [plataforma, criado_em, ultimo_uso_em, expira_em, revogado_em]
+            properties:
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_uso_em:
+                $ref: '#/components/schemas/Instante'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              revogado_em:
+                description: Quando a pessoa cancelou a lembrança, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+        pedidos_de_confirmacao:
+          description: |
+            0.2.127. Os pedidos de confirmação de aparelho: cada vez que a entrada com a senha, num aparelho
+            não lembrado, mandou um código ao e-mail da pessoa (LGPD, art. 18, II). Vêm todos os que ainda
+            estão guardados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de o código
+            vencer ou ser usado.
+
+            **Sem o código**, sem a versão embaralhada do e-mail e sem o id do registro.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [email, plataforma, tentativas, reenvios, criado_em, ultimo_reenvio_em, expira_em, usado_em]
+            properties:
+              email:
+                description: O e-mail do titular para onde o código foi.
+                type: string
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              tentativas:
+                description: Quantas vezes um código foi digitado para este pedido, certo ou errado.
+                type: integer
+                minimum: 0
+              reenvios:
+                type: integer
+                minimum: 0
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_reenvio_em:
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              usado_em:
+                description: Quando o código foi usado, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
         eventos_app:
           description: |
             Eventos de telemetria emitidos pelo aplicativo e vinculados à conta do titular (LGPD art. 18,
