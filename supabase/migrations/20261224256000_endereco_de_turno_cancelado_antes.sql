@@ -4,7 +4,8 @@
 -- presença verificada. O turno cancelado antes de começar deixa de contar para isso, mesmo com a presença verificada. O ponto no
 -- mapa sai junto, pelo gatilho de 20261224210000. Valor, horários e o cancelamento continuam guardados.
 --
--- As vagas que já existem são alcançadas pela próxima rodada diária. Não há como voltar: o endereço some de propósito.
+-- As vagas que já existem são alcançadas pela próxima rodada diária. O endereço que já saiu não volta.
+-- Volta: supabase/operacao/voltar-endereco-de-turno-cancelado-antes.sql, que só repõe a regra de antes.
 
 select set_config('lock_timeout', '2s', true);
 

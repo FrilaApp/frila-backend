@@ -1,6 +1,6 @@
 -- 975_endereco_de_turno_cancelado_antes.sql
 --
--- Depois da exclusão da conta, o endereço e o ponto ficam só na vaga cujo turno aconteceu (20261224248000).
+-- Depois da exclusão da conta, o endereço e o ponto ficam só na vaga cujo turno aconteceu (20261224256000).
 -- Vagas de 20/12/2026, 21:00 às 02:00, todas com a presença verificada da 11; a 36 tem também a 12.
 --   31  turno cumprido      32  cancelado antes de começar      33  cancelado depois de começar      34  cancelado na hora exata do início
 --   35  cancelado, sem o registro de quando      36  uma pessoa cancelada antes, a outra cumpriu
