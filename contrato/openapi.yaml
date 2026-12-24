@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.127
+  version: 0.2.133
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -107,7 +107,7 @@ info:
     | 422 | `horario_invalido` | Fim antes do início, ou turno no passado |
     | 422 | `inelegivel` | `details`: `turno_sobreposto` (RN21), `perfil_suspenso` (RN13) ou `funcao_incompativel` (RN05) |
     | 422 | `avaliacao_indisponivel` | `details`: `antes_do_fim` ou `sem_presenca_verificada` (RN07) |
-    | 422 | `fora_da_janela` | Check-in ou check-out fora da janela que a regra permite para o turno (RN22); desde a 0.2.80 (check-in) e a 0.2.83 (check-out), inclui toques que chegam ao servidor depois do limite (fim previsto para check-in, fim previsto + 60 min para check-out) |
+    | 422 | `fora_da_janela` | Check-in ou check-out fora da janela que a regra permite para o turno (RN22); desde a 0.2.80 (check-in) e a 0.2.83 (check-out), inclui toques que chegam ao servidor depois do limite (fim previsto para check-in, fim previsto + 60 min para check-out). `details: antes_do_inicio` no check-out feito antes do início do turno (0.2.130) |
     | 422 | `fora_do_raio` | Leitura do código de check-in com distância superior ao raio de validação (50 m provisório). Não conta como tentativa errada (0.2.76) |
     | 422 | `sem_localizacao` | Leitura do código de check-in sem posição do aparelho (`distancia_m` nulo). Não conta como tentativa errada; orienta confirmação manual (0.2.76) |
     | 422 | `codigo_invalido` | Código de check-in recusado (0.2.68): errado, vencido ou de outro turno lido dentro do raio de validação (0.2.76). Um código só, sem `details`. Conta como tentativa errada |
@@ -120,6 +120,38 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.133, de 24/12/2026.** O bloqueio não mexe no turno já confirmado; vale dali em diante. Nenhum campo e
+    nenhum código de erro novos: três operações deixam de responder `404 nao_encontrado` por causa do bloqueio.
+    - **`gerar_codigo_checkin` e `validar_codigo_checkin`:** funcionam no turno confirmado, com bloqueio de qualquer
+      lado. Chegada, saída, confirmação à mão, avaliação e cancelamento já funcionavam.
+    - **`detalhe_vaga`:** o profissional com o turno confirmado na vaga continua abrindo-a até o turno terminar ou ser
+      cancelado; depois, volta o `404`.
+    - **O que os apps podem dizer:** depois do bloqueio, o turno confirmado segue e pode ser cancelado por
+      `/rpc/cancelar_posicao`.
+
+    **Versão 0.2.132, de 24/12/2026.** Os metros entre o profissional e o local são só do profissional. Para a casa,
+    `Turno.checkin_distancia_m`, `Turno.checkout_distancia_m` e o `distancia_m` de `confirmar_checkin_manual` vêm
+    sempre nulos; ela segue sabendo como está a presença por `checkin_tipo` e `verificacao`. Os campos continuam na
+    resposta e já aceitavam nulo: nada quebra. A 0.2.128 é a do chat do turno e tem o seu PR.
+
+    **Versão 0.2.131, de 24/12/2026.** O que a vaga mostra antes da confirmação do turno. Para o profissional
+    sem turno confirmado nela: em toda casa, `responsavel_local` vem com um texto no lugar do nome; na casa
+    sem CNPJ, `local` vem com um texto no lugar do endereço, `ponto` é o centro da região administrativa e
+    `distancia_km` é medida até esse centro, em degraus de 5 km. Casa com CNPJ continua mostrando endereço,
+    ponto e distância. O profissional com o turno confirmado e a casa recebem tudo, como antes; o turno
+    cancelado volta à regra de quem não confirmou. `Vaga` e `VagaNaLista` ganham dois campos **opcionais**,
+    `distancia_faixa` e `endereco_liberado`. Nenhum campo muda de tipo nem deixa de vir: o app antigo mostra
+    os textos como vieram. A 0.2.128 é a do chat do turno e tem o seu PR.
+
+    **Versão 0.2.130, de 24/12/2026.** Duas correções na presença; nenhum campo e nenhum código de erro novos.
+    - **`POST /rpc/fazer_checkout`:** a saída só vale **a partir do início previsto** do turno; antes valia desde
+      60 minutos antes. A recusa é `422 fora_da_janela`, o código que os apps já tratam, com
+      `details: antes_do_inicio`. O limite de fim + 60 min não muda e segue com `details` nulo.
+    - **`POST /rpc/fazer_checkin`:** com a chave do código ligada, a chegada que ainda vale (dentro do raio e do
+      prazo) não é trocada por um toque longe ou sem posição. A resposta traz a chegada mantida.
+
+    A 0.2.128 é a do chat do turno e tem o seu PR. O número 0.2.129 não foi usado.
 
     **Versão 0.2.127, de 24/12/2026.** `MeusDados` ganha duas coleções **opcionais**, os registros da entrada
     na conta que a Política 1.7.7 descreve e que hoje a pessoa só recebe pedindo ao suporte:
@@ -4565,7 +4597,8 @@ paths:
 
         Todas as vagas abertas, ordenadas pela distância até o ponto informado (ou até o ponto base do
         profissional, se nenhum for enviado). A distância aqui **ordena**, não filtra: o limite de
-        15 km vale só para a notificação (B07). Vagas de estabelecimentos com bloqueio entre as partes
+        15 km vale só para a notificação (B07). Para a casa sem CNPJ, a ordem, o filtro
+        `distancia_max_km` e o limite da notificação contam do centro da região administrativa (0.2.131). Vagas de estabelecimentos com bloqueio entre as partes
         não aparecem (RF26), nem a vaga ocultada pela moderação da Equipe Frila (diretriz 1.2, 0.2.23).
         A ordem não pode ser comprada (RN06).
 
@@ -4651,6 +4684,9 @@ paths:
         profissional com turno confirmado nela. Antes do aceite, o profissional chamado lê o
         trabalho só por `detalhe_chamada`, sem endereço (RN28, RN36).
 
+        **Antes da confirmação (0.2.131):** quem recebe no local vem só para o profissional com o turno
+        confirmado; o endereço e o ponto também, quando a casa não tem CNPJ. Veja `endereco_liberado`.
+
         Tudo o que o profissional vê antes de se candidatar (UC03, passo 2). Sem documento do
         estabelecimento e sem contato de ninguém: o Frila não troca contato entre as partes, antes ou
         depois da confirmação (0.2.122).
@@ -4661,6 +4697,9 @@ paths:
         nela — responde `404 nao_encontrado`, e não `403`: o 403 confirmaria que ela existe. Quem
         ocupa posição ou tem candidatura na vaga ocultada recebe `200` com `oculta: true`, o mesmo
         que já vê em `minhas_candidaturas` ou `meus_turnos`.
+
+        **Turno confirmado e bloqueio (0.2.133):** o bloqueio não esconde a vaga do profissional que já
+        tem o turno confirmado nela: ele a abre como antes, até o turno terminar ou ser cancelado.
 
         **Depois do início**, o detalhe continua respondendo `200`, com o `estado` real (o início
         não muda o estado da vaga: a `publicada` segue `publicada` até o fim). `posicoes_abertas` conta só as posições reabertas por atraso
@@ -5933,7 +5972,9 @@ paths:
         para todos os estabelecimentos, 0.2.78), o toque nunca verifica sozinho pelo GPS: o check-in fica `manual`,
         a presença fica `pendente`, a resposta traz `codigo_exigido: true`, e `codigo_disponivel: true`
         se a chegada ocorreu a até 50 m (raio provisório de proximidade) recebida nos últimos 900 s
-        (15 minutos provisórios) pelo relógio do servidor. Isso vale com ou sem `sinais`, incluindo
+        (15 minutos provisórios) pelo relógio do servidor. Uma chegada que ainda vale só é trocada por outra
+        dentro do raio, que renova o prazo; um toque longe ou sem posição não a apaga, e a resposta traz a
+        chegada mantida (0.2.130). Isso vale com ou sem `sinais`, incluindo
         apps legados 1.0, 1.1 e Android. A casa recebe o aviso
         `checkin_manual_pendente` e atesta a presença pelo código (`gerar_codigo_checkin` e
         `validar_codigo_checkin`) ou por confirmação manual (`confirmar_checkin_manual`). Com a chave
@@ -6036,8 +6077,9 @@ paths:
         `403 sem_permissao`, como em `confirmar_checkin_manual`. Chave `checkin_por_codigo`
         desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem tocar em
         dado. Conta excluída (token de conta já anonimizada, RF25): `401 nao_autenticado`. Conta
-        suspensa: `403 sem_permissao` (`conta_suspensa`). Turno que não existe, ou com bloqueio
-        entre as partes: `404 nao_encontrado`. Sem check-in, com chegada a mais de 50 m (raio
+        suspensa: `403 sem_permissao` (`conta_suspensa`). Turno que não existe:
+        `404 nao_encontrado`. O bloqueio entre as partes não impede o código do turno já confirmado
+        (0.2.133). Sem check-in, com chegada a mais de 50 m (raio
         provisório de proximidade) ou toque recebido há mais de 900 s (15 minutos provisórios) pelo
         relógio do servidor: `409 checkin_pendente`. Presença já verificada: `409 checkin_ja_confirmado`. Caminho do código encerrado no turno
         (2 bloqueios): `409 codigo_bloqueado` (`encerrado`), e vale a confirmação manual. Fora da
@@ -6117,8 +6159,8 @@ paths:
         `409 checkin_ja_confirmado`, como toda leitura que chega com a presença já verificada por
         qualquer caminho; o app trata como presença verificada e relê o turno. Sem check-in:
         `409 checkin_pendente`. Fora da janela do check-in: `422 fora_da_janela`. Turno que não
-        existe, que não é de quem chama ou com bloqueio entre as partes: `404 nao_encontrado`. Chave
-        desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
+        existe ou que não é de quem chama: `404 nao_encontrado`. O bloqueio entre as partes não impede
+        a leitura no turno já confirmado (0.2.133). Chave desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
         tocar em dado nem no contador. Conta excluída (token de conta já anonimizada, RF25):
         `401 nao_autenticado`. Conta suspensa: `403 sem_permissao` (`conta_suspensa`). Conta de
         contratante: `422 perfil_incompativel` (RN25). `codigo` fora do formato de 6 dígitos é
@@ -6186,9 +6228,10 @@ paths:
         Check-out de um turno que ainda não teve check-in registrado é recusado com `409 checkin_pendente`
         (indica o passo que falta para a tela direcionar a pessoa). Toque com `registrado_em` adiantado
         em mais de 2 minutos em relação ao relógio do servidor recusa `422 registro_no_futuro`, e fora da
-        janela permitida do turno recusa `422 fora_da_janela` (RN22). A janela do check-out vai de
-        **60 minutos antes do início previsto até 60 minutos depois do fim previsto** (`fim_em`),
-        conferida pelo `registrado_em` (0.2.81). Além da conferência da janela pelo instante informado pelo
+        janela permitida do turno recusa `422 fora_da_janela` (RN22). A janela do check-out vai do
+        **início previsto até 60 minutos depois do fim previsto** (`fim_em`), conferida pelo
+        `registrado_em`. Antes do início, a recusa traz `details: antes_do_inicio` (0.2.130): a saída não se
+        desfaz, então a tela só mostra "Encerrar o turno" depois do início, e pede confirmação no toque. Além da conferência da janela pelo instante informado pelo
         aparelho (`registrado_em`), o servidor recusa com `422 fora_da_janela` qualquer check-out que ele
         **receber** após `fim_em + 60 min`, sem tolerância (tolerância zero, 0.2.83; mesmo desenho da 0.2.80 no
         check-in), inclusive toques guardados offline e sincronizados após o limite. Reenvios após o limite em
@@ -6626,6 +6669,10 @@ paths:
         Imediato e automático, sem depender da Equipe Frila. Vale nos dois sentidos: as partes não
         voltam a se cruzar em notificação, lista ou candidatura. Quando uma delas é membro de
         estabelecimento, vale para as vagas do estabelecimento inteiro. Idempotente.
+
+        **Turno já confirmado (0.2.133):** o bloqueio não o cancela nem o altera. Ele segue até o fim, com
+        o código de chegada e a avaliação, e quem não o quer mais cancela por `/rpc/cancelar_posicao`, com
+        as regras de sempre. O perfil da outra parte continua escondido.
 
         Recusas: campo obrigatório ausente (`campo_obrigatorio`, com o nome do campo em `details`:
         `alvo_tipo` ou `alvo_id`, RF26); valor recusado pela regra (`campo_invalido`, com o campo em
@@ -9166,6 +9213,7 @@ components:
       description: |
         0.2.56. A chamada por inteiro. `local`, `ponto` e `responsavel_local` só vêm com
         `estado = aceita`; antes, o profissional decide pela região e pela faixa de distância.
+        Cancelado o turno, o profissional volta a ver o que `Vaga` mostra antes da confirmação (0.2.131).
       allOf:
         - $ref: '#/components/schemas/ChamadaResumo'
         - type: object
@@ -9179,7 +9227,9 @@ components:
             regiao_administrativa:
               type: string
             distancia_faixa:
-              description: Do ponto base do profissional ao local; só para o profissional.
+              description: |
+                Do ponto base do profissional ao local; só para o profissional. Na casa sem CNPJ, antes do aceite,
+                até o centro da região administrativa (0.2.131).
               type: string
               enum: [ate_5_km, de_5_a_15_km, mais_de_15_km]
             inclui_refeicao:
@@ -9876,14 +9926,32 @@ components:
         fim_em:
           $ref: '#/components/schemas/Instante'
         local:
+          description: |
+            Com `endereco_liberado: false` (0.2.131), um texto no lugar do endereço. Mostre como veio.
           type: string
         regiao_administrativa:
           type: string
           description: Região Administrativa do Distrito Federal onde o turno será executado.
           example: Plano Piloto
         distancia_km:
+          description: |
+            Até a vaga. Com `endereco_liberado: false` (0.2.131), até o centro da região administrativa,
+            arredondada para cima de 5 em 5 km, com o mínimo de 5. O centro é um ponto fixo e público, igual
+            para todas as casas da região.
           type: number
           minimum: 0
+        distancia_faixa:
+          description: |
+            0.2.131. A distância em faixa, contada como `distancia_km`. Opcional: o servidor anterior não a
+            manda.
+          type: string
+          enum: [ate_5_km, de_5_a_15_km, mais_de_15_km]
+        endereco_liberado:
+          description: |
+            0.2.131. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa e escreva "até X km do centro
+            da região", nunca só "até X km": a casa pode estar mais longe. Ausente vale `true`.
+          type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'
         posicoes_abertas:
@@ -9918,15 +9986,32 @@ components:
         fim_em:
           $ref: '#/components/schemas/Instante'
         local:
+          description: |
+            Com `endereco_liberado: false` (0.2.131), um texto no lugar do endereço. Mostre como veio.
           type: string
         regiao_administrativa:
           type: string
           description: Região Administrativa do Distrito Federal onde o turno será executado.
           example: Plano Piloto
         ponto:
+          description: |
+            O ponto da vaga. Com `endereco_liberado: false` (0.2.131), o centro da região administrativa.
           $ref: '#/components/schemas/Coordenada'
         distancia_km:
+          description: Como em `VagaNaLista.distancia_km`; nula sem ponto base no perfil.
           type: [number, 'null']
+        distancia_faixa:
+          description: |
+            0.2.131. A distância em faixa, contada como `distancia_km`. Opcional: o servidor anterior não a
+            manda. Nula sem ponto base no perfil.
+          type: [string, 'null']
+          enum: [ate_5_km, de_5_a_15_km, mais_de_15_km, null]
+        endereco_liberado:
+          description: |
+            0.2.131. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa e escreva "até X km do centro
+            da região", nunca só "até X km": a casa pode estar mais longe. Ausente vale `true`.
+          type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'
         posicoes:
@@ -9936,6 +10021,9 @@ components:
         inclusos:
           $ref: '#/components/schemas/Inclusos'
         responsavel_local:
+          description: |
+            Quem recebe o profissional. Só o profissional com o turno confirmado e a casa recebem o nome
+            (0.2.131); os outros recebem um texto no lugar. Mostre como veio.
           type: string
         traje:
           type: [string, 'null']
@@ -9976,6 +10064,9 @@ components:
         funcao:
           type: string
         local:
+          description: |
+            Na casa sem CNPJ, vem um texto no lugar do endereço enquanto o turno não está confirmado e depois
+            de cancelado (0.2.131). A casa recebe sempre o endereço.
           type: string
         regiao_administrativa:
           type: string
@@ -10182,6 +10273,7 @@ components:
         registrado_em:
           $ref: '#/components/schemas/Instante'
         distancia_m:
+          description: Metros até o local. Em `confirmar_checkin_manual`, que é da casa, sempre nulo (0.2.132).
           oneOf:
             - type: integer
               minimum: 0
@@ -10277,6 +10369,7 @@ components:
             - $ref: '#/components/schemas/TipoRegistro'
             - type: 'null'
         checkin_distancia_m:
+          description: Metros até o local na chegada. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         checkin_confirmado_em:
           oneOf:
@@ -10287,6 +10380,7 @@ components:
             - $ref: '#/components/schemas/Instante'
             - type: 'null'
         checkout_distancia_m:
+          description: Metros até o local na saída. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         verificacao:
           $ref: '#/components/schemas/Verificacao'
