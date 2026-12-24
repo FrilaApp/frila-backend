@@ -7,10 +7,24 @@ set local statement_timeout = '60s';
 select pg_advisory_xact_lock(20261223060000);
 lock table supabase_migrations.schema_migrations in share row exclusive mode;
 do $guarda$ begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261220180000'
+                 and statements = array['aplicada pelo pacote da 20261220180000, sozinha']) then
+    if (select count(*) from supabase_migrations.schema_migrations) <> 265
+       or (select count(*) from supabase_migrations.schema_migrations where version in ('20261126120000','20261127041000','20261127050000','20261127051000','20261127060000','20261127070000','20261127071000','20261127072000','20261127100000','20261127110000','20261202140000','20261216120000','20261216153000','20261216170000','20261219230000','20261220180000','20261223050000','20261223060000')) <> 1
+       or (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'excluir_conta') <> '8ed71b7dc02355d66aade43a21e53c67' then
+      raise exception 'recusado: a 20261220180000 está no histórico, mas o resto não confere';
+    end if;
+  else
   if (select max(version) from supabase_migrations.schema_migrations) <> '20261220120000'
      or (select count(*) from supabase_migrations.schema_migrations) <> 264
      or (select count(*) from supabase_migrations.schema_migrations where version in ('20261126120000','20261127041000','20261127050000','20261127051000','20261127060000','20261127070000','20261127071000','20261127072000','20261127100000','20261127110000','20261202140000','20261216120000','20261216153000','20261216170000','20261219230000','20261220180000','20261223050000','20261223060000')) <> 0 then
     raise exception 'recusado: o histórico não está como esperado (topo 20261220120000, 264 versões, 0 do pacote)';
+  end if;
+  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
+      where pronamespace = 'privado'::regnamespace and proname = 'excluir_conta') <> '08ef93fba5ea64184f06e67f25d7f056' then
+    raise exception 'recusado: o corpo de privado.excluir_conta não é o esperado';
+  end if;
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'criar_desafio_dispositivo') <> 'fb8f5445b3967b1443f02bac30d6e0c4' then
@@ -19,10 +33,6 @@ do $guarda$ begin
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'documento_valido') <> 'd2bd497fd6d4c97db4e8564ff6fa5cf1' then
     raise exception 'recusado: o corpo de privado.documento_valido não é o esperado';
-  end if;
-  if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
-      where pronamespace = 'privado'::regnamespace and proname = 'excluir_conta') <> '08ef93fba5ea64184f06e67f25d7f056' then
-    raise exception 'recusado: o corpo de privado.excluir_conta não é o esperado';
   end if;
   if (select coalesce(string_agg(md5(prosrc), ',' order by md5(prosrc)), 'ausente') from pg_proc
       where pronamespace = 'privado'::regnamespace and proname = 'limpar_contas_anonimizadas') <> '4badbaf62ac5a259f82474e3a302c073' then
@@ -3399,7 +3409,8 @@ insert into supabase_migrations.schema_migrations (version, name, statements) va
   ('20261219230000', 'turno_sem_contato_reafirmado', array['aplicada pelo pacote de 23/12/2026']),
   ('20261220180000', 'pedido_de_exclusao_conta_sem_cadastro', array['aplicada pelo pacote de 23/12/2026']),
   ('20261223050000', 'exclusao_dados_casa_pf', array['aplicada pelo pacote de 23/12/2026']),
-  ('20261223060000', 'marcar_casas_pf_orfas_anteriores', array['aplicada pelo pacote de 23/12/2026']);
+  ('20261223060000', 'marcar_casas_pf_orfas_anteriores', array['aplicada pelo pacote de 23/12/2026'])
+on conflict (version) do nothing;
 
 -- Conferência dentro da transação: se algo não ficou como no ensaio, nada entra.
 do $confere$ begin

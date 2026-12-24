@@ -15,6 +15,9 @@ import sys
 REAL, NOVO = "origin/main", "origin/develop"
 PASTA = pathlib.Path("supabase/operacao/pacote-20261223")
 PACOTE_EM = "pacote de 23/12/2026"
+# A 20261220180000 pode ir antes, sozinha (pasta própria). O pacote das 18 aceita o real com ou sem ela.
+SOZINHA, SOZINHA_EM = "20261220180000", "pacote da 20261220180000, sozinha"
+PASTA_SOZINHA = pathlib.Path("supabase/operacao/pacote-20261220180000")
 
 
 def git(*a):
@@ -114,16 +117,39 @@ lock table supabase_migrations.schema_migrations in share row exclusive mode;
 """
 
 
+FUNCAO_SOZINHA = "privado.excluir_conta"
+arq_sozinha = next(f for f in pacote if versao(f) == SOZINHA)
+corpos_sozinha = {n: (i, c) for n, i, c in funcoes(texto(NOVO, arq_sozinha))}
+assert list(corpos_sozinha) == [FUNCAO_SOZINHA]
+comentario_sozinha = re.search(r"^comment on function\s+privado\.excluir_conta\s*\([^)]*\)\s+is\s+(?:'(?:[^']|'')*'\s*)+;",
+                               texto(NOVO, arq_sozinha), re.M | re.I).group(0)
+MARCA_SOZINHA = (f"exists (select 1 from supabase_migrations.schema_migrations where version = '{SOZINHA}'\n"
+                 f"                 and statements = array['aplicada pelo {SOZINHA_EM}'])")
+
+
+def exigir_antes_das_18():
+    """O real como na main, com ou sem a 20261220180000 aplicada à parte."""
+    outras = [n for n in trocadas if n != FUNCAO_SOZINHA]
+    s = (f"  if {MARCA_SOZINHA} then\n"
+         f"    if (select count(*) from supabase_migrations.schema_migrations) <> {N_REAL + 1}\n"
+         f"       or (select count(*) from supabase_migrations.schema_migrations where version in ({versoes})) <> 1\n"
+         f"       or {md5_no_banco(FUNCAO_SOZINHA)} <> '{md5(corpos_sozinha[FUNCAO_SOZINHA][1])}' then\n"
+         f"      raise exception 'recusado: a {SOZINHA} está no histórico, mas o resto não confere';\n"
+         "    end if;\n  else\n")
+    s += exigir_historico(TOPO_REAL, N_REAL, 0) + exigir_funcoes(defs_real, [FUNCAO_SOZINHA])
+    s += "  end if;\n" + exigir_funcoes(defs_real, outras, novas)
+    return s
+
+
 def aplicar():
     s = ("-- APLICAR o pacote de 23/12/2026 no real: uma transação só. Gerado por scripts/gerar-pacote-20261223.py;\n"
          "-- não edite à mão. Leia ROTEIRO.md antes. Recusa, sem escrever nada, se o banco não for o da `main`.\n"
          "-- MARCA casas CPF sem ninguém: 15 dias depois a rotina diária as anonimiza SEM VOLTA.\n")
-    s += CABECA + "do $guarda$ begin\n" + exigir_historico(TOPO_REAL, N_REAL, 0)
-    s += exigir_funcoes(defs_real, trocadas, novas) + "end $guarda$;\n"
+    s += CABECA + "do $guarda$ begin\n" + exigir_antes_das_18() + "end $guarda$;\n"
     for f in pacote:
         s += f"\n-- ═══ {f} (byte a byte) ═══\n" + texto(NOVO, f).rstrip("\n") + "\n"
     s += "\n-- ═══ histórico ═══\ninsert into supabase_migrations.schema_migrations (version, name, statements) values\n"
-    s += ",\n".join(f"  ('{versao(f)}', '{nome(f)}', array['aplicada pelo {PACOTE_EM}'])" for f in pacote) + ";\n"
+    s += ",\n".join(f"  ('{versao(f)}', '{nome(f)}', array['aplicada pelo {PACOTE_EM}'])" for f in pacote) + "\non conflict (version) do nothing;\n"
     s += "\n-- Conferência dentro da transação: se algo não ficou como no ensaio, nada entra.\ndo $confere$ begin\n"
     s += exigir_historico(TOPO_PACOTE, N_PACOTE, len(pacote)) + exigir_funcoes(defs_novo, tocadas)
     s += "end $confere$;\ncommit;\n"
@@ -217,6 +243,12 @@ drop function public.criar_conta(public.perfil_conta, text, text, date, text, te
     s += ("\n-- ═══ privado.meus_dados: a 20261216153000 renomeou a da main e criou outra por cima ═══\n"
           "drop function privado.meus_dados(uuid);\n"
           "alter function privado.meus_dados_sem_documento(uuid) rename to meus_dados;\n")
+    # Comentário que o pacote trocou numa função que ele não redefine.
+    so_comentadas = sorted({m.lower() for f in pacote for m in re.findall(
+        r"^comment on function\s+((?:public|privado)\.\w+)", texto(NOVO, f), re.M | re.I)} - set(tocadas))
+    for n in so_comentadas:
+        if n in coment_real:
+            s += f"\n-- ═══ {n}: comentário como na main ═══\n" + coment_real[n] + "\n"
     s += "\n-- ═══ public.criar_conta: a de seis argumentos, como na main ═══\n" + defs_real["public.criar_conta"][0] + "\n"
     s += coment_real["public.criar_conta"] + "\n"
     s += """revoke execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) from public, anon;
@@ -251,18 +283,60 @@ alter table public.estabelecimento drop constraint estabelecimento_documento_che
 alter table public.estabelecimento add constraint estabelecimento_documento_check
   check (documento ~ '^([0-9]{11}|[0-9]{14})$');
 """
-    s += f"\ndelete from supabase_migrations.schema_migrations where version in ({versoes});\ndo $confere$ begin\n"
-    s += exigir_historico(TOPO_REAL, N_REAL, 0) + exigir_funcoes(defs_real, trocadas, novas) + "end $confere$;\ncommit;\n"
+    s += ("\n-- Se a 20261220180000 foi aplicada à parte, antes, ela fica.\n"
+          f"do $sozinha$ begin\n  if {MARCA_SOZINHA} then\n    execute $corpo$\n{corpos_sozinha[FUNCAO_SOZINHA][0]}\n$corpo$;\n    execute $comentario$\n{comentario_sozinha}\n$comentario$;\n"
+          "  end if;\nend $sozinha$;\n")
+    s += (f"\ndelete from supabase_migrations.schema_migrations where version in ({versoes})\n"
+          f"   and statements = array['aplicada pelo {PACOTE_EM}'];\ndo $confere$ begin\n")
+    s += exigir_antes_das_18() + "end $confere$;\ncommit;\n"
     return s
 
 
-gerados = {"aplicar.sql": aplicar(), "conferir.sql": conferir(), "voltar.sql": voltar()}
+def sozinha():
+    n = FUNCAO_SOZINHA
+    antes, depois = md5(defs_real[n][1]), md5(corpos_sozinha[n][1])
+    cab = "-- Gerado por scripts/gerar-pacote-20261223.py; não edite à mão. Só a 20261220180000 (privado.excluir_conta).\n"
+    ap = ("-- APLICAR. Recusa, sem escrever, se o real não tiver a excluir_conta da main.\n" + cab + CABECA
+          + "do $guarda$ begin\n" + exigir_historico(TOPO_REAL, N_REAL, 0) + exigir_funcoes(defs_real, [n])
+          + "end $guarda$;\n\n" + texto(NOVO, arq_sozinha).rstrip("\n")
+          + "\n\ninsert into supabase_migrations.schema_migrations (version, name, statements) values\n"
+          + f"  ('{SOZINHA}', '{nome(arq_sozinha)}', array['aplicada pelo {SOZINHA_EM}']);\n"
+          + "do $confere$ begin\n" + exigir_funcoes(corpos_sozinha, [n]) + "end $confere$;\ncommit;\n")
+    co = ("-- CONFERIR antes e depois. Só leitura.\n" + cab
+          + f"""select 'excluir_conta' as o_que,
+       case {md5_no_banco(n)}
+         when '{antes}' then 'a da main'
+         when '{depois}' then 'a da {SOZINHA}'
+         else 'OUTRA: pare' end as valor
+union all
+select 'historico', max(version) || ' | ' || count(*) || ' | a {SOZINHA}: ' || count(*) filter (where version = '{SOZINHA}')
+  from supabase_migrations.schema_migrations
+union all
+select 'pedidos de exclusao (pendentes | concluidos)',
+       count(*) filter (where estado = 'pendente') || ' | ' || count(*) filter (where estado = 'concluido')
+  from public.pedido_de_exclusao;
+""")
+    vo = ("-- VOLTAR para a excluir_conta da main (bloco da 20261117010000). Só se o pacote das 18 não tiver entrado.\n"
+          "-- Não desfaz pedido de exclusão já concluído.\n" + cab + CABECA
+          + "do $guarda$ begin\n" + exigir_historico(SOZINHA, N_REAL + 1, 1) + exigir_funcoes(corpos_sozinha, [n])
+          + "end $guarda$;\n\n"
+          + re.sub(r"^create\s+(or\s+replace\s+)?function", "create or replace function", defs_real[n][0], flags=re.I)
+          + "\n" + coment_real.get(n, "") + "\n"
+          + f"delete from supabase_migrations.schema_migrations where version = '{SOZINHA}';\n"
+          + "do $confere$ begin\n" + exigir_historico(TOPO_REAL, N_REAL, 0) + exigir_funcoes(defs_real, [n])
+          + "end $confere$;\ncommit;\n")
+    return {"aplicar.sql": ap, "conferir.sql": co, "voltar.sql": vo}
+
+
+gerados = {PASTA / "aplicar.sql": aplicar(), PASTA / "conferir.sql": conferir(), PASTA / "voltar.sql": voltar(),
+           **{PASTA_SOZINHA / k: v for k, v in sozinha().items()}}
 PASTA.mkdir(parents=True, exist_ok=True)
+PASTA_SOZINHA.mkdir(parents=True, exist_ok=True)
 if "--conferir" in sys.argv:
-    difere = [n for n, c in gerados.items() if not (PASTA / n).exists() or (PASTA / n).read_text() != c]
+    difere = [str(n) for n, c in gerados.items() if not n.exists() or n.read_text() != c]
     sys.exit(f"diferem do gerado: {difere}" if difere else 0)
 for n, c in gerados.items():
-    (PASTA / n).write_text(c)
+    n.write_text(c)
 print(f"real: {N_REAL} migrações, topo {TOPO_REAL}; depois: {N_PACOTE}, topo {TOPO_PACOTE}")
 print(f"funções trocadas ({len(trocadas)}):", *trocadas)
 print(f"funções novas ({len(novas)}):", *novas)

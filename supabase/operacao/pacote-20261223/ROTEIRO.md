@@ -95,5 +95,19 @@ antes disso. A cópia tem CPF: `apagar-copia.sql` até o 14º dia, quando o JP c
 O estado do banco (261 migrações, topo `20261219234000`) passa a 282, topo `20261223060000`; a `excluir_conta` do
 banco passa a marcar a casa sem membros e a fechar o pedido de conta sem cadastro. A função `excluir-conta` não muda.
 
+## Ensaio (23/12, só banco local)
+`scripts/ensaio-pacote-20261223.sh`, saída 0: `aplicar.sql` deixa o catálogo igual ao da `develop` do zero; recusa a
+2ª rodada; `voltar.sql` devolve o da `main`; a `20261220180000` sozinha aplica, volta e aceita as 18 por cima; 5 casas
+de teste são marcadas, anonimizadas aos 15 dias e restauradas pela cópia. pgTAP da `develop`: uma falha esperada
+(943, teste 3, lê no histórico o SQL que só a CLI grava).
+
+Com as 18 aplicadas: a suíte da `main` falha em vários testes de censo e de "campos exatos"; nas respostas ao cliente
+só há campos e recursos **a mais**. Por HTTP, com as funções da `main` e com as baixadas do Prod (inclusive a
+`excluir-conta`), sobre o banco aplicado e sobre o voltado: login por e-mail, `criar_conta` de seis argumentos, casa,
+painel, exportações e exclusão de conta responderam como esperado. Uma mudança de comportamento: documento com
+pontuação em `cadastrar_estabelecimento` passa a ser normalizado em vez de recusado.
+
 ## Sem prova até aqui
-Nada foi medido no real. Ensaio pendente (espera a máquina). A publicação das funções não foi tentada (só `list` e `download`).
+Nada foi medido no banco do real. Sem teste com o app iPhone 1.3.0 de verdade (só as chamadas). Funções novas da
+`develop` não foram servidas contra o banco (valem os testes da CI) nem publicadas. `enviar-email` não foi exercitada.
+Backup não conferido.
