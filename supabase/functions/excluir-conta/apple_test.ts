@@ -89,10 +89,9 @@ interface Cenario {
   prazoAppleMs?: number;
   auth?: number;
   erroNoBanco?: unknown;
-  adminStatus?: number;
   identidades?: unknown;
   timeoutMs?: number;
-  demoraNaAdminMs?: number;
+  demoraNoBancoMs?: number;
   /** Como na Supabase: existe `EdgeRuntime.waitUntil`, e o que ele recebe termina depois da resposta. */
   segundoPlano?: boolean;
   erroAoGravarFalha?: boolean;
@@ -117,11 +116,6 @@ async function excluir(cenario: Cenario = {}) {
       return json(cenario.auth ?? 200, { id: USER_ID, identities })(init);
     }
     if (url.startsWith("https://appleid.apple.com/")) redirecionamentos.push(init.redirect);
-    if (url.includes("/auth/v1/admin/users/")) {
-      passos.push("apagar_credencial");
-      const resposta = () => json(cenario.adminStatus ?? 200, {})(init);
-      return cenario.demoraNaAdminMs ? esperar(cenario.demoraNaAdminMs).then(resposta) : resposta();
-    }
     if (url === "https://appleid.apple.com/auth/token") {
       passos.push("apple_token");
       assertEquals((init.headers as Record<string, string>)["Content-Type"], "application/x-www-form-urlencoded");
@@ -140,7 +134,6 @@ async function excluir(cenario: Cenario = {}) {
     fetchFn,
     supabaseUrl: "http://127.0.0.1:54321",
     anonKey: "anon-mock",
-    serviceRoleKey: "service-mock",
     apple: cenario.config ?? CONFIG,
     prazoAppleMs: cenario.prazoAppleMs,
     timeoutMs: cenario.timeoutMs,
@@ -149,9 +142,11 @@ async function excluir(cenario: Cenario = {}) {
         passos.push("registrar");
         return Promise.resolve();
       },
-      query: () => {
-        passos.push("anonimizar");
-        return cenario.erroNoBanco ? Promise.reject(cenario.erroNoBanco) : Promise.resolve({ dados: RESUMO });
+      query: async () => {
+        passos.push("excluir");
+        if (cenario.demoraNoBancoMs) await esperar(cenario.demoraNoBancoMs);
+        if (cenario.erroNoBanco) throw cenario.erroNoBanco;
+        return { dados: RESUMO };
       },
       registrarFalhaDaApple: (detalhes) => {
         gravadas.push({ ...detalhes });
@@ -196,12 +191,12 @@ async function excluir(cenario: Cenario = {}) {
   }
 }
 
-const EXCLUSAO = ["ler_sessao", "registrar", "anonimizar", "apagar_credencial"];
-// A Admin API não espera a Apple: sai antes de o `client_secret` acabar de ser assinado.
+// `excluir` é a transação que anonimiza os dados e apaga a credencial.
+const EXCLUSAO = ["ler_sessao", "registrar", "excluir"];
 const COM_REVOGACAO = [...EXCLUSAO, "apple_token", "apple_revoke"];
 const vezes = (passos: string[], passo: string) => passos.filter((p) => p === passo).length;
 
-/** A conta saiu inteira: 202 com o mesmo resumo, dados anonimizados e credencial apagada. */
+/** A conta saiu inteira: 202 com o mesmo resumo, depois da transação da exclusão. */
 function assertExcluida(r: Awaited<ReturnType<typeof excluir>>) {
   assertEquals(r.status, 202);
   assertEquals(r.corpo, RESUMO);
@@ -227,7 +222,7 @@ async function lerJwt(jwt: string) {
   return { cabecalho: ler(cabecalho), carga: ler(carga), assinaturaConfere };
 }
 
-Deno.test("apple: código do iPhone é trocado e o refresh token revogado, depois da anonimização", async () => {
+Deno.test("apple: código do iPhone é trocado e o refresh token revogado, depois da exclusão", async () => {
   const r = await excluir();
 
   assertExcluida(r);
@@ -408,17 +403,17 @@ Deno.test("apple: exclusão recusada (401, 409) não gasta o código nem revoga"
     },
   });
   assertEquals(unico.status, 409);
-  assertEquals(unico.passos, ["ler_sessao", "registrar", "anonimizar"]);
+  assertEquals(unico.passos, EXCLUSAO);
   assertEquals(unico.gravadas, []);
 });
 
-Deno.test("apple: falha ao apagar a credencial mantém o 502, e a revogação acontece do mesmo jeito", async () => {
+Deno.test("apple: exclusão que falhou no banco não gasta o código nem revoga, com ou sem segundo plano", async () => {
   for (const segundoPlano of [true, false]) {
-    const r = await excluir({ adminStatus: 500, segundoPlano });
+    const r = await excluir({ erroNoBanco: { code: "57014", message: "canceling statement due to statement timeout" }, segundoPlano });
 
-    assertEquals(r.status, 502);
-    assertEquals(r.passos, COM_REVOGACAO);
-    assertRegistro(r.logs, "apple_revogada");
+    assertEquals(r.status, 500);
+    assertEquals(r.passos, EXCLUSAO, "a conta ficou intacta, e a ligação com a Apple também");
+    assertEquals(r.emSegundoPlano, 0);
   }
 });
 
@@ -589,8 +584,8 @@ Deno.test("apple: muda até o prazo, a resposta chega antes de o app desistir, e
     }
   };
 
-  // A Admin API quase no prazo dela (10 s): é o pior caso que ainda responde 202.
-  const r = await excluir({ token: pendurada, demoraNaAdminMs: 9_800, segundoPlano: true, entregar });
+  // O banco quase no prazo único (10 s): é o pior caso que ainda responde 202.
+  const r = await excluir({ token: pendurada, demoraNoBancoMs: 9_800, segundoPlano: true, entregar });
 
   assertExcluida(r);
   assert(noServidorMs < 10_500, `a Apple atrasou a resposta: ${Math.round(noServidorMs)} ms`);
@@ -668,14 +663,14 @@ Deno.test("apple: o que depende só do que o app ou a pessoa mandou fica no log,
   }
 });
 
-Deno.test("apple: repetir depois de um 502, com o mesmo código já gasto, não alerta", async () => {
+Deno.test("apple: dois pedidos com o mesmo código, o segundo não alerta", async () => {
   // A Apple aceita o código uma vez só.
   const token = emSequencia(tokenOk, json(400, { error: "invalid_grant" }));
 
-  const primeira = await excluir({ token, adminStatus: 500 });
+  const primeira = await excluir({ token });
   const segunda = await excluir({ token });
 
-  assertEquals(primeira.status, 502);
+  assertExcluida(primeira);
   assertRegistro(primeira.logs, "apple_revogada");
   assertExcluida(segunda);
   assertEquals([...primeira.gravadas, ...segunda.gravadas], []);
