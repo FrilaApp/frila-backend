@@ -9902,7 +9902,8 @@ components:
         distancia_km:
           description: |
             Até a vaga. Com `endereco_liberado: false` (0.2.129), até o centro da região administrativa,
-            arredondada para cima de 5 em 5 km.
+            arredondada para cima de 5 em 5 km, com o mínimo de 5. O centro é um ponto fixo e público, igual
+            para todas as casas da região.
           type: number
           minimum: 0
         distancia_faixa:
@@ -9914,7 +9915,8 @@ components:
         endereco_liberado:
           description: |
             0.2.129. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
-            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa. Ausente vale `true`.
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa e escreva "até X km do centro
+            da região", nunca só "até X km": a casa pode estar mais longe. Ausente vale `true`.
           type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'
@@ -9973,7 +9975,8 @@ components:
         endereco_liberado:
           description: |
             0.2.129. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
-            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa. Ausente vale `true`.
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa e escreva "até X km do centro
+            da região", nunca só "até X km": a casa pode estar mais longe. Ausente vale `true`.
           type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'

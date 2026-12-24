@@ -12,7 +12,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste';
 select set_config('frila.agora', '2027-03-01 12:00:00+00', true);
-select plan(59);
+select plan(65);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('95000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -154,6 +154,12 @@ select is((select count(*)::int from refs r, unnest(array[1, 3, 7, 12, 15, 20]) 
     where r.n % 7 = 0 and f.q = 1), 0, 'D4 o filtro de distância traz as duas ou nenhuma');
 select is((select count(distinct ponto_publico::text)::int from public.vaga where id in (pg_temp.id(31), pg_temp.id(32))), 1, 'D5 o ponto público das duas é o mesmo');
 
+-- O centro é um só por região, e quem está em cima dele lê 5 km, e não zero.
+select is((select i->'distancia_km' from jsonb_array_elements(pg_temp.como(11, format('select public.vagas_abertas(latitude => %s, longitude => %s, limite => 100)',
+            (select ponto->>'latitude' from centro), (select ponto->>'longitude' from centro)))) i where i->>'id' = pg_temp.id(31)::text), '5'::jsonb, 'D9 a distância mínima é 5 km');
+select is((select array_agg(column_name::text order by ordinal_position) from information_schema.columns where table_schema = 'privado' and table_name = 'centro_da_regiao'),
+  array['regiao_id', 'ponto', 'fonte'], 'D10 um centro por região, sem dado de casa');
+
 -- Avisos: em cada referência, os elegíveis das duas vagas são os mesmos.
 insert into public.profissional_funcao (profissional_id, funcao_id) select pg_temp.id(111), funcao_id from public.vaga where id = pg_temp.id(31);
 insert into public.disponibilidade (profissional_id, dia_semana, hora_inicio, hora_fim) select pg_temp.id(111), g, '00:00', '23:59' from generate_series(0, 6) g;
@@ -200,6 +206,12 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
 select ok(has_function_privilege('authenticated', 'privado.tenho_turno_confirmado_na_vaga(uuid)', 'execute')
       and not has_function_privilege('anon', 'privado.tenho_turno_confirmado_na_vaga(uuid)', 'execute'), 'F7 só a da política, que responde sobre a própria sessão');
 select ok(not has_table_privilege('authenticated', 'privado.centro_da_regiao', 'select') and (select relrowsecurity from pg_class where oid = 'privado.centro_da_regiao'::regclass), 'F8 a tabela de centros é fechada, com RLS');
+select is((select count(*)::int from public.estabelecimento e left join public.regiao_administrativa r on r.nome = e.regiao_administrativa
+            where length(e.documento) is distinct from 14 and r.id is null), 0, 'F10 nenhuma casa sem CNPJ está em região fora do catálogo');
+select throws_ok($$ update public.estabelecimento set regiao_administrativa = 'Região Inventada' where id = pg_temp.id(21) $$, '23503', null, 'F11 e o banco não aceita região fora do catálogo');
+insert into public.regiao_administrativa (id, numero, nome) values (950, 'DCCCCL', 'Região Sem Centro');
+select throws_ok($$ update public.vaga set regiao_administrativa = 'Região Sem Centro' where id = pg_temp.id(31) $$, 'PGRST', null, 'F12 região sem centro: a vaga da casa com CPF é recusada, e o ponto dela não vira reserva');
+select lives_ok($$ update public.vaga set regiao_administrativa = 'Região Sem Centro' where id = pg_temp.id(33) $$, 'F13 a casa com CNPJ não depende do centro');
 select throws_ok($$ update privado.centro_da_regiao set fonte = 'outra' where regiao_id = 1 $$, '23514', null, 'F9 a fonte do centro é uma das duas conhecidas');
 
 select * from finish();

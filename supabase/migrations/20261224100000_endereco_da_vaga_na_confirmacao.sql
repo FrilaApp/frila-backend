@@ -12,6 +12,7 @@
 set local lock_timeout = '5s';
 
 -- ── 1. Centro de cada região administrativa ────────────────────────────────────
+-- Um ponto fixo e público por região, igual para todas as casas dela e nunca calculado a partir delas.
 -- censo_2022: média dos pontos dos setores censitários da região, com o peso da população (IBGE, Censo 2022, malha de
 -- setores com atributos, DF_setores_CD2022.gpkg, variável v0001). O centro da população, e não o da área, porque em
 -- região com muita área rural os dois ficam a quilômetros um do outro.
@@ -102,12 +103,9 @@ $$;
 create function privado.ponto_publico(estab uuid, regiao text, ponto extensions.geography)
 returns extensions.geography language sql stable security definer set search_path to '' as $$
   select case when privado.casa_mostra_endereco(estab) then ponto
-              else coalesce(
-                (select c.ponto from privado.centro_da_regiao c
-                   join public.regiao_administrativa r on r.id = c.regiao_id
-                  where r.nome = regiao),
-                -- Região ainda sem centro cadastrado: o centro do Plano Piloto. Nunca o ponto da casa.
-                (select c.ponto from privado.centro_da_regiao c where c.regiao_id = 1)) end
+              else (select c.ponto from privado.centro_da_regiao c
+                      join public.regiao_administrativa r on r.id = c.regiao_id
+                     where r.nome = regiao) end
 $$;
 
 create function privado.faixa_de_distancia(metros double precision)
@@ -127,6 +125,10 @@ create function privado.definir_ponto_publico_da_vaga()
 returns trigger language plpgsql security definer set search_path to '' as $$
 begin
   new.ponto_publico := privado.ponto_publico(new.estabelecimento_id, new.regiao_administrativa, new.ponto);
+  -- Região que entrou no catálogo sem centro: a vaga é recusada. O ponto da casa nunca serve de reserva.
+  if new.ponto_publico is null then
+    perform public.erro(422, 'campo_invalido', 'regiao_administrativa');
+  end if;
   return new;
 end $$;
 
