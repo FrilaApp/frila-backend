@@ -24,7 +24,8 @@ export interface DadosDaOcorrencia {
   criada_em: string;
   prazo_resposta_ate: string;
   alvo_tipo?: string | null;
-  // Só na denúncia de motivo com prazo em lei (0.2.139): até quando decidir, e se o conteúdo já saiu do ar.
+  // Só na denúncia de motivo com prazo em lei (0.2.139), ou de foto de perfil com o esconder ligado: até quando decidir, e se o conteúdo já
+  // saiu do ar.
   decidir_ate?: string;
   conteudo_oculto?: boolean;
   // O caso segue um roteiro próprio: quem denunciou recebe só um recibo. Ou o aviso a quem publicou espera a leitura da equipe.
@@ -33,6 +34,8 @@ export interface DadosDaOcorrencia {
   // A equipe já tinha mantido este conteúdo. Com o motivo, quem denunciou o lê na hora; sem ele, recebe só o recebimento.
   mantido_antes?: boolean;
   resposta_pronta?: string | null;
+  // Por que a foto não saiu do ar sozinha: `limite` ou `ma_fe`. Só a equipe lê; quem denunciou, nunca.
+  freio?: string;
 }
 
 export interface Mensagem {
@@ -101,7 +104,7 @@ const ABERTURA_DE_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e tra
 
 // ── Denúncia (RF26, RN13) ─────────────────────────────────────────────────────
 
-// O prazo de `privado.denuncia_decidir_ate`, em horas desde a abertura: 2, 6 ou 24. Nulo nos motivos sem prazo em lei.
+// O prazo de `privado.denuncia_decidir_ate`, em horas desde a abertura: 2, 6 ou 24. Nulo quando a denúncia não passa pela decisão da equipe.
 function horasDoPrazoEmLei(d: DadosDaOcorrencia): number | null {
   if (!d.decidir_ate) return null;
   const horas = Math.round((Date.parse(d.decidir_ate) - Date.parse(d.criada_em)) / 3_600_000);
@@ -114,7 +117,7 @@ const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurí
 // tem 5 dias úteis. O modelo não sabe se há foto; em `outro`, diz os dois. Motivo desconhecido vale 24 horas.
 export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
-  const dependeDaFoto = d.motivo === "outro";
+  const dependeDaFoto = d.motivo === "outro" && !d.decidir_ate;
   const horas = horasDoPrazoEmLei(d) ?? 24;
   const limite = formatarInstante(d.criada_em, horas);
   const alvo = d.alvo_tipo === "estabelecimento"
@@ -140,6 +143,7 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
         ]
         : [`Prazo: até ${horas} horas da abertura (${limite})`]),
       ...(d.conteudo_oculto === undefined ? [] : [d.conteudo_oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho."]),
+      ...(d.freio ? [d.freio === "limite" ? "A conta passou do limite de denúncias do dia. Veja a foto e decida." : "A conta tem denúncias de má-fé reconhecidas pela equipe. Veja a foto e decida."] : []),
       ...(d.separada ? [ROTEIRO_PROPRIO] : []),
       ...(d.aviso_segurado ? ["Quem publicou ainda não foi avisado: olhe o conteúdo e decida, ou libere o aviso."] : []),
       ...(d.mantido_antes
@@ -248,11 +252,18 @@ export const REGRAS_DA_COMUNIDADE: Record<string, string> = {
   contato: "proíbem inserir dados de contato direto em textos livres",
   golpe: "proíbem pedir adiantamentos financeiros, códigos de verificação, senhas de acesso, dados bancários ou divulgar vagas falsas",
   dado_de_terceiro: "proíbem divulgar fotos, documentos ou dados de terceiros sem a expressa e comprovada autorização do titular",
+  // Só depois que uma pessoa olhou e liberou o caso: na dúvida, ele é separado e não passa por aqui.
+  crianca: "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes",
 };
-// O primeiro aviso é automático: ninguém leu o caso ainda, e a regra em análise sai do motivo dele.
+// O primeiro aviso é automático: ninguém leu o caso ainda, e a regra em análise sai do motivo dele. Risco à segurança e outro só chegam
+// aqui pela foto de perfil.
 const REGRAS_EM_ANALISE: Record<string, string> = {
   conteudo_intimo: REGRAS_DA_COMUNIDADE.conteudo_intimo,
   violencia_mulher: REGRAS_DA_COMUNIDADE.ofensa,
+  assedio: REGRAS_DA_COMUNIDADE.ofensa,
+  discriminacao: REGRAS_DA_COMUNIDADE.discriminacao,
+  risco_seguranca: REGRAS_DA_COMUNIDADE.violencia,
+  outro: REGRAS_DA_COMUNIDADE.dado_de_terceiro,
 };
 
 // Recado e motivo de cancelamento quase só uma pessoa leu: dizer o lugar apontaria quem avisou.

@@ -2328,6 +2328,29 @@ Deno.test("caso separado: quem denunciou recebe só o recibo, em qualquer motivo
   assert(!alertaParaEquipe("moderacao_vencida", 1).texto.includes("Jurídico"));
 });
 
+Deno.test("foto por motivo comum: os mesmos e-mails, e a regra em análise segue o motivo", () => {
+  const base = { criada_em: "2026-09-29T14:00:00+00:00", decidir_ate: "2026-09-30T14:00:00+00:00" };
+  for (const [motivo, regra] of [["assedio", "ofensa"], ["discriminacao", "discriminacao"], ["risco_seguranca", "violencia"], ["outro", "dado_de_terceiro"]]) {
+    const saiu = dados({ ...base, motivo, conteudo_oculto: true });
+    assertEquals(denunciaParaEquipe(saiu).assunto, "[Frila] Denúncia 3F2A1B9C · responder em até 24 horas");
+    assertStringIncludes(denunciaParaEquipe(saiu).texto, "Prazo: até 24 horas da abertura (30/09/2026 às 11:00)");
+    assertStringIncludes(denunciaParaAutor(saiu).texto, "O conteúdo já saiu do ar, e uma pessoa da equipe decide em até 24 horas.");
+    const m = decisaoSobreConteudo({ modelo: "escondido", para: "x@frila.test", conteudo: "foto_perfil", regra: motivo })!;
+    assertStringIncludes(m.texto, `Regras da Comunidade, que ${REGRAS_DA_COMUNIDADE[regra]}. A sua conta`);
+    assertEquals(/den[uú]nci|protocolo|risco|outro/i.test(`${m.assunto}\n${m.texto}`), false, motivo);
+  }
+  // Não saiu do ar sozinha: a equipe lê por quê, e quem denunciou lê só que a equipe foi avisada.
+  for (const [freio, frase] of [["limite", "passou do limite de denúncias do dia"], ["ma_fe", "má-fé reconhecidas"]]) {
+    const ficou = dados({ ...base, motivo: "outro", conteudo_oculto: false, freio });
+    assertStringIncludes(denunciaParaEquipe(ficou).texto, "Nada saiu do ar sozinho.");
+    assertStringIncludes(denunciaParaEquipe(ficou).texto, frase);
+    assertEquals(denunciaParaAutor(ficou), denunciaParaAutor({ ...ficou, freio: undefined }));
+    assertStringIncludes(denunciaParaAutor(ficou).texto, "A equipe já foi avisada e responde em até 24 horas.");
+  }
+  // Com a chave desligada nada disto vem do banco, e os textos são os de sempre.
+  assertStringIncludes(denunciaParaEquipe(dados({ motivo: "outro" })).assunto, "até 24 horas com foto, 5 dias úteis sem foto");
+});
+
 Deno.test("denúncia repetida: com o motivo liberado, a decisão anterior vai no lugar do recebimento, sem falar da outra denúncia", () => {
   const base = { motivo: "violencia_mulher", decidir_ate: "2026-09-30T14:00:00+00:00", conteudo_oculto: false, mantido_antes: true };
   const com = dados({ ...base, resposta_pronta: "A foto mostra o salão vazio" });
@@ -2407,15 +2430,18 @@ Deno.test("retirada: a regra é um item das Regras da Comunidade, e o banco acei
     const m = decisaoSobreConteudo({ modelo: "retirado", para: "x@frila.test", conteudo: "foto_perfil", regra, motivo: "A foto mostra o salão" })!;
     assertStringIncludes(m.texto, `Motivo: A foto mostra o salão. Regra: ${frase}. Se você discorda`);
   }
-  const migracao = Deno.readTextFileSync(new URL("../../migrations/20261224300000_denuncia_decisao.sql", import.meta.url));
-  const listas = [...migracao.matchAll(/(?:regra_aplicada|v_regra) (?:not )?in \(([^)]*)\)/g)].map((l) => l[1].split(",").map((x) => x.trim().replaceAll("'", "")));
-  assertEquals(listas, [Object.keys(REGRAS_DA_COMUNIDADE), Object.keys(REGRAS_DA_COMUNIDADE)]);
+  // O item das Regras publicadas em frilabr.com/comunidade, seção 1: "Publicar [...] qualquer conteúdo envolvendo crianças e adolescentes".
+  assertEquals(REGRAS_DA_COMUNIDADE.crianca, "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes");
+  // A lista da operação é a mesma; quem a confere é o pgTAP 994, que tenta retirar com cada chave.
+  const migracao = Deno.readTextFileSync(new URL("../../migrations/20261224310000_denuncia_foto_e_limites.sql", import.meta.url));
+  const listas = [...migracao.matchAll(/regra_aplicada in \(([^)]*)\)/g)].map((l) => l[1].split(",").map((x) => x.trim().replaceAll("'", "")));
+  assertEquals(listas, [Object.keys(REGRAS_DA_COMUNIDADE)]);
 });
 
 Deno.test("decisão: faltou um dado, não sai frase quebrada", () => {
   const base = { para: "x@frila.test", conteudo: "foto_perfil", regra: "conteudo_intimo", motivo: "A foto mostra nudez", protocolo: OCORRENCIA };
   for (const d of [
-    { ...base, modelo: "escondido", regra: "assedio" },
+    { ...base, modelo: "escondido", regra: "crianca" },
     { ...base, modelo: "escondido", regra: "ofensa" },
     { ...base, modelo: "retirado", regra: null },
     { ...base, modelo: "retirado", regra: "violencia_mulher" },
