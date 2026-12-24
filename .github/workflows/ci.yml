@@ -80,8 +80,18 @@ jobs:
       - name: Aplicar as migrações do zero
         run: supabase db reset
 
+      # Vários testes travam `vaga` ou `ocorrencia` inteiras. Um agendamento que dispara no meio deles entra em impasse, e o
+      # Postgres derruba um dos dois: foi o 968, em 24/12/2026. Só o disparo para; os agendamentos seguem ativos.
+      - name: Parar o disparo dos agendamentos durante a suíte
+        run: ./scripts/agendador-local.sh parar
+
       - name: pgTAP
         run: supabase test db
+
+      # As corridas, o ciclo e a demonstração por HTTP rodam com o agendador ligado. `always()`: religa mesmo com a suíte vermelha.
+      - name: Religar o disparo dos agendamentos
+        if: always()
+        run: ./scripts/agendador-local.sh ligar
 
       # Prova reproduzível na imagem real do GoTrue em execução (sem acessar remoto).
       - name: Compatibilidade real de auth.flow_state com GoTrue
@@ -214,6 +224,10 @@ jobs:
       - name: As fatias da mutação cobrem cada alvo uma vez
         run: ./scripts/teste-mutacao-fatias.sh
 
+      # A mutação roda a suíte de novo, na linha de base e em cada alvo: o mesmo impasse derrubaria um teste e contaria como regra coberta.
+      - name: Parar o disparo dos agendamentos durante a mutação
+        run: ./scripts/agendador-local.sh parar
+
       # Aqui só o modo rápido (mapa de matadores), o de todo PR e de todo push na develop.
       # A rodada COMPLETA (schedule, dispatch e push na main) saiu deste job: ela roda a
       # suíte inteira por alvo, ~5 min cada em 263 alvos (~21 h em série). Dentro deste passo
@@ -225,6 +239,10 @@ jobs:
       - name: Os testes cobrem as regras
         if: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: ./scripts/mutacao.sh
+
+      - name: Religar o disparo dos agendamentos depois da mutação
+        if: always()
+        run: ./scripts/agendador-local.sh ligar
 
       # O lint tem um achado conhecido e falso positivo. Fixado por nome: achado novo
       # reprova, e o conhecido que sumir também avisa.
@@ -353,6 +371,9 @@ jobs:
 
       - name: Aplicar as migrações do zero
         run: supabase db reset
+
+      - name: Parar o disparo dos agendamentos durante a mutação
+        run: ./scripts/agendador-local.sh parar
 
       - name: Os testes cobrem as regras, fatia ${{ matrix.fatia }}
         env:
