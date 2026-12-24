@@ -4,7 +4,7 @@
 -- denúncia suspendia volta a contar; para tirá-la de vez, use anular-falta.sql com ocorrencia_origem_id, que também encerra.
 --
 -- operador_id é a conta (public.usuario) do membro da Equipe Frila que executa. Não pode ser quem denunciou, quem foi
--- denunciado nem alguém da casa denunciada.
+-- denunciado nem alguém das casas envolvidas, inclusive a que denunciou (privado.tem_relacao_com_a_denuncia).
 --
 -- Uso no psql:
 --   psql -v ocorrencia_id="<protocolo>" -v justificativa="<por que se encerra>" -v operador_id="<uuid-do-operador>" -f supabase/operacao/encerrar-denuncia.sql

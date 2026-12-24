@@ -7,6 +7,29 @@
 -- Quem denunciou lê `resultado`: ele leva um texto fixo. A justificativa da equipe fica na linha de auditoria, que não aponta
 -- a casa, o turno nem a pessoa denunciada, só o protocolo da denúncia.
 
+-- Quem tem relação com o caso: quem denunciou, quem foi denunciado e quem é das casas envolvidas. Quando é a casa que denuncia, a
+-- linha não guarda a casa: ela vem do turno, da chamada ou das casas de quem denunciou.
+create function privado.tem_relacao_com_a_denuncia(p_ocorrencia uuid, p_usuario uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (
+    select 1 from public.ocorrencia o
+     where o.id = p_ocorrencia
+       and (p_usuario in (o.autor_id, o.usuario_id)
+            or exists (
+              select 1 from public.membro_estabelecimento m
+               where m.usuario_id = p_usuario
+                 and (m.estabelecimento_id = o.estabelecimento_id
+                      or m.estabelecimento_id in (select v.estabelecimento_id from public.turno t
+                                                    join public.posicao p on p.id = t.posicao_id
+                                                    join public.vaga v on v.id = p.vaga_id
+                                                   where t.id = o.turno_id)
+                      or m.estabelecimento_id in (select c.estabelecimento_id from public.chamada c where c.id = o.chamada_id)
+                      or m.estabelecimento_id in (select a.estabelecimento_id from public.membro_estabelecimento a where a.usuario_id = o.autor_id)))))
+$$;
+comment on function privado.tem_relacao_com_a_denuncia(uuid, uuid) is
+  'Verdadeiro para quem denunciou, quem foi denunciado e quem é da casa denunciada, da casa do turno ou da chamada, ou de uma casa de quem denunciou. Toda operação da equipe sobre uma denúncia recusa quem tem relação com o caso.';
+revoke all on function privado.tem_relacao_com_a_denuncia(uuid, uuid) from public, anon, authenticated, service_role;
+
 create function privado.operacao_encerrar_denuncia(ocorrencia_id uuid, justificativa text, operador_id uuid)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
@@ -34,9 +57,7 @@ begin
   if not found then
     perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
   end if;
-  -- Quem denunciou, foi denunciado ou é da casa denunciada não encerra a denúncia.
-  if v_op in (v_d.autor_id, v_d.usuario_id)
-     or exists (select 1 from public.membro_estabelecimento m where m.usuario_id = v_op and m.estabelecimento_id = v_d.estabelecimento_id) then
+  if privado.tem_relacao_com_a_denuncia(v_d.id, v_op) then
     perform public.erro(403, 'sem_permissao', 'operador_id');
   end if;
 
