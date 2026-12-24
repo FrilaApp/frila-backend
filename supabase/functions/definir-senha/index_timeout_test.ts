@@ -46,6 +46,10 @@ function requisicao(): Request {
 
 const db = {
   verificarSessaoOnline: () => Promise.resolve(true),
+  abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+  desistirDaTrocaDeSenha: () => Promise.resolve(),
+  senhaMudouDesde: () => Promise.resolve(false),
+  senhaMudouNaTroca: () => Promise.resolve(false),
   concluirDefinicaoSenha: () => Promise.resolve({ dispositivos_revogados: 0 }),
 };
 
@@ -77,31 +81,30 @@ Deno.test("definir-senha: GET /auth/v1/user pendurado é cortado pelo prazo e re
   assertEquals((sinais[0].reason as DOMException).name, "TimeoutError");
 });
 
-Deno.test("definir-senha: PUT /auth/v1/user pendurado é cortado pelo prazo (a resposta a essa falha é o item 220)", async () => {
-  const sinais: Array<[string, AbortSignal]> = [];
-  let desfecho = "voltou sem lançar";
-  await emAte(
+Deno.test("definir-senha: PUT /auth/v1/user pendurado é cortado pelo prazo e responde 503 indisponivel, com Retry-After", async () => {
+  const sinais: AbortSignal[] = [];
+  const res = await emAte(
     tratarDefinirSenha(requisicao(), {
       supabaseUrl: "https://proj.supabase.co",
       anonKey: "anon-test",
       timeoutMs: 30,
       fetchFn: (_input, init) => {
         if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json({ id: "user-1" }));
-        if (init?.signal) sinais.push(["PUT", init.signal]);
+        if (init?.signal) sinais.push(init.signal);
         return pendurado(init);
       },
       db,
-    }).then(() => {}, () => {
-      // O que acontece com a falha do PUT é o item 220; aqui só importa que ela chegou, ou seja, que o PUT não ficou pendurado.
-      desfecho = "lançou";
     }),
     2_000,
     "PUT /auth/v1/user pendurado",
   );
 
-  assertEquals(sinais.length, 1, `o PUT leva sinal (${desfecho})`);
-  assert(sinais[0][1].aborted, "o sinal do PUT abortou pelo prazo");
-  assertEquals((sinais[0][1].reason as DOMException).name, "TimeoutError");
+  assertEquals(res.status, 503);
+  assertEquals((await res.json()).code, "indisponivel");
+  assertEquals(res.headers.get("Retry-After"), "5");
+  assertEquals(sinais.length, 1, "o PUT leva sinal");
+  assert(sinais[0].aborted, "o sinal do PUT abortou pelo prazo");
+  assertEquals((sinais[0].reason as DOMException).name, "TimeoutError");
 });
 
 Deno.test("definir-senha: sem timeoutMs, o GET leva um sinal ainda não abortado (o prazo padrão vale)", async () => {
