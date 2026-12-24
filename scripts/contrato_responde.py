@@ -494,6 +494,8 @@ PENDENTES = {
     # Denúncia urgente (0.2.139): `denunciar` já responde; as três da página pública saem daqui nos PRs que as implementarem.
     **{op: "denúncia urgente (0.2.139), ainda sem implementação na develop" for op in (
         "notificarConteudo", "acompanharDenuncia", "contestarDecisao")},
+    # Valores para comparar (0.2.142): o espelho 0.2.143 entra antes da RPC. Sai daqui no PR que a implementa.
+    "valoresParaComparar": "valores para comparar (0.2.142), ainda sem implementação na develop",
 }
 
 def recusas_declaradas(doc):
