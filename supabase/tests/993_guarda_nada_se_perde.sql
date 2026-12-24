@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-993';
-select plan(71);
+select plan(77);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -91,6 +91,10 @@ insert into privado.guarda_da_apuracao (origem, origem_id, dados, ordens, nunca_
 create temp table conferidas as select n, privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(n))), pg_temp.id(n)) as c from unnest(array[8, 9]) n;
 select is((select string_agg(concat_ws(' ', n, c ->> 'ordens_em_vigor', (c ->> 'casos_abertos')::int - (select count(*) from privado.operacao_casos_da_guarda(pg_temp.id(n)))), ', ' order by n) from conferidas), '8 0 0, 9 4 0', 'B10 nem entra nas contagens da conferência dele');
 select is((select (b.c ->> 'copias')::int - (a.c ->> 'copias')::int from conferidas a, conferidas b where a.n = 8 and b.n = 9) || ' ' || (select c ->> 'copias' from conferidas where n = 8), '1 5', 'B11 as cópias do caso 61 contam para os dois, e a da ordem que alcança o operador, só para o outro');
+select ok((select casos_ocultos from privado.guarda_da_apuracao_conferencia where operador_id = pg_temp.id(8)) > 0
+      and (select casos_ocultos from privado.guarda_da_apuracao_conferencia where operador_id = pg_temp.id(9)) = 0,
+      'B13 a conferência grava quantos casos o operador não pôde ver, e zero para quem vê todos');
+select ok((select not (c ? 'casos_ocultos') from conferidas where n = 8), 'B13b e não devolve esse número ao operador');
 delete from privado.guarda_da_apuracao where origem = 'nome';
 select is((select count(*)::int from ordens where privado.operacao_encerrar_ordem(id, pg_temp.id(9))), 4, 'B12 quem não tem relação encerra');
 delete from privado.ordem_de_autoridade;
@@ -242,5 +246,32 @@ select is(has_function_privilege('authenticated', 'privado.excluir_conta(uuid)',
 select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) p, unnest(array['select', 'insert', 'update', 'delete']) x where has_table_privilege(p, 'privado.guarda_pendente', x))
         + (select count(*)::int from pg_proc f, unnest(array['anon', 'authenticated', 'service_role']) p where f.pronamespace = 'privado'::regnamespace
              and f.proname in ('guardar_peca', 'avisar_guarda_nao_gravada', 'concluir_guarda_pendente', 'tem_relacao_com_o_caso') and has_function_privilege(p, f.oid, 'execute')), 0, 'F6 nenhum papel do app nem do serviço alcança a pendência');
+-- ── H. O vigia vê o caso que nenhuma conferência pôde registrar (ponto cego das listas) ──
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where resolvido_em is null;
+delete from privado.guarda_da_apuracao_conferencia;
+delete from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia';
+select pg_temp.agora('2027-03-01 06:30:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em) values (pg_temp.id(95), 'contratante', 'Pessoa Sintética 95', 'c993-95@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values (pg_temp.id(95), 'Casa 993 95', '99300000195', 'evento', 'Rua Sintética 95', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(95), pg_temp.id(95), 'administrador'), (pg_temp.id(9), pg_temp.id(95), 'operador');
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(95), 'denuncia', pg_temp.id(95), pg_temp.id(11), 'assedio', 'Relato sintético 95', '2027-01-20 12:00+00');
+select is((select count(*)::int from privado.operacao_casos_da_guarda(pg_temp.id(9)) where caso_id = pg_temp.id(95)), 0, 'H1 o caso some da lista do operador que tem relação com ele');
+select privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(9))), pg_temp.id(9));
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia' and ultimo_em = privado.agora()), 1, 'H2 o vigia alerta, só com a contagem, o caso antigo que não entrou em nenhuma conferência');
+delete from public.membro_estabelecimento where usuario_id = pg_temp.id(9) and estabelecimento_id = pg_temp.id(95);
+delete from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia';
+select privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(9))), pg_temp.id(9));
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia' and ultimo_em = privado.agora()), 0, 'H3 entrando numa conferência, o vigia não alerta mais');
+delete from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia';
+select pg_temp.agora('2027-04-10 06:30:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em) values (pg_temp.id(96), 'contratante', 'Pessoa Sintética 96', 'c993-96@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values (pg_temp.id(96), 'Casa 993 96', '99300000196', 'evento', 'Rua Sintética 96', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(96), pg_temp.id(96), 'administrador');
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(96), 'denuncia', pg_temp.id(96), pg_temp.id(11), 'assedio', 'Relato sintético 96', '2027-03-05 12:00+00');
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia' and ultimo_em = privado.agora()), 0, 'H4 caso que virou antigo sem nenhuma conferência depois ainda não alerta (a janela espera a próxima)');
+
 select * from finish();
 rollback;

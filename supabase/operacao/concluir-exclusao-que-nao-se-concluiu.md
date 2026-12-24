@@ -66,19 +66,23 @@ Guarde a data de `perfil_removido_em`, que vai na confirmação. Se a pessoa ent
 
 ## 5. Conferir (só leitura)
 
+Passe em `peca` o **tipo da peça do aviso** (`vaga`, `chamada`, `evento`, `convite`, `foto`, `nome` ou `email`).
+
 ```bash
-psql -v ON_ERROR_STOP=1 -v uid="<código da conta>" <<'SQL'
+psql -v ON_ERROR_STOP=1 -v uid="<código da conta>" -v peca="<tipo da peça do aviso>" <<'SQL'
 begin read only;
 select u.estado, u.nome = 'Conta encerrada' as nome_trocado, u.email is null as email_apagado,
        exists (select 1 from auth.users a where a.id = u.id) as ainda_entra,
        (select e.estado from public.pedido_de_exclusao e where e.usuario_id = u.id) as pedido
   from public.usuario u where u.id = :'uid'::uuid;
-select (select count(*) from privado.guarda_da_apuracao) as guardadas, (select count(*) from privado.guarda_pendente) as pendentes;
+-- A PEÇA do aviso, não só a soma: ela tem de estar na guarda ou na pendência, pelo tipo.
+select (select count(*) from privado.guarda_da_apuracao where origem = :'peca') as dessa_peca_na_guarda,
+       (select count(*) from privado.guarda_pendente   where origem = :'peca') as dessa_peca_pendente;
 rollback;
 SQL
 ```
 
-Esperado: `anonimizada | t | t | f | concluido`. Na segunda linha, a peça do aviso entrou em `guardadas` ou em `pendentes`; a pendência se resolve na rotina do dia seguinte. Se as duas contagens forem zero, avise os sócios.
+Esperado na primeira linha: `anonimizada | t | t | f | concluido`. Na segunda, a peça do tipo do aviso aparece na guarda **ou** na pendência (a pendência se resolve na rotina do dia seguinte). Se as duas forem zero para essa peça, não conclua de novo: a cópia ainda não guardou o que o aviso apontou — volte ao passo 1 e avise os sócios.
 
 ## 6. Confirmar por e-mail
 

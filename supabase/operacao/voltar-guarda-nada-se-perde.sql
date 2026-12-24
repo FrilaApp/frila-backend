@@ -644,7 +644,15 @@ begin
 
   return v_res;
 end $function$$antes$;
+  -- Tira o alerta do ponto cego do verificar_saude (se o bloco estiver lá como a 20261224255000 deixou).
+  declare v_vs text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
+  begin
+    if strpos(v_vs, 'caso_guarda_sem_conferencia') > 0 then
+      execute replace(v_vs, E'  -- Ponto cego das listas: caso aberto há mais de 30 dias que, mesmo havendo conferência depois disso, não entrou em nenhuma\n  -- (a lista esconde de cada operador os casos com que ele tem relação). Só a contagem; nunca o id.\n  declare v_guarda_cegos int;\n  begin\n    select count(*) into v_guarda_cegos from public.ocorrencia o\n     where o.tipo in (''denuncia'', ''contestacao'') and o.resolvido_em is null\n       and o.criada_em < v_agora - interval ''30 days''\n       and exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.conferida_em > o.criada_em + interval ''30 days'')\n       and not exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.casos_antigos ? o.id::text);\n    if v_guarda_cegos > 0 and privado.emitir_alerta(''caso_guarda_sem_conferencia'', v_guarda_cegos) then\n      v_alertas := v_alertas + 1;\n    end if;\n  exception when others then null;\n  end;\n', '');
+    end if;
+  end;
   alter table privado.guarda_da_apuracao_conferencia drop column pendentes_antigas;
+  alter table privado.guarda_da_apuracao_conferencia drop column casos_ocultos;
   alter table privado.guarda_da_apuracao drop constraint guarda_da_apuracao_origem_check;
   alter table privado.guarda_da_apuracao add constraint guarda_da_apuracao_origem_check CHECK ((origem = ANY (ARRAY['vaga'::text, 'chamada'::text, 'ocorrencia'::text, 'estabelecimento'::text, 'nome'::text, 'email'::text, 'foto'::text])));
   drop function privado.concluir_guarda_pendente(), privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz), privado.avisar_guarda_nao_gravada(text, text), privado.tem_relacao_com_o_caso(uuid, uuid);

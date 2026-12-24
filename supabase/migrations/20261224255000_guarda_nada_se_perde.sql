@@ -327,6 +327,10 @@ end $$;
 
 alter table privado.guarda_da_apuracao_conferencia add column pendentes_antigas integer not null default 0;
 comment on column privado.guarda_da_apuracao_conferencia.pendentes_antigas is 'Pendências com mais de 3 dias na hora da conferência: três tentativas diárias que não deram certo.';
+-- Quantos casos abertos este operador NÃO pôde ver (tem relação com eles). Fica gravado para o ponto cego das listas; não volta
+-- para o operador, senão diria que existe um caso seu.
+alter table privado.guarda_da_apuracao_conferencia add column casos_ocultos integer not null default 0;
+comment on column privado.guarda_da_apuracao_conferencia.casos_ocultos is 'Casos abertos escondidos deste operador por ele ter relação. Guardado, nunca devolvido a ele. O vigia cruza as conferências e alerta quando um caso antigo não entra em nenhuma.';
 
 -- As contagens são as do que o operador pode ver, pelo mesmo motivo da lista.
 create or replace function privado.operacao_conferir_guarda(p_motivos jsonb, p_operador uuid)
@@ -335,6 +339,7 @@ declare
   v_abertos   integer;
   v_antigos   jsonb;
   v_pendentes integer;
+  v_ocultos   integer;
   v_c         privado.guarda_da_apuracao_conferencia%rowtype;
 begin
   select count(*), coalesce(jsonb_object_agg(c.caso_id::text, btrim(p_motivos ->> c.caso_id::text)) filter (where c.dias > 30), '{}')
@@ -343,16 +348,20 @@ begin
     perform public.erro(422, 'campo_obrigatorio', 'motivos');
   end if;
   select count(*) into v_pendentes from privado.guarda_pendente x where x.criada_em < privado.agora() - interval '3 days';
-  insert into privado.guarda_da_apuracao_conferencia (operador_id, casos_abertos, ordens_em_vigor, copias, casos_antigos, pendentes_antigas)
+  -- Os casos abertos que a lista deste operador escondeu (ele tem relação): a diferença entre o total e o que ele viu.
+  select count(*) into v_ocultos from public.ocorrencia o
+   where o.tipo in ('denuncia', 'contestacao') and o.resolvido_em is null and privado.tem_relacao_com_o_caso(o.id, p_operador);
+  insert into privado.guarda_da_apuracao_conferencia (operador_id, casos_abertos, ordens_em_vigor, copias, casos_antigos, pendentes_antigas, casos_ocultos)
   values (p_operador, v_abertos,
           (select count(*) from privado.ordem_de_autoridade m where m.encerrada_em is null and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)
                                                                 and not privado.tem_relacao_com_o_caso(m.id, p_operador)),
           (select count(*) from privado.guarda_da_apuracao g where not exists (select 1 from unnest(g.casos || g.ordens) x where privado.tem_relacao_com_o_caso(x, p_operador))),
-          v_antigos, v_pendentes)
+          v_antigos, v_pendentes, v_ocultos)
   returning * into v_c;
   if v_pendentes > 0 then
     perform privado.emitir_alerta('guarda_pendente_antiga', v_pendentes::numeric);
   end if;
+  -- casos_ocultos fica gravado, mas não volta ao operador: o número diria que existe um caso ligado a ele.
   return jsonb_build_object('conferida_em', v_c.conferida_em, 'casos_abertos', v_c.casos_abertos, 'ordens_em_vigor', v_c.ordens_em_vigor,
                             'copias', v_c.copias, 'casos_antigos', v_c.casos_antigos, 'pendentes_antigas', v_c.pendentes_antigas);
 end $$;
@@ -369,6 +378,7 @@ declare
   c_casa   constant text := E'       where me.usuario_id = v_uid\n';
   c_acha   constant text := E'where id = detalhe_chamada.chamada_id;\n  if not found then';
   c_saiu   constant text := E'exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = c.id and x.apagando)';
+  c_saude  constant text := E'  return v_alertas;\n';
   v_def    text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
 begin
   if length(v_def) - length(replace(v_def, c_rotina, '')) <> length(c_rotina) then
@@ -418,6 +428,12 @@ begin
     raise exception 'detalhe_chamada mudou: confira onde entra a chamada que espera a pendência';
   end if;
   execute replace(v_def, c_acha, replace(c_acha, 'if not found', 'if not found or ' || replace(c_saiu, 'c.id', 'v_c.id')));
+
+  v_def := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
+  if length(v_def) - length(replace(v_def, c_saude, '')) <> length(c_saude) then
+    raise exception 'verificar_saude mudou: confira onde entra o alerta do caso sem conferência';
+  end if;
+  execute replace(v_def, c_saude, E'  -- Ponto cego das listas: caso aberto há mais de 30 dias que, mesmo havendo conferência depois disso, não entrou em nenhuma\n  -- (a lista esconde de cada operador os casos com que ele tem relação). Só a contagem; nunca o id.\n  declare v_guarda_cegos int;\n  begin\n    select count(*) into v_guarda_cegos from public.ocorrencia o\n     where o.tipo in (''denuncia'', ''contestacao'') and o.resolvido_em is null\n       and o.criada_em < v_agora - interval ''30 days''\n       and exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.conferida_em > o.criada_em + interval ''30 days'')\n       and not exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.casos_antigos ? o.id::text);\n    if v_guarda_cegos > 0 and privado.emitir_alerta(''caso_guarda_sem_conferencia'', v_guarda_cegos) then\n      v_alertas := v_alertas + 1;\n    end if;\n  exception when others then null;\n  end;\n' || c_saude);
 end $passo$;
 
 revoke all on function privado.guardar_peca(text, uuid, uuid, jsonb, timestamptz), privado.avisar_guarda_nao_gravada(text, text), privado.concluir_guarda_pendente(),
