@@ -161,12 +161,12 @@ begin
   -- Cada turno tem a sua posição: o mesmo turno é a mesma posição.
   select t.id into v_turno from public.turno t where t.posicao_id = v_posicao;
 
-  -- Uma linha por vaga. O turno pode se soltar antes da chamada: quando ela vem, completa a linha.
-  insert into privado.ocorrencia_lugar as x (ocorrencia_id, vaga_id, estabelecimento_id, chamada_id)
+  -- Uma linha por vaga, com tudo o que ainda está ligado: o turno e a chamada da mesma vaga vêm juntos, saia quem sair primeiro.
+  insert into privado.ocorrencia_lugar (ocorrencia_id, vaga_id, estabelecimento_id, chamada_id)
   select p_ocorrencia, l.vaga_id, (array_agg(l.estabelecimento_id) filter (where l.estabelecimento_id is not null))[1],
          (array_agg(l.chamada_id) filter (where l.chamada_id is not null))[1]
     from privado.lugares_da_ocorrencia(p_ocorrencia) l group by l.vaga_id
-  on conflict on constraint ocorrencia_lugar_pkey do update set chamada_id = excluded.chamada_id where x.chamada_id is null and excluded.chamada_id is not null;
+  on conflict do nothing;
 
   with grupo as (
     select o.id, o.tipo, o.origem, o.resolvido_em, o.turno_id
