@@ -1,6 +1,6 @@
 -- "Exportar meus dados" passa a dizer o que não traz e a listar só o que entra (contrato 0.2.140).
 --
--- Parecer do Jurídico de 24/12/2026 (J15; LGPD, arts. 18 e 19). O arquivo avisa que não é completo, com a mesma frase para todas as
+-- Pareceres do Jurídico de 24/12/2026 (J15 e D2; LGPD, arts. 18 e 19). O arquivo avisa que não é completo, com a mesma frase para todas as
 -- contas, e quem pedir mais recebe resposta de uma pessoa. As ocorrências saem por lista do que entra:
 --   * o que a própria pessoa escreveu ou abriu;
 --   * suspensão e cancelamento que atingiram a conta dela;
@@ -11,7 +11,8 @@
 -- ainda não esteja no real, e pode ir antes ou depois de 20261216153000.
 --
 -- Volta: apagar o gatilho ocorrencia_motivo_da_suspensao e as funções criadas aqui, e renomear privado.meus_dados_colecoes de volta
--- para privado.meus_dados. A tabela privado.ocorrencia_fora_do_arquivo só sai depois de conferir que está vazia.
+-- para privado.meus_dados. As tabelas privado.ocorrencia_fora_do_arquivo e
+-- privado.regra_da_decisao só saem depois de conferir que estão vazias.
 
 select set_config('lock_timeout', '2s', true);
 
@@ -90,10 +91,33 @@ $$;
 comment on function privado.ocorrencias_do_arquivo(uuid) is
   'As ocorrências do arquivo do titular, por lista do que entra: as que ele abriu, e a suspensão e o cancelamento que atingiram a conta dele. Tipo novo só entra se for posto aqui.';
 
--- ── 4. As decisões sobre o conteúdo ───────────────────────────────────────────
--- As frases são as do Jurídico (J15), só com o dia de Brasília. A regra é sempre a mesma: a seção 8 dos Termos de Uso é a que diz o
--- que não pode ser publicado. A decisão da equipe sobre a vaga se reconhece pelos textos fixos que as operações de moderação gravam
--- (20260929230000 e 20260930171205): o começo do motivo ou o resultado. O motivo some quando quem decidiu exclui a própria conta.
+-- ── 4. A regra que a equipe aplicou ───────────────────────────────────────────
+-- Quem teve o conteúdo retirado lê a regra que a equipe escolheu ao decidir, e nunca o motivo marcado por quem denunciou (D2). As
+-- frases completam "porque as Regras da Comunidade ...". Cada uma é um item da seção 1 das Regras.
+
+create function privado.regra_da_comunidade(p_chave text)
+returns text language sql immutable set search_path to '' as $$
+  select case p_chave
+           when 'conteudo_intimo'  then 'proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização'
+           when 'ofensa'           then 'proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa'
+           when 'discriminacao'    then 'proíbem discriminar por sexo, origem, raça, cor, idade, deficiência, estado civil, situação familiar, religião, orientação sexual ou aparência física'
+           when 'violencia'        then 'proíbem publicar atos de violência'
+           when 'contato'          then 'proíbem inserir dados de contato direto em textos livres'
+           when 'golpe'            then 'proíbem pedir adiantamentos financeiros, códigos de verificação, senhas de acesso, dados bancários ou divulgar vagas falsas'
+           when 'dado_de_terceiro' then 'proíbem divulgar fotos, documentos ou dados de terceiros sem a expressa e comprovada autorização do titular'
+         end
+$$;
+
+create table privado.regra_da_decisao (
+  ocorrencia_id uuid primary key references public.ocorrencia (id) on delete cascade,
+  regra         text not null constraint regra_da_decisao_conhecida check (privado.regra_da_comunidade(regra) is not null),
+  gravada_por   uuid not null references public.usuario (id),
+  gravada_em    timestamptz not null default privado.agora()
+);
+comment on table privado.regra_da_decisao is
+  'A regra das Regras da Comunidade que a equipe aplicou ao retirar um conteúdo, por ocorrência: a da moderação, ou a denúncia decidida. Nunca sai do motivo de quem denunciou. Só privado.operacao_gravar_regra escreve aqui.';
+alter table privado.regra_da_decisao enable row level security;
+revoke all on privado.regra_da_decisao from public, anon, authenticated, service_role;
 
 create function privado.ato_da_equipe(p_motivo text, p_resultado text)
 returns text language sql immutable set search_path to '' as $$
@@ -103,38 +127,86 @@ returns text language sql immutable set search_path to '' as $$
          end
 $$;
 comment on function privado.ato_da_equipe(text, text) is
-  'Que ato da Equipe Frila uma ocorrência de tipo suporte registra, pelos textos fixos do motivo e do resultado. Nulo: não é ato conhecido.';
+  'Que ato da Equipe Frila uma ocorrência de tipo suporte registra, pelos textos fixos que as operações gravam (20260929230000 e 20260930171205): o começo do motivo ou o resultado. O motivo some quando quem decidiu exclui a própria conta. Nulo: não é ato conhecido.';
+
+create function privado.operacao_gravar_regra(ocorrencia_id uuid, regra text, operador_id uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+declare
+  v_o public.ocorrencia%rowtype;
+begin
+  select * into v_o from public.ocorrencia o
+   where o.id = operacao_gravar_regra.ocorrencia_id
+     and (o.tipo = 'denuncia' or (o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'));
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
+  end if;
+  perform privado.operacao_exigir_operador(operacao_gravar_regra.operador_id, v_o.usuario_id);
+  if privado.regra_da_comunidade(operacao_gravar_regra.regra) is null then
+    perform public.erro(422, 'campo_invalido', 'regra');
+  end if;
+  insert into privado.regra_da_decisao as r (ocorrencia_id, regra, gravada_por)
+  values (v_o.id, operacao_gravar_regra.regra, operacao_gravar_regra.operador_id)
+  on conflict on constraint regra_da_decisao_pkey do update
+    set regra = excluded.regra, gravada_por = excluded.gravada_por, gravada_em = excluded.gravada_em;
+  return true;
+end $$;
+comment on function privado.operacao_gravar_regra(uuid, text, uuid) is
+  'Grava, ou corrige, a regra que a equipe aplicou ao retirar um conteúdo. As chaves são as de privado.regra_da_comunidade. Só o service_role executa.';
+
+-- ── 5. As decisões sobre o conteúdo ───────────────────────────────────────────
+-- As frases são as do Jurídico (J15 e D2), só com o dia de Brasília. Sem regra gravada, a retirada cita a seção 8 dos Termos de Uso.
+
+-- O encaixe da denúncia urgente. Hoje não devolve nada: quem trouxer a decisão da denúncia (20261224300000) recria esta função e
+-- devolve uma linha por fato, `escondido`, `retirado` ou `voltou`. `referencia` é o conteúdo, para a foto não sair duas vezes.
+-- `regra` é a chave que a equipe gravou em privado.regra_da_decisao, obrigatória em `retirado`: a seção 8 não fala de nudez. O caso
+-- com roteiro próprio não entra.
+create function privado.decisoes_da_denuncia(p_usuario uuid)
+returns table (referencia uuid, situacao text, em timestamptz, regra text)
+language sql stable security definer set search_path to '' as $$
+  select null::uuid, null::text, null::timestamptz, null::text where false
+$$;
+comment on function privado.decisoes_da_denuncia(uuid) is
+  'Encaixe de privado.decisoes_sobre_conteudo: os fatos da denúncia urgente que atingiram o conteúdo do titular, com a regra que a equipe gravou. Vazia até a decisão da denúncia chegar ao banco.';
 
 create function privado.decisoes_sobre_conteudo(p_usuario uuid)
 returns jsonb language sql stable security definer set search_path to '' as $$
-  with decisao (em, frase) as (
+  with fato (em, situacao, regra) as (
     -- A vaga, ou o texto dela, que a equipe tirou do ar ou devolveu.
     select o.criada_em,
-           case privado.ato_da_equipe(o.motivo, o.resultado)
-             when 'conteudo_retirado'  then 'Conteúdo retirado em %s, pela regra da seção 8 dos Termos de Uso. Você pode contestar.'
-             when 'conteudo_devolvido' then 'Conteúdo voltou a aparecer em %s.' end
+           case privado.ato_da_equipe(o.motivo, o.resultado) when 'conteudo_retirado' then 'retirado' when 'conteudo_devolvido' then 'voltou' end,
+           (select r.regra from privado.regra_da_decisao r where r.ocorrencia_id = o.id)
       from public.ocorrencia o
      where o.usuario_id = p_usuario and o.autor_id <> p_usuario and o.tipo = 'suporte'
        and not exists (select 1 from privado.ocorrencia_fora_do_arquivo f where f.ocorrencia_id = o.id)
     union all
+    select d.em, d.situacao, d.regra from privado.decisoes_da_denuncia(p_usuario) d
+    union all
     -- A foto escondida que espera a decisão da equipe: o dia em que ela saiu do ar.
     select coalesce((select min(d.criada_em) from public.ocorrencia d where d.midia_id = m.id and d.tipo = 'denuncia'
                       group by d.autor_id order by 1 offset 1 limit 1), m.atualizado_em),
-           'Conteúdo escondido em %s, de forma provisória.'
+           'escondido', null
       from privado.midia m
      where m.estado = 'ocultada'
        and (m.estabelecimento_id is null and m.dono_usuario_id = p_usuario
             or m.estabelecimento_id in (select e.estabelecimento_id from public.membro_estabelecimento e where e.usuario_id = p_usuario))
+       and not exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = m.id)
        and not exists (select 1 from public.ocorrencia d join privado.ocorrencia_fora_do_arquivo f on f.ocorrencia_id = d.id where d.midia_id = m.id)
+  ), linha (em, texto) as (
+    select f.em, format(case
+             when f.situacao = 'escondido' then 'Conteúdo escondido em %1$s, de forma provisória.'
+             when f.situacao = 'voltou'    then 'Conteúdo voltou a aparecer em %1$s.'
+             when f.regra is not null      then 'Conteúdo retirado em %1$s, porque as Regras da Comunidade %2$s. Você pode contestar.'
+             else 'Conteúdo retirado em %1$s, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar.'
+           end, to_char(f.em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY'), privado.regra_da_comunidade(f.regra))
+      from fato f
+     where f.situacao in ('escondido', 'retirado', 'voltou')
   )
-  select coalesce(jsonb_agg(format(frase, to_char(em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY')) order by em, frase), '[]'::jsonb)
-    from decisao
-   where frase is not null
+  select coalesce(jsonb_agg(l.texto order by l.em, l.texto), '[]'::jsonb) from linha l
 $$;
 comment on function privado.decisoes_sobre_conteudo(uuid) is
-  'As decisões que atingiram o conteúdo do titular, em frases prontas e só com o dia (J15). Decisão de tipo novo só entra se for posta aqui.';
+  'As decisões que atingiram o conteúdo do titular, em frases prontas e só com o dia (J15 e D2). Decisão de tipo novo só entra se for posta aqui.';
 
--- ── 5. O arquivo ──────────────────────────────────────────────────────────────
+-- ── 6. O arquivo ──────────────────────────────────────────────────────────────
 
 alter function privado.meus_dados(uuid) rename to meus_dados_colecoes;
 
@@ -150,7 +222,9 @@ comment on function privado.meus_dados(uuid) is
 comment on function privado.meus_dados_colecoes(uuid) is
   'As coleções do arquivo do titular. Não é a exportação: quem exporta chama privado.meus_dados, que troca `ocorrencias`.';
 
-revoke all on function privado.operacao_tirar_do_arquivo(uuid, uuid), privado.motivo_cita_denuncia(text), privado.ato_da_equipe(text, text), privado.conferir_motivo_da_suspensao(),
+revoke all on function privado.operacao_tirar_do_arquivo(uuid, uuid), privado.motivo_cita_denuncia(text), privado.regra_da_comunidade(text), privado.operacao_gravar_regra(uuid, text, uuid),
+  privado.ato_da_equipe(text, text), privado.conferir_motivo_da_suspensao(), privado.decisoes_da_denuncia(uuid),
   privado.ocorrencias_do_arquivo(uuid), privado.decisoes_sobre_conteudo(uuid), privado.meus_dados_colecoes(uuid), privado.meus_dados(uuid)
   from public, anon, authenticated, service_role;
-grant execute on function privado.operacao_tirar_do_arquivo(uuid, uuid), privado.meus_dados(uuid) to service_role;
+grant execute on function privado.operacao_tirar_do_arquivo(uuid, uuid), privado.operacao_gravar_regra(uuid, text, uuid), privado.meus_dados(uuid)
+  to service_role;

@@ -11131,7 +11131,10 @@ components:
             nova, em frases prontas. Só o dia, no fuso de Brasília: sem hora e sem número de registro. As frases:
 
             - "Conteúdo escondido em DD/MM/AAAA, de forma provisória."
-            - "Conteúdo retirado em DD/MM/AAAA, pela regra [regra]. Você pode contestar."
+            - "Conteúdo retirado em DD/MM/AAAA, porque as Regras da Comunidade [regra]. Você pode contestar." A regra é a que a
+              equipe gravou ao decidir.
+            - "Conteúdo retirado em DD/MM/AAAA, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."
+              Quando não há regra gravada.
             - "Conteúdo voltou a aparecer em DD/MM/AAAA."
 
             Lista vazia quando não há nenhuma. O app não interpreta o texto. Há decisão que não sai no arquivo automático e só é

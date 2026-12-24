@@ -179,6 +179,22 @@ psql -v vaga_id="<uuid-da-vaga>" \
 
 As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
 
+**Grave a regra ao retirar.** Quem publicou lê a regra que a equipe aplicou, e nunca o motivo marcado por quem denunciou:
+```bash
+./scripts/moderar.sh regra <ocorrencia devolvida pelo comando> <operador> <regra>
+```
+| `regra` | As Regras da Comunidade... |
+|---|---|
+| `conteudo_intimo` | proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização |
+| `ofensa` | proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa |
+| `discriminacao` | proíbem discriminar |
+| `violencia` | proíbem publicar atos de violência |
+| `contato` | proíbem inserir dados de contato direto em textos livres |
+| `golpe` | proíbem pedir adiantamentos, códigos, senhas ou dados bancários, ou divulgar vagas falsas |
+| `dado_de_terceiro` | proíbem divulgar fotos, documentos ou dados de terceiros sem autorização |
+
+Sem regra gravada, o arquivo cita a seção 8 dos Termos de Uso, que não fala de nudez nem de dado de contato: nesses casos, gravar é obrigatório. Se a pessoa perguntar a regra de uma retirada antiga, leia o motivo guardado no registro; se ele não disser, responda que não há esse detalhe, sem deduzir.
+
 **Caso com criança ou adolescente:** a decisão não sai no arquivo automático, e ninguém responde sobre ela sem passar pelo Jurídico. Logo depois de decidir, tire do arquivo cada ocorrência que o comando devolveu (a da vaga, a do texto ou a da suspensão; na foto, a da denúncia):
 ```bash
 psql -v ocorrencia_id="<uuid-devolvido-pelo-comando>" -v operador_id="<uuid-do-operador>" <<'SQL'
