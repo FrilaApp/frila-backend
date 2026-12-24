@@ -2,7 +2,7 @@
 -- Escopo: LGPD-J6, fase 2 (cartão BewEzEOJ). Depois de 5 anos do fim do turno, nada no banco
 -- liga o profissional ao endereço ou à casa daquele turno.
 -- Decisões do Cauê de 08/11/2026 (brief B-T5): R6 ocorrência de denúncia e cancelamento fica
--- 5 anos e depois perde relato e motivo; R7 a trilha sai junto com a entidade; R9 os
+-- 5 anos; desde 20261224291000 ela sai inteira, e não só o relato e o motivo (teste 982); R7 a trilha sai junto com a entidade; R9 os
 -- contadores de reputação ficam, sem recálculo. Q3: a posição sem turno da vaga expirada sai.
 --
 -- Provas:
@@ -10,7 +10,7 @@
 --          anonimizada): local e responsavel_local viram 'Expurgado (LGPD)', observacoes e traje
 --          viram NULL, ponto vira o ponto neutro fixo; ocultações e trilha da vaga saem.
 --   R4/R5  nenhuma chamada nem despacho dessa vaga sobra.
---   R6     ocorrência com 5 anos e 1 dia: relato NULL, motivo marcador, trilha fora; com 4 anos e
+--   R6     ocorrência com 5 anos e 1 dia: sai, com a trilha; com 4 anos e
 --          364 dias, ligada a posição ainda nos 5 anos, ou de outro tipo: intacta.
 --   R7     a trilha de candidatura e avaliação do turno expurgado sai.
 --   R8     marca_notificacao órfã ou com mais de 5 anos sai; as outras ficam. A marca de vaga
@@ -41,15 +41,15 @@ select plan(76);
 
 select has_function('privado', 'expurgar_vagas_antigas', array['integer', 'integer'],
   'privado.expurgar_vagas_antigas(integer, integer) existe');
-select has_function('privado', 'anonimizar_ocorrencias_antigas', array['integer', 'integer'],
-  'privado.anonimizar_ocorrencias_antigas(integer, integer) existe');
+select has_function('privado', 'apagar_ocorrencias_vencidas', array['integer'],
+  'privado.apagar_ocorrencias_vencidas(integer) existe');
 select has_function('privado', 'limpar_marcas_notificacao', array['integer', 'integer'],
   'privado.limpar_marcas_notificacao(integer, integer) existe');
 
 select is(
   (select count(*)::int from pg_proc p
     where p.pronamespace = 'privado'::regnamespace
-      and p.proname in ('expurgar_vagas_antigas', 'anonimizar_ocorrencias_antigas',
+      and p.proname in ('expurgar_vagas_antigas', 'apagar_ocorrencias_vencidas',
                         'limpar_marcas_notificacao', 'anonimizar_contexto_das_vagas')
       and p.prosecdef
       and p.proconfig @> array['search_path=""']),
@@ -59,7 +59,7 @@ select is(
 select is(
   (select count(*)::int from pg_proc p
     where p.pronamespace = 'privado'::regnamespace
-      and p.proname in ('expurgar_vagas_antigas', 'anonimizar_ocorrencias_antigas',
+      and p.proname in ('expurgar_vagas_antigas', 'apagar_ocorrencias_vencidas',
                         'limpar_marcas_notificacao', 'anonimizar_contexto_das_vagas')
       and (has_function_privilege('anon', p.oid, 'execute')
            or has_function_privilege('authenticated', p.oid, 'execute'))),
@@ -313,6 +313,15 @@ begin
          ('vaga', (select id from ids where chave = 'vb'), v_p1u, 1, a - interval '5 years' + interval '1 day');
 end $$;
 
+-- Só a denúncia encerrada vence, e a rotina das ocorrências pergunta à guarda da apuração o que está preso. Aqui, nada está.
+update public.ocorrencia set resolvido_em = criada_em, resultado = 'analisada' where tipo = 'denuncia' and resolvido_em is null;
+do $guarda$ begin
+  if to_regprocedure('privado.casos_que_prendem(text,uuid)') is null then
+    create function privado.casos_que_prendem(p_origem text, p_id uuid) returns uuid[] language sql stable as $f$ select '{}'::uuid[] $f$;
+    create function privado.ordens_que_prendem(p_origem text, p_id uuid) returns uuid[] language sql stable as $f$ select '{}'::uuid[] $f$;
+  end if;
+end $guarda$;
+
 -- Contadores de reputação antes do expurgo (R9).
 create temp table reputacao_antes as
 select id, turnos_realizados, taxa_comparecimento, aval_positivas, aval_total
@@ -418,21 +427,15 @@ select is((select count(*)::int from public.turno where id = (select id from ids
   0, 'o turno antigo da vaga mista continua expurgado pela #429');
 
 -- R6: ocorrências
-select results_eq(
-  $$ select motivo, relato, turno_id, posicao_id from public.ocorrencia where id = (select id from ids where chave = 'oc_canc_va') $$,
-  $$ values ('Expurgado (LGPD)'::text, null::text, null::uuid, null::uuid) $$,
-  'R6: cancelamento do turno expurgado, desligado pela #429, perde o motivo na mesma rodada');
-select results_eq(
-  $$ select motivo, relato from public.ocorrencia where id = (select id from ids where chave = 'oc_moderacao') $$,
-  $$ values ('Expurgado (LGPD)'::text, null::text) $$,
-  'R6: denúncia que ocultou a vaga perde motivo e relato');
-select results_eq(
-  $$ select motivo, relato from public.ocorrencia where id = (select id from ids where chave = 'od_5a1d') $$,
-  $$ values ('Expurgado (LGPD)'::text, null::text) $$,
-  'R6: denúncia com 5 anos e 1 dia: relato NULL e motivo marcador');
+select is((select count(*)::int from public.ocorrencia where id = (select id from ids where chave = 'oc_canc_va')), 0,
+  'R6: cancelamento do turno expurgado, desligado pela #429, sai na mesma rodada');
+select is((select count(*)::int from public.ocorrencia where id = (select id from ids where chave = 'oc_moderacao')), 0,
+  'R6: denúncia que ocultou a vaga sai, depois da marca de vaga oculta');
+select is((select count(*)::int from public.ocorrencia where id = (select id from ids where chave = 'od_5a1d')), 0,
+  'R6: denúncia com 5 anos e 1 dia sai');
 select is((select count(*)::int from privado.auditoria_ciclo
             where entidade = 'ocorrencia' and entidade_id in (select id from ids where chave in ('od_5a1d', 'oc_canc_va', 'oc_moderacao'))),
-  0, 'R6/R7: a trilha das ocorrências anonimizadas sai');
+  0, 'R6/R7: a trilha das ocorrências que saíram sai');
 select results_eq(
   $$ select motivo, relato from public.ocorrencia where id = (select id from ids where chave = 'od_4a364d') $$,
   $$ values ('assedio'::text, 'Relato ainda no prazo'::text) $$,
@@ -447,11 +450,9 @@ select results_eq(
 select results_eq(
   $$ select motivo, relato from public.ocorrencia where id = (select id from ids where chave = 'od_suspensao') $$,
   $$ values ('Suspensão de teste'::text, 'Relato da suspensão'::text) $$,
-  'R6 vale só para denúncia e cancelamento: a suspensão antiga fica igual');
-select results_eq(
-  $$ select motivo, relato from public.ocorrencia where id = (select id from ids where chave = 'od_ja_excluida') $$,
-  $$ values ('[removido por exclusão de conta]'::text, null::text) $$,
-  'R6: ocorrência já limpa pela exclusão de conta mantém o marcador dela (sem disputa com limpar_contas_anonimizadas)');
+  'R6: a suspensão em vigor fica igual, por mais antiga que seja');
+select is((select count(*)::int from public.ocorrencia where id = (select id from ids where chave = 'od_ja_excluida')), 0,
+  'R6: ocorrência já limpa pela exclusão de conta também sai');
 select is((select count(*)::int from privado.auditoria_ciclo
             where entidade = 'ocorrencia' and entidade_id = (select id from ids where chave = 'od_ja_excluida')),
   0, 'R6: a trilha da ocorrência já limpa pela exclusão também sai aos 5 anos');
@@ -496,12 +497,12 @@ select results_eq(
 -- ── 4. Idempotência, piso e lote ──────────────────────────────────────────────
 
 select is(privado.expurgar_vagas_antigas(), 0, 'segunda execução: nenhuma vaga para refazer');
-select is(privado.anonimizar_ocorrencias_antigas(), 0, 'segunda execução: nenhuma ocorrência para refazer');
+select is(privado.apagar_ocorrencias_vencidas() ->> 'apagadas', '0', 'segunda execução: nenhuma ocorrência para apagar');
 select is(privado.limpar_marcas_notificacao(), 0, 'segunda execução: nenhuma marca para refazer');
 -- VA sai pelo expurgo de turnos (a vaga do lote); expurgar_vagas_antigas conta a VA2, sem turno.
 select ok(
   (select (res->>'expurgo_vagas_antigas')::int >= 1
-      and (res->>'anonimizacao_ocorrencias_antigas')::int >= 4
+      and (res->'ocorrencias_vencidas'->>'apagadas')::int >= 4
       and (res->>'expurgo_marcas_notificacao')::int >= 2
      from r_exec),
   'executar_retencao_diaria devolve as três contagens novas no jsonb');
@@ -509,8 +510,8 @@ select ok(
 select is(privado.expurgar_vagas_antigas(1, 500), 0, 'piso: p_anos = 1 não alcança a vaga de 2 anos');
 select is(privado.expurgar_vagas_antigas(0, 500), 0, 'piso: p_anos = 0 não alcança a vaga de 2 anos');
 select is(privado.expurgar_vagas_antigas(null, null), 0, 'piso: p_anos nulo vale 5 anos');
-select is(privado.anonimizar_ocorrencias_antigas(1, 500), 0, 'piso: p_anos = 1 não alcança a denúncia de 2 anos');
-select is(privado.anonimizar_ocorrencias_antigas(-3, 500), 0, 'piso: p_anos negativo vale 5 anos');
+select is((select count(*)::int from public.ocorrencia where id = (select id from ids where chave = 'od_2a')), 1, 'a denúncia de 2 anos fica');
+select is(privado.apagar_ocorrencias_vencidas(-3) ->> 'apagadas', '0', 'e nenhum parâmetro encurta o prazo');
 select is(privado.limpar_marcas_notificacao(1, 1000), 0, 'piso: p_anos = 1 não alcança a marca de 2 anos');
 select results_eq(
   $$ select observacoes from public.vaga where id = (select id from ids where chave = 'vf') $$,
@@ -572,32 +573,29 @@ select results_eq(
   'rodada 2: limpar_contas_anonimizadas põe o marcador dela no local (o turno verificado saiu) e o expurgo não desfaz');
 select is((select (res->>'expurgo_vagas_antigas')::int from rodada_2), 0,
   'rodada 2: expurgar_vagas_antigas não refaz a vaga que a exclusão de conta remarcou');
-select is((select (res->>'anonimizacao_ocorrencias_antigas')::int from rodada_2), 0,
-  'rodada 2: nenhuma ocorrência refeita');
+select is((select res->'ocorrencias_vencidas'->>'apagadas' from rodada_2), '0',
+  'rodada 2: nenhuma ocorrência a mais');
 
 create temp table linhas_rodada_2 as
 select (select ctid::text from public.vaga where id = (select id from ids where chave = 'vc3')) as vaga_ctid,
-       (select ctid::text from public.ocorrencia where id = (select id from ids where chave = 'oc_c3')) as ocorrencia_ctid;
+       (select ctid::text from public.ocorrencia where id = (select id from ids where chave = 'od_suspensao')) as ocorrencia_ctid;
 
 create temp table rodada_3 as select privado.executar_retencao_diaria() as res;
 
 select results_eq(
   $$ select (select ctid::text from public.vaga where id = (select id from ids where chave = 'vc3')),
-            (select ctid::text from public.ocorrencia where id = (select id from ids where chave = 'oc_c3')) $$,
+            (select ctid::text from public.ocorrencia where id = (select id from ids where chave = 'od_suspensao')) $$,
   $$ select vaga_ctid, ocorrencia_ctid from linhas_rodada_2 $$,
   'rodada 3: nenhuma das duas rotinas reescreve a vaga nem a ocorrência (ctid igual)');
 select is((select (res->>'contas_anonimizadas_limpas')::int from rodada_3), 0,
   'rodada 3: limpar_contas_anonimizadas não refaz nada');
 select is((select (res->>'expurgo_vagas_antigas')::int from rodada_3), 0,
   'rodada 3: expurgar_vagas_antigas não refaz nada');
-select is((select (res->>'anonimizacao_ocorrencias_antigas')::int from rodada_3), 0,
-  'rodada 3: nenhuma ocorrência refeita');
-select results_eq(
-  $$ select o.motivo, o.relato,
-            (select count(*)::int from privado.auditoria_ciclo a where a.entidade = 'ocorrencia' and a.entidade_id = o.id)
-       from public.ocorrencia o where o.id = (select id from ids where chave = 'oc_c3') $$,
-  $$ values ('[removido por exclusão de conta]'::text, null::text, 0) $$,
-  'conta anonimizada: a denúncia antiga fica com o marcador da exclusão, sem relato e sem trilha');
+select is((select res->'ocorrencias_vencidas'->>'apagadas' from rodada_3), '0',
+  'rodada 3: nenhuma ocorrência a mais');
+select is((select count(*)::int from public.ocorrencia where id = (select id from ids where chave = 'oc_c3'))
+        + (select count(*)::int from privado.auditoria_ciclo where entidade = 'ocorrencia' and entidade_id = (select id from ids where chave = 'oc_c3')), 0,
+  'conta anonimizada: a denúncia antiga sai, com a trilha');
 
 -- ── 6. R9 garantido: a reconciliação diária preserva a reputação expurgada ──
 

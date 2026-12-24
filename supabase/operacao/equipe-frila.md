@@ -205,6 +205,24 @@ psql -v ocorrencia_id="<uuid-da-ocorrencia>" \
 
 ---
 
+### 5.5. Suporte que fica 5 anos
+
+O pedido de suporte feito pelo app sai 12 meses depois da resposta. Ele fica 5 anos quando está ligado a uma denúncia ou a um pedido da pessoa sobre os dados dela. O que é do mesmo turno de uma denúncia, o servidor reconhece sozinho. Os outros, marque ao responder:
+```bash
+psql -v ocorrencia_id="<uuid-da-ocorrencia>" -v motivo="pedido_de_dados" -v operador_id="<uuid-do-operador>" <<'SQL'
+select privado.operacao_marcar_suporte(:'ocorrencia_id'::uuid, :'motivo', :'operador_id'::uuid);
+SQL
+```
+O `motivo` é `denuncia` ou `pedido_de_dados`.
+
+### 5.6. Ver o que a rotina diária vai apagar
+
+A lista é a mesma que a rotina usa. Só lê, e diz o que está vencido mas preso (`apuracao`, `ordem` ou `sem_guarda`):
+```sql
+select classe, presa_por, count(*), min(vence_em) as vence_desde from privado.ocorrencias_vencidas() group by 1, 2 order by 1, 2;
+```
+Pedido sem resposta, suspensão em vigor e denúncia aberta não têm data e nunca saem: responder e encerrar é o que faz o prazo correr. O registro que não se encaixa em nenhum tipo também nunca sai; a rotina conta esses em `sem_prazo`.
+
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
 O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art. 6º, III; art. 18; RN15, RF25, D9, SU-RN11):
