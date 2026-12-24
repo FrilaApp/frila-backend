@@ -45,7 +45,7 @@ Requisito, RN e critério de aceite antigos **não são norma**. Foram apagados 
 supabase start && supabase db reset   # as migrações aplicam do zero
 supabase test db                      # pgTAP: regra, constraint e RLS
 ./scripts/ciclo-completo.sh           # o fluxo inteiro por HTTP
-deno test --allow-all --no-check --lock=deno.lock --frozen supabase/functions/ supabase/templates/
+deno test --allow-all --lock=deno.lock --frozen supabase/functions/ supabase/templates/
 ```
 - Lógica nova entra com teste. Corrida (duas pessoas ao mesmo tempo) se testa com várias conexões (`scripts/corrida-*.sh`), não com pgTAP.
 - O banco local é compartilhado entre sessões: veja quem está usando antes de uma bateria longa.
@@ -60,7 +60,8 @@ deno test --allow-all --no-check --lock=deno.lock --frozen supabase/functions/ s
 - Antes de reescrever uma função, procure o `create or replace function <nome>` na develop e nos PRs abertos.
 - Nada pelo painel do Supabase. Mudança destrutiva vai em duas fases.
 - RPC de escrita: `security definer set search_path = ''`, nome qualificado e erro por `public.erro(status, codigo)`. Nenhuma tabela tem política de escrita.
-- Regra que vale para os três apps mora no banco (CHECK, EXCLUDE, trigger). Sem pagamento ou carteira (RN09), chat (RN10), nota de 1 a 5 (RN07), comissão (RN01) e patrocínio (RN06).
+- Regra que vale para os três apps mora no banco (CHECK, EXCLUDE, trigger).
+- Fora do produto hoje: pagamento ou carteira, taxa ou comissão, chat, nota de 1 a 5 e patrocínio. A diária é paga por fora, o app é grátis e a avaliação é de sim ou não. Pagamento e chat estão nos planos, mas não no produto: o pagamento existe só em PRs de rascunho, desligado, e o chat está em desenho, sem código neste repositório. Ninguém começa, junta à `develop` ou liga nada desta lista por conta própria: só com decisão dos sócios (item 1 de "O que vale"). PR de rascunho aberto não muda isto.
 - O contrato é `contrato/openapi.yaml`, espelho do `frila-docs`: RPC pública mudou, o contrato muda junto (lá primeiro). Mudança incompatível vira `_v2`.
 
 ### Prod
