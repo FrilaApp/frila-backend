@@ -287,7 +287,7 @@ select ana, '11111111-0000-0000-0000-000000000001', 'vaga', gen_random_uuid() fr
 
 insert into public.ocorrencia (tipo, autor_id, usuario_id, motivo)
 values ('suspensao','22222222-0000-0000-0000-000000000001',
-        '11111111-0000-0000-0000-000000000002','Denúncia grave confirmada');
+        '11111111-0000-0000-0000-000000000002','Agressão confirmada no turno');
 
 -- A posição confirmada vira turno, que os dois lados leem, e o turno vira avaliação.
 update public.posicao set estado = 'confirmada', confirmado_em = now(),
@@ -391,23 +391,20 @@ select is(
   0,
   'RN07: quem foi avaliado não vê quem respondeu o quê — vê o agregado, com o denominador');
 
-select is(
-  pg_temp.contar_como('22222222-0000-0000-0000-000000000001',
-    'select count(*)::int from public.ocorrencia'),
-  1,
-  'quem abriu a ocorrência a lê');
+select throws_ok(
+  $$ select pg_temp.contar_como('22222222-0000-0000-0000-000000000001', 'select count(*)::int from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
+  'nem quem abriu a ocorrência a lê pela tabela: a leitura é pela função (20261224293000)');
 
-select is(
-  pg_temp.contar_como('11111111-0000-0000-0000-000000000002',
-    'select count(*)::int from public.ocorrencia'),
-  1,
-  'RN13: e o suspenso lê a própria suspensão, com o motivo e o caminho para contestar');
+select throws_ok(
+  $$ select pg_temp.contar_como('11111111-0000-0000-0000-000000000002', 'select count(*)::int from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
+  'nem o suspenso: ele lê a suspensão por situacao_da_conta (520)');
 
-select is(
-  pg_temp.contar_como('11111111-0000-0000-0000-000000000003',
-    'select count(*)::int from public.ocorrencia'),
-  0,
-  'mas a ocorrência de outra pessoa não aparece');
+select throws_ok(
+  $$ select pg_temp.contar_como('11111111-0000-0000-0000-000000000003', 'select count(*)::int from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
+  'nem quem não tem nada com ela');
 
 -- ── O que a mutação não enxerga: política frouxa demais ────────────────────────
 --
