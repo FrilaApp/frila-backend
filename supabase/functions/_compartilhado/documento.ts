@@ -22,3 +22,11 @@ export function normalizarDocumentoFiscal(valor: unknown): string | null {
   const segundo = calcularDv([...digitos.slice(0, 12), primeiro], [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
   return digitos[12] === primeiro && digitos[13] === segundo ? normalizado : null;
 }
+
+/** O número reservado para teste: a família de noves que não passa na validação, a mesma que a lista do banco aceita. */
+export function normalizarDocumentoDeTeste(valor: unknown): string | null {
+  if (typeof valor !== "string") return null;
+  const normalizado = valor.replace(/[.\-/ ]/g, "").toUpperCase();
+  if (!/^(?:9{9}[0-9]{2}|9{12}[0-9]{2})$/.test(normalizado)) return null;
+  return normalizarDocumentoFiscal(normalizado) ? null : normalizado;
+}

@@ -6,7 +6,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-02-10 12:35:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-979t';
-select plan(18);
+select plan(19);
 
 create function pg_temp.conta(n integer) returns uuid language sql immutable as
   $$ select ('e979b000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -74,6 +74,10 @@ delete from privado.alerta_emitido where codigo = 'documento_de_teste_no_banco';
 select privado.verificar_saude();
 select is((select count(*)::int from privado.alerta_emitido where codigo = 'documento_de_teste_no_banco'), 0, 'sem linha, não avisa');
 select is(privado.documento_aceito('99999999900'), false, 'sem a linha, volta a ser recusado');
+
+select is_empty(
+  $$ select p.oid::regprocedure::text from pg_proc p where p.prosrc ~* '(insert\s+into|update|copy)\s+privado\.documento_de_teste' $$,
+  'nenhuma função do banco põe número na lista: ele entra só à mão');
 
 select * from finish();
 rollback;

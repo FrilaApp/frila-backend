@@ -2,7 +2,13 @@
 --
 -- As operações voltam a perguntar por privado.documento_valido, o vigia deixa de avisar, e a tabela e a função saem. Antes da
 -- primeira mudança confere cada função e o bloco do vigia; se outra migração mexeu neles, PARA sem trocar nada. Vai num bloco
--- só. As contas criadas com um número reservado continuam existindo, sem poder informar o número outra vez.
+-- só.
+--
+-- Também PARA:
+--   1. se ainda houver número na lista: tire-o à mão e rode de novo;
+--   2. se sobrar conta ou casa com número reservado: exclua as de teste. Para mantê-las, ponha na mesma migração, antes deste
+--      bloco, `select set_config('frila.manter_contas_de_teste', 'sim', true);`. Mantidas, elas entram por e-mail e não pelo
+--      número.
 
 do $volta$
 declare
@@ -27,6 +33,8 @@ $bloco$;
   ];
   v_funcao text;
   v_def    text;
+  v_contas integer := 0;
+  v_casas  integer;
 begin
   perform set_config('lock_timeout', '2s', true);
   foreach v_funcao in array c_funcoes loop
@@ -38,6 +46,24 @@ begin
   v_def := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
   if length(v_def) - length(replace(v_def, c_bloco, '')) <> length(c_bloco) then
     raise exception 'voltar_documento_de_teste: verificar_saude não está como a 20261225160000 deixou';
+  end if;
+
+  if exists (select 1 from privado.documento_de_teste) then
+    raise exception 'voltar_documento_de_teste: ainda há número na lista; tire antes de voltar';
+  end if;
+  select count(*) into v_casas from public.estabelecimento e
+   where e.documento ~ '^(9{9}[0-9]{2}|9{12}[0-9]{2})$' and not privado.documento_valido(e.documento);
+  if exists (select 1 from privado.identificador_documento d where d.origem = 'conta') then
+    -- O documento da conta fica só como HMAC: procura cada número da família reservada.
+    select count(*) into v_contas
+      from (select repeat('9', f.noves) || lpad(n::text, 2, '0') as numero
+              from (values (9), (12)) f(noves), generate_series(0, 99) n) r
+      join privado.identificador_documento d
+        on d.origem = 'conta' and d.documento_hmac = privado.documento_hmac(r.numero)
+     where not privado.documento_valido(r.numero);
+  end if;
+  if v_contas + v_casas > 0 and coalesce(current_setting('frila.manter_contas_de_teste', true), '') <> 'sim' then
+    raise exception 'voltar_documento_de_teste: % conta(s) e % casa(s) ainda usam número reservado; exclua-as ou veja o cabeçalho', v_contas, v_casas;
   end if;
 
   execute replace(v_def, c_bloco, '');
