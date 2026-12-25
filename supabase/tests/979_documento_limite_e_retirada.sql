@@ -197,7 +197,7 @@ select pg_temp.status_979(42, pg_temp.conexao_979('198.51.100.21'));
 select is(pg_temp.avisos_979('contagem_na_metade'), 1, 'na mesma hora, um só, para qualquer conexão');
 select is((select count(*)::int from privado.falha_execucao where origem = 'limite_documento' and detalhes is not null), 0, 'o aviso não leva dado nenhum');
 select privado.verificar_saude();
-select is((select count(*)::int from privado.alerta_emitido where codigo = 'falha_execucao_edge_function' and ultimo_em = privado.agora()), 1, 'o vigia que já existe avisa');
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'limite_documento_contagem_na_metade' and ultimo_em = privado.agora()), 1, 'o vigia avisa com o código próprio');
 delete from privado.falha_execucao where origem = 'limite_documento';
 delete from privado.rate_limit_auth where chave like 'documento:aviso:%';
 update privado.rate_limit_auth set contagem = 150 where chave = pg_temp.rede_979('198.51.100.21');
