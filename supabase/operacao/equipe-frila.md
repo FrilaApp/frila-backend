@@ -23,6 +23,42 @@ A caixa oficial (`suporte@frilabr.com`) e a fila de ocorrências do banco de dad
 | **Suporte a partir do turno (via e-mail `suporte@frilabr.com`)** | **Até 5 dias úteis** | RF23 / UC14 / D1=C / Contrato 0.2.40 |
 | **Suporte geral e dúvidas** | **Até 5 dias úteis** | UC14 |
 
+### 1.1. Em qual banco, e como ligar
+
+**Nada aqui escolhe o banco sozinho.** O `moderar.sh` recebe o banco antes do comando: `local`, o Supabase do próprio computador, para ensaiar; ou o nome de um **serviço do psql**, que liga a um servidor. O `psql` direto usa o mesmo serviço. **Peça o serviço a quem cuida do servidor:** o nome, o endereço, a porta, a conta e a senha. Nada disso entra neste repositório.
+
+**O que instalar**
+- O cliente do PostgreSQL (`psql`), versão 16 ou mais nova. No macOS: `brew install libpq` e `export PATH="$(brew --prefix libpq)/bin:$PATH"`. No Linux, o pacote `postgresql-client` nessa versão.
+- O `deno` (`brew install deno`, ou o instalador de deno.com): `retirar`, `manter`, `fora`, `ma-fe` e `desfazer-ma-fe` usam para mostrar os e-mails antes.
+- Este repositório. Os comandos deste manual rodam a partir da pasta dele.
+- Docker e Supabase, só para o `local`.
+
+**O serviço** fica em `~/.pg_service.conf`, com os dados que você receber:
+
+```
+[<serviço>]
+host=<endereço>
+port=<porta>
+dbname=postgres
+user=<conta>
+sslmode=require
+```
+
+A senha fica em `~/.pgpass`, numa linha `<endereço>:<porta>:postgres:<conta>:<senha>`, com `chmod 600 ~/.pgpass`. Senha e endereço nunca vão na linha de comando. Para conferir a ligação:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -c "select 1"
+./scripts/moderar.sh <serviço> pendentes
+```
+
+- **Leia a primeira linha.** Todo comando do `moderar.sh` começa dizendo em que banco está. Sem a marca de teste no banco, ele manda tratar como servidor real: confira o nome do serviço.
+- **Lista vazia** responde "nenhuma pendência" e diz de que banco é.
+- **O serviço precisa levar a um servidor.** Sem `host`, ou apontando para o próprio computador, o `moderar.sh` recusa: o do computador é o `local`.
+- **Mudar algo num servidor** pede que se digite o nome do serviço. Sem terminal interativo, o comando recusa. Ler não pede nada.
+- **No `psql` direto**, mantenha o `-v ON_ERROR_STOP=1`: sem ele, uma recusa do banco sai como se tivesse dado certo. Antes de um comando que muda algo, confira o serviço escrito na linha.
+
+Nos comandos abaixo, `<banco>` é `local` ou o serviço, e `<serviço>` é o serviço.
+
 ---
 
 ## 2. Triagem e Consulta de Chamados Pendentes
@@ -30,7 +66,7 @@ A caixa oficial (`suporte@frilabr.com`) e a fila de ocorrências do banco de dad
 Os operadores devem executar o script `consultar-ocorrencias.sql` via console ou executar a query no painel seguro do Supabase:
 
 ```bash
-psql -f supabase/operacao/consultar-ocorrencias.sql
+psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -f supabase/operacao/consultar-ocorrencias.sql
 ```
 
 A consulta classifica por prioridade, destacando chamados com prazo crítico de 24h (Diretriz 1.2 e denúncia com foto ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`) antes dos demais prazos regulamentares de 5 dias úteis (suporte, LGPD e denúncia de motivo `outro` sem foto). O `prioridade_sla` de denúncia usa a mesma regra do alerta `moderacao_vencida` e de `privado.moderacao_pendente` (`privado.denuncia_decidir_ate`).
@@ -78,8 +114,8 @@ select o.id as ocorrencia_id, upper(left(replace(o.id::text, '-', ''), 8)) as pr
 Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retirar` ou `manter`. Com o esconder ligado, vale também para a foto de perfil denunciada por qualquer motivo.
 
 ```bash
-./scripts/moderar.sh retirar <protocolo> <operador> "<motivo concreto>"
-./scripts/moderar.sh manter  <protocolo> <operador> "<motivo concreto>"
+./scripts/moderar.sh <banco> retirar <protocolo> <operador> "<motivo concreto>"
+./scripts/moderar.sh <banco> manter  <protocolo> <operador> "<motivo concreto>"
 ```
 
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
@@ -91,12 +127,12 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 - **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila por 24 horas. O e-mail da equipe diz se quem denunciou já recebeu o motivo da decisão anterior. **Recebeu:** leia; se houver fato novo, decida, e o motivo novo vai por e-mail; se não houver, encerre. **Não recebeu:** decida, para a pessoa ter resposta.
 - **O motivo pode ser reaproveitado?** Ao manter, o comando pergunta se ele cita alguém, ou algo que só aquela denúncia contou. Na dúvida, responda `s`: quem repetir recebe só o recebimento.
 - **Quem publicou apagou ou trocou antes:** `manter` vale do mesmo jeito. Cada lado recebe o texto próprio para esse caso, sem dizer quem apagou.
-- **Não está no Frila:** `./scripts/moderar.sh fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder, e na foto denunciada por motivo comum: se ela já saiu do perfil, use `encerrar`.
-- **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> sem-retirada "<justificativa>"`.
+- **Não está no Frila:** `./scripts/moderar.sh <banco> fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder, e na foto denunciada por motivo comum: se ela já saiu do perfil, use `encerrar`.
+- **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh <banco> liberar <protocolo> <operador> sem-retirada "<justificativa>"`.
 - **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
 - **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar`, com protocolo, operador e justificativa, e `moderar.sh liberar`, que pede também a escolha antes da justificativa: a classificação do que foi retirado, ou `sem-retirada`. Se a resposta trouxer `ATENCAO`, nada foi escondido: tire à mão com `ocultar` ou `ocultar-texto`. A denúncia separada continua aberta e na fila (coluna `separada`) até alguém rodar `liberar`; antes disso, `encerrar` é recusado (`caso_separado`). Enquanto uma denúncia está separada, a retirada ligada a ela fica fora do arquivo dos dados e não se classifica.
-- **A foto que ficou no ar.** Cada conta esconde até 5 conteúdos por dia, no horário de Brasília. Passou disso, a foto denunciada por motivo comum não some sozinha, o e-mail da denúncia diz por quê, e o alerta `denuncias_de_foto_em_volume` sai no máximo uma vez por hora. Veja a foto e decida. Imagem íntima e violência contra a mulher continuam sumindo, com o alerta `denuncias_urgentes_em_volume`. `./scripts/moderar.sh volume` mostra de que contas vem. O alerta `denuncias_em_massa` diz que muitos conteúdos saíram do ar no mesmo dia, mesmo sem nenhuma conta passar do limite.
-- **Má-fé.** Só uma pessoa da equipe a reconhece, depois de analisar, e com o motivo: `./scripts/moderar.sh ma-fe <protocolo> <operador> "<motivo>"`. Denúncia que não se confirmou, ou que se repetiu, não é má-fé por isso. O motivo vai por e-mail a quem denunciou, que pode contestar em até 5 dias úteis: escreva para essa pessoa, sem citar quem foi denunciado. O comando mostra o e-mail e só registra depois de `CONFIRMO`. O servidor recusa a denúncia que levou a equipe a agir: retirar, ocultar a vaga ou o texto, ou anular a falta. Também recusa com o esconder desligado. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sumir sozinha, até 90 dias depois da mais antiga das duas; nos dois motivos com prazo em lei, nada muda. Contestação aceita: `desfazer-ma-fe`, que também avisa a pessoa e, com a chave ligada, diz se as fotos que ela denuncia voltam a sair do ar na hora. Suspender é outra decisão, com `suspender-conta.sql`: a pessoa é avisada e pode contestar.
+- **A foto que ficou no ar.** Cada conta esconde até 5 conteúdos por dia, no horário de Brasília. Passou disso, a foto denunciada por motivo comum não some sozinha, o e-mail da denúncia diz por quê, e o alerta `denuncias_de_foto_em_volume` sai no máximo uma vez por hora. Veja a foto e decida. Imagem íntima e violência contra a mulher continuam sumindo, com o alerta `denuncias_urgentes_em_volume`. `./scripts/moderar.sh <banco> volume` mostra de que contas vem. O alerta `denuncias_em_massa` diz que muitos conteúdos saíram do ar no mesmo dia, mesmo sem nenhuma conta passar do limite.
+- **Má-fé.** Só uma pessoa da equipe a reconhece, depois de analisar, e com o motivo: `./scripts/moderar.sh <banco> ma-fe <protocolo> <operador> "<motivo>"`. Denúncia que não se confirmou, ou que se repetiu, não é má-fé por isso. O motivo vai por e-mail a quem denunciou, que pode contestar em até 5 dias úteis: escreva para essa pessoa, sem citar quem foi denunciado. O comando mostra o e-mail e só registra depois de `CONFIRMO`. O servidor recusa a denúncia que levou a equipe a agir: retirar, ocultar a vaga ou o texto, ou anular a falta. Também recusa com o esconder desligado. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sumir sozinha, até 90 dias depois da mais antiga das duas; nos dois motivos com prazo em lei, nada muda. Contestação aceita: `desfazer-ma-fe`, que também avisa a pessoa e, com a chave ligada, diz se as fotos que ela denuncia voltam a sair do ar na hora. Suspender é outra decisão, com `suspender-conta.sql`: a pessoa é avisada e pode contestar.
 - **Publicação.** A migração `20261224290000` não entra no servidor sem a `20261224321000`, na mesma publicação. A condição `decisao` se cumpre quando a função `enviar-email` desta versão roda. Se for preciso voltar a uma versão anterior dela, desligue antes a chave da denúncia urgente.
 
 ---
@@ -132,18 +168,14 @@ suporte@frilabr.com
 2. Ao receber um e-mail com assunto `[Frila Suporte #<protocolo curto>]`, o operador busca a ocorrência na fila pelo `protocolo_curto`.
 3. Em caso de eventual colisão teórica dos 8 hexadecimais, o operador utiliza o `turno_id` e os dados do usuário para desambiguação.
 4. O operador analisa o caso consultando os dados do turno e da vaga no banco, redige a orientação e responde ao usuário pelo próprio e-mail corporativo.
-5. Concluído o atendimento, o operador fecha a ocorrência no banco atualizando `resolvido_em` e `resultado`:
-   ```sql
-   update public.ocorrencia
-      set resolvido_em = now(),
-          resultado = 'Esclarecidas orientações de conduta e repasse de turno.'
-    where id = '<ocorrencia_id>'
-      and resolvido_em is null;
+5. Concluído o atendimento, o operador fecha o chamado, com o que foi feito:
+   ```bash
+   ./scripts/moderar.sh <banco> fechar-chamado <ocorrencia_id> "Esclarecidas orientações de conduta e repasse de turno."
    ```
 
 ### 3.4. Chamado sem E-mail Recebido (D16, SU-RN10)
 Se um usuário acionar "Ajuda no turno" no aplicativo (abrindo o chamado na fila), mas **nunca enviar o e-mail** (ou o e-mail não chegar) dentro do prazo regulamentar de 5 dias úteis (`prazo_limite` vencido em `consultar-ocorrencias.sql`):
-- A Equipe Frila fecha o chamado manualmente executando o script dedicado `fechar-chamado-sem-email.sql` (seção 5.4).
+- A Equipe Frila fecha o chamado manualmente com `moderar.sh fechar-chamado` (seção 5.4).
 - O encerramento grava formalmente `resultado = 'sem_email_recebido'` e `resolvido_em = now()`.
 
 ### 3.5. Pedido de revisão de foto e decisão por uma pessoa
@@ -157,7 +189,7 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 **O pedido chegou por e-mail.** Ache a conta pelo remetente (`select id from public.usuario where email = '<remetente>';`) e registre com a hora em que o e-mail **chegou**, no horário de Brasília. Se for a foto de uma casa, informe também o id dela.
 
 ```bash
-./scripts/moderar.sh foto-pedido <usuario_id> "AAAA-MM-DD HH:MM" <operador> [casa]
+./scripts/moderar.sh <banco> foto-pedido <usuario_id> "AAAA-MM-DD HH:MM" <operador> [casa]
 ```
 
 | Resposta | O que fazer |
@@ -241,10 +273,10 @@ select to_char(r.registrada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH2
 **Decidir.**
 
 ```bash
-./scripts/moderar.sh fotos                                  # o que espera
-./scripts/moderar.sh foto-ver <midia> <operador>            # assume por 30 minutos; o link vale 10
-./scripts/moderar.sh foto-aprovar <midia> <operador> [nota]
-./scripts/moderar.sh foto-recusar <midia> <operador> <motivo> [nota]
+./scripts/moderar.sh <banco> fotos                                  # o que espera
+./scripts/moderar.sh <banco> foto-ver <midia> <operador>            # assume por 30 minutos; o link vale 10
+./scripts/moderar.sh <banco> foto-aprovar <midia> <operador> [nota]
+./scripts/moderar.sh <banco> foto-recusar <midia> <operador> <motivo> [nota]
 ```
 
 - Só abra a foto se for decidir. Cada abertura fica registrada.
@@ -361,14 +393,14 @@ Ao aprovar qualquer outra foto, o servidor confere de novo: `foto_nao_conferida`
 Com a chave da denúncia urgente ligada, o texto que a equipe marcar não é escrito de novo, por qualquer conta: perfil, serviços, vaga, escala, recado da chamada e motivo de cancelamento. A recusa que a pessoa recebe é a mesma do filtro de texto, e nada nela diz que houve denúncia.
 
 - **Marque só o que descumpre a regra.** Ao rodar `retirar`, o comando pergunta os campos e mostra, antes do `CONFIRMO`, o que ganha código. Campo sem marca volta a poder ser escrito. Campo curto não gera código, mesmo marcado, e o comando avisa.
-- **Depois.** `./scripts/moderar.sh textos-para-marcar` lista as retiradas sem marcação (também as antigas e as feitas com a chave desligada). `./scripts/moderar.sh marcar-texto <retirada> <operador> [campo,campo]` marca; sem campos, registra que ninguém vai ser marcado e tira da lista. Caso separado se marca antes da decisão.
+- **Depois.** `./scripts/moderar.sh <banco> textos-para-marcar` lista as retiradas sem marcação (também as antigas e as feitas com a chave desligada). `./scripts/moderar.sh <banco> marcar-texto <retirada> <operador> [campo,campo]` marca; sem campos, registra que ninguém vai ser marcado e tira da lista. Caso separado se marca antes da decisão.
 - **Outra conta ou casa usa o texto**, no ar ou escondido em análise. O código vale só para quem publicou e sai com o caso. A equipe recebe o alerta `texto_retirado_em_outra_conta`, e a resposta do comando diz onde estão os outros usos. Confira: se o outro também descumprir as Regras, retire e **marque**: com duas retiradas marcadas, de autores diferentes, o texto passa a ser recusado a todos, mesmo que um terceiro uso continue no ar. Retirada sem marca não muda o alcance. Conteúdo devolvido volta a poder ser escrito por quem o publicou.
 - **Revisão pedida por e-mail.** Responda com o texto abaixo, para todo texto recusado, inclusive pelo filtro comum:
 
 > Recebemos o seu pedido de revisão. O nosso servidor não guarda o texto recusado. Para uma pessoa da equipe conferir, responda a este e-mail com o texto, do jeito que você escreveu, e diga em que parte do app tentou usar: perfil, vaga, recado da chamada ou motivo do cancelamento. Mande só o texto, sem foto, print, vídeo, link ou arquivo. Se ele tiver conteúdo sexual com criança ou adolescente, não mande: diga só em que parte do app tentou usar. Depois de receber o texto, uma pessoa da equipe confere e responde em até 5 dias úteis.
 
 - Se o primeiro e-mail já trouxer o texto e o lugar, não peça de novo.
-- Com o texto em mãos, `./scripts/moderar.sh revisar-texto <operador>` diz com que retirada ele casa; com `liberar` no fim, apaga o código. Cole o texto só na entrada do comando: não o ponha na linha de comando, em chamado, planilha ou mensagem, e não encaminhe o e-mail. Não há lista de contas liberadas.
+- Com o texto em mãos, `./scripts/moderar.sh <banco> revisar-texto <operador>` diz com que retirada ele casa; com `liberar` no fim, apaga o código. Cole o texto só na entrada do comando: não o ponha na linha de comando, em chamado, planilha ou mensagem, e não encaminhe o e-mail. Não há lista de contas liberadas.
 - Se algum código que casa for de **caso separado**, `liberar` recusa (`caso_separado`) e não apaga nenhum, nem os outros: decida o caso e tire a separação antes de liberar. Sem `liberar`, a consulta continua mostrando.
 - Se chegar conteúdo sexual com criança ou adolescente, mesmo sendo só texto: não peça mais nada, não abra anexo, não encaminhe, e trate como caso separado.
 - Se a pessoa não mandar o texto, não escreva "recusa mantida": ninguém revisou. Se o texto não casar com nenhum código, não cite denúncia na explicação.
@@ -377,9 +409,9 @@ Com a chave da denúncia urgente ligada, o texto que a equipe marcar não é esc
 
 > Uma vez por ano, revise os códigos que impedem o reenvio, por lote: foto ou texto, e mês de criação. Não tente descobrir de que caso, conta ou pessoa era um código. Mantenha o lote se a função está em uso e os códigos ainda servem para a comparação. Se o caso ainda está guardado, mantenha e escolha "caso ainda guardado". Apague só se a função acabou de vez, se o modo de calcular mudou e os códigos não servem mais, se o lote nasceu de erro ou se houver ordem de autoridade, da Justiça ou mudança na lei. Em caso de ordem ou lei, fale antes com o Jurídico. Escolha o motivo na lista. Na dúvida, mantenha e pergunte ao Jurídico. Se a revisão atrasar, nada é apagado: o alerta continua todo dia até alguém revisar.
 
-1. `./scripts/moderar.sh codigos-para-rever` lista os lotes para rever: tipo, mês de criação, quantos códigos, a última revisão e quantos ainda têm caso guardado.
-2. Para manter: `./scripts/moderar.sh manter-codigos <operador> <foto|texto> <MM/AAAA> <motivo>`.
-3. Para apagar: `./scripts/moderar.sh apagar-codigos <operador> <foto|texto> <MM/AAAA> <motivo>`, e `CONFIRMO`. **Não se desfaz:** o conteúdo volta a poder ser publicado.
+1. `./scripts/moderar.sh <banco> codigos-para-rever` lista os lotes para rever: tipo, mês de criação, quantos códigos, a última revisão e quantos ainda têm caso guardado.
+2. Para manter: `./scripts/moderar.sh <banco> manter-codigos <operador> <foto|texto> <MM/AAAA> <motivo>`.
+3. Para apagar: `./scripts/moderar.sh <banco> apagar-codigos <operador> <foto|texto> <MM/AAAA> <motivo>`, e `CONFIRMO`. **Não se desfaz:** o conteúdo volta a poder ser publicado.
 
 | Motivo na lista | No comando | Serve para |
 | --- | --- | --- |
@@ -411,9 +443,11 @@ Toda denúncia registrada deve ser avaliada sob três critérios objetivos:
 - **Hipóteses:**
   - Vaga contendo termo ofensivo que escapou ao filtro, dados de contato explícitos na descrição, ou exigências discriminatórias.
 - **Ação:**
-  - Executar `moderar-conteudo.sql` com ação `ocultar`.
-  - A vaga **não é cancelada** (decisão de 29/09, contrato 0.2.23): sai da vitrine, do despacho e dos avisos de vaga, não recebe candidatura nova, a casa não escolhe candidato nem a republica (`422 vaga_oculta`) e vê a vaga como "oculta pela Equipe" no painel. Confirmados seguem confirmados e candidaturas pendentes seguem pendentes. O autor é orientado por e-mail. **Não suspender sumariamente** se for a primeira infração leve de texto (RN13).
-  - Corrigido o conteúdo, executar `moderar-conteudo.sql` com ação `reexibir`. Reexibir **só vale para a vaga que a Equipe ocultou** (senão `422 campo_invalido`, `details: vaga_nao_ocultada`) e não muda o estado: vaga que a casa cancelou continua cancelada.
+  - `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`; só o texto livre sai com `ocultar-texto`.
+  - A vaga **não é cancelada** (decisão de 29/09, contrato 0.2.23): sai da vitrine, do despacho e dos avisos de vaga, não recebe candidatura nova, a casa não escolhe candidato nem a republica (`422 vaga_oculta`) e vê a vaga como "oculta pela Equipe" no painel. Confirmados seguem confirmados e candidaturas pendentes seguem pendentes. O autor é orientado por e-mail (Modelo C1; quando só o texto sai, C2). **Não suspender sumariamente** se for a primeira infração leve de texto (RN13).
+  - **Não há como corrigir o texto de uma vaga publicada.** Quem ainda precisa de gente publica outra vaga com o texto certo, só com as posições que faltam.
+  - `reexibir` é para quando a equipe se enganou, ou deu razão a quem contestou: tira a marca e não muda o texto nem o estado (vaga que a casa cancelou continua cancelada). Só vale para a vaga que a Equipe ocultou (senão `422 campo_invalido`, `details: vaga_nao_ocultada`).
+  - **Reexibir uma vaga publicada que ainda não começou faz o servidor oferecê-la de novo a quem ainda não recebeu o aviso.**
 
 ### 4.3. Denúncia Improcedente ou Desentendimento Leve
 - **Hipóteses:**
@@ -425,7 +459,7 @@ Toda denúncia registrada deve ser avaliada sob três critérios objetivos:
 
 ## 5. Execução dos Scripts Operacionais
 
-Todos os scripts operacionais utilizam transações atômicas e gravam ocorrências auditáveis em `public.ocorrencia`. **Nunca altere diretamente as tabelas por UPDATE sem registro de ocorrência.**
+Todos os scripts operacionais utilizam transações atômicas e gravam ocorrências auditáveis em `public.ocorrencia`. **Nunca altere diretamente as tabelas por UPDATE sem registro de ocorrência.** O que a equipe muda no dia a dia passa pelo `moderar.sh`, que diz o banco e pede a confirmação.
 
 ### 5.0. Quem é da equipe
 
@@ -437,7 +471,7 @@ Todo comando que pede `<operador>` (`operador_id` nos `.sql`) quer o id em `publ
 select id, estado from public.usuario where email = '<o e-mail da sua conta>';
 ```
 
-**Entrar na lista e sair dela só com a autorização de um sócio.** Quem está na lista também fica fora das métricas do produto.
+**Entrar na lista e sair dela só com a autorização de um sócio.** Quem cuida do servidor roda o SQL abaixo, direto no `psql`. Quem está na lista também fica fora das métricas do produto.
 
 ```sql
 -- entrar (só conta ativa); a segunda consulta confirma
@@ -454,45 +488,31 @@ delete from privado.conta_equipe where usuario_id = '<uuid>' returning usuario_i
 
 ### 5.1. Suspender Conta
 ```bash
-psql -v usuario_id="<uuid-do-usuario>" \
-     -v motivo="Assédio verbal no turno, contra a seção 8 dos Termos de Uso." \
-     -v operador_id="<uuid-do-operador>" \
-     -f supabase/operacao/suspender-conta.sql
+./scripts/moderar.sh <banco> suspender <uuid-do-usuario> <uuid-do-operador> "Assédio verbal no turno, contra a seção 8 dos Termos de Uso."
 ```
-Assim, o comando só mostra o texto que a pessoa vai ler e não muda nada. Leia, e repita com `-v confirmo="sim"` para suspender.
+O comando mostra o texto que a pessoa vai ler e só suspende depois que você digita `CONFIRMO`.
 
 **O motivo é lido pela pessoa suspensa**, no app e no arquivo de "Exportar meus dados". Escreva a regra descumprida, sem citar denúncia nem outra pessoa. O banco só reconhece a palavra: recusa todo motivo com "denúncia", "denunciou" e parecidas, com o detalhe `motivo_cita_denuncia`. Ele não reconhece nome de gente nem "queixa" ou "reclamação": isso é com quem confirma. Se a falta foi acusar alguém sem verdade, escreva "Acusação falsa contra outra pessoa".
 
 ### 5.2. Reativar Conta (Após Julgamento de Contestação)
 ```bash
-psql -v usuario_id="<uuid-do-usuario>" \
-     -v justificativa="Contestação aceita: comprovado que o profissional esteve no local e não houve recusa dolosa." \
-     -v operador_id="<uuid-do-operador>" \
-     -f supabase/operacao/reativar-conta.sql
+./scripts/moderar.sh <banco> reativar <uuid-do-usuario> <uuid-do-operador> "Contestação aceita: comprovado que o profissional esteve no local e não houve recusa dolosa."
 ```
 
 ### 5.3. Moderação de Conteúdo (Ocultar / Reexibir)
 ```bash
 # Ocultar vaga denunciada
-psql -v vaga_id="<uuid-da-vaga>" \
-     -v acao="ocultar" \
-     -v motivo="Observações contêm texto desrespeitoso aos candidatos." \
-     -v operador_id="<uuid-do-operador>" \
-     -f supabase/operacao/moderar-conteudo.sql
+./scripts/moderar.sh <banco> ocultar <uuid-da-vaga> <uuid-do-operador> "Observações contêm texto desrespeitoso aos candidatos."
 
-# Reexibir vaga corrigida
-psql -v vaga_id="<uuid-da-vaga>" \
-     -v acao="reexibir" \
-     -v motivo="Vaga revisada e conteúdo regularizado pelo contratante." \
-     -v operador_id="<uuid-do-operador>" \
-     -f supabase/operacao/moderar-conteudo.sql
+# Reexibir: a equipe se enganou (a vaga futura volta a ser oferecida a quem ainda não recebeu)
+./scripts/moderar.sh <banco> reexibir <uuid-da-vaga> <uuid-do-operador> "A conferência mostrou que o texto não descumpre a regra."
 ```
 
 As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
 
 **Classifique toda retirada, na própria decisão.** Toda retirada nasce `pendente` e só entra no arquivo de quem publicou depois de classificada: com a regra aplicada, ou tirada do arquivo. A classificação é **de cada retirada**, e não da denúncia nem da foto: duas retiradas da mesma foto têm cada uma a sua. Retirada é o que estava no ar e saiu: foto recusada na conferência do envio não é. A decisão de `retirar` já grava a regra. Quem publicou lê a regra, e nunca o motivo marcado por quem denunciou:
 ```bash
-./scripts/moderar.sh regra <ocorrencia devolvida pelo comando> <operador> <regra>
+./scripts/moderar.sh <banco> regra <ocorrencia devolvida pelo comando> <operador> <regra>
 ```
 | `regra` | As Regras da Comunidade... |
 |---|---|
@@ -505,11 +525,11 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 | `dado_de_terceiro` | proíbem divulgar fotos, documentos ou dados de terceiros sem autorização |
 | `termos` | (a frase da seção 8 dos Termos de Uso, quando nenhuma regra acima serve) |
 
-`./scripts/moderar.sh retiradas` mostra o que espera: o número de cada retirada, do que se trata (texto da vaga ou vaga inteira, com função e dia; foto de perfil ou da casa) e o motivo gravado pela equipe ou pela conferência. Nada ali vem de quem denunciou, e o número é da equipe: não vai para a pessoa. `regra`, `classificar`, `corrigir-classificacao` e `tirar-do-arquivo` respondem como ficou: a retirada, a classificação e se ela entra no arquivo dos dados. Sem denúncia, ou quando há mais de uma retirada, classifique pelo número: `./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>`. A que retirada uma denúncia se liga fica gravado quando é certo (ao separar ou liberar, quando nasce a retirada de um caso separado, ou no primeiro comando sobre a denúncia) e não muda depois. Na denúncia de vaga que chega com mais de uma retirada no episódio, não se sabe qual é: `tirar-do-arquivo`, `regra` e `liberar` com regra recusam (`retirada_incerta`) e listam os números; `liberar` com `sem-retirada` vale e lista os que ficaram sem classificação.
+`./scripts/moderar.sh <banco> retiradas` mostra o que espera: o número de cada retirada, do que se trata (texto da vaga ou vaga inteira, com função e dia; foto de perfil ou da casa) e o motivo gravado pela equipe ou pela conferência. Nada ali vem de quem denunciou, e o número é da equipe: não vai para a pessoa. `regra`, `classificar`, `corrigir-classificacao` e `tirar-do-arquivo` respondem como ficou: a retirada, a classificação e se ela entra no arquivo dos dados. Sem denúncia, ou quando há mais de uma retirada, classifique pelo número: `./scripts/moderar.sh <banco> classificar <retirada> <operador> <regra|termos|fora>`. A que retirada uma denúncia se liga fica gravado quando é certo (ao separar ou liberar, quando nasce a retirada de um caso separado, ou no primeiro comando sobre a denúncia) e não muda depois. Na denúncia de vaga que chega com mais de uma retirada no episódio, não se sabe qual é: `tirar-do-arquivo`, `regra` e `liberar` com regra recusam (`retirada_incerta`) e listam os números; `liberar` com `sem-retirada` vale e lista os que ficaram sem classificação.
 
 **Nenhum comando fica calado.** Repetir o que já está feito responde e avisa que nada mudou. `tirar-do-arquivo` em ocorrência que não entra no arquivo é recusado (`sem_efeito`): confira o número.
 
-**Classificação gravada não se troca** por `regra`, `classificar` nem `retirar`: o servidor recusa (`so_por_correcao`). `liberar` um caso que está separado é a exceção: a escolha vale para a retirada ligada àquela denúncia, e a anterior fica registrada, menos `crianca`. Se estiver errada: `./scripts/moderar.sh corrigir-classificacao <retirada> <operador> <regra> "<motivo>"`, que fica registrado.
+**Classificação gravada não se troca** por `regra`, `classificar` nem `retirar`: o servidor recusa (`so_por_correcao`). `liberar` um caso que está separado é a exceção: a escolha vale para a retirada ligada àquela denúncia, e a anterior fica registrada, menos `crianca`. Se estiver errada: `./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> "<motivo>"`, que fica registrado.
 
 **`crianca` e `termos` na mesma foto:** com `crianca` numa retirada, `termos` é recusado nas outras (`foto_com_crianca`), e o que já estava gravado como `termos` volta a `pendente`, com registro. Classifique de novo com a regra que serve.
 
@@ -521,7 +541,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 `termos` é uma escolha, e não o padrão: a seção 8 não fala de nudez, de dado de contato nem de crianças. O alerta `retirada_sem_classificar`, uma vez por dia, diz quantas retiradas esperam. Retirada antiga se classifica uma a uma, depois de olhar o motivo guardado no registro, nunca em lote; se ele não disser, responda a quem perguntar que não há esse detalhe, sem deduzir.
 
-**O motivo não diz a regra?** Não deduza. Rode `./scripts/moderar.sh classificar <retirada> <operador> fora`. **`fora` não tem volta:** a retirada sai do arquivo dos dados de quem publicou, e nenhum comando a põe de volta, nem `corrigir-classificacao`.
+**O motivo não diz a regra?** Não deduza. Rode `./scripts/moderar.sh <banco> classificar <retirada> <operador> fora`. **`fora` não tem volta:** a retirada sai do arquivo dos dados de quem publicou, e nenhum comando a põe de volta, nem `corrigir-classificacao`.
 
 **Prazo para classificar.** As retiradas antigas se classificam antes de ligar a função. Se sobrar alguma, em até 5 dias úteis do primeiro alerta, e **nunca depois de 15 dias corridos do pedido da pessoa** (na dúvida, conte do clique em "Exportar meus dados"). Caso separado fica fora desse prazo até ser liberado. Linha que entra tarde pode sair sem "Você pode contestar": se a pessoa não foi avisada da retirada na época, aceite a contestação.
 
@@ -531,11 +551,11 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 - **Foto denunciada, com a chave ligada:** a regra entra por `retirar`, depois de `separar` e `liberar`.
 - **Foto denunciada que já saiu do ar sem essa decisão:**
   1. Olhe a foto. Se há qualquer sinal de crime, ou se você ficou na dúvida, rode `separar` e pare: enquanto o caso está separado, nada vai ao arquivo. Nesse caso, quem libera depois é outra pessoa.
-  2. É foto comum? Rode `./scripts/moderar.sh separar <denúncia> <operador> "<o que você viu>"` e, em seguida, `./scripts/moderar.sh liberar <denúncia> <operador> crianca "Olhei: é foto comum, sem sinal de crime"`. Liberar sem escolher é recusado (`falta_a_regra`).
+  2. É foto comum? Rode `./scripts/moderar.sh <banco> separar <denúncia> <operador> "<o que você viu>"` e, em seguida, `./scripts/moderar.sh <banco> liberar <denúncia> <operador> crianca "Olhei: é foto comum, sem sinal de crime"`. Liberar sem escolher é recusado (`falta_a_regra`).
   3. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
 - **Vaga ou texto, sem denúncia:** o servidor recusa `crianca`.
   1. Oculte com `ocultar` ou `ocultar-texto` e anote a `ocorrencia_id` da resposta. Enquanto não for classificada, a retirada não aparece no arquivo.
-  2. Tire a decisão do arquivo de uma vez: `./scripts/moderar.sh tirar-do-arquivo <ocorrencia_id> <operador>`. Não há volta por aqui.
+  2. Tire a decisão do arquivo de uma vez: `./scripts/moderar.sh <banco> tirar-do-arquivo <ocorrencia_id> <operador>`. Não há volta por aqui.
   3. Se a pessoa perguntar, quem responde é uma pessoa da equipe.
 
 Há decisão que só uma pessoa responde. O roteiro está no documento interno.
@@ -543,18 +563,12 @@ Há decisão que só uma pessoa responde. O roteiro está no documento interno.
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
 Quando o prazo de 5 dias úteis do chamado de suporte expirar e nenhum e-mail tiver sido recebido na caixa postal:
 ```bash
-# Pelo UUID da ocorrência:
-psql -v ocorrencia_id="<uuid-da-ocorrencia>" \
-     -f supabase/operacao/fechar-chamado-sem-email.sql
+# Pelo UUID da ocorrência ou pelo protocolo curto (8 hexadecimais; se dois chamados abertos tiverem o mesmo, use o UUID):
+./scripts/moderar.sh <banco> fechar-chamado <uuid-da-ocorrencia>
+./scripts/moderar.sh <banco> fechar-chamado A1B2C3D4
 
-# Ou pelo protocolo curto (8 hexadecimais):
-psql -v protocolo_curto="A1B2C3D4" \
-     -f supabase/operacao/fechar-chamado-sem-email.sql
-
-# Opcionalmente, especificando outro resultado:
-psql -v ocorrencia_id="<uuid-da-ocorrencia>" \
-     -v resultado="atendido_por_outro_canal" \
-     -f supabase/operacao/fechar-chamado-sem-email.sql
+# Opcionalmente, com outro resultado:
+./scripts/moderar.sh <banco> fechar-chamado <uuid-da-ocorrencia> "atendido_por_outro_canal"
 ```
 
 ---
@@ -563,11 +577,7 @@ psql -v ocorrencia_id="<uuid-da-ocorrencia>" \
 
 O pedido de suporte feito pelo app sai 12 meses depois da resposta. Ele fica 5 anos quando está ligado a uma denúncia ou a um pedido da pessoa sobre os dados dela. O que é do mesmo turno de uma denúncia, o servidor reconhece sozinho. Os outros, marque ao responder:
 ```bash
-psql -v ocorrencia_id="<uuid-da-ocorrencia>" -v motivo="pedido_de_dados" -v operador_id="<uuid-do-operador>" <<'SQL'
-select privado.operacao_marcar_suporte(:'ocorrencia_id'::uuid, :'motivo', :'operador_id'::uuid);
-select ocorrencia_id, motivo, to_char(marcada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as marcada_em
-  from privado.suporte_guarda_longa where ocorrencia_id = :'ocorrencia_id'::uuid;
-SQL
+./scripts/moderar.sh <banco> marcar-suporte <uuid-da-ocorrencia> <uuid-do-operador> pedido_de_dados
 ```
 O `motivo` é `denuncia` ou `pedido_de_dados`.
 
@@ -623,53 +633,82 @@ O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art
 Ao responder às partes, use exclusivamente os modelos abaixo adaptando os campos entre colchetes. Mantenha tom formal, transparente e acolhedor.
 
 ### Modelo A: Suspensão de Conta (Notificação ao Usuário Suspenso)
+
+O motivo é o mesmo registrado no app.
+
 ```
 Assunto: [Frila] Notificação importante sobre sua conta
 
 Olá, [Nome do Usuário].
 
-Informamos que sua conta na plataforma Frila foi suspensa temporariamente com base nos Termos de Uso e nas Diretrizes da Comunidade (RN13).
+A sua conta no Frila foi suspensa em [data] porque descumpriu esta regra [das Regras da Comunidade / da seção 8 dos Termos de Uso]: [regra]. [O que foi visto, em uma frase, sem citar denúncia nem outra pessoa.]
 
-Motivo do registro: [Descrição objetiva e sem termos acusatórios da ocorrência].
+[Só se houve, para profissional: Os seus turnos futuros confirmados foram cancelados, sem contar como falta.]
+[Só se houve, para contratante: As vagas futuras do estabelecimento foram canceladas.]
 
-Turnos futuros que estavam confirmados foram cancelados para resguardar as partes envolvidas.
-
-Caso você discorde desta decisão, é possível apresentar contestação formal em até 5 dias úteis respondendo a este e-mail ou diretamente pela tela do aplicativo, anexando eventuais esclarecimentos ou comprovantes.
+Se você não concorda, conteste em até 5 dias úteis, pela tela de conta suspensa no app ou respondendo a este e-mail. Se tiver comprovante, mande por e-mail: a tela do app só recebe texto. Uma pessoa da equipe responde em até 5 dias úteis.
 
 Atenciosamente,
 Equipe Frila
+suporte@frilabr.com
 ```
 
 ### Modelo B: Contestação Acolhida (Reativação de Conta)
 ```
 Assunto: [Frila] Decisão sobre sua contestação: conta reativada
 
-Olá, [Nome do Usuário].
+Olá, [Nome].
 
-A Equipe Frila analisou os esclarecimentos e comprovantes enviados referentes à contestação do protocolo [Protocolo/ID].
+Uma pessoa da equipe analisou a sua contestação, [PROTOCOLO], e deu razão a você. A sua conta foi reativada, e você já pode usar o app.
 
-Concluímos pela reativação imediata da sua conta. Você já pode acessar o aplicativo e participar das oportunidades normalmente.
+[Só se houve: Os turnos e as vagas cancelados na suspensão não voltam sozinhos.]
 
-Agradecemos a colaboração e contamos com você para manter nossa comunidade segura.
-
-Atenciosamente,
 Equipe Frila
+suporte@frilabr.com
 ```
 
-### Modelo C: Moderação de Vaga (Diretriz 1.2)
+### Modelo C: Vaga ou texto ocultos (Diretriz 1.2)
+
+**Quando usar**
+- Quando a equipe oculta pelos comandos `ocultar` ou `ocultar-texto`, com ou sem denúncia comum. Eles não avisam a casa.
+- Nunca mande o C junto com o e-mail automático da mesma decisão.
+- Nunca cite denúncia, mesmo quando houve.
+- Não use em caso separado ou com aviso retido, em conteúdo com criança ou adolescente, imagem íntima ou violência contra a mulher. Esses seguem o caminho próprio.
+- Se a regra for `termos`, troque "das Regras da Comunidade" por "da seção 8 dos Termos de Uso".
+- Com turno próximo, responda à contestação antes do início dele.
+
+**C1, vaga oculta**
 ```
 Assunto: [Frila] Aviso sobre vaga publicada
 
-Olá, [Nome do Contratante].
+Olá, [Nome].
 
-Identificamos que a vaga "[Função] - [Local]" publicada recentemente continha termos ou instruções em desacordo com as Diretrizes da Comunidade (Diretriz 1.2 da App Store).
+A vaga de [função] do dia [data] saiu da lista do Frila porque descumpre esta regra das Regras da Comunidade: [regra]. [O que foi visto, em uma frase, sem citar denúncia nem pessoa.]
 
-Para manter a conformidade do ambiente, a vaga foi cancelada e os candidatos notificados.
+Ela não foi cancelada. Quem já estava confirmado continua confirmado, e as candidaturas já enviadas continuam pendentes. Enquanto estiver oculta, ela não recebe candidaturas novas e você não consegue escolher candidatos.
 
-Você pode cadastrar uma nova vaga a qualquer momento observando o padrão de comunicação e as orientações do aplicativo.
+Se ainda faltam profissionais, publique outra vaga com o texto corrigido, só com as posições que faltam.
 
-Atenciosamente,
+Se você não concorda, responda a este e-mail em até 5 dias úteis, contando por quê. Uma pessoa da equipe confere e responde em até 5 dias úteis. Se você tiver razão, a vaga deixa de ficar oculta.
+
 Equipe Frila
+suporte@frilabr.com
+```
+
+**C2, só o texto**
+```
+Assunto: [Frila] Aviso sobre vaga publicada
+
+Olá, [Nome].
+
+Tiramos da vaga de [função] do dia [data] os campos "Quem recebe o profissional no local", "Traje" e "Observações", porque o texto descumpre esta regra das Regras da Comunidade: [regra]. [O que foi visto, em uma frase, sem citar denúncia nem pessoa.]
+
+A vaga continua no ar, sem esses campos. As candidaturas e os turnos confirmados continuam valendo, mas essas pessoas também deixam de ver os campos. Se já há alguém confirmado, combine com essa pessoa quem vai recebê-la e o traje.
+
+Se você não concorda, responda a este e-mail em até 5 dias úteis, contando por quê. Uma pessoa da equipe confere e responde em até 5 dias úteis. Se você tiver razão, o texto volta.
+
+Equipe Frila
+suporte@frilabr.com
 ```
 
 ### Modelo D: Atendimento a Solicitação de Dados Pessoais (LGPD art. 18 / RF25)
@@ -685,10 +724,11 @@ Olá, [primeiro nome].
 
 Recebemos em [DATA DO PEDIDO] o seu pedido de [acesso / correção / exclusão / informação] dos seus dados pessoais no Frila (LGPD, art. 18). [UMA DAS RESPOSTAS ABAIXO]
 
-— Acesso: segue em anexo o arquivo com os dados ligados à sua conta, no mesmo formato da opção "Perfil → Exportar meus dados" do app. Ele mostra o que guardamos, para que usamos cada dado e por quanto tempo, como está na nossa Política de Privacidade (frilabr.com/privacidade).
-— Mais do que o arquivo traz: as decisões que atingiram a sua conta ou o seu conteúdo são estas: [LISTA, OU "nenhuma"]. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
+— Acesso: segue em anexo o arquivo com os dados ligados à sua conta, no mesmo formato da opção "aba Conta → Exportar meus dados" do app. Ele traz dados ligados à sua conta, mas não tudo o que o Frila guarda. Para que usamos cada dado e por quanto tempo está na nossa Política de Privacidade, no site do Frila.
+— Mais do que o arquivo traz, com decisões: As decisões da equipe que podemos informar são estas: [LISTA]. Esta resposta pode não trazer alguma decisão, como a que ainda está em conferência. Isso vale para todas as contas. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
+— Mais do que o arquivo traz, sem decisões: Não há decisão da equipe que possamos informar agora. Esta resposta pode não trazer alguma decisão, como a que ainda está em conferência. Isso vale para todas as contas. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
 — Correção: corrigimos [DADO] para [VALOR NOVO]. A mudança já aparece no app.
-— Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome e e-mail foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que a lei manda guardar, como explica a seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte.
+— Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome e e-mail foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que fica guardado pelos prazos da seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte. [Para quem tinha estabelecimento: Os dados do estabelecimento continuam guardados. Para pedir a exclusão deles, responda a este e-mail.]
 — Informação: [RESPOSTA OBJETIVA].
 
 Para proteger os seus dados, só respondemos ao e-mail cadastrado na conta. Se você não fez este pedido, responda a este e-mail.
@@ -710,7 +750,9 @@ Recebemos seu pedido de suporte referente ao turno [Data/Função] sob o protoco
 
 [Esclarecimento objetivo ou providência adotada pela Equipe Frila em relação à categoria reportada: endereço, atraso, conduta, segurança ou dúvidas gerais].
 
-Ressaltamos que os registros operacionais do turno foram atualizados conforme as diretrizes da plataforma. Se precisar de novos esclarecimentos, basta responder a este e-mail mantendo o protocolo no assunto.
+[Só se a equipe mudou mesmo o registro: Mudamos no registro do turno: [o que mudou].]
+
+Se precisar de novos esclarecimentos, basta responder a este e-mail mantendo o protocolo no assunto.
 
 Atenciosamente,
 Equipe Frila

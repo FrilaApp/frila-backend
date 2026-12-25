@@ -7,13 +7,13 @@
 -- ocorrência, nunca o alvo.
 --
 -- Uso no psql:
---   psql -v vaga_id="<uuid>" -v acao="ocultar" -v motivo="Termo ofensivo em observações" -v operador_id="<uuid-do-operador>" -f supabase/operacao/moderar-conteudo.sql
---   psql -v vaga_id="<uuid>" -v acao="reexibir" -v motivo="Denúncia improcedente após análise" -v operador_id="<uuid-do-operador>" -f supabase/operacao/moderar-conteudo.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v vaga_id="<uuid>" -v acao="ocultar" -v motivo="Termo ofensivo em observações" -v operador_id="<uuid-do-operador>" -f supabase/operacao/moderar-conteudo.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v vaga_id="<uuid>" -v acao="reexibir" -v motivo="Denúncia improcedente após análise" -v operador_id="<uuid-do-operador>" -f supabase/operacao/moderar-conteudo.sql
 
+\set ON_ERROR_STOP on
 \if :{?vaga_id}
 \else
-  \echo 'Erro: variável vaga_id ausente. Uso: -v vaga_id="<uuid>"'
-  \q
+  do $recusa$ begin raise exception 'variável vaga_id ausente. Uso: -v vaga_id="<uuid>"'; end $recusa$;
 \endif
 
 \if :{?acao}
@@ -23,14 +23,12 @@
 
 \if :{?motivo}
 \else
-  \echo 'Erro: variável motivo ausente. Uso: -v motivo="\'<motivo>\'"'
-  \q
+  do $recusa$ begin raise exception 'variável motivo ausente. Uso: -v motivo="''<motivo>''"'; end $recusa$;
 \endif
 
 \if :{?operador_id}
 \else
-  \echo 'Erro: variável operador_id ausente (uuid da conta do membro da Equipe Frila que executa). Uso: -v operador_id="<uuid>"'
-  \q
+  do $recusa$ begin raise exception 'variável operador_id ausente (uuid da conta do membro da Equipe Frila que executa). Uso: -v operador_id="<uuid>"'; end $recusa$;
 \endif
 
 begin;

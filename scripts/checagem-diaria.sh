@@ -310,7 +310,7 @@ if [ "$ALERTA_CRITICO" -gt 0 ]; then
   echo "  🔴 STATUS: VERMELHO — AÇÃO IMEDIATA NECESSÁRIA ($ALERTA_CRITICO alerta(s) crítico(s))"
   echo "  Recomendações do Plantão:"
   echo "    - Se jobs do cron falharam: consulte cron.job_run_details e docs/RUNBOOK-INCIDENTES.md."
-  echo "    - Se denúncias venceram pelo prazo do tipo (24 h; 5 dias úteis só para outro sem foto): acione imediatamente './scripts/moderar.sh pendentes 24'."
+  echo "    - Se denúncias venceram pelo prazo do tipo (24 h; 5 dias úteis só para outro sem foto): acione imediatamente './scripts/moderar.sh <serviço> pendentes 24' (o serviço do psql deste banco)."
   echo "    - Se filas pgmq retidas: verifique os workers de Edge Functions e secrets no Supabase."
   exit 1
 elif [ "$ALERTA_MODERADO" -gt 0 ]; then

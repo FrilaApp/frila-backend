@@ -9,7 +9,7 @@
 -- chamada_id (denúncia feita na chamada direta, CD-S13), categoria/motivo e prazo regulamentar calculado (SU-RF06, P6).
 --
 -- Uso no psql:
---   psql -f supabase/operacao/consultar-ocorrencias.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -f supabase/operacao/consultar-ocorrencias.sql
 --
 -- Para achar um chamado pelo protocolo curto, ou ver só o suporte aberto pelo app: supabase/operacao/equipe-frila.md, seção 2.
 --

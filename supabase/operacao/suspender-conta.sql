@@ -12,27 +12,25 @@
 -- ocorrência, nunca o alvo.
 --
 -- Uso no psql:
---   psql -v usuario_id="<uuid>" -v motivo="<motivo>" -v operador_id="<uuid-do-operador>" -f supabase/operacao/suspender-conta.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v usuario_id="<uuid>" -v motivo="<motivo>" -v operador_id="<uuid-do-operador>" -f supabase/operacao/suspender-conta.sql
 --
 -- Exemplo:
---   psql -v usuario_id="c7000000-0000-4000-8000-000000000001" -v motivo="Assédio verbal no turno, contra a seção 8 dos Termos de Uso." -v operador_id="<uuid-do-operador>" -f supabase/operacao/suspender-conta.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v usuario_id="c7000000-0000-4000-8000-000000000001" -v motivo="Assédio verbal no turno, contra a seção 8 dos Termos de Uso." -v operador_id="<uuid-do-operador>" -f supabase/operacao/suspender-conta.sql
 
+\set ON_ERROR_STOP on
 \if :{?usuario_id}
 \else
-  \echo 'Erro: variável usuario_id ausente. Uso: -v usuario_id="<uuid>"'
-  \q
+  do $recusa$ begin raise exception 'variável usuario_id ausente. Uso: -v usuario_id="<uuid>"'; end $recusa$;
 \endif
 
 \if :{?motivo}
 \else
-  \echo 'Erro: variável motivo ausente. Uso: -v motivo="<motivo>"'
-  \q
+  do $recusa$ begin raise exception 'variável motivo ausente. Uso: -v motivo="<motivo>"'; end $recusa$;
 \endif
 
 \if :{?operador_id}
 \else
-  \echo 'Erro: variável operador_id ausente (uuid da conta do membro da Equipe Frila que executa). Uso: -v operador_id="<uuid>"'
-  \q
+  do $recusa$ begin raise exception 'variável operador_id ausente (uuid da conta do membro da Equipe Frila que executa). Uso: -v operador_id="<uuid>"'; end $recusa$;
 \endif
 
 \echo 'A pessoa vai ler, no app e no arquivo dos dados dela:'
@@ -45,7 +43,7 @@ select :'motivo' as motivo_que_a_pessoa_le, privado.motivo_cita_denuncia(:'motiv
 select :'confirmo' = 'sim' as confirmado \gset
 \if :confirmado
 \else
-  \echo 'Nada mudou. Se o texto diz a regra e não cita ninguém, repita com -v confirmo="sim".'
+  \echo 'Nada mudou. Se o texto diz a regra e não cita ninguém, confirme: no moderar.sh, digite CONFIRMO; no psql, repita com -v confirmo="sim".'
   \q
 \endif
 
