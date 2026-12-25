@@ -6,13 +6,16 @@
 // 3. Numa transação só: anonimiza e cancela turnos via privado.excluir_conta(uuid) e apaga a
 //    credencial em auth.users. Ou sai a conta inteira, ou não sai nada.
 // 4. Se veio o código do "Entrar com a Apple", revoga os tokens em segundo plano (ver apple.ts).
+// 5. Se a exclusão parou porque a guarda da apuração não se gravou, avisa a equipe por e-mail (ver aviso.ts).
 //
 // Tudo até a resposta divide um prazo único, menor que os 15 s que os apps esperam.
 
 import postgres from "npm:postgres@3.4.4";
 import { validarFormatoBearer } from "../_compartilhado/auth.ts";
 import { comCors } from "../_compartilhado/cors.ts";
+import { avisarExclusaoParada, pecaSemGuarda } from "./aviso.ts";
 import { ConfigApple, identidadesApple, PRAZO_APPLE_MS, RegistroApple, revogarApple } from "./apple.ts";
+import type { Enviar } from "../enviar-email/provedor.ts";
 
 export interface Erro {
   code: string;
@@ -90,6 +93,7 @@ export interface HandlerDeps {
   timeoutMs?: number;
   apple?: ConfigApple;
   prazoAppleMs?: number;
+  enviar?: Enviar;
 }
 
 // Existe no runtime das Edge Functions; no Deno de teste, não.
@@ -328,8 +332,19 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     const res = await comTeto(exclusao, prazo);
     dadosExclusao = res.dados;
   } catch (err: unknown) {
-    // Passou do teto, mas ainda pode se concluir: se a conta sair, a ligação com a Apple sai também.
-    if (err instanceof SemRespostaDoBanco) runtime?.waitUntil(exclusao.then(desfazerApple, () => {}));
+    // A resposta é a mesma de qualquer outra falha, e não espera o aviso: nem o corpo nem a demora dizem o motivo.
+    const avisar = async (falha: unknown) => {
+      const g = pecaSemGuarda(falha);
+      if (g) await avisarExclusaoParada(userId, g.peca, g.verificada, deps?.enviar);
+    };
+    if (err instanceof SemRespostaDoBanco) {
+      // Passou do teto, mas ainda pode se concluir: se a conta sair, a ligação com a Apple sai também.
+      runtime?.waitUntil(exclusao.then(desfazerApple, avisar));
+    } else if (pecaSemGuarda(err)) {
+      const aviso = avisar(err);
+      runtime?.waitUntil(aviso);
+      if (!runtime) await aviso;
+    }
     return tratarErroBanco(err);
   }
 

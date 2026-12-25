@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-987';
-select plan(39);
+select plan(40);
 select set_config('privado.retencao', 'on', true);
 delete from public.ocorrencia;
 select set_config('privado.retencao', 'off', true);
@@ -23,11 +23,11 @@ create function pg_temp.lista(de int, ate int) returns text language sql as $$
 create function pg_temp.existem(de int, ate int) returns text language sql as $$
   select string_agg(right(o.id::text, 3), ',' order by o.id) from public.ocorrencia o where o.id between pg_temp.id(de) and pg_temp.id(ate) $$;
 
--- 1 é a equipe; 2 administra a casa 21, e 3, a 22; 11 a 18 são profissionais. Todas as vagas acabaram em 01/02/2027.
+-- 1 é a equipe, e 4, outra pessoa dela; 2 administra a casa 21, e 3, a 22; 11 a 18 são profissionais. Todas as vagas acabaram em 01/02/2027.
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em, criado_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Pessoa Sintética ' || n,
-       'c987-' || n || '@frila.test', '1990-01-01', '2026-11-13', now(), '2025-01-01' from unnest(array[1, 2, 3, 11, 12, 13, 14, 15, 16, 17, 18]) n;
-insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1));
+       'c987-' || n || '@frila.test', '1990-01-01', '2026-11-13', now(), '2025-01-01' from unnest(array[1, 2, 3, 4, 11, 12, 13, 14, 15, 16, 17, 18]) n;
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1)), (pg_temp.id(4));
 insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 18) n;
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
 select pg_temp.id(n), 'Casa 987 ' || n, '987000000001' || n, 'food_service', 'Rua Sintética 987', 'POINT(-47.8822 -15.7942)', 'Plano Piloto' from unnest(array[21, 22]) n;
@@ -160,10 +160,21 @@ insert into public.ocorrencia (id, tipo, autor_id, usuario_id, criada_em, resolv
   (pg_temp.id(801), 'suspensao', pg_temp.id(1), pg_temp.id(11), '2027-03-01', '2027-03-01', 'Agressão verbal'),
   (pg_temp.id(802), 'suspensao', pg_temp.id(1), pg_temp.id(11), '2027-03-02', '2027-03-02', 'Agressão verbal'),
   (pg_temp.id(803), 'suporte',   pg_temp.id(1), pg_temp.id(11), '2027-04-01', '2027-04-01', 'Reativação de conta: sintética');
-create temp table oe as select privado.operacao_marcar_ordem('ocorrencia', pg_temp.id(802), 'Ofício sintético 7', null, pg_temp.id(1)) as id;
+-- A 1 aplicou as suspensões: a ordem sobre uma delas é marcada e encerrada pela 4.
+create temp table oe as select privado.operacao_marcar_ordem('ocorrencia', pg_temp.id(802), 'Ofício sintético 7', null, pg_temp.id(4)) as id;
+create function pg_temp.recusa(sql text) returns text language plpgsql as $$
+begin
+  execute sql;
+  return 'passou';
+exception when others then
+  return (sqlerrm::jsonb) ->> 'code';
+end $$;
+select is(pg_temp.recusa(format('select privado.operacao_marcar_ordem(''ocorrencia'', %L, ''Ofício sintético 9'', null, %L)', pg_temp.id(802), pg_temp.id(1)))
+    || ' ' || pg_temp.recusa(format('select privado.operacao_encerrar_ordem(%L, %L)', (select id from oe), pg_temp.id(1))),
+  'sem_permissao sem_permissao', 'E0 quem aplicou a suspensão não marca nem encerra ordem sobre ela');
 select is(pg_temp.lista(801, 803), '801 sai, 802 ordem, 803 suspensao_guardada', 'E1 uma suspensão sai, a outra está presa, e a reativação espera por ela');
 select ok(privado.apagar_ocorrencias_vencidas() is not null and pg_temp.existem(801, 803) = '802,803', 'E2 sai só a primeira');
-select ok(privado.operacao_encerrar_ordem((select id from oe), pg_temp.id(1)) and privado.apagar_ocorrencias_vencidas() is not null and pg_temp.existem(801, 803) is null, 'E3 solta a segunda, saem ela e a reativação');
+select ok(privado.operacao_encerrar_ordem((select id from oe), pg_temp.id(4)) and privado.apagar_ocorrencias_vencidas() is not null and pg_temp.existem(801, 803) is null, 'E3 solta a segunda, saem ela e a reativação');
 
 select * from finish();
 rollback;
