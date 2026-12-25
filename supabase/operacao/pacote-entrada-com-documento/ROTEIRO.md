@@ -1,7 +1,7 @@
 # Pacote da entrada com CPF ou CNPJ para o real
 
 **Não aplicado. Nada aqui foi rodado fora de um banco local.** Aplicar, publicar a função, criar a chave e ligar nos
-apps são quatro atos separados, e cada um pede o ok de um sócio.
+apps são quatro atos separados, cada um com o seu ok. Criar a chave e ligar pedem um ok próprio do Cauê (ADR-004).
 
 O desenho, os limites medidos e a regra da chave estão no `frila-docs`, `arquitetura/ADR-004-login-por-documento.md`.
 
@@ -12,7 +12,8 @@ O desenho, os limites medidos e a regra da chave estão no `frila-docs`, `arquit
 | função `autenticar-senha` | Aceita CPF ou CNPJ no lugar do e-mail. Sem a chave no cofre, responde 503 a documento, e o e-mail segue igual. |
 
 **Não tem o apagamento da casa com CPF que fica sem ninguém** (`20261223050000` e `20261223060000`): é outro trabalho, com
-condições próprias e sem volta. Nenhum depende do outro.
+condições próprias e sem volta. Este pacote não depende dele; ele depende deste, porque troca uma função daqui. No real, ele
+tem de levar junto a `20261224249000`: a `20261223050000` recria a exclusão da conta e apagaria o que a `20261224246000` pôs lá.
 
 As duas primeiras (tempo de reenvio do código) entram porque a `20261216153000` depende delas. Se ficassem
 para depois, a `20261127051000` desfaria a configuração nova do app. O tempo de reenvio continua em 60 segundos.
@@ -71,7 +72,7 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
    `supabase functions deploy autenticar-senha --project-ref <ref> --use-api`. Sem o nome, a ferramenta publica todas.
 6. **Prova sem a chave,** com conta criada para isso: senha errada, aparelho novo com código, aparelho lembrado e sair,
    no iPhone e na web. Com um CPF inventado, a função responde 503.
-7. **PR espelho** das migrações aplicadas para a `main`.
+7. **PR espelho** das migrações aplicadas para a `main`, com os testes que mudam junto.
 
 ### Ligar (outro ato; não faz parte deste pacote)
 1. Criar a chave `documento_pepper` no cofre do real, uma vez, gerada sem aparecer na tela, com cópia no cofre de senhas da
@@ -104,28 +105,35 @@ Numa pilha local só sua (outro `project_id`, outras portas), com `supabase/` co
 ```bash
 ./scripts/ensaio-pacote-entrada-documento.sh <pasta da pilha>
 ```
-**24/12/2026, `main` em `1717949d` mais as migrações já no real, `develop` em `1291f648`: tudo certo.** Aplicar, recusar a
-segunda rodada, voltar e aplicar de novo; catálogo igual ao de antes depois de cada volta; as 37 migrações que ainda faltavam,
-por cima, dão o mesmo catálogo da `develop` do zero; testes do banco: 10.408 em 381 arquivos, com uma falha esperada (943,
-teste 3, que lê no histórico o SQL que só a ferramenta grava; é a mesma do #773).
+**24/12/2026, `main` em `f0224d16` mais a `20261220180000` (270 migrações, como o real), `develop` em `30a6c1a7`: tudo
+certo.** Aplicar, recusar a segunda rodada, voltar com o catálogo igual ao de antes e aplicar de novo; a chave liga, desliga e
+religa.
 
-A parte 2 foi ensaiada junto, só como ponto de partida: **sem a liberação ela recusa, com ou sem a parte 1, e nada muda no
-banco.** Liberada no ensaio, as 5 casas inventadas ficaram intactas aos 14 dias, foram apagadas aos 16 e voltaram pela cópia.
+**O pacote não usa nada da `develop` que o real não tem.** Só com ele por cima do banco como o real, o lint não acha função que
+aponte para o que não existe, e os 197 testes do documento passam. As 53 migrações que ainda faltavam, aplicadas depois, dão o
+mesmo catálogo da `develop` do zero, e os 11.577 testes do banco passam. Só a ordem das colunas de `vaga` é outra, com ou sem
+este pacote: o real recebeu a `20261224246000` antes da `20261224100000`.
 
-**Entrar com e-mail e senha** (`scripts/prova-entrada-email-senha.ts`, por HTTP): senha errada, aparelho novo com código,
-aparelho lembrado, cadastro sem documento e leitura da conta passaram em todos os estados abaixo. Medido com a
-`develop` em `b9f7aa2f`.
+**Testes da `main` com o pacote dentro:** 35 dos 8.855 deixam de passar, em 10 arquivos, porque conferem listas exatas: o campo
+`falta_documento` na conta, o recurso `documento_profissional_obrigatorio` e o `reenviar_otp_em_segundos` na configuração, a
+operação nova, o nome novo da função de exportação e o documento com pontuação, que passa a ser aceito. A `develop` já tem esses
+testes acertados: o PR espelho leva os dois juntos.
+
+**Entrar com e-mail e senha** (`scripts/prova-entrada-email-senha.ts`, por HTTP, sobre o banco como o real): senha errada,
+aparelho novo com código, aparelho lembrado, cadastro sem documento e leitura da conta passaram em todos os estados abaixo.
 
 | Banco | Função | Chave | Por documento |
 |---|---|---|---|
 | como o real | da `main` | não | 422 |
-| parte 1 | da `main` | não | 422 |
-| parte 1 | da `develop` | não | 503 |
-| parte 1 | da `develop` | sim | 401 |
-| parte 1, `desligar.sql` | da `develop` | nome trocado | 503 |
-| parte 1, `religar.sql` | da `develop` | sim | 401 |
-| partes 1 e 2 | da `develop` | sim | 401 |
-| as duas voltas | da `develop` | sim | 503 |
+| com o pacote | da `main` | não | 422 |
+| com o pacote | da `develop` | não | 503 |
+| com o pacote | da `develop` | sim | 401 |
+| com o pacote, `desligar.sql` | da `develop` | nome trocado | 503 |
+| com o pacote, `religar.sql` | da `develop` | sim | 401 |
+| depois do `voltar.sql` | da `develop` | sim | 503 |
+
+No mesmo banco, com a chave: informar o documento, cadastrar com ele e entrar com ele funcionam; documento de outra conta
+responde 409, e a sexta tentativa na hora, 429.
 
 Com a chave no cofre e sem as duas de envio, pedir a verificação de identidade foi recusado (`segredo_ausente`), sem
 gravar pedido.
