@@ -6,7 +6,9 @@
 --   * O código só vale depois de a equipe retirar, ou enquanto o caso segue separado. Decisão desfeita: o código sai. Apagado o caso,
 --     sobram o código, o mês em que foi criado e a data da última revisão. Continua sendo dado pessoal.
 --   * O código fica ligado só ao caso, em tabela própria. A foto barrada fica ligada ao código até a decisão, se houver pedido, ou até o
---     arquivo sair.
+--     arquivo sair. A que é parecida com conteúdo de um caso separado fica guardada pelo prazo do caso, mesmo decidida.
+--   * A barrada é sempre de uma pessoa, com a chave ligada ou não: nunca vai à automática, e só a liberação a publica.
+--   * Ligar repõe no preparo toda foto em análise sem conferência, e nada se publica sem ela. Desligar solta quem esperava.
 --   * A foto barrada é recusada e fica guardada, escondida, por até 72 horas, para a equipe registrar o pedido que chegou nas primeiras
 --     24. O pedido de revisão vai a uma pessoa da equipe.
 --   * A marca de barrada no registro é interna: a origem guardada é por onde a pessoa pediu.
@@ -79,6 +81,13 @@ create table privado.reenvio_confirmacao (
   confirmada_em timestamptz not null default privado.agora()
 );
 
+create table privado.foto_em_espera (
+  midia_id uuid primary key references privado.midia (id) on delete cascade,
+  desde    timestamptz not null default privado.agora()
+);
+comment on table privado.foto_em_espera is
+  'Foto cuja mensagem de moderação foi adiada por causa da comparação. Só estas são antecipadas quando o que as segurava se resolve.';
+
 alter table privado.revisao_de_foto add column barrada boolean not null default false;
 comment on column privado.revisao_de_foto.barrada is
   'Revisão de foto barrada. Interna: não sai no app, na exportação nem na resposta do suporte, porque revelaria a retirada.';
@@ -89,7 +98,8 @@ alter table privado.foto_barrada enable row level security;
 alter table privado.foto_conferida enable row level security;
 alter table privado.reenvio_confirmacao enable row level security;
 alter table privado.reenvio_limite enable row level security;
-revoke all on privado.codigo_de_reenvio, privado.codigo_do_caso, privado.foto_barrada, privado.foto_conferida, privado.reenvio_confirmacao, privado.reenvio_limite
+alter table privado.foto_em_espera enable row level security;
+revoke all on privado.codigo_de_reenvio, privado.codigo_do_caso, privado.foto_barrada, privado.foto_conferida, privado.reenvio_confirmacao, privado.reenvio_limite, privado.foto_em_espera
   from public, anon, authenticated, service_role;
 
 -- ── 2. A chave e a trava ──────────────────────────────────────────────────────
@@ -99,14 +109,36 @@ returns boolean language sql stable security definer set search_path to '' as $$
   select c.ligada from privado.denuncia_urgente_chave c where c.unica
 $$;
 
-create function privado.confirmar_reenvio(p_parte text)
+-- Lida sob trava por quem publica ou adia: ligar e desligar esperam quem já começou, e quem começa depois lê o valor novo.
+create function privado.reenvio_ligado_travado()
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  return (select c.ligada from privado.denuncia_urgente_chave c where c.unica for share);
+end $$;
+
+create function privado.cumprir_condicao_do_reenvio()
 returns void language plpgsql security definer set search_path to '' as $$
 begin
-  insert into privado.reenvio_confirmacao (parte) values (p_parte) on conflict (parte) do nothing;
   update privado.denuncia_urgente_condicao c set cumprida_em = privado.agora()
    where c.codigo = 'reenvio' and c.cumprida_em is null
      and (select count(*) from privado.reenvio_confirmacao) = 2 and exists (select 1 from privado.reenvio_limite);
 end $$;
+
+create function privado.confirmar_reenvio(p_parte text)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  insert into privado.reenvio_confirmacao (parte) values (p_parte) on conflict (parte) do nothing;
+  perform privado.cumprir_condicao_do_reenvio();
+end $$;
+
+create function privado.reenvio_ganhou_limite()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.cumprir_condicao_do_reenvio();
+  return null;
+end $$;
+create trigger reenvio_limite_com_valor after insert on privado.reenvio_limite
+  for each statement execute function privado.reenvio_ganhou_limite();
 
 -- Sem o limite, a condição deixa de estar cumprida.
 create function privado.reenvio_ficou_sem_limite()
@@ -118,11 +150,14 @@ end $$;
 create trigger reenvio_limite_sem_valor after delete on privado.reenvio_limite
   for each statement execute function privado.reenvio_ficou_sem_limite();
 
--- A moderar-midia a chama na primeira leitura de fila de cada execução: confirma que sabe comparar fotos e lê a chave.
+-- A moderar-midia a chama na primeira leitura de fila de cada execução: lê a chave e, só na primeira vez, confirma que sabe
+-- comparar fotos.
 create function privado.chave_do_reenvio()
 returns boolean language plpgsql security definer set search_path to '' as $$
 begin
-  perform privado.confirmar_reenvio('foto');
+  if not exists (select 1 from privado.reenvio_confirmacao r where r.parte = 'foto') then
+    perform privado.confirmar_reenvio('foto');
+  end if;
   return privado.reenvio_ligado();
 end $$;
 comment on function privado.chave_do_reenvio() is 'Confirma a parte de foto da condição reenvio e devolve se a chave está ligada. Só o service_role executa.';
@@ -223,7 +258,8 @@ end $$;
 comment on function privado.guardar_codigo_da_foto(uuid, text, text) is
   'Guarda o código da foto escondida. Só o service_role executa.';
 
--- Devolve à fila as fotos em análise que ninguém mais segura: antecipa a mensagem que espera, ou cria uma.
+-- Antecipa a mensagem de quem esperava por causa da comparação e já não tem o que esperar. Quem não esperava não é tocado: a
+-- mensagem pode estar em processamento.
 create function privado.soltar_fotos_que_esperam(p_midia uuid default null)
 returns void language plpgsql security definer set search_path to '' as $$
 declare
@@ -231,20 +267,45 @@ declare
 begin
   for v_n in
     select n.id, n.nova_analise_pedida_em is not null as reanalise
-      from privado.midia n
+      from privado.foto_em_espera w
+      join privado.midia n on n.id = w.midia_id
       left join privado.midia x on x.id = p_midia
-     where n.estado = 'em_analise' and n.tipo = 'foto_perfil'
+     where n.estado = 'em_analise'
        -- Com prazo vencendo, a foto espera ser apagada: não volta ao provedor.
        and n.expurgo_ate is null
        and (p_midia is null or (n.dono_tipo = x.dono_tipo and n.id <> x.id and coalesce(n.estabelecimento_id, n.dono_usuario_id) = coalesce(x.estabelecimento_id, x.dono_usuario_id)))
        and not (privado.reenvio_ligado() and privado.foto_espera_decisao(n.id))
        and not exists (select 1 from privado.revisao_de_foto r where r.midia_id = n.id and r.encerrada_em is null and (r.decisao is null or r.decisao = 'aprovada'))
   loop
+    delete from privado.foto_em_espera w where w.midia_id = v_n.id;
     perform pgmq.set_vt('moderacao_midia', q.msg_id, 0) from pgmq.q_moderacao_midia q where q.message ->> 'midia_id' = v_n.id::text;
     if not found then
       perform pgmq.send('moderacao_midia', jsonb_build_object('midia_id', v_n.id, 'reanalise', v_n.reanalise));
     end if;
   end loop;
+end $$;
+
+-- ── Preparo ──────────────────────────────────────────────────────────────────
+
+-- O preparo é quem lê a foto que não passa pela automática. Sem repetir a mensagem que já existe.
+create function privado.pedir_preparo(p_midia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  if not exists (select 1 from pgmq.q_foto_pessoa q where q.message ->> 'midia_id' = p_midia::text and q.message ->> 'acao' = 'preparar') then
+    perform pgmq.send('foto_pessoa', jsonb_build_object('midia_id', p_midia, 'acao', 'preparar'));
+  end if;
+end $$;
+
+-- Ao ligar: toda foto em análise sem conferência, por qualquer caminho, inclusive a aprovada que não foi publicada. A mensagem é
+-- sempre nova: a que já existe pode estar com uma execução que leu a chave desligada.
+create function privado.repor_preparo()
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  perform pgmq.send('foto_pessoa', jsonb_build_object('midia_id', m.id, 'acao', 'preparar'))
+     from privado.midia m
+    where m.tipo = 'foto_perfil' and m.estado = 'em_analise' and m.expurgo_ate is null
+      and not exists (select 1 from privado.foto_conferida f where f.midia_id = m.id)
+      and not exists (select 1 from privado.foto_barrada b where b.midia_id = m.id and b.liberada);
 end $$;
 
 create function privado.acompanhar_escondido()
@@ -269,7 +330,7 @@ begin
   if (new.devolvido_em is not null and old.devolvido_em is null) or (old.decisao = 'retirar' and new.decisao is distinct from 'retirar') then
     delete from privado.codigo_de_reenvio c using privado.codigo_do_caso k where k.escondido_id = new.id and c.id = k.codigo_id;
   end if;
-  if new.conteudo = 'foto_perfil' then
+  if new.conteudo = 'foto_perfil' and privado.reenvio_ligado() then
     perform privado.soltar_fotos_que_esperam(new.referencia);
   end if;
   return null;
@@ -300,6 +361,8 @@ begin
          -- O pedido de revisão da barrada é outro: o que já tinha sido pedido sobre esta foto não o gasta.
          nova_analise_pedida_em = null
    where m.id = p_midia and m.estado = 'em_analise';
+  -- A barrada é de uma pessoa: nenhuma mensagem automática sobrevive a ela.
+  perform pgmq.delete('moderacao_midia', q.msg_id) from pgmq.q_moderacao_midia q where q.message ->> 'midia_id' = p_midia::text;
   -- O caso com roteiro próprio voltou a aparecer: a equipe sabe na hora.
   perform privado.avisar_caso_separado(d.ocorrencia_id)
      from privado.codigo_do_caso k join privado.denuncia_detalhe d on d.escondido_id = k.escondido_id
@@ -318,20 +381,30 @@ begin
   if not exists (select 1 from privado.midia m where m.id = p_midia and m.estado = 'em_analise') then
     return 'segue';
   end if;
-  if not privado.reenvio_ligado() then
+  if not privado.reenvio_ligado_travado() then
     return 'segue';
   end if;
   if privado.ha_caso_separado_sem_codigo() then
     if p_msg is not null then
       perform pgmq.set_vt('moderacao_midia', p_msg, 120);
+      insert into privado.foto_em_espera (midia_id) values (p_midia) on conflict (midia_id) do nothing;
     end if;
     return 'espera';
   end if;
+  delete from privado.foto_em_espera w where w.midia_id = p_midia;
   insert into privado.foto_conferida (midia_id, exatos, marca) values (p_midia, p_exatos, v_marca)
   on conflict (midia_id) do update set exatos = excluded.exatos, marca = excluded.marca, conferida_em = privado.agora();
-  -- O pedido de revisão da barrada, e a que uma pessoa já liberou, não passam de novo pela comparação.
-  if exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia) then
+  -- A que uma pessoa liberou não passa de novo pela comparação.
+  if exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia and b.liberada) then
     return 'segue';
+  end if;
+  -- A barrada com pedido é de uma pessoa: não vai ao provedor, e não é barrada de novo aqui. A publicação compara se não houver liberação.
+  if exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia) then
+    if p_msg is null then
+      return 'segue';
+    end if;
+    perform pgmq.delete('moderacao_midia', p_msg);
+    return 'barrada';
   end if;
   -- A conferência automática não barra o que já é de uma pessoa, e a aprovada que espera publicar é relida na publicação.
   if privado.foto_e_da_pessoa(p_midia)
@@ -352,12 +425,12 @@ end $$;
 comment on function privado.conferir_foto(uuid, text[], text, bigint) is
   'Antes do provedor e antes da decisão de uma pessoa: espera, barra ou deixa seguir. Só o service_role executa.';
 
--- Se a foto ainda em análise casa com um código que vale agora, e não é a revisão da própria barrada.
+-- Se a foto ainda em análise casa com um código que vale agora, e ninguém a liberou.
 create function privado.codigo_da_conferida(p_midia uuid)
 returns uuid language sql stable security definer set search_path to '' as $$
   select privado.codigo_que_casa(f.exatos, f.marca)
     from privado.foto_conferida f
-   where f.midia_id = p_midia and not exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia)
+   where f.midia_id = p_midia and not exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia and b.liberada)
 $$;
 
 -- O fim da moderação automática, numa transação: trava do dono, relê chave, espera e código, e publica, recusa ou adia.
@@ -374,7 +447,8 @@ begin
   v_ativa := exists (select 1 from privado.midia m where m.id = p_midia and privado.travar_conta_da_foto(m.dono_usuario_id, m.estabelecimento_id));
   perform privado.travar_conteudo('foto_perfil', p_midia);
   select * into v_m from privado.midia m where m.id = p_midia for no key update;
-  if v_m.id is null or v_m.estado <> 'em_analise' or (p_aprovada and not v_ativa) or privado.foto_e_da_pessoa(p_midia) then
+  if v_m.id is null or v_m.estado <> 'em_analise' or (p_aprovada and not v_ativa) or privado.foto_e_da_pessoa(p_midia)
+     or exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia and not b.liberada) then
     perform pgmq.delete('moderacao_midia', p_msg);
     return 'mudou';
   end if;
@@ -384,11 +458,15 @@ begin
     perform pgmq.delete('moderacao_midia', p_msg);
     return 'recusada';
   end if;
-  if privado.reenvio_ligado() then
-    if privado.ha_caso_separado_sem_codigo() or privado.foto_espera_decisao(p_midia) then
+  if privado.reenvio_ligado_travado() then
+    -- Sem conferência feita com a chave ligada, não publica: a mensagem volta, e a função confere antes do provedor.
+    if privado.ha_caso_separado_sem_codigo() or privado.foto_espera_decisao(p_midia)
+       or not exists (select 1 from privado.foto_conferida f where f.midia_id = p_midia) then
       perform pgmq.set_vt('moderacao_midia', p_msg, 120);
+      insert into privado.foto_em_espera (midia_id) values (p_midia) on conflict (midia_id) do nothing;
       return 'espera';
     end if;
+    delete from privado.foto_em_espera w where w.midia_id = p_midia;
     v_codigo := privado.codigo_da_conferida(p_midia);
     if v_codigo is not null then
       perform privado.barrar_foto(p_midia, v_codigo);
@@ -418,6 +496,7 @@ returns trigger language plpgsql security definer set search_path to '' as $$
 begin
   if new.estado <> 'em_analise' then
     delete from privado.foto_conferida f where f.midia_id = new.id;
+    delete from privado.foto_em_espera w where w.midia_id = new.id;
   end if;
   if new.estado = 'expurgada' then
     delete from privado.foto_barrada b where b.midia_id = new.id;
@@ -427,8 +506,36 @@ end $$;
 create trigger midia_solta_o_que_se_leu after update of estado on privado.midia
   for each row when (old.estado is distinct from new.estado) execute function privado.soltar_o_que_se_leu();
 
--- A barrada igual à foto de um caso separado não é apagada: entra naquele caso e segue o prazo dele.
-create or replace function privado.foto_presa_a_caso(p_midia uuid)
+-- Última porta, para qualquer caminho de publicação: a barrada só sai com a liberação de uma pessoa, e com a chave ligada nada é
+-- publicado sem conferência. É erro, e não recusa em silêncio: a mensagem de quem tentou fica na fila.
+create function privado.publicar_so_conferida()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  if exists (select 1 from privado.foto_barrada b where b.midia_id = old.id and b.liberada) then
+    return new;
+  end if;
+  if exists (select 1 from privado.foto_barrada b where b.midia_id = old.id)
+     or (privado.reenvio_ligado_travado() and not exists (select 1 from privado.foto_conferida f where f.midia_id = old.id)) then
+    raise exception 'foto_sem_conferencia' using errcode = '55000';
+  end if;
+  return new;
+end $$;
+create trigger midia_publica_so_conferida before update of estado on privado.midia
+  for each row when (old.estado = 'em_analise' and new.estado = 'aprovada') execute function privado.publicar_so_conferida();
+
+-- A marca da barrada decide o caminho da revisão, por onde quer que o pedido nasça.
+create function privado.marcar_revisao_de_barrada()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  new.barrada := exists (select 1 from privado.foto_barrada b where b.midia_id = new.midia_id and not b.liberada);
+  return new;
+end $$;
+create trigger revisao_de_foto_de_barrada before insert on privado.revisao_de_foto
+  for each row execute function privado.marcar_revisao_de_barrada();
+
+-- A barrada igual à foto de um caso separado não é apagada: entra naquele caso e segue o prazo dele. Não impede a equipe de decidir
+-- a revisão dela, ao contrário da foto que tem caso próprio.
+create function privado.foto_presa_a_denuncia(p_midia uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select exists (
     select 1 from public.ocorrencia o
@@ -437,8 +544,17 @@ returns boolean language sql stable security definer set search_path to '' as $$
             or exists (select 1 from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id
                         where d.ocorrencia_id = o.id and e.conteudo = 'foto_perfil' and e.referencia = p_midia))
        and (o.resolvido_em is null or privado.denuncia_separada(o.id)))
-  or exists (select 1 from privado.foto_barrada b join privado.codigo_do_caso k on k.codigo_id = b.codigo_id
-              where b.midia_id = p_midia and privado.conteudo_separado(k.escondido_id))
+$$;
+
+create function privado.copia_de_caso_separado(p_midia uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.foto_barrada b join privado.codigo_do_caso k on k.codigo_id = b.codigo_id
+                  where b.midia_id = p_midia and privado.conteudo_separado(k.escondido_id))
+$$;
+
+create or replace function privado.foto_presa_a_caso(p_midia uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select privado.foto_presa_a_denuncia(p_midia) or privado.copia_de_caso_separado(p_midia)
 $$;
 
 -- ── 6. A equipe fica sabendo ──────────────────────────────────────────────────
@@ -451,11 +567,13 @@ declare
   v_n      int;
 begin
   -- Passado o teto, o conteúdo sem código não segura mais ninguém: uma pessoa confere.
-  select count(*) into v_n from privado.conteudo_escondido e
-   where e.conteudo = 'foto_perfil' and e.devolvido_em is null and (e.decisao = 'retirar' or privado.conteudo_separado(e.id))
-     and (e.codigo_falhou or (e.codigo_em is null and e.escondido_em <= v_agora - privado.teto_do_codigo()));
-  if privado.reenvio_ligado() and v_n > 0 and privado.emitir_alerta('reenvio_sem_codigo', v_n) then
-    v_avisos := v_avisos + 1;
+  if privado.reenvio_ligado() then
+    select count(*) into v_n from privado.conteudo_escondido e
+     where e.conteudo = 'foto_perfil' and e.devolvido_em is null and (e.decisao = 'retirar' or privado.conteudo_separado(e.id))
+       and (e.codigo_falhou or (e.codigo_em is null and e.escondido_em <= v_agora - privado.teto_do_codigo()));
+    if v_n > 0 and privado.emitir_alerta('reenvio_sem_codigo', v_n) then
+      v_avisos := v_avisos + 1;
+    end if;
   end if;
   -- Passadas 72 horas, o arquivo não pode mais existir, tenha a rotina pedido o apagamento ou não.
   select count(*) into v_n from privado.midia m
@@ -485,6 +603,7 @@ begin
     update privado.denuncia_urgente_condicao c set cumprida_em = null where c.codigo = 'reenvio';
   end if;
   perform privado.soltar_fotos_que_esperam();
+  delete from privado.foto_em_espera;
 end $$;
 
 -- ── 7. As funções que mudam num trecho ────────────────────────────────────────
@@ -530,6 +649,7 @@ $a$  return p_ligar;
 $a$,
 $b$  if p_ligar then
     perform privado.pedir_codigo(e.id) from privado.conteudo_escondido e where e.devolvido_em is null and e.codigo_em is null;
+    perform privado.repor_preparo();
   else
     perform privado.zerar_reenvio();
   end if;
@@ -538,9 +658,9 @@ $b$),
       -- A barrada vai a uma pessoa, e não de novo à mesma comparação.
       ('public.pedir_nova_analise_midia(uuid)'::regprocedure,
 $a$  perform pgmq.send('moderacao_midia', jsonb_build_object('midia_id', v_m.id, 'reanalise', true));$a$,
-$b$  if privado.reenvio_ligado() and exists (select 1 from privado.foto_barrada b where b.midia_id = v_m.id) then
-    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em, barrada)
-    values (v_m.id, v_m.dono_usuario_id, v_m.estabelecimento_id, 'nova_analise', v_m.nova_analise_pedida_em, true);
+$b$  if exists (select 1 from privado.foto_barrada b where b.midia_id = v_m.id) then
+    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em)
+    values (v_m.id, v_m.dono_usuario_id, v_m.estabelecimento_id, 'nova_analise', v_m.nova_analise_pedida_em);
     perform pgmq.send('foto_pessoa', jsonb_build_object('midia_id', v_m.id, 'acao', 'preparar'));
   else
     perform pgmq.send('moderacao_midia', jsonb_build_object('midia_id', v_m.id, 'reanalise', true));
@@ -565,12 +685,6 @@ $b$  if v_m.estado = 'expurgada' and v_m.motivo_codigo = 'conteudo_retirado' the
 
   if v_m.estado = 'expurgada' then
 $b$),
-      ('privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid)'::regprocedure,
-$a$    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em, registrada_por)
-    values (v_m.id, v_usuario, v_casa, 'suporte', v_chegou, operacao_registrar_pedido_de_foto.operador_id)$a$,
-$b$    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em, registrada_por, barrada)
-    values (v_m.id, v_usuario, v_casa, 'suporte', v_chegou, operacao_registrar_pedido_de_foto.operador_id,
-            exists (select 1 from privado.foto_barrada b where b.midia_id = v_m.id))$b$),
       -- A decisão de uma pessoa: aprovar pede a foto conferida, e confere o código de novo. Na barrada, é a decisão da revisão.
       ('privado.operacao_decidir_foto(uuid, text, text, text, uuid)'::regprocedure,
 $a$  update privado.revisao_de_foto r
@@ -590,19 +704,47 @@ $b$  -- Na barrada, a pessoa lê sempre o mesmo motivo: outro daria a entender q
   end if;
   if v_r.barrada then
     if v_pedido = 'aprovar' then
+      -- Liberada, sai também do caso com que se parecia.
       update privado.foto_barrada b set liberada = true, codigo_id = null where b.midia_id = v_midia;
-    else
+      update privado.midia m set guardada_pelo_caso = false where m.id = v_midia and m.guardada_pelo_caso;
+    elsif not privado.copia_de_caso_separado(v_midia) then
       delete from privado.foto_barrada b where b.midia_id = v_midia;
     end if;
   end if;
 
   update privado.revisao_de_foto r
      set decisao =$b$),
+      -- A foto que tem caso próprio é do caso; a parecida com a de um caso separado é decidida pela equipe.
+      ('privado.operacao_decidir_foto(uuid, text, text, text, uuid)'::regprocedure,
+$a$privado.foto_presa_a_caso(v_midia)$a$,
+$b$privado.foto_presa_a_denuncia(v_midia)$b$),
+      ('privado.publicar_foto_decidida(uuid)'::regprocedure,
+$a$privado.foto_presa_a_caso(p_midia)$a$,
+$b$privado.foto_presa_a_denuncia(p_midia)$b$),
+      ('privado.recusar_foto_da_pessoa(uuid, text, text)'::regprocedure,
+$a$privado.foto_presa_a_caso(p_midia)$a$,
+$b$privado.foto_presa_a_denuncia(p_midia)$b$),
+      -- Quem abre lê com o que a barrada se parece, e a conferência que falta é pedida: a decisão não fica sem saída.
+      ('privado.operacao_abrir_foto(uuid, uuid)'::regprocedure,
+$a$'origem', case when v_r.barrada then 'barrada' else v_r.origem end);$a$,
+$b$'origem', case when v_r.barrada then 'barrada' else v_r.origem end)
+    || case when privado.copia_de_caso_separado(v_midia) then jsonb_build_object('aviso', 'parecida com conteúdo de um caso separado') else '{}'::jsonb end;$b$),
+      ('privado.operacao_abrir_foto(uuid, uuid)'::regprocedure,
+$a$  insert into privado.revisao_de_foto_abertura (revisao_id, operador_id) values (v_r.id, v_op);$a$,
+$b$  insert into privado.revisao_de_foto_abertura (revisao_id, operador_id) values (v_r.id, v_op);
+  if privado.reenvio_ligado() and not exists (select 1 from privado.foto_conferida f where f.midia_id = v_midia) then
+    perform privado.pedir_preparo(v_midia);
+  end if;$b$),
       -- Ao publicar, relê decisão e código.
       ('privado.publicar_foto_decidida(uuid)'::regprocedure,
 $a$  update privado.revisao_de_foto r set publicada_em = privado.agora() where r.id = v_r;$a$,
-$b$  if privado.reenvio_ligado() then
+$b$  if privado.reenvio_ligado_travado() then
     if privado.ha_caso_separado_sem_codigo() or privado.foto_espera_decisao(p_midia) then
+      return 'espera';
+    end if;
+    if not exists (select 1 from privado.foto_conferida f where f.midia_id = p_midia)
+       and not exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia and b.liberada) then
+      perform privado.pedir_preparo(p_midia);
       return 'espera';
     end if;
     if privado.codigo_da_conferida(p_midia) is not null then
@@ -1093,7 +1235,9 @@ revoke all on function privado.reenvio_ligado(), privado.confirmar_reenvio(text)
   privado.codigo_vale(uuid), privado.codigo_que_casa(text[], bit), privado.teto_do_codigo(), privado.foto_espera_decisao(uuid), privado.ha_caso_separado_sem_codigo(),
   privado.pedir_codigo(uuid), privado.guardar_codigo_da_foto(uuid, text, text), privado.soltar_fotos_que_esperam(uuid), privado.acompanhar_escondido(),
   privado.barrar_foto(uuid, uuid), privado.conferir_foto(uuid, text[], text, bigint), privado.codigo_da_conferida(uuid), privado.concluir_foto(bigint, uuid, boolean, text, text),
-  privado.soltar_o_que_se_leu(), privado.vigiar_reenvio(), privado.zerar_reenvio(), privado.reenvio_ficou_sem_limite()
+  privado.soltar_o_que_se_leu(), privado.vigiar_reenvio(), privado.zerar_reenvio(), privado.reenvio_ficou_sem_limite(),
+  privado.reenvio_ligado_travado(), privado.cumprir_condicao_do_reenvio(), privado.reenvio_ganhou_limite(), privado.pedir_preparo(uuid), privado.repor_preparo(),
+  privado.publicar_so_conferida(), privado.marcar_revisao_de_barrada(), privado.foto_presa_a_denuncia(uuid), privado.copia_de_caso_separado(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function privado.chave_do_reenvio(), privado.guardar_codigo_da_foto(uuid, text, text), privado.conferir_foto(uuid, text[], text, bigint),
   privado.concluir_foto(bigint, uuid, boolean, text, text) to service_role;

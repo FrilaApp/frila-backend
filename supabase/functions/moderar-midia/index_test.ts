@@ -3409,8 +3409,41 @@ Deno.test("reenvio desligado: nada se lê, se calcula nem se confere, e a foto �
   semear(mundo, MIDIA_1, IMAGEM_BOA);
   mundo.filaCodigo.push({ msg_id: 7001, read_ct: 1, midia_id: MIDIA_2 });
   mundo.filaPessoa.push({ msg_id: 7002, midia_id: MIDIA_1, acao: "preparar" });
-  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
-  assertEquals([corpo.aprovadas, mundo.ordemDoReenvio, mundo.codigosRemovidos], [1, [], []]);
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  const lerFotos = deps.sqlClient!.lerFotosDaPessoa;
+  const pedidas: number[] = [];
+  deps.sqlClient!.lerFotosDaPessoa = (quantidade, visibilidade) => {
+    pedidas.push(quantidade);
+    return lerFotos(quantidade, visibilidade);
+  };
+  const { corpo } = await rodar(deps);
+  assertEquals([corpo.aprovadas, mundo.ordemDoReenvio, mundo.codigosRemovidos, mundo.conferencias.length, mundo.codigos.length], [1, [], [], 0, 0]);
+  // Uma leitura só, a da fila da pessoa, que já traz a chave.
+  assertEquals(pedidas.length, 1);
+});
+
+Deno.test("reenvio: o teste do provedor pedido por gente não faz chamada a mais ao banco", async () => {
+  const mundo = novoMundo();
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  let lidas = 0;
+  deps.sqlClient!.lerFotosDaPessoa = () => {
+    lidas += 1;
+    return Promise.resolve({ reenvio: false, mensagens: [] });
+  };
+  await rodar(deps, { acao: "testar" });
+  assertEquals([lidas, mundo.ordemDoReenvio, mundo.lerLoteArgs.length], [0, [], 0]);
+});
+
+Deno.test("reenvio: o preparo de foto que não é de uma pessoa e não serve sai da fila, sem recusar por esse caminho", async () => {
+  const mundo = novoMundo();
+  mundo.reenvio = true;
+  semear(mundo, MIDIA_1, new Uint8Array([1, 2, 3]));
+  mundo.fila = [];
+  mundo.filaPessoa.push({ msg_id: 7008, midia_id: MIDIA_1, acao: "preparar" });
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  deps.sqlClient!.recusarFotoDaPessoa = () => Promise.resolve("mudou");
+  await rodar(deps);
+  assertEquals([mundo.removidosDaPessoa, mundo.midias.get(MIDIA_1)!.estado], [[7008], "em_analise"]);
 });
 
 Deno.test("reenvio: a barrada e a que espera não vão ao provedor; a que segue é publicada pela função do banco", async () => {
@@ -3501,16 +3534,4 @@ Deno.test("reenvio: sem ler a chave, nenhuma fila é tocada", async () => {
   deps.sqlClient!.lerFotosDaPessoa = () => Promise.reject(new Error("banco fora"));
   const { resp } = await rodar(deps);
   assertEquals([resp.status, mundo.lerLoteArgs.length, mundo.chamadasStorage.length], [500, 0, 0]);
-});
-
-Deno.test("reenvio: o teste pedido por gente confirma a função sem ler foto nenhuma, para a chave poder voltar a ligar", async () => {
-  const mundo = novoMundo();
-  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
-  const pedidas: number[] = [];
-  deps.sqlClient!.lerFotosDaPessoa = (quantidade) => {
-    pedidas.push(quantidade);
-    return Promise.resolve({ reenvio: false, mensagens: [] });
-  };
-  await rodar(deps, { acao: "testar" });
-  assertEquals([pedidas, mundo.lerLoteArgs.length], [[0], 0]);
 });

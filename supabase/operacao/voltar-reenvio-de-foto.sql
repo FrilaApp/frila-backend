@@ -3,7 +3,7 @@
 --   psql -X -v ON_ERROR_STOP=1 -f supabase/operacao/voltar-reenvio-de-foto.sql
 --
 -- Antes: publique a versão anterior da moderar-midia. RECUSA se há código de reenvio (não se refaz, e o que foi retirado voltaria a
--- entrar) ou pedido de revisão de foto barrada (o registro de 5 anos se perderia). Para só parar de comparar, sem tirar nada,
+-- entrar), foto barrada que ainda se pode contestar ou que um caso guarda, ou pedido de revisão dela (o registro de 5 anos se perderia). Para só parar de comparar, sem tirar nada,
 -- desligue a chave: privado.mudar_denuncia_urgente(false, '<motivo>').
 begin;
 set local lock_timeout = '2s';
@@ -13,6 +13,10 @@ do $guarda$
 begin
   if exists (select 1 from privado.codigo_de_reenvio) then
     raise exception 'voltar_reenvio_de_foto: há código de reenvio guardado';
+  end if;
+  -- A linha sai com a decisão ou com o arquivo: enquanto existe, a pessoa ainda pode pedir, ou o caso guarda a foto.
+  if exists (select 1 from privado.foto_barrada b where not b.liberada) then
+    raise exception 'voltar_reenvio_de_foto: há foto barrada no prazo de revisão ou guardada por um caso';
   end if;
   if exists (select 1 from privado.revisao_de_foto r where r.barrada) then
     raise exception 'voltar_reenvio_de_foto: há pedido de revisão de foto barrada';
@@ -29,6 +33,9 @@ drop trigger conteudo_escondido_acompanha_decisao on privado.conteudo_escondido;
 drop trigger conteudo_escondido_solta_codigo on privado.conteudo_escondido;
 drop trigger midia_solta_o_que_se_leu on privado.midia;
 drop trigger reenvio_limite_sem_valor on privado.reenvio_limite;
+drop trigger reenvio_limite_com_valor on privado.reenvio_limite;
+drop trigger midia_publica_so_conferida on privado.midia;
+drop trigger revisao_de_foto_de_barrada on privado.revisao_de_foto;
 
 do $troca$
 declare
@@ -53,8 +60,13 @@ $a$  -- O arquivo da foto escondida só se apaga depois de lido, dentro do teto.
   if privado.foto_presa_a_caso(p_id) then$a$,
 $b$  if privado.foto_presa_a_caso(p_id) then$b$),
       ('privado.publicar_foto_decidida(uuid)'::regprocedure,
-$a$  if privado.reenvio_ligado() then
+$a$  if privado.reenvio_ligado_travado() then
     if privado.ha_caso_separado_sem_codigo() or privado.foto_espera_decisao(p_midia) then
+      return 'espera';
+    end if;
+    if not exists (select 1 from privado.foto_conferida f where f.midia_id = p_midia)
+       and not exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia and b.liberada) then
+      perform privado.pedir_preparo(p_midia);
       return 'espera';
     end if;
     if privado.codigo_da_conferida(p_midia) is not null then
@@ -65,6 +77,25 @@ $a$  if privado.reenvio_ligado() then
   end if;
   update privado.revisao_de_foto r set publicada_em = privado.agora() where r.id = v_r;$a$,
 $b$  update privado.revisao_de_foto r set publicada_em = privado.agora() where r.id = v_r;$b$),
+      ('privado.operacao_abrir_foto(uuid, uuid)'::regprocedure,
+$a$  insert into privado.revisao_de_foto_abertura (revisao_id, operador_id) values (v_r.id, v_op);
+  if privado.reenvio_ligado() and not exists (select 1 from privado.foto_conferida f where f.midia_id = v_midia) then
+    perform privado.pedir_preparo(v_midia);
+  end if;$a$,
+$b$  insert into privado.revisao_de_foto_abertura (revisao_id, operador_id) values (v_r.id, v_op);$b$),
+      ('privado.operacao_abrir_foto(uuid, uuid)'::regprocedure,
+$a$'origem', case when v_r.barrada then 'barrada' else v_r.origem end)
+    || case when privado.copia_de_caso_separado(v_midia) then jsonb_build_object('aviso', 'parecida com conteúdo de um caso separado') else '{}'::jsonb end;$a$,
+$b$'origem', case when v_r.barrada then 'barrada' else v_r.origem end);$b$),
+      ('privado.recusar_foto_da_pessoa(uuid, text, text)'::regprocedure,
+$a$privado.foto_presa_a_denuncia(p_midia)$a$,
+$b$privado.foto_presa_a_caso(p_midia)$b$),
+      ('privado.publicar_foto_decidida(uuid)'::regprocedure,
+$a$privado.foto_presa_a_denuncia(p_midia)$a$,
+$b$privado.foto_presa_a_caso(p_midia)$b$),
+      ('privado.operacao_decidir_foto(uuid, text, text, text, uuid)'::regprocedure,
+$a$privado.foto_presa_a_denuncia(v_midia)$a$,
+$b$privado.foto_presa_a_caso(v_midia)$b$),
       ('privado.operacao_decidir_foto(uuid, text, text, text, uuid)'::regprocedure,
 $a$  -- Na barrada, a pessoa lê sempre o mesmo motivo: outro daria a entender que houve algo além da foto.
   if v_r.barrada and v_pedido = 'recusar' and v_motivo <> 'foto_inadequada' then
@@ -81,8 +112,10 @@ $a$  -- Na barrada, a pessoa lê sempre o mesmo motivo: outro daria a entender q
   end if;
   if v_r.barrada then
     if v_pedido = 'aprovar' then
+      -- Liberada, sai também do caso com que se parecia.
       update privado.foto_barrada b set liberada = true, codigo_id = null where b.midia_id = v_midia;
-    else
+      update privado.midia m set guardada_pelo_caso = false where m.id = v_midia and m.guardada_pelo_caso;
+    elsif not privado.copia_de_caso_separado(v_midia) then
       delete from privado.foto_barrada b where b.midia_id = v_midia;
     end if;
   end if;
@@ -91,12 +124,6 @@ $a$  -- Na barrada, a pessoa lê sempre o mesmo motivo: outro daria a entender q
      set decisao =$a$,
 $b$  update privado.revisao_de_foto r
      set decisao =$b$),
-      ('privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid)'::regprocedure,
-$a$    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em, registrada_por, barrada)
-    values (v_m.id, v_usuario, v_casa, 'suporte', v_chegou, operacao_registrar_pedido_de_foto.operador_id,
-            exists (select 1 from privado.foto_barrada b where b.midia_id = v_m.id))$a$,
-$b$    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em, registrada_por)
-    values (v_m.id, v_usuario, v_casa, 'suporte', v_chegou, operacao_registrar_pedido_de_foto.operador_id)$b$),
       ('privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid)'::regprocedure,
 $a$  if v_m.estado = 'expurgada' and v_m.motivo_codigo = 'conteudo_retirado' then
     return jsonb_build_object('resultado', 'barrada_sem_arquivo', 'responda_assim', 'Recebemos o seu pedido de revisão dentro do prazo, mas o arquivo da foto já tinha sido apagado quando o registramos. Por isso, uma pessoa da equipe não consegue mais olhar essa foto. O atraso foi nosso, não seu. Você pode continuar a usar o app sem foto ou pôr outra foto no perfil quando quiser.');
@@ -116,9 +143,9 @@ $b$select m.id, coalesce(r.origem, 'nova_analise'),$b$),
 $a$(r.barrada or r.origem in ('suporte', 'suporte_sem_arquivo')$a$,
 $b$(r.origem in ('suporte', 'suporte_sem_arquivo')$b$),
       ('public.pedir_nova_analise_midia(uuid)'::regprocedure,
-$a$  if privado.reenvio_ligado() and exists (select 1 from privado.foto_barrada b where b.midia_id = v_m.id) then
-    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em, barrada)
-    values (v_m.id, v_m.dono_usuario_id, v_m.estabelecimento_id, 'nova_analise', v_m.nova_analise_pedida_em, true);
+$a$  if exists (select 1 from privado.foto_barrada b where b.midia_id = v_m.id) then
+    insert into privado.revisao_de_foto (midia_id, usuario_id, estabelecimento_id, origem, pedida_em)
+    values (v_m.id, v_m.dono_usuario_id, v_m.estabelecimento_id, 'nova_analise', v_m.nova_analise_pedida_em);
     perform pgmq.send('foto_pessoa', jsonb_build_object('midia_id', v_m.id, 'acao', 'preparar'));
   else
     perform pgmq.send('moderacao_midia', jsonb_build_object('midia_id', v_m.id, 'reanalise', true));
@@ -127,6 +154,7 @@ $b$  perform pgmq.send('moderacao_midia', jsonb_build_object('midia_id', v_m.id,
       ('privado.mudar_denuncia_urgente(boolean, text)'::regprocedure,
 $a$  if p_ligar then
     perform privado.pedir_codigo(e.id) from privado.conteudo_escondido e where e.devolvido_em is null and e.codigo_em is null;
+    perform privado.repor_preparo();
   else
     perform privado.zerar_reenvio();
   end if;
@@ -630,8 +658,8 @@ begin
   return v_alertas;
 end $function$;
 
-drop function privado.reenvio_ligado(), privado.confirmar_reenvio(text), privado.reenvio_ficou_sem_limite(), privado.chave_do_reenvio(), privado.travar_dono_da_foto(uuid), privado.dono_da_foto(uuid), privado.codigo_vale(uuid), privado.codigo_que_casa(text[], bit), privado.teto_do_codigo(), privado.foto_espera_decisao(uuid), privado.ha_caso_separado_sem_codigo(), privado.pedir_codigo(uuid), privado.guardar_codigo_da_foto(uuid, text, text), privado.soltar_fotos_que_esperam(uuid), privado.acompanhar_escondido(), privado.barrar_foto(uuid, uuid), privado.conferir_foto(uuid, text[], text, bigint), privado.codigo_da_conferida(uuid), privado.concluir_foto(bigint, uuid, boolean, text, text), privado.soltar_o_que_se_leu(), privado.vigiar_reenvio(), privado.zerar_reenvio();
-drop table privado.foto_conferida, privado.foto_barrada, privado.codigo_do_caso, privado.codigo_de_reenvio, privado.reenvio_confirmacao, privado.reenvio_limite;
+drop function privado.reenvio_ligado(), privado.reenvio_ligado_travado(), privado.cumprir_condicao_do_reenvio(), privado.confirmar_reenvio(text), privado.reenvio_ganhou_limite(), privado.reenvio_ficou_sem_limite(), privado.chave_do_reenvio(), privado.travar_dono_da_foto(uuid), privado.dono_da_foto(uuid), privado.codigo_vale(uuid), privado.codigo_que_casa(text[], bit), privado.teto_do_codigo(), privado.foto_espera_decisao(uuid), privado.ha_caso_separado_sem_codigo(), privado.pedir_codigo(uuid), privado.guardar_codigo_da_foto(uuid, text, text), privado.soltar_fotos_que_esperam(uuid), privado.pedir_preparo(uuid), privado.repor_preparo(), privado.acompanhar_escondido(), privado.barrar_foto(uuid, uuid), privado.conferir_foto(uuid, text[], text, bigint), privado.codigo_da_conferida(uuid), privado.concluir_foto(bigint, uuid, boolean, text, text), privado.soltar_o_que_se_leu(), privado.publicar_so_conferida(), privado.marcar_revisao_de_barrada(), privado.foto_presa_a_denuncia(uuid), privado.copia_de_caso_separado(uuid), privado.vigiar_reenvio(), privado.zerar_reenvio();
+drop table privado.foto_em_espera, privado.foto_conferida, privado.foto_barrada, privado.codigo_do_caso, privado.codigo_de_reenvio, privado.reenvio_confirmacao, privado.reenvio_limite;
 alter table privado.conteudo_escondido drop column codigo_em, drop column codigo_falhou;
 alter table privado.revisao_de_foto drop column barrada;
 select pgmq.drop_queue('codigo_de_foto');

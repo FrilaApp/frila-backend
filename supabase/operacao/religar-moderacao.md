@@ -87,7 +87,9 @@ on conflict (unico) do update set distancia = excluded.distancia, gravado_em = n
 SQL
 ```
 
-**Religar a denúncia urgente.** Desligar a chave esquece a confirmação de que a `moderar-midia` sabe comparar fotos. Antes de religar, rode `select privado.testar_moderacao();` (ou espere a função processar uma fila): só então a condição `reenvio` volta a ficar cumprida.
+**Religar a denúncia urgente.** Desligar a chave esquece a confirmação de que a `moderar-midia` sabe comparar fotos. Antes de religar, a função precisa processar uma fila (uma foto mandada pelo app de teste basta): só então a condição `reenvio` volta a ficar cumprida. O `testar_moderacao` não confirma.
+
+**Ao ligar.** Toda foto em análise sem conferência volta ao preparo, inclusive a aprovada que ainda não foi publicada. Nada é publicado antes de conferido, e a aprovação de uma pessoa responde `foto_nao_conferida` enquanto isso, por alguns minutos. A foto que o preparo não consegue ler só pode ser recusada.
 
 **Parar à mão:** `select privado.parar_moderacao();`
 

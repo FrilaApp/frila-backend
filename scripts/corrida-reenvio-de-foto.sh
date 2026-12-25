@@ -2,6 +2,7 @@
 # Corridas do reenvio de foto (20261225190000), com duas conexões de verdade, só no banco local. A conclusão da foto nova corre contra o
 # que mexe na anterior, nas duas ordens. Em nenhuma fica a anterior escondida com a nova publicada, nem duas no ar, nem há travamento.
 #   A. × a denúncia que esconde   B. × a devolução   C. × a decisão de retirar   D. × a exclusão da conta: quem exclui antes não tem a foto publicada
+#   E. ligar a chave × a publicação, pela automática e pela pessoa: depois de ligada, nada é publicado sem conferência
 # Uso: [DB_CONTAINER=…] [RODADAS=10] ./scripts/corrida-reenvio-de-foto.sh
 set -uo pipefail
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
@@ -14,6 +15,7 @@ falhas=0
 falhou() { printf '  ✗ %s\n' "$1"; falhas=$((falhas + 1)); }
 antes_chave=$(um "select ligada from privado.denuncia_urgente_chave") || { echo "sem banco local em $DB" >&2; exit 2; }
 antes_recurso=$(um "select foto_de_perfil from privado.configuracao_app limit 1")
+antes_condicoes=$(um "select coalesce(string_agg(quote_literal(codigo), ','), '''''') from privado.denuncia_urgente_condicao where cumprida_em is not null")
 
 limpar() {
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $MARCA" >&2
@@ -29,6 +31,8 @@ delete from pgmq.q_expurgo_midia where message ->> 'verificacao_id' in (select i
 delete from privado.denuncia_detalhe where ocorrencia_id in (select id from casos);
 delete from privado.conteudo_escondido where referencia in (select id from fotos);
 delete from privado.foto_conferida where midia_id in (select id from fotos);
+delete from privado.foto_em_espera where midia_id in (select id from fotos);
+delete from privado.revisao_de_foto where midia_id in (select id from fotos);
 delete from public.ocorrencia where id in (select id from casos);
 delete from privado.midia where id in (select id from fotos);
 delete from privado.conta_equipe where usuario_id in (select id from gente);
@@ -36,6 +40,7 @@ delete from public.notificacao where usuario_id in (select id from gente);
 delete from public.profissional where usuario_id in (select id from gente);
 delete from public.usuario where id in (select id from gente);
 update privado.denuncia_urgente_chave set ligada = '$antes_chave';
+update privado.denuncia_urgente_condicao set cumprida_em = null where codigo not in ($antes_condicoes);
 update privado.configuracao_app set foto_de_perfil = '${antes_recurso:-f}';
 commit;
 SQL
@@ -86,6 +91,7 @@ montar() { # <aprovada|escondida>
   VELHA=$(foto "$DONO" aprovada)
   [ "$1" != escondida ] || denunciar "$VELHA" 0 | psql >/dev/null
   NOVA=$(foto "$DONO" em_analise)
+  um "select privado.conferir_foto('$NOVA', array[repeat('c', 64)], null)" >/dev/null
   MSG=$(um "select * from pgmq.send('moderacao_midia', jsonb_build_object('midia_id', '$NOVA'))")
 }
 estado() { um "select estado from privado.midia where id = '$1'"; }
@@ -124,4 +130,40 @@ corrida "conclusão × devolução" escondida devolver velha "fim=espera,aprovad
 corrida "conclusão × retirada" escondida retirar velha "fim=espera,removida,em_analise" "fim=espera,ocultada,em_analise"
 # Quem exclui a conta antes não tem a foto publicada. A que já estava no ar, a rotina diária apaga depois.
 corrida "conclusão × exclusão da conta" aprovada excluir dono "fim=publicada,removida,aprovada" "fim=mudou,aprovada,em_analise"
+# A foto entra com a chave desligada, sem conferência. Quem publica antes de ligar, publica; quem chega com a ligação em curso
+# espera por ela, lê a chave ligada e não publica.
+ligar() {
+  echo "begin; update privado.denuncia_urgente_condicao set cumprida_em = now() where cumprida_em is null;
+        select privado.mudar_denuncia_urgente(true, 'corrida do reenvio'); select pg_sleep($1); commit;"
+}
+ligar_contra() { # <nome> <auto|pessoa>
+  local nome="$1" via="$2" antes=$falhas rodada fim quer
+  for rodada in $(seq 1 "$RODADAS"); do
+    um "update privado.denuncia_urgente_chave set ligada = false" >/dev/null
+    DONO=$(pessoa)
+    NOVA=$(foto "$DONO" em_analise)
+    if [ "$via" = auto ]; then
+      MSG=$(um "select * from pgmq.send('moderacao_midia', jsonb_build_object('midia_id', '$NOVA'))")
+      publica="select 'fim=' || privado.concluir_foto($MSG, '$NOVA', true)"
+    else
+      um "insert into privado.revisao_de_foto (midia_id, usuario_id, origem, pedida_em, decisao, motivo, decidida_por, decidida_em)
+          values ('$NOVA', '$DONO', 'nova_analise', now(), 'aprovada', 'sem_problema', '$EQUIPE', now())" >/dev/null
+      publica="select 'fim=' || privado.publicar_foto_decidida('$NOVA')"
+    fi
+    if (( rodada % 2 )); then
+      echo "begin; $publica; select pg_sleep(0.5); commit;" | psql > "$TMP/um" 2>&1 & sleep 0.2; ligar 0 | psql > "$TMP/dois" 2>&1 &
+      quer="fim=publicada,aprovada,0"
+    else
+      ligar 0.5 | psql > "$TMP/dois" 2>&1 & sleep 0.2; echo "begin; $publica; commit;" | psql > "$TMP/um" 2>&1 &
+      quer="fim=espera,em_analise,1"
+    fi
+    wait
+    fim="$(grep -o 'fim=[a-z]*' "$TMP/um"),$(estado "$NOVA"),$(um "select least(count(*), 1) from pgmq.q_foto_pessoa where message ->> 'midia_id' = '$NOVA' and message ->> 'acao' = 'preparar'")"
+    if grep -q '^ERROR' "$TMP/um" "$TMP/dois"; then falhou "$nome, rodada $rodada: erro"; cat "$TMP/um" "$TMP/dois" >&2; continue; fi
+    [ "$fim" = "$quer" ] || falhou "$nome, rodada $rodada: $fim (queria $quer)"
+  done
+  [ "$falhas" = "$antes" ] && echo "✓ $nome: $RODADAS disputas, como esperado e sem travamento"
+}
+ligar_contra "ligar × publicação da automática" auto
+ligar_contra "ligar × publicação da decidida" pessoa
 exit $((falhas > 0))

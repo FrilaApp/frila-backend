@@ -230,8 +230,9 @@ O pedido de revisão dela, pelo app ou pelo suporte, entra na mesma fila da seç
 
 - `foto-aprovar`: foi engano. Aquela foto é publicada; o código continua valendo para as outras.
 - `foto-recusar`: é a última palavra nela. O motivo é sempre `foto_inadequada`, e o arquivo sai 24 horas depois.
+- O pedido da barrada vai sempre a uma pessoa, também com a chave desligada: a conferência automática não a publica.
 - Na resposta à pessoa e no registro que ela pedir, nada diz que a foto foi barrada: vale "nova análise no app" ou "pedido ao suporte", conforme por onde ela pediu, e "foto inadequada para o perfil".
-- A barrada igual à foto de um caso separado não é apagada: segue o prazo do caso.
+- A barrada igual à foto de um caso separado não é apagada: segue o prazo do caso. A revisão dela se decide como as outras. `foto-ver` mostra o aviso `parecida com conteúdo de um caso separado`, que é só para quem decide. Mantida a recusa, o arquivo fica até o caso sair; aprovada, ela sai do caso e é publicada.
 
 Ao aprovar qualquer outra foto, o servidor confere de novo: `foto_nao_conferida` quer dizer que a fila ainda não leu o arquivo (espere alguns minutos); a resposta `barrada` quer dizer que uma igual foi retirada no meio, e a foto foi barrada.
 

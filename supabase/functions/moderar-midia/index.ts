@@ -1212,7 +1212,9 @@ async function fotosDaPessoa(
       const analise = sanitizarJpeg(original);
       const recusar = async (codigo: MotivoCodigo): Promise<void> => {
         const resultado = await sqlClient.recusarFotoDaPessoa(midia.id, codigo, MOTIVOS_RECUSA[codigo]);
-        if (resultado === "mudou") return; // a próxima leitura trata, pelo estado em que ela ficou
+        // A próxima leitura trata, pelo estado em que ela ficou. Com o reenvio ligado há preparo de foto da automática: a que não
+        // é de uma pessoa não se recusa por aqui, e o preparo sai.
+        if (resultado === "mudou" && (midia.daPessoa || !reenvio)) return;
         if (resultado === "recusada") contagem.recusadas += 1;
         await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
       };
@@ -1502,11 +1504,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return resposta(500, { code: "erro_configuracao", message: "erro_configuracao", details: null });
     }
 
-    if (testar) {
-      // O teste pedido por gente também confirma o reenvio: sem fila a ler, é assim que a chave volta a poder ligar.
-      await sqlClient.lerFotosDaPessoa(0, VISIBILIDADE_SEGUNDOS).catch(() => {});
-      return await testarProvedor(sqlClient, provedor, mesDe(agora()), tetoMensal);
-    }
+    if (testar) return await testarProvedor(sqlClient, provedor, mesDe(agora()), tetoMensal);
 
     let lote = LOTE_PADRAO;
     if (typeof corpo.lote === "number" && Number.isFinite(corpo.lote)) {
