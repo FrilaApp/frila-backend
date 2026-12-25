@@ -94,7 +94,7 @@ update privado.configuracao_app set foto_de_perfil = false;
 select is(jsonb_array_length(public.minhas_midias()), 1, 'lista mesmo com recurso desligado');
 select is(public.remover_midia((resposta->>'midia_id')::uuid)->>'estado', 'removida', 'remove mesmo desligado') from upload;
 select is(public.remover_midia((resposta->>'midia_id')::uuid)->>'estado', 'removida', 'remoção idempotente') from upload;
-select ok(not (public.minhas_midias()->0 ?| array['storage_path','motivo_codigo','dono_usuario_id']), 'API não vaza campos internos');
+select ok(not (public.remover_midia((resposta->>'midia_id')::uuid) ?| array['storage_path','motivo_codigo','dono_usuario_id']), 'API não vaza campos internos') from upload;
 update privado.configuracao_app set foto_de_perfil = true;
 select is(public.confirmar_upload_midia((resposta->>'midia_id')::uuid)->>'estado', 'removida', 'confirmar não reabre removida') from upload;
 insert into auth.users(id,email) values

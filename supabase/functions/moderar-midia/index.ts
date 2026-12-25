@@ -15,9 +15,15 @@
 //    EOI, sem recodificar. Só se algo mudou, grava o resultado em `storage_path` (RN15): uma vez por foto.
 // 5. Recodifica o original e gera a miniatura, em memória, e chama o provedor. Se ele FALHA, a foto volta
 //    à fila com espera crescente e nada é regravado; esgotados os envios
-//    (`privado.foto_tem_envio_disponivel`), vira `nao_publicada` com motivo `nao_analisada`.
+//    (`privado.foto_tem_envio_disponivel`), vira `nao_publicada` com motivo `nao_analisada`. Com nova análise
+//    pedida, ela não é encerrada: sai da fila e espera uma pessoa.
 // 6. Com o veredito guardado no banco, grava a miniatura (`perfil/<midia_id>_thumb.jpg`), depois o original,
 //    e só então marca `aprovada`. Se o Storage falhar aqui, a próxima rodada refaz só a gravação.
+//
+// Com nova análise pedida o arquivo enviado não é regravado, porque pode estar guardado por um caso: a saída é só a
+// miniatura, criada se ainda não existir (`x-upsert: false`, que o Storage garante sem janela entre olhar e gravar).
+// Antes de qualquer gravação, a foto é relida: se já não está em análise, ou passou a esperar uma nova, nada é gravado.
+// Publicação: a migração 20261225170000 vai antes desta função.
 //
 // FALHA FECHADA. Qualquer dúvida mantém `em_analise`: nada é publicado e a mensagem NÃO sai
 // da fila, voltando quando a visibilidade expira. Vale para erro de rede, de Storage, de
@@ -596,6 +602,12 @@ export interface MidiaModeracao {
   storage_path: string;
   estado: string;
   veredito: VereditoGuardado | null;
+  /** Trocada com denúncia aberta: está `removida` para a pessoa, e os arquivos ficam até o caso fechar. */
+  guardada?: boolean;
+  /** Com nova análise pedida pela pessoa: o arquivo enviado não se regrava. */
+  novaAnalise?: boolean;
+  /** Há denúncia aberta ou caso separado sobre a foto. */
+  presaACaso?: boolean;
 }
 
 export type ReservaChamada = "ok" | "teto_mensal" | "limite_foto" | "parada" | "em_andamento" | "esgotada";
@@ -623,7 +635,7 @@ export type SqlTag = (
 
 /**
  * Chama `privado.reservar_envio_da_foto`: confere a chave, o teto do mês e os envios da foto, grava o
- * consumo e marca o aviso, tudo na mesma transação. Em `esgotada`, o banco já encerrou a foto.
+ * consumo e marca o aviso, tudo na mesma transação. Em `esgotada`, o banco já tirou a foto da fila.
  */
 export async function reservarViaFuncao(
   sql: SqlTag,
@@ -689,7 +701,7 @@ export async function confirmarAvisoViaFuncao(
 export interface ResultadoFalha {
   parada: boolean;
   avisar: boolean;
-  /** Os envios da foto se esgotaram: ela virou `nao_publicada` e saiu da fila. */
+  /** Os envios da foto se esgotaram e ela saiu da fila: virou `nao_publicada` ou, com nova análise, espera uma pessoa. */
   encerrada: boolean;
 }
 
@@ -844,7 +856,8 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
     },
     async obterMidia(id) {
       const res = await sql`
-        select m.id::text as id, m.storage_path, m.estado, v.aprovada, v.hash_entrada, v.hash_saida
+        select m.id::text as id, m.storage_path, m.estado, m.guardada_pelo_caso, v.aprovada, v.hash_entrada, v.hash_saida,
+               m.nova_analise_pedida_em is not null as nova_analise, privado.foto_presa_a_caso(m.id) as presa
           from privado.midia m
           left join privado.moderacao_veredito v on v.midia_id = m.id
          where m.id = ${id}::uuid
@@ -854,6 +867,9 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
         id: String(res[0].id),
         storage_path: String(res[0].storage_path),
         estado: String(res[0].estado),
+        guardada: res[0].guardada_pelo_caso === true,
+        novaAnalise: res[0].nova_analise === true,
+        presaACaso: res[0].presa === true,
         veredito: res[0].hash_entrada === null ? null : {
           aprovada: res[0].aprovada === true,
           hashEntrada: String(res[0].hash_entrada),
@@ -1014,12 +1030,16 @@ async function baixarObjeto(ctx: ContextoStorage, caminho: string): Promise<Uint
   }
 }
 
-async function gravarObjeto(ctx: ContextoStorage, caminho: string, bytes: Uint8Array): Promise<void> {
+/**
+ * Grava o objeto. Sem `sobrescrever`, o que já existe fica como está e a resposta é `false`: quem recusa é o Storage,
+ * na própria gravação.
+ */
+async function gravarObjeto(ctx: ContextoStorage, caminho: string, bytes: Uint8Array, sobrescrever = true): Promise<boolean> {
   let resp: Response;
   try {
     resp = await ctx.fetchFn(urlObjeto(ctx, caminho), {
       method: "POST",
-      headers: { ...cabecalhosStorage(ctx), "Content-Type": "image/jpeg", "x-upsert": "true" },
+      headers: { ...cabecalhosStorage(ctx), "Content-Type": "image/jpeg", "x-upsert": String(sobrescrever) },
       body: bytes as unknown as BodyInit,
       signal: AbortSignal.timeout(TIMEOUT_REDE_MS),
     });
@@ -1027,10 +1047,20 @@ async function gravarObjeto(ctx: ContextoStorage, caminho: string, bytes: Uint8A
     throw new FalhaTransitoria("storage_indisponivel", 0, "storage");
   }
   if (!resp.ok) {
-    await resp.body?.cancel().catch(() => {});
+    const corpo = await resp.text().catch(() => "");
+    // A API do Storage responde 400 com `Duplicate` no corpo; aceita 409 também.
+    if (!sobrescrever && (resp.status === 409 || (resp.status === 400 && corpo.includes("Duplicate")))) return false;
     throw new FalhaTransitoria("storage_upload", resp.status, "storage");
   }
   await resp.body?.cancel().catch(() => {});
+  return true;
+}
+
+/** A foto que saiu não fica com arquivo; a de um caso fica, mesmo que a denúncia tenha chegado depois da saída. */
+function apagaOQueFoiGravado(atual: MidiaModeracao | null): boolean {
+  if (!atual) return true;
+  if (atual.presaACaso) return false;
+  return (atual.estado === "removida" && !atual.guardada) || atual.estado === "expurgada";
 }
 
 async function removerObjetoMelhorEsforco(ctx: ContextoStorage, caminho: string): Promise<void> {
@@ -1250,7 +1280,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       if (!mudou) {
         // Se a foto foi removida pelo titular ou expurgada, limpa o que foi gravado
         const atual = await sqlClient.obterMidia(msg.midia_id);
-        if (!atual || atual.estado === "removida" || atual.estado === "expurgada") {
+        if (apagaOQueFoiGravado(atual)) {
           for (const caminho of objetosParaLimpar) await removerObjetoMelhorEsforco(ctx, caminho);
         }
         await sairDaFila(msg.msg_id);
@@ -1260,9 +1290,11 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return "recusada";
     };
 
-    const avisarEsgotada = (midiaId: string): Desfecho => {
-      alerta({ evento: "moderacao_esgotada_nao_publicada", provedor: provedor.nome, midia_id: midiaId });
-      return "nao_publicada";
+    const avisarEsgotada = (msg: MensagemModeracao): Desfecho => {
+      // Com nova análise pedida, o banco não encerra a foto.
+      const evento = msg.reanalise ? "moderacao_esgotada_espera_pessoa" : "moderacao_esgotada_nao_publicada";
+      alerta({ evento, provedor: provedor.nome, midia_id: msg.midia_id });
+      return msg.reanalise ? "ignorada" : "nao_publicada";
     };
 
     const avisarParada = (configuracao: boolean, status: number): void =>
@@ -1323,7 +1355,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         }
       }
       if (reserva === "em_espera") throw new LoteInterrompido(false);
-      if (reserva === "esgotada") return avisarEsgotada(msg.midia_id);
+      if (reserva === "esgotada") return avisarEsgotada(msg);
       // Outra execução espera a resposta do provedor para esta mesma foto.
       if (reserva === "em_andamento") throw new FalhaTransitoria("envio_em_andamento", 0);
       if (reserva === "teto_mensal") {
@@ -1401,15 +1433,33 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       }
 
       const caminhoThumb = caminhoMiniatura(midia.id);
-      const gravados: string[] = jaGravada ? [caminhoThumb, midia.storage_path] : [];
+      const gravados: string[] = jaGravada && !midia.novaAnalise ? [caminhoThumb, midia.storage_path] : [];
       const gravar = async (caminho: string, bytes: Uint8Array): Promise<void> => {
         gravados.push(caminho); // antes: gravação com resposta perdida também precisa de limpeza
         await gravarObjeto(ctx, caminho, bytes);
       };
+      /** A foto mudou no meio: limpa o que esta execução gravou, se ela saiu sem ficar guardada, e tira da fila. */
+      const abandonar = async (): Promise<Desfecho> => {
+        // Se a foto já estiver aprovada por worker concorrente, não apaga os objetos válidos (achado 4 do Lince Codex)
+        const atual = await sqlClient.obterMidia(midia.id);
+        if (apagaOQueFoiGravado(atual)) {
+          for (const caminho of gravados) await removerObjetoMelhorEsforco(ctx, caminho);
+        }
+        await sairDaFila(msg.msg_id);
+        return "ignorada";
+      };
+      /** A foto ainda é a que esta execução leu: em análise, e na mesma análise. */
+      const aindaEAMesma = async (): Promise<boolean> => {
+        const atual = await sqlClient.obterMidia(midia.id);
+        return atual?.estado === "em_analise" && !atual.novaAnalise === !midia.novaAnalise;
+      };
 
       // RN15: metadado não fica guardado enquanto a foto espera. Tirar não perde qualidade, e na próxima
-      // rodada o arquivo já está igual.
-      if (!jaGravada && hashEntrada !== await sha256(original)) await gravar(midia.storage_path, analise.sanitizado);
+      // rodada o arquivo já está igual. A de um caso não se regrava (a que já foi publicada já está sem metadados).
+      if (!jaGravada && !midia.presaACaso && hashEntrada !== await sha256(original)) {
+        if (!await aindaEAMesma()) return await abandonar();
+        await gravar(midia.storage_path, analise.sanitizado);
+      }
 
       let originalRecodificado: Uint8Array;
       let miniatura: Uint8Array;
@@ -1439,7 +1489,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         } catch (err) {
           // O envio ao provedor foi iniciado e consome a saída/teto de forma irreversível (achado 1 do Lince Codex).
           const status = err instanceof ErroProvedor ? err.status : 0;
-          if (await registrarFalha(msg, status)) return avisarEsgotada(midia.id);
+          if (await registrarFalha(msg, status)) return avisarEsgotada(msg);
           throw new FalhaTransitoria("provedor_indisponivel", status);
         }
         // Se não registrar, o veredito vale nesta rodada; só se perde se o Storage também falhar agora.
@@ -1454,20 +1504,16 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       // Só com aprovação, e antes de marcar. A miniatura vai primeiro: se algo falhar no meio, o original
       // continua sendo o que foi analisado.
       if (!jaGravada) {
-        await gravar(caminhoThumb, miniatura);
-        await gravar(midia.storage_path, originalRecodificado);
+        if (!await aindaEAMesma()) return await abandonar();
+        if (!midia.novaAnalise) {
+          await gravar(caminhoThumb, miniatura);
+          await gravar(midia.storage_path, originalRecodificado);
+        } else if (await gravarObjeto(ctx, caminhoThumb, miniatura, false)) {
+          gravados.push(caminhoThumb); // só o que esta execução criou pode ser limpo depois
+        }
       }
 
-      const mudou = await sqlClient.marcarAprovada(midia.id);
-      if (!mudou) {
-        // Se a foto já estiver aprovada por worker concorrente, não apaga os objetos válidos (achado 4 do Lince Codex)
-        const atual = await sqlClient.obterMidia(midia.id);
-        if (!atual || atual.estado === "removida" || atual.estado === "expurgada") {
-          for (const caminho of gravados) await removerObjetoMelhorEsforco(ctx, caminho);
-        }
-        await sairDaFila(msg.msg_id);
-        return "ignorada";
-      }
+      if (!await sqlClient.marcarAprovada(midia.id)) return await abandonar();
       await sairDaFila(msg.msg_id);
       return "aprovada";
     };

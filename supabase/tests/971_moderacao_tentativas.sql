@@ -7,7 +7,7 @@
 -- Massa sintética; o arquivo desfaz tudo no rollback.
 
 begin;
-select plan(114);
+select plan(115);
 
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local "frila.agora" = '2026-12-23 12:00:00+00';
@@ -91,10 +91,10 @@ update privado.midia set estado = 'em_analise', motivo_recusa = null, nova_anali
  where id = pg_temp.f(1);
 select pg_temp.enfileirar(1);
 select is(pg_temp.reservar(1, true), 'ok', 'nova análise ganha o quarto envio');
-select is(pg_temp.falhar(1, true), 'false/false/true', 'se ele falha, encerra sem nova tentativa');
-update privado.midia set estado = 'em_analise', motivo_recusa = null where id = pg_temp.f(1);
+select is(pg_temp.falhar(1, true), 'false/false/true', 'se ele falha, sai da fila sem nova tentativa');
+select is(pg_temp.foto(1) || '/' || (pg_temp.msg(1) is null), 'em_analise/-/true', 'sem ser encerrada: a foto espera uma pessoa');
 select is(pg_temp.reservar(1, true), 'esgotada', 'não há quinto envio');
-select is(pg_temp.foto(1), 'nao_publicada/nao_analisada', 'e a foto é encerrada');
+select is(pg_temp.foto(1), 'em_analise/-', 'e a foto continua esperando');
 select is(pg_temp.envios(1), 4, 'quatro envios no total');
 
 -- ── 4. Só se repete o que falhou ──────────────────────────────────────────────
@@ -156,10 +156,10 @@ select privado.parar_moderacao();
 select throws_ok($$ select privado.encerrar_fotos_presas('{}') $$, '22023', 'lista_obrigatoria', 'lista vazia é recusada');
 select is((select array_agg(midia_id order by midia_id) from privado.conferir_fotos_presas()
             where midia_id between pg_temp.f(1) and pg_temp.f(20)),
-  array[pg_temp.f(11), pg_temp.f(12)] || pg_temp.f(13), 'sem lista, mostra as candidatas');
+  array[pg_temp.f(1), pg_temp.f(11), pg_temp.f(12)] || pg_temp.f(13), 'sem lista, mostra as candidatas');
 select is((select string_agg(situacao, '; ' order by midia_id)
              from privado.conferir_fotos_presas(array[pg_temp.f(1), pg_temp.f(4), pg_temp.f(11), pg_temp.f(13), pg_temp.f(99)])),
-  'recusada: não está em análise; recusada: ainda tem envio disponível; encerrar; recusada: envio em andamento; recusada: foto não encontrada',
+  'recusada: nova análise pedida, espera uma pessoa; recusada: ainda tem envio disponível; encerrar; recusada: envio em andamento; recusada: foto não encontrada',
   'com lista, mostra a situação de cada uma');
 select throws_ok($$ select privado.encerrar_fotos_presas(array[pg_temp.f(11), pg_temp.f(4)]) $$, '55000', 'foto_recusada',
   'uma foto recusada derruba a lista');
@@ -277,9 +277,10 @@ select is(public.pedir_nova_analise_midia(pg_temp.f(17))->>'estado', 'em_analise
 select is((select message->>'reanalise' from pgmq.q_moderacao_midia where msg_id = pg_temp.msg(17)), 'true', 'que volta à fila com o envio extra');
 select is(pg_temp.liberar(17, true) || '/' || pg_temp.reservar(17, true), 'seguir/ok', 'e o envio extra é reservado');
 set local "frila.agora" = '2026-12-23 14:04:02+00';
-select is(pg_temp.liberar(17, true), 'esgotada', 'se a função cai de novo, encerra');
-select is(pg_temp.foto(17) || '/' || pg_temp.envios(17), 'nao_publicada/nao_analisada/2', 'com dois envios no total');
-select is(public.pedir_nova_analise_midia(pg_temp.f(17))->>'estado', 'nao_publicada', 'e um segundo pedido não reabre a foto');
+select is(pg_temp.liberar(17, true), 'esgotada', 'se a função cai de novo, desiste');
+select is(pg_temp.foto(17) || '/' || pg_temp.envios(17) || '/' || (pg_temp.msg(17) is null), 'em_analise/-/2/true',
+  'com dois envios no total, fora da fila e sem encerrar');
+select is(public.pedir_nova_analise_midia(pg_temp.f(17))->>'estado', 'em_analise', 'e um segundo pedido não gera outra análise');
 
 select * from finish();
 rollback;

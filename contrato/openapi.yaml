@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.142
+  version: 0.2.145
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,23 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.145, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`minhas_midias` e `MeusDados.midias`:** a foto removida ou trocada sai na hora, em vez de continuar com o estado `removida`.
+
+    **Versão 0.2.144, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`pedir_nova_analise_midia`:** com o pedido feito, a foto espera a resposta, e nada é apagado por demora.
+    - **`confirmar_upload_midia`:** outra foto troca a que espera uma nova análise pedida pela pessoa, em vez de ser recusada.
+    - **`MeusDados.decisoes`:** a retirada só aparece depois que a equipe a classifica.
+
+    **Versão 0.2.143, de 24/12/2026.** Só texto: nenhum campo, código ou resposta muda, e nenhum app antigo precisa mudar.
+    - **`parece_menor` também na denúncia de foto de perfil, por qualquer motivo.** O app faz a mesma pergunta, com a mesma ajuda, sempre
+      que a denúncia for de foto. Os efeitos são os da 0.2.141.
+    - **Foto de perfil por motivo comum:** com `recursos.denuncia_urgente` ligado, ela pode sair do ar já na 1ª denúncia, até a equipe
+      decidir. A resposta de `denunciar` nesses motivos continua sem `conteudo_oculto` e sem `decidir_ate`: quem denunciou fica sabendo
+      por e-mail.
+    - **`MeusDados.decisoes` ganha duas frases,** sobre a denúncia que a equipe concluiu que foi feita de má-fé. O formato é o mesmo:
+      uma lista de frases prontas, que o app não interpreta.
 
     **Versão 0.2.142, de 24/12/2026.** Leitura nova `valores_para_comparar`: a tabela da convenção coletiva para dez funções, que a
     tela de publicar a vaga mostra como texto de apoio, até 30/04/2027. Recurso novo `RecursosDoApp.valor_sugerido`, desligado por
@@ -3394,7 +3411,12 @@ paths:
         0.2.54. Confere que o arquivo chegou ao bucket (`422 evidencia_incompleta`, como na RN14), o
         tipo pelo cabeçalho do arquivo e a ausência de EXIF (`422 midia_invalida`, `formato` ou
         `metadados`). Passou, a mídia vai a `em_analise` e a análise automática é **enfileirada**; a
-        resposta não espera a análise e nada é publicado antes da decisão. As verificações do servidor
+        resposta não espera a análise e nada é publicado antes da decisão.
+        Cada titular tem uma foto em análise por vez: enquanto a primeira conferência não termina,
+        confirmar outra é `422 midia_invalida` (`limite_atingido`). Se a que está em análise espera uma
+        nova análise pedida pela pessoa, confirmar outra troca a pendente: o pedido antigo se encerra, a
+        foto antiga sai como qualquer foto trocada e a nova entra na conferência (0.2.144).
+        As verificações do servidor
         (tipo real pelos bytes, tamanho, dimensões, recodificação sem EXIF) valem para o original, e a
         miniatura é gerada pelo servidor a partir dele; nunca vem do cliente.
         Idempotente: confirmar de novo devolve o estado atual.
@@ -3480,7 +3502,8 @@ paths:
       operationId: minhasMidias
       summary: Listar as próprias fotos
       description: |
-        0.2.54. Todas as mídias do chamador, em qualquer estado, com o motivo genérico de recusa.
+        0.2.54. Todas as mídias do chamador, menos as removidas, com o motivo genérico de recusa. A foto
+        removida ou trocada sai da lista na hora (0.2.145).
         Nunca traz o código fino da análise, o caminho no Storage nem o registro interno da decisão.
         Desde a 0.2.82, a foto `aprovada` vem com `url` (link da `ler-midia`) quando a chamada é por
         `POST`. Por `GET` (transação só-leitura), `url` fica ausente.
@@ -3514,10 +3537,12 @@ paths:
         0.2.54. Uma vez por foto, para mídia `recusada` ou `nao_publicada`: volta a `em_analise` e a
         análise automática é refeita uma vez. Repetir o pedido da mesma foto não gera outra
         análise e devolve o estado atual. Mídia em outro estado é `409 midia_indisponivel`
-        (`estado_invalido`). Só enquanto o arquivo ainda existe: depois do expurgo da recusada (até
-        24 h, RN14) é `409 midia_indisponivel` (`expurgada`), e o app orienta enviar outra foto. O
-        pedido **não** estende a retenção do arquivo. Depois disso, o caminho é o e-mail do suporte,
-        sem prazo prometido; o app não promete revisão por pessoa.
+        (`estado_invalido`). Só enquanto o arquivo ainda existe: depois do expurgo da recusada (24 h
+        depois da recusa, na rotina horária) é `409 midia_indisponivel` (`expurgada`), e o app orienta
+        enviar outra foto. Com o pedido feito, o arquivo é guardado até a resposta: recusa mantida, ele
+        é apagado 24 h depois da segunda decisão; aprovada, segue o prazo das outras fotos. Se a nova
+        análise automática não sair em até 7 dias, uma pessoa da equipe decide; nada é apagado por
+        demora (0.2.144). Depois do expurgo, o caminho é o e-mail do suporte, sem prazo prometido.
       x-requisitos: [RN37, RN46]
       requestBody:
         required: true
@@ -6800,6 +6825,8 @@ paths:
           denunciada), `papel` ou `representacao`.
         - `parece_menor` (0.2.141) é opcional e não muda a resposta. Com `sim`, a tela mostra o texto próprio, com `conteudo_oculto`
           dizendo se o conteúdo já saiu do ar. Fora da lista: `campo_invalido` com `details: parece_menor`.
+        - A pergunta de `parece_menor` vale também para foto de perfil em qualquer motivo (0.2.143). Nos motivos comuns a resposta não traz
+          `conteudo_oculto`: com `sim`, a tela diz "A equipe já foi avisada."
       x-requisitos: [RF26, RN13, RN15, UC17, CD-S13]
       requestBody:
         required: true
@@ -6859,7 +6886,7 @@ paths:
                   description: 0.2.139. Só com `papel` `representante`, e aí obrigatório.
                   $ref: '#/components/schemas/RepresentacaoDeQuemAvisa'
                 parece_menor:
-                  description: 0.2.141. Opcional. O app pergunta em `conteudo_intimo` e `violencia_mulher`.
+                  description: 0.2.141. Opcional. O app pergunta em `conteudo_intimo` e `violencia_mulher` e, em qualquer motivo, quando a denúncia for de foto (0.2.143).
                   $ref: '#/components/schemas/PareceMenor'
       responses:
         '200':
@@ -9581,7 +9608,7 @@ components:
       type: string
       description: |
         0.2.54. `enviando` → `em_analise` → `aprovada`, `recusada` ou `nao_publicada` (a análise
-        falhou 4 vezes); `aprovada` → `ocultada` (duas denúncias, até a reanálise) ou `removida`
+        falhou 4 vezes); `aprovada` → `ocultada` (por denúncia, até a análise) ou `removida`
         (pelo dono). Só `aprovada` aparece para outra conta.
       enum: [enviando, em_analise, aprovada, recusada, nao_publicada, ocultada, removida]
     MotivoRecusaMidia:
@@ -11580,19 +11607,24 @@ components:
           type: string
         decisoes:
           description: |
-            0.2.140. Os conteúdos do titular (vaga, texto da vaga e foto) que a equipe retirou, da decisão mais antiga para a
-            mais nova, em frases prontas. Só o dia, no fuso de Brasília: sem hora e sem número de registro. As frases:
+            0.2.140. Os conteúdos do titular (vaga, texto da vaga e foto) que a equipe retirou e, desde a 0.2.143, as denúncias
+            dele que a equipe concluiu que foram feitas de má-fé, da decisão mais antiga para a mais nova, em frases prontas. Só o
+            dia, no fuso de Brasília, sem hora. Número, só o protocolo da denúncia que o próprio titular fez. As frases:
 
             - "Conteúdo retirado em DD/MM/AAAA, porque as Regras da Comunidade [regra]. Você pode contestar." A regra é a que a
               equipe gravou ao decidir.
             - "Conteúdo retirado em DD/MM/AAAA, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."
-              Quando não há regra gravada.
+              Quando a equipe classifica a retirada como regra de conduta. Retirada que ninguém classificou não aparece no arquivo (0.2.144).
             - "Conteúdo voltou a aparecer em DD/MM/AAAA." Só depois de uma retirada desfeita.
+            - "Em DD/MM/AAAA, a equipe concluiu que a sua denúncia de protocolo [número] foi feita de má-fé. Motivo: [motivo]."
+              0.2.143. A decisão desfeita não aparece.
+            - "Até DD/MM/AAAA, as fotos que você denunciar por motivo comum esperam a análise da equipe antes de sair do ar."
+              0.2.143. Só enquanto valer, e depois da frase de má-fé.
 
             "Você pode contestar." sai até o quinto dia útil depois da retirada; passado o prazo, a frase vem sem ela.
 
             O arquivo não diz se um conteúdo ficou escondido durante uma análise, e `aviso` conta isso a todas as contas. Lista
-            vazia quando não há nenhuma retirada. O app não interpreta o texto. Há decisão que não sai no arquivo automático e só é
+            vazia quando não há nenhuma dessas decisões. O app não interpreta o texto. Há decisão que não sai no arquivo automático e só é
             respondida por uma pessoa, em suporte@frilabr.com; `aviso` já diz a todos que o arquivo não é completo.
 
             Opcional nesta versão, pelo mesmo motivo de `midias`.
@@ -11711,7 +11743,7 @@ components:
             - type: 'null'
         midias:
           description: |
-            0.2.59. As fotos do titular, em qualquer estado, no mesmo objeto que `/rpc/minhas_midias`
+            0.2.59. As fotos do titular, menos as removidas (0.2.145), no mesmo objeto que `/rpc/minhas_midias`
             devolve, e com as mesmas exclusões: nunca o caminho no Storage, o código fino da análise,
             o classificador usado nem o hash. `url`, quando vem, vale 1 h, como lá. Mídia já expurgada
             (RN14) aparece só com o que sobrou do registro dela, sem `url`.
