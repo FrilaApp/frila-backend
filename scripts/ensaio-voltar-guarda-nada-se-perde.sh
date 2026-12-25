@@ -53,14 +53,14 @@ select 'funcao ' || e.nspname || '.' || p.proname || '(' || pg_get_function_iden
   from pg_proc p join esquema e on e.oid = p.pronamespace where p.prokind in ('f', 'p')
 union all
 select 'relacao ' || e.nspname || '.' || c.relname,
-       c.relkind || ' rls=' || c.relrowsecurity || '/' || c.relforcerowsecurity || ' dono=' || pg_get_userbyid(c.relowner)
+       c.relkind::text || ' rls=' || c.relrowsecurity || '/' || c.relforcerowsecurity || ' dono=' || pg_get_userbyid(c.relowner)
        || ' acesso=' || coalesce(c.relacl::text, '-') || ' nota=' || coalesce(obj_description(c.oid, 'pg_class'), '-')
        || coalesce(' visao=' || case when c.relkind in ('v', 'm') then pg_get_viewdef(c.oid) end, '')
   from pg_class c join esquema e on e.oid = c.relnamespace where c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
 union all
 select 'coluna ' || e.nspname || '.' || c.relname || '.' || a.attname,
        format_type(a.atttypid, a.atttypmod) || ' notnull=' || a.attnotnull || ' padrao=' || coalesce(pg_get_expr(d.adbin, d.adrelid), '-')
-       || ' identidade=' || a.attidentity || ' gerada=' || a.attgenerated || ' acesso=' || coalesce(a.attacl::text, '-')
+       || ' identidade=' || a.attidentity::text || ' gerada=' || a.attgenerated::text || ' acesso=' || coalesce(a.attacl::text, '-')
        || ' nota=' || coalesce(col_description(c.oid, a.attnum), '-')
   from pg_attribute a join pg_class c on c.oid = a.attrelid join esquema e on e.oid = c.relnamespace
   left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
@@ -72,7 +72,7 @@ union all
 select 'indice ' || e.nspname || '.' || i.relname, pg_get_indexdef(i.oid)
   from pg_index x join pg_class i on i.oid = x.indexrelid join esquema e on e.oid = i.relnamespace
 union all
-select 'gatilho ' || e.nspname || '.' || c.relname || '.' || t.tgname, pg_get_triggerdef(t.oid) || ' ligado=' || t.tgenabled
+select 'gatilho ' || e.nspname || '.' || c.relname || '.' || t.tgname, pg_get_triggerdef(t.oid) || ' ligado=' || t.tgenabled::text
   from pg_trigger t join pg_class c on c.oid = t.tgrelid join esquema e on e.oid = c.relnamespace where not t.tgisinternal
 union all
 select 'politica ' || schemaname || '.' || tablename || '.' || policyname, concat_ws(' ', permissive, roles::text, cmd, qual, with_check)
