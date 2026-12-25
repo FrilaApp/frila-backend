@@ -1,6 +1,6 @@
 -- Documento da conta: limite de tentativas ao informar e operações do suporte (20261224280000).
 begin;
-select plan(52);
+select plan(78);
 -- Fora dos primeiros 10 minutos da hora, para a janela de 1 hora não se confundir com uma menor.
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-12 12:35:00+00', true);
@@ -83,9 +83,9 @@ select pg_temp.informar_979(17, '52998224725', '::ffff:203.0.113.60');
 select is(pg_temp.contagem_979(pg_temp.rede_979('203.0.113.60')), 1, 'IPv4 escrito dentro de IPv6 conta na rede do IPv4');
 select pg_temp.informar_979(8, '52998224725', '2001:db8:1:2::1'), pg_temp.informar_979(9, '52998224725', '2001:db8:1:2:ffff::9'), pg_temp.informar_979(10, '52998224725', '2001:db8:1:3::1');
 select is(pg_temp.contagem_979(pg_temp.rede_979('2001:db8:1:2::/64')), 2, 'no IPv6, a rede é o /64');
-select is(pg_temp.informar_979(11, '52998224725', 'isto não é endereço') ->> 'status', '409', 'endereço que não se lê conta só por conta');
+select is(pg_temp.informar_979(11, '52998224725', 'isto não é endereço') ->> 'status', '429', 'endereço presente e que não se lê: 429');
 
--- Pela web: o endereço assinado; sem assinatura válida, só por conta.
+-- Pela web: o endereço assinado; sem assinatura válida, o do servidor da web não vale.
 select vault.create_secret(repeat('ab', 32), 'ip_visitante_hmac_a');
 create function pg_temp.pela_web_979(n integer, visitante text, valida boolean) returns jsonb language plpgsql as $$
 declare v_c text := floor(extract(epoch from clock_timestamp()))::bigint::text;
@@ -98,11 +98,116 @@ end $$;
 select is(pg_temp.pela_web_979(12, '203.0.113.50', true) ->> 'status', '409', 'pela web, com assinatura válida');
 select is(pg_temp.contagem_979(pg_temp.rede_979('203.0.113.50')), 1, 'conta na rede do visitante');
 select is(pg_temp.pela_web_979(13, '203.0.113.51', false) ->> 'status', '409', 'pela web, com assinatura que não confere');
-select is(pg_temp.contagem_979(pg_temp.rede_979('203.0.113.51')) + pg_temp.contagem_979(pg_temp.rede_979('198.51.100.1')), 0,
-  'não conta na rede de ninguém, nem na do servidor da web');
+select is(pg_temp.contagem_979(pg_temp.rede_979('203.0.113.51')) || ' ' || pg_temp.contagem_979(pg_temp.rede_979('198.51.100.1')), '0 1',
+  'sem assinatura que valha, conta pelo endereço da conexão');
 select is(pg_temp.contagem_979('documento:conta:' || pg_temp.conta_979(13)), 1, 'mas conta na conta');
 select is((select count(*)::int from privado.rate_limit_auth where chave ~ '203\.0\.113|2001:db8|52998224725'), 0,
   'a contagem não guarda o endereço nem o documento');
+
+-- A contagem vale também quando a rede não é conhecida. Daqui até o fim da seção a validação do número é SIMULADA, só nesta
+-- transação: entra um texto obviamente falso, e nenhum documento.
+create temp table validador_979 as select pg_get_functiondef('privado.documento_valido(text)'::regprocedure) as d;
+create or replace function privado.documento_valido(doc text) returns boolean language sql immutable set search_path = '' as 'select true';
+delete from privado.rate_limit_auth where chave like 'documento:rede:%';
+delete from privado.falha_execucao where origem = 'limite_documento';
+insert into auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+                        created_at, updated_at, is_sso_user, is_anonymous)
+select '00000000-0000-0000-0000-000000000000', pg_temp.conta_979(n), 'authenticated', 'authenticated',
+       'doc979-' || n || '@example.test', now(), '{"provider":"email"}', '{}', now(), now(), false, false
+  from generate_series(41, 43) n;
+select pg_temp.criar_979(n, null) from generate_series(41, 43) n;
+delete from privado.rate_limit_auth where chave like 'documento:aviso:%';
+
+-- O status da RPC com os cabeçalhos dados, em texto (assim cabe chave repetida).
+create function pg_temp.status_979(n integer, cabecalhos text) returns text language plpgsql as $$
+declare v_doc text := 'FALSODOC' || lpad(n::text, 3, '0'); msg text; det text; r text;
+begin
+  perform set_config('response.status', '', true);
+  perform set_config('request.headers', cabecalhos, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.conta_979(n), 'role', 'authenticated')::text, true);
+  begin
+    set local role authenticated;
+    perform public.informar_documento(v_doc);
+    r := coalesce(nullif(current_setting('response.status', true), ''), '200');
+    reset role;
+    return r;
+  exception when others then
+    get stacked diagnostics msg = message_text, det = pg_exception_detail;
+    reset role;
+    if msg !~ '^\s*\{' then return sqlstate; end if;
+    return det::jsonb ->> 'status';
+  end;
+end $$;
+create function pg_temp.conexao_979(ip text) returns text language sql as $$ select json_build_object('cf-connecting-ip', ip)::text $$;
+create function pg_temp.assinado_979(n integer, conexao text, visitante text, valida boolean) returns text language plpgsql as $$
+declare v_c text := floor(extract(epoch from clock_timestamp()))::bigint::text;
+begin
+  return json_build_object('cf-connecting-ip', conexao, 'x-frila-ip-visitante', visitante, 'x-frila-ip-carimbo', v_c,
+    'x-frila-ip-assinatura', 'v1;k=a;' || case when valida
+      then encode(extensions.hmac(convert_to('v1|' || visitante || '|' || v_c || '|' || pg_temp.conta_979(n), 'UTF8'), convert_to(repeat('ab', 32), 'UTF8'), 'sha256'), 'hex')
+      else repeat('0', 64) end)::text;
+end $$;
+create function pg_temp.avisos_979(codigo_ text) returns integer language sql as
+  $$ select count(*)::int from privado.falha_execucao where origem = 'limite_documento' and codigo = codigo_ $$;
+create function pg_temp.na_conta_979(n integer) returns integer language sql as
+  $$ select pg_temp.contagem_979('documento:conta:' || pg_temp.conta_979(n)) $$;
+
+-- A mesma conexão, com e sem assinatura, soma na mesma cota.
+select is(pg_temp.status_979(18, pg_temp.assinado_979(18, '198.51.100.20', '203.0.113.61', false)), '200', 'sem assinatura que valha: 200');
+select is(pg_temp.status_979(19, pg_temp.conexao_979('198.51.100.20')), '200', 'a mesma conexão sem assinatura: 200');
+select is(pg_temp.status_979(20, pg_temp.assinado_979(20, '198.51.100.99', '198.51.100.20', true)), '200', 'assinada, com o mesmo endereço: 200');
+select is(pg_temp.contagem_979(pg_temp.rede_979('198.51.100.20')), 3, 'as três somam na mesma cota');
+-- Duas conexões sem assinatura não se atrapalham.
+update privado.rate_limit_auth set contagem = 200 where chave = pg_temp.rede_979('198.51.100.20');
+select is(pg_temp.status_979(21, pg_temp.conexao_979('198.51.100.20')), '429', 'conexão com a cota cheia: 429');
+select is(pg_temp.status_979(21, pg_temp.assinado_979(21, '198.51.100.21', '203.0.113.62', false)), '200', 'outra conexão segue: 200');
+
+-- Endereço que não veio: conta à parte, não recusa e avisa uma vez só.
+delete from privado.falha_execucao where origem = 'limite_documento';
+select is(pg_temp.status_979(22, ''), '200', 'sem cabeçalho nenhum: 200');
+select is(pg_temp.status_979(23, '{"user-agent": "teste"}'), '200', 'sem o endereço da conexão: 200');
+select is(pg_temp.contagem_979('documento:rede:desconhecida'), 2, 'as duas contam à parte');
+select is(pg_temp.avisos_979('rede_nao_conhecida'), 1, 'um aviso para as duas, gravado depois do fim das chamadas');
+update privado.rate_limit_auth set contagem = 500 where chave = 'documento:rede:desconhecida';
+select is(pg_temp.status_979(24, ''), '200', 'sem endereço, não recusa nem acima de 200');
+
+-- Presente e ilegível: 429, sem contar em lugar nenhum.
+create temp table antes_979 as select sum(contagem) as total from privado.rate_limit_auth;
+select is(pg_temp.status_979(25, '{"cf-connecting-ip": ""}'), '429', 'vazio: 429');
+select is(pg_temp.status_979(25, pg_temp.conexao_979('203.0.113.9, 198.51.100.7')), '429', 'dois endereços juntos: 429');
+select is(pg_temp.status_979(25, pg_temp.conexao_979(repeat('9', 8000))), '429', 'muito longo: 429');
+select is((select sum(contagem) from privado.rate_limit_auth), (select total from antes_979), 'a recusa não conta em nenhuma cota');
+-- Cabeçalho repetido no pedido: vale o último, como o banco o lê. Cabeçalhos da web muito longos: conta pela conexão.
+select is(pg_temp.status_979(25, '{"cf-connecting-ip": "198.51.100.30", "cf-connecting-ip": "198.51.100.31"}'), '200', 'repetido: 200');
+select is(pg_temp.contagem_979(pg_temp.rede_979('198.51.100.30')) || ' ' || pg_temp.contagem_979(pg_temp.rede_979('198.51.100.31')), '0 1', 'conta no último');
+select is(pg_temp.status_979(26, json_build_object('cf-connecting-ip', '198.51.100.32', 'x-frila-ip-visitante', repeat('9', 8000),
+  'x-frila-ip-carimbo', repeat('1', 8000), 'x-frila-ip-assinatura', repeat('a', 8000))::text), '200', 'cabeçalhos da web muito longos: 200');
+select is(pg_temp.contagem_979(pg_temp.rede_979('198.51.100.32')), 1, 'conta pela conexão');
+
+-- Aos 100 numa conexão sem assinatura que valha, um aviso por hora, sem endereço nem conta.
+delete from privado.falha_execucao where origem = 'limite_documento';
+delete from privado.rate_limit_auth where chave like 'documento:aviso:%';
+select pg_temp.status_979(27, pg_temp.conexao_979('198.51.100.40'));
+update privado.rate_limit_auth set contagem = 98 where chave = pg_temp.rede_979('198.51.100.40');
+select is(pg_temp.status_979(28, pg_temp.conexao_979('198.51.100.40')) || ' ' || pg_temp.avisos_979('contagem_na_metade'), '200 0', 'na 99ª, nada');
+select is(pg_temp.status_979(29, pg_temp.conexao_979('198.51.100.40')) || ' ' || pg_temp.avisos_979('contagem_na_metade'), '200 1', 'na 100ª, o aviso fica gravado');
+select pg_temp.status_979(41, pg_temp.conexao_979('198.51.100.40'));
+update privado.rate_limit_auth set contagem = 150 where chave = pg_temp.rede_979('198.51.100.21');
+select pg_temp.status_979(42, pg_temp.conexao_979('198.51.100.21'));
+select is(pg_temp.avisos_979('contagem_na_metade'), 1, 'na mesma hora, um só, para qualquer conexão');
+select is((select count(*)::int from privado.falha_execucao where origem = 'limite_documento' and detalhes is not null), 0, 'o aviso não leva dado nenhum');
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'falha_execucao_edge_function' and ultimo_em = privado.agora()), 1, 'o vigia que já existe avisa');
+delete from privado.falha_execucao where origem = 'limite_documento';
+delete from privado.rate_limit_auth where chave like 'documento:aviso:%';
+update privado.rate_limit_auth set contagem = 150 where chave = pg_temp.rede_979('198.51.100.21');
+select is(pg_temp.status_979(43, pg_temp.assinado_979(40, '198.51.100.99', '198.51.100.21', true)) || ' ' || pg_temp.avisos_979('contagem_na_metade'), '200 0',
+  'com assinatura que vale, sem aviso');
+
+do $$ begin execute (select d from validador_979); end $$;
+select ok(not privado.documento_valido('FALSODOC001'), 'a validação de verdade voltou');
+delete from privado.rate_limit_auth where chave like 'documento:rede:%' or chave like 'documento:aviso:%';
+delete from privado.falha_execucao where origem = 'limite_documento';
 
 -- A operação responde sempre inteira e só pela sua rota.
 select is(pg_temp.informar_979(14, '52998224725') -> 'corpo' ->> 'details', 'filtro', 'chamada com filtro é recusada') /* pgrst_call where */;
