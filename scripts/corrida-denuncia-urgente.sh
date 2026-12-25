@@ -64,7 +64,7 @@ delete from pgmq.q_email where message ->> 'codigo' in (select codigo from aviso
 delete from privado.alerta_emitido where codigo in (select codigo from avisos);
 delete from pgmq.q_moderacao_midia where message ->> 'midia_id' in (select id::text from fotos);
 delete from public.ocorrencia where id in (select id from denuncias);
-delete from privado.classificacao_da_retirada where referencia in ($CONTEUDOS) or referencia in (select id from fotos);
+delete from privado.marca_da_proxima_retirada where referencia in ($CONTEUDOS) or referencia in (select id from fotos);
 delete from privado.decisao_da_foto where midia_id = '$FOTO' or midia_id in (select id from fotos);
 delete from privado.midia where id in (select id from fotos);
 delete from public.turno where id = '$TURNO';
@@ -424,13 +424,14 @@ for rodada in $(seq 1 "$RODADAS"); do
   psql -c "begin" -c "select pg_sleep_until('$largada')" -c "select 'liberou' from privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'crianca')" \
        -c "select pg_sleep(1)" -c "commit" </dev/null > "$TMP/um" 2>&1 &
   if (( rodada % 2 )); then
-    outro="select privado.operacao_classificar_foto('$foto', 'termos', '$EQUIPE2')"; recusa='"code" : "so_por_correcao"'
+    retirada=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
+    outro="select privado.operacao_classificar_retirada('$retirada', 'termos', '$EQUIPE2')"; recusa='"code" : "so_por_correcao"'
   else
     outro="select privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE2', 'termos')"; recusa='"code" : "caso_nao_separado"'
   fi
   psql -c "select pg_sleep_until(timestamptz '$largada' + interval '0.5 seconds')" -c "$outro" </dev/null > "$TMP/dois" 2>&1 &
   wait
-  fim=$(psql -c "select regra from privado.classificacao_da_retirada where referencia = '$foto'" </dev/null)
+  fim=$(psql -c "select classificacao from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
   if [ "$fim" != crianca ] || ! grep -q "$recusa" "$TMP/dois"; then falhou "$nome, rodada $rodada: ficou $fim, esperava crianca e $recusa"; cat "$TMP/um" "$TMP/dois" >&2; fi
 done
 [ "$falha" = 0 ] && echo "✓ $nome: em $RODADAS disputas, valeu a classificação de quem liberou, e a outra foi recusada"

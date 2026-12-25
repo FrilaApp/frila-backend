@@ -108,9 +108,8 @@ create function pg_temp.encerrar(k text) returns text language sql as
 -- Liberar um caso separado pede a escolha na mesma transação (20261224321000).
 create function pg_temp.liberar(oc uuid, just text, op uuid) returns jsonb language sql as $$
   select privado.operacao_liberar_com_regra(oc, just, op, coalesce(
-    (select case when privado.ha_retirada(c.conteudo, c.referencia)
-                 then coalesce((select nullif(x.regra, 'pendente') from privado.classificacao_da_retirada x where x.conteudo = c.conteudo and x.referencia = c.referencia), 'termos')
-                 else 'sem-retirada' end from privado.conteudo_da_denuncia(oc) c), 'sem-retirada')) $$;
+    (select coalesce(nullif(t.classificacao, 'pendente'), 'termos') from privado.retiradas() t where t.retirada in (select privado.retiradas_ligadas(oc)) limit 1),
+    'sem-retirada')) $$;
 create function pg_temp.separar(k text, op int default 8, separar boolean default true, just text default 'Roteiro próprio, caso sintético') returns text language sql as
   $$ select pg_temp.tenta(case when separar then format('select privado.operacao_separar_denuncia(%L, %L, %L, true)', pg_temp.oc(k), just, pg_temp.id(op))
                                else format('select pg_temp.liberar(%L, %L, %L)', pg_temp.oc(k), just, pg_temp.id(op)) end) $$;

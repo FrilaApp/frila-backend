@@ -8,8 +8,9 @@
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
 #   ./scripts/moderar.sh tirar-do-arquivo <ocorrencia> <operador>
-#   ./scripts/moderar.sh classificar-foto <foto> <operador> <regra|termos|fora>
-#   ./scripts/moderar.sh corrigir-classificacao <foto, conteúdo ou ocorrência da retirada> <operador> <regra> <motivo…>
+#   ./scripts/moderar.sh retiradas
+#   ./scripts/moderar.sh classificar    <retirada> <operador> <regra|termos|fora>
+#   ./scripts/moderar.sh corrigir-classificacao <retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -51,7 +52,10 @@
 # Pede a escolha: a classificação do que foi retirado, ou `sem-retirada`, aceito só quando nada saiu do ar. Caso que não está
 # separado é recusado, salvo para soltar o aviso segurado.
 #
-# Classificação gravada não se troca por `regra`, `classificar-foto` nem `retirar`: só por `corrigir-classificacao`, ou por `liberar`
+# `retiradas` lista o que espera classificação, com o número de cada retirada, e as marcas de "tirar do arquivo" que esperam a
+# próxima. Cada retirada tem a sua classificação: o número não vai para a pessoa.
+#
+# Classificação gravada não se troca por `regra`, `classificar` nem `retirar`: só por `corrigir-classificacao`, ou por `liberar`
 # um caso que está separado, menos quando a gravada é `crianca`.
 #
 # `ma-fe` registra que uma pessoa da equipe reconheceu a má-fé de uma denúncia já analisada. Denúncia que não se confirmou, ou que se
@@ -131,16 +135,25 @@ select privado.operacao_tirar_do_arquivo(:'ocorrencia'::uuid, :'operador'::uuid)
 SQL
     ;;
 
-  # A retirada de foto sem denúncia não tem ocorrência. `fora` tira do arquivo dos dados.
-  classificar-foto)
-    psql -tA -v foto="${2:?foto}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
-select privado.operacao_classificar_foto(:'foto'::uuid, :'regra', :'operador'::uuid);
+  retiradas)
+    psql <<'SQL'
+\pset border 2
+\pset title 'Retiradas sem classificação e marcas que esperam a próxima'
+select retirada, situacao, conteudo, referencia, to_char(desde at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as desde
+  from privado.retiradas_para_a_equipe();
+SQL
+    ;;
+
+  # A classificação de uma retirada, pelo número dela. `fora` tira do arquivo dos dados.
+  classificar)
+    psql -tA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+select privado.operacao_classificar_retirada(:'retirada'::uuid, :'regra', :'operador'::uuid);
 SQL
     ;;
 
   corrigir-classificacao)
-    psql -tA -v referencia="${2:?conteudo}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
-select privado.operacao_corrigir_classificacao(:'referencia'::uuid, :'regra', :'motivo', :'operador'::uuid);
+    psql -tA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
+select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid);
 SQL
     ;;
 

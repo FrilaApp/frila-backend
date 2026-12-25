@@ -15,32 +15,26 @@ declare
 begin
   perform set_config('lock_timeout', '2s', true);
   -- Ninguém grava, classifica nem separa enquanto confere e troca.
-  lock table privado.classificacao_da_retirada, privado.regra_da_decisao, privado.decisao_da_foto, privado.conteudo_escondido, privado.denuncia_detalhe in share mode;
+  lock table privado.marca_da_proxima_retirada, privado.regra_da_decisao, privado.decisao_da_foto, privado.conteudo_escondido, privado.denuncia_detalhe in share mode;
 
   -- ── As retiradas ──
-  select string_agg(c.conteudo || ' ' || c.referencia, ', ') into v_quais
-    from privado.classificacao_da_retirada c
-   cross join lateral (select coalesce(
-           (select e.regra_aplicada from privado.conteudo_escondido e
-             where e.conteudo = c.conteudo and e.referencia = c.referencia and e.decisao = 'retirar' order by e.decidido_em desc limit 1),
-           (select r.regra from privado.regra_da_decisao r join public.ocorrencia o on o.id = r.ocorrencia_id
-             where c.conteudo = 'foto_perfil' and o.midia_id = c.referencia order by r.gravada_em desc limit 1)) as regra) antiga
-   where privado.ha_retirada(c.conteudo, c.referencia)
-     and (c.regra = 'crianca'
-          or privado.conteudo_com_caso_separado(c.conteudo, c.referencia)
-          or (not c.fora and c.regra is distinct from coalesce(antiga.regra, 'termos'))
-          or (c.fora and c.conteudo = 'foto_perfil' and exists (select 1 from privado.decisao_da_foto f where f.midia_id = c.referencia and not f.fora_do_arquivo)));
+  -- O que a regra antiga mostraria: na decisão urgente, a regra dela; na foto, a última regra gravada em denúncia dela, ou a
+  -- seção 8; na vaga, a mesma coluna.
+  select string_agg(t.retirada::text, ', ') into v_quais
+    from privado.retiradas() t
+    left join lateral (select case t.tipo
+           when 'decisao' then (select e.regra_aplicada from privado.conteudo_escondido e where e.id = t.retirada)
+           when 'foto' then coalesce((select r.regra from privado.regra_da_decisao r join public.ocorrencia o on o.id = r.ocorrencia_id
+                                       where o.tipo = 'denuncia' and o.midia_id = t.referencia order by r.gravada_em desc limit 1), 'termos')
+           else t.classificacao end as regra) antiga on true
+   where t.classificacao = 'crianca'
+      or privado.retirada_separada(t.retirada)
+      or (not t.fora and (t.classificacao = 'pendente' or t.classificacao is distinct from antiga.regra));
   if v_quais is not null then
     raise exception 'voltar_ma_fe_desfeita: retiradas que a regra antiga mostraria diferente: %', left(v_quais, 2000);
   end if;
-  select string_agg(o.id::text, ', ') into v_quais
-    from public.ocorrencia o
-    join privado.regra_da_decisao r on r.ocorrencia_id = o.id
-   where o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'
-     and not exists (select 1 from privado.ocorrencia_fora_do_arquivo f where f.ocorrencia_id = o.id)
-     and (r.regra in ('pendente', 'crianca') or privado.vaga_fora_do_arquivo(o.id));
-  if v_quais is not null then
-    raise exception 'voltar_ma_fe_desfeita: retiradas de vaga pendentes, separadas ou crianca: %', left(v_quais, 2000);
+  if exists (select 1 from privado.marca_da_proxima_retirada) then
+    raise exception 'voltar_ma_fe_desfeita: há marca de tirar do arquivo esperando a próxima retirada; a regra antiga a mostraria';
   end if;
 
   -- ── As funções ──
@@ -50,17 +44,20 @@ begin
   if md5(pg_get_functiondef('privado.ma_fe_no_arquivo(uuid)'::regprocedure)) <> '0c38e04f3ba042e363187d81c76f3481' then
     raise exception 'voltar_ma_fe_desfeita: privado.ma_fe_no_arquivo não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.decisoes_sobre_conteudo(uuid)'::regprocedure)) <> 'ee51c03516283eed5ebc97fc7c7df7eb' then
+  if md5(pg_get_functiondef('privado.decisoes_sobre_conteudo(uuid)'::regprocedure)) <> 'ad64f93905ec2df0ea6e2c45b0087d1f' then
     raise exception 'voltar_ma_fe_desfeita: privado.decisoes_sobre_conteudo não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.decisoes_da_denuncia(uuid)'::regprocedure)) <> '8c618f123a2c4700b9fd0558d0b7e138' then
+  if md5(pg_get_functiondef('privado.decisoes_da_denuncia(uuid)'::regprocedure)) <> '9b405395de503bafb2805ae7883e6cd1' then
     raise exception 'voltar_ma_fe_desfeita: privado.decisoes_da_denuncia não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.marcar_fora_do_arquivo(uuid)'::regprocedure)) <> 'b798ebd68bdd44f77e1950375d77b176' then
+  if md5(pg_get_functiondef('privado.marcar_fora_do_arquivo(uuid)'::regprocedure)) <> '0cfa2a3aa1608cf928af70e93ff9cb7d' then
     raise exception 'voltar_ma_fe_desfeita: privado.marcar_fora_do_arquivo não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure)) <> 'e6d4eaccf704ba6ac4c72bd2e3e2b765' then
+  if md5(pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure)) <> 'd3824109c283e54f0ffbd9939c0d7910' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_gravar_regra não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.anotar_decisao_da_foto()'::regprocedure)) <> '1638952fa8fa7e985801f7856089f90f' then
+    raise exception 'voltar_ma_fe_desfeita: privado.anotar_decisao_da_foto não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.aplicar_ma_fe(uuid,text,uuid,boolean)'::regprocedure)) <> '9da5101082cc2549085cd98dcf89cdfb' then
     raise exception 'voltar_ma_fe_desfeita: privado.aplicar_ma_fe não está como a 20261224321000 deixou';
@@ -68,62 +65,83 @@ begin
   if md5(pg_get_functiondef('privado.operacao_separar_denuncia(uuid,text,uuid,boolean)'::regprocedure)) <> 'd3477239a05aad773aee0889ea11d5a3' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_separar_denuncia não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> 'bd6ac0ba6871afea00cb718af8e7e2aa' then
+  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> 'f2e387dbb1057ccfe1035c435437cbe3' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_liberar_com_regra não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)'::regprocedure)) <> 'e03525210f6a9356cdff3b091631e620' then
+  if md5(pg_get_functiondef('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)'::regprocedure)) <> '978568b592dfdb049b42d687adeaf910' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_corrigir_classificacao não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_classificar_foto(uuid,text,uuid)'::regprocedure)) <> '8fbbec780938cb5ed5248d1728491bfe' then
-    raise exception 'voltar_ma_fe_desfeita: privado.operacao_classificar_foto não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.operacao_classificar_retirada(uuid,text,uuid)'::regprocedure)) <> 'f4d92bcfee5efa55c518fa032351338c' then
+    raise exception 'voltar_ma_fe_desfeita: privado.operacao_classificar_retirada não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.recusar_regra_sem_denuncia()'::regprocedure)) <> 'c676bcea4d9b4bd801623eebdffe75e2' then
+  if md5(pg_get_functiondef('privado.travar_retirada(uuid,uuid)'::regprocedure)) <> '1c830a72a09815bf85666c5e061fdce8' then
+    raise exception 'voltar_ma_fe_desfeita: privado.travar_retirada não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.gravar_classificacao(uuid,text,uuid)'::regprocedure)) <> '9060786761b9c11d64d0c5f11a15dae7' then
+    raise exception 'voltar_ma_fe_desfeita: privado.gravar_classificacao não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.retirada_com_denuncia_liberada(uuid)'::regprocedure)) <> 'a6e8592f26bff91be7fdb8bee618ba52' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retirada_com_denuncia_liberada não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.recusar_regra_sem_denuncia()'::regprocedure)) <> '19e0dae4c8610998a09e89f9c6d975d8' then
     raise exception 'voltar_ma_fe_desfeita: privado.recusar_regra_sem_denuncia não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.retiradas_sem_classificar()'::regprocedure)) <> 'ce0730408bc3b48b5a3ddab0ab1c8232' then
+  if md5(pg_get_functiondef('privado.retiradas_para_a_equipe()'::regprocedure)) <> 'f1f1bffeeebd7bde49fa59d7d295182b' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retiradas_para_a_equipe não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.retiradas_sem_classificar()'::regprocedure)) <> '7bb7023c6de7ac7767bc8431f38c6b5e' then
     raise exception 'voltar_ma_fe_desfeita: privado.retiradas_sem_classificar não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.classificar_o_que_ja_existe()'::regprocedure)) <> '2d0ee0b0cc98b54f890efe812697bb54' then
+  if md5(pg_get_functiondef('privado.retirada_de_foto_aparece(uuid)'::regprocedure)) <> '02743c35b602acad63f87ebaaccfcf14' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retirada_de_foto_aparece não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.classificar_o_que_ja_existe()'::regprocedure)) <> '53c065242b6eec5e79063ac6ea90ad8d' then
     raise exception 'voltar_ma_fe_desfeita: privado.classificar_o_que_ja_existe não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.apagar_classificacao_sem_retirada()'::regprocedure)) <> '69579ac87464241fae0724da0d2ccbda' then
-    raise exception 'voltar_ma_fe_desfeita: privado.apagar_classificacao_sem_retirada não está como a 20261224321000 deixou';
-  end if;
-  if md5(pg_get_functiondef('privado.guardar_caso_separado_que_sai()'::regprocedure)) <> '7c8946a89fce3cc1eba6c02dea39991a' then
+  if md5(pg_get_functiondef('privado.guardar_caso_separado_que_sai()'::regprocedure)) <> '714ec95c33488451a1417bf1b883a6de' then
     raise exception 'voltar_ma_fe_desfeita: privado.guardar_caso_separado_que_sai não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.levar_marca_a_vaga()'::regprocedure)) <> '2343d2279cc7efc28a2d70e52f9a1555' then
+    raise exception 'voltar_ma_fe_desfeita: privado.levar_marca_a_vaga não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.anotar_retirada_da_equipe()'::regprocedure)) <> 'aefc16fd624e7662de5ca0c5077b277b' then
     raise exception 'voltar_ma_fe_desfeita: privado.anotar_retirada_da_equipe não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.anotar_classificacao_da_decisao()'::regprocedure)) <> 'bf646eccf3bfb9eb388318d034b09756' then
-    raise exception 'voltar_ma_fe_desfeita: privado.anotar_classificacao_da_decisao não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.nascer_retirada_da_decisao()'::regprocedure)) <> '81e89760d7a53d2e98bb5bfabe424e44' then
+    raise exception 'voltar_ma_fe_desfeita: privado.nascer_retirada_da_decisao não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.anotar_classificacao_da_foto()'::regprocedure)) <> '31aa30e84015671fbf239bb3fa7ffebd' then
-    raise exception 'voltar_ma_fe_desfeita: privado.anotar_classificacao_da_foto não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.nascer_retirada_da_foto()'::regprocedure)) <> 'fd0fb60d78b25033d0ea364c6bf21e0e' then
+    raise exception 'voltar_ma_fe_desfeita: privado.nascer_retirada_da_foto não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.marcar_conteudo_fora(text,uuid)'::regprocedure)) <> 'f9c14e5be2dffb7cd765cb87433912a8' then
-    raise exception 'voltar_ma_fe_desfeita: privado.marcar_conteudo_fora não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.levar_marca_pendente(text,uuid)'::regprocedure)) <> '5c55d439361147d2a391960cd218740c' then
+    raise exception 'voltar_ma_fe_desfeita: privado.levar_marca_pendente não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.classificar_retirada(text,uuid,text,uuid)'::regprocedure)) <> 'b07d8ceba0cb51e30a2972cf26a7a2e6' then
-    raise exception 'voltar_ma_fe_desfeita: privado.classificar_retirada não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.rever_termos_da_foto()'::regprocedure)) <> '42a4bec0147112789181f0127651a547' then
+    raise exception 'voltar_ma_fe_desfeita: privado.rever_termos_da_foto não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.vaga_fora_do_arquivo(uuid)'::regprocedure)) <> '4ea828752f41ee9b5cd6103af018b9c0' then
-    raise exception 'voltar_ma_fe_desfeita: privado.vaga_fora_do_arquivo não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.recusar_troca_de_classificacao()'::regprocedure)) <> '8478145767217e902b51466eab12091f' then
+    raise exception 'voltar_ma_fe_desfeita: privado.recusar_troca_de_classificacao não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.ha_retirada(text,uuid)'::regprocedure)) <> '5a49c657c30bbad2c1efc56ab2792602' then
-    raise exception 'voltar_ma_fe_desfeita: privado.ha_retirada não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.retirada_separada(uuid)'::regprocedure)) <> '809370dd038ee32f38e5b7acfdc10395' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retirada_separada não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.conteudo_com_caso_separado(text,uuid)'::regprocedure)) <> 'a2a16b8687e2ccf0301be0229f8c5e68' then
-    raise exception 'voltar_ma_fe_desfeita: privado.conteudo_com_caso_separado não está como a 20261224321000 deixou';
+  if md5(pg_get_functiondef('privado.retiradas_ligadas(uuid)'::regprocedure)) <> '1dc9127cb4b2a385f42a83cc4a8d6751' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retiradas_ligadas não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.retiradas_da_equipe_no_episodio(uuid)'::regprocedure)) <> 'cb7690569e68580e3e6343c5f4b3b69d' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retiradas_da_equipe_no_episodio não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.retirada_da_denuncia(uuid)'::regprocedure)) <> '8660a39d0bc91c15bda9bd0892991672' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retirada_da_denuncia não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.retiradas()'::regprocedure)) <> '1741f27f5f7da0fdde467df5014599e5' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retiradas não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.vaga_da_retirada(uuid)'::regprocedure)) <> 'bde6cb7c5cf29e41596bdb6aa13c1c35' then
     raise exception 'voltar_ma_fe_desfeita: privado.vaga_da_retirada não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.conteudo_da_denuncia(uuid)'::regprocedure)) <> '5a6ab555fb4455363a67653199f3eb65' then
     raise exception 'voltar_ma_fe_desfeita: privado.conteudo_da_denuncia não está como a 20261224321000 deixou';
-  end if;
-  if md5(pg_get_functiondef('privado.recusar_troca_de_classificacao()'::regprocedure)) <> '1104220149e397ba777661e4c0e3f45d' then
-    raise exception 'voltar_ma_fe_desfeita: privado.recusar_troca_de_classificacao não está como a 20261224321000 deixou';
   end if;
   -- O aviso fixo e o vigia: só o pedaço desta migração, porque outra pode ter mexido noutra parte.
   v_def := pg_get_functiondef('privado.meus_dados(uuid)'::regprocedure);
@@ -200,12 +218,17 @@ begin
 $x$, $x$  v_o      public.ocorrencia%rowtype;
 begin
 $x$);
-  drop trigger classificacao_da_retirada_fixa on privado.classificacao_da_retirada;
+  drop trigger decisao_da_foto_fixa on privado.decisao_da_foto;
+  drop trigger conteudo_escondido_fixa on privado.conteudo_escondido;
   drop trigger regra_da_decisao_fixa on privado.regra_da_decisao;
-  drop trigger decisao_da_foto_classificacao on privado.decisao_da_foto;
-  drop trigger decisao_da_foto_classificacao_sai on privado.decisao_da_foto;
-  drop trigger conteudo_escondido_classificacao on privado.conteudo_escondido;
+  drop trigger decisao_da_foto_crianca on privado.decisao_da_foto;
+  drop trigger conteudo_escondido_crianca on privado.conteudo_escondido;
+  drop trigger conteudo_escondido_decisao_crianca on privado.conteudo_escondido;
+  drop trigger decisao_da_foto_nasce on privado.decisao_da_foto;
+  drop trigger conteudo_escondido_nasce on privado.conteudo_escondido;
   drop trigger ocorrencia_retirada_pendente on public.ocorrencia;
+  drop trigger vaga_ocultada_leva_marca on privado.vaga_ocultada;
+  drop trigger texto_da_vaga_ocultado_leva_marca on privado.texto_da_vaga_ocultado;
   drop trigger ocorrencia_caso_separado_sai on public.ocorrencia;
   execute $antiga$CREATE OR REPLACE FUNCTION privado.dados_do_email_da_ma_fe(p_ocorrencia uuid)
  RETURNS jsonb
@@ -348,30 +371,61 @@ begin
     set regra = excluded.regra, gravada_por = excluded.gravada_por, gravada_em = excluded.gravada_em;
   return true;
 end $function$$antiga$;
+  execute $antiga$CREATE OR REPLACE FUNCTION privado.anotar_decisao_da_foto()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_antes privado.decisao_da_foto%rowtype;
+  v_fora  boolean;
+begin
+  select * into v_antes from privado.decisao_da_foto f where f.midia_id = new.id order by f.id desc limit 1;
+  v_fora := coalesce(v_antes.fora_do_arquivo, false)
+            or exists (select 1 from public.ocorrencia d join privado.ocorrencia_fora_do_arquivo x on x.ocorrencia_id = d.id where d.midia_id = new.id)
+            or exists (select 1 from privado.conteudo_escondido e
+                        where e.conteudo = 'foto_perfil' and e.referencia = new.id and (e.fora_do_arquivo or privado.conteudo_separado(e.id)));
+  if new.estado <> 'aprovada' then
+    insert into privado.decisao_da_foto (midia_id, situacao, fora_do_arquivo) values (new.id, 'retirado', v_fora);
+  elsif v_antes.situacao = 'retirado' then
+    insert into privado.decisao_da_foto (midia_id, situacao, fora_do_arquivo) values (new.id, 'voltou', v_fora);
+  end if;
+  return null;
+end $function$$antiga$;
   comment on function privado.operacao_gravar_regra(uuid, text, uuid) is $x$Grava, ou corrige, a regra que a equipe aplicou ao retirar um conteúdo. As chaves são as de privado.regra_da_comunidade, menos crianca, que só entra por privado.operacao_decidir_denuncia. Só o service_role executa.$x$;
   drop function privado.operacao_liberar_com_regra(uuid,text,uuid,text);
   drop function privado.operacao_corrigir_classificacao(uuid,text,text,uuid);
-  drop function privado.operacao_classificar_foto(uuid,text,uuid);
+  drop function privado.operacao_classificar_retirada(uuid,text,uuid);
+  drop function privado.travar_retirada(uuid,uuid);
+  drop function privado.gravar_classificacao(uuid,text,uuid);
+  drop function privado.retirada_com_denuncia_liberada(uuid);
   drop function privado.recusar_regra_sem_denuncia();
+  drop function privado.retiradas_para_a_equipe();
   drop function privado.retiradas_sem_classificar();
+  drop function privado.retirada_de_foto_aparece(uuid);
   drop function privado.classificar_o_que_ja_existe();
-  drop function privado.apagar_classificacao_sem_retirada();
   drop function privado.guardar_caso_separado_que_sai();
+  drop function privado.levar_marca_a_vaga();
   drop function privado.anotar_retirada_da_equipe();
-  drop function privado.anotar_classificacao_da_decisao();
-  drop function privado.anotar_classificacao_da_foto();
-  drop function privado.marcar_conteudo_fora(text,uuid);
-  drop function privado.classificar_retirada(text,uuid,text,uuid);
-  drop function privado.vaga_fora_do_arquivo(uuid);
-  drop function privado.ha_retirada(text,uuid);
-  drop function privado.conteudo_com_caso_separado(text,uuid);
+  drop function privado.nascer_retirada_da_decisao();
+  drop function privado.nascer_retirada_da_foto();
+  drop function privado.levar_marca_pendente(text,uuid);
+  drop function privado.rever_termos_da_foto();
+  drop function privado.recusar_troca_de_classificacao();
+  drop function privado.retirada_separada(uuid);
+  drop function privado.retiradas_ligadas(uuid);
+  drop function privado.retiradas_da_equipe_no_episodio(uuid);
+  drop function privado.retirada_da_denuncia(uuid);
+  drop function privado.retiradas();
   drop function privado.vaga_da_retirada(uuid);
   drop function privado.conteudo_da_denuncia(uuid);
-  drop function privado.recusar_troca_de_classificacao();
-  drop table privado.classificacao_da_retirada;
+  drop table privado.marca_da_proxima_retirada;
   delete from privado.regra_da_decisao where regra in ('pendente', 'termos');
   alter table privado.regra_da_decisao alter column gravada_por set not null;
   alter table privado.regra_da_decisao drop constraint regra_da_decisao_conhecida;
   alter table privado.regra_da_decisao add constraint regra_da_decisao_conhecida check (privado.regra_da_comunidade(regra) is not null);
+  alter table privado.decisao_da_foto drop column episodio_desde, drop column escondido_id, drop column classificada_por, drop column classificacao, drop column retirada_id;
+  alter table privado.conteudo_escondido drop column classificada_por, drop column classificacao;
   alter table privado.denuncia_detalhe drop column ma_fe_desfeita_ate, drop column ma_fe_desfeita, drop column vista_em;
 end $volta$;

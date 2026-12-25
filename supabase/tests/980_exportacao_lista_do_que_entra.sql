@@ -140,7 +140,7 @@ select ok(not (pg_temp.arquivo(2) -> 'decisoes')::text ~ 'contestar', 'D13 no di
 -- ── E. O caso que não é listado ────────────────────────────────────────────────
 -- A retirada só entra no arquivo depois de classificada (20261224321000).
 update privado.midia set estado = 'recusada' where id = pg_temp.id(611);
-select privado.operacao_classificar_foto(pg_temp.id(611), 'termos', pg_temp.id(1));
+select privado.operacao_classificar_retirada((select retirada_id from privado.decisao_da_foto where midia_id = pg_temp.id(611) and situacao = 'retirado'), 'termos', pg_temp.id(1));
 select is(jsonb_array_length(pg_temp.arquivo(11) -> 'decisoes'), 1, 'E0 partida: a foto foi retirada');
 select is(privado.operacao_tirar_do_arquivo((select oc from oculta), pg_temp.id(1)) and privado.operacao_tirar_do_arquivo(pg_temp.id(511), pg_temp.id(1))
   and privado.operacao_tirar_do_arquivo((select id from public.ocorrencia where midia_id = pg_temp.id(611) and autor_id = pg_temp.id(13)), pg_temp.id(1)), true, 'E1 a equipe tira do arquivo uma vaga, uma suspensão e uma foto');
@@ -199,11 +199,11 @@ select is(pg_temp.foto('2027-02-02', 'ocultada'), '[]'::jsonb, 'I2 escondida: o 
 select is(pg_temp.foto('2027-02-03', 'aprovada'), '[]'::jsonb, 'I3 devolvida sem ter sido retirada: também não');
 select is(pg_temp.foto('2027-02-04', 'ocultada'), '[]'::jsonb, 'I4 escondida de novo');
 select is(pg_temp.foto('2027-02-05', 'recusada'), '[]'::jsonb, 'I5 recusada: retirada, e fora do arquivo até alguém classificar');
-select privado.operacao_classificar_foto(pg_temp.id(614), 'termos', pg_temp.id(1));
+select privado.operacao_classificar_retirada((select retirada_id from privado.decisao_da_foto where midia_id = pg_temp.id(614) and situacao = 'retirado'), 'termos', pg_temp.id(1));
 select is(pg_temp.arquivo(14) -> 'decisoes', '["Conteúdo retirado em 05/02/2027, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."]'::jsonb, 'I5b classificada como seção 8: sai no dia dela');
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, midia_id) values (pg_temp.id(701), 'denuncia', pg_temp.id(2), pg_temp.id(14), 'assedio', pg_temp.id(614));
 select is(pg_temp.erro(null, format('select privado.operacao_gravar_regra(%L, %L, %L)', pg_temp.id(701), 'conteudo_intimo', pg_temp.id(1))), 'so_por_correcao regra', 'I6 classificada como seção 8, a denúncia não troca');
-select privado.operacao_corrigir_classificacao(pg_temp.id(614), 'conteudo_intimo', 'Engano na leitura, caso sintético', pg_temp.id(1));
+select privado.operacao_corrigir_classificacao((select retirada_id from privado.decisao_da_foto where midia_id = pg_temp.id(614) and situacao = 'retirado'), 'conteudo_intimo', 'Engano na leitura, caso sintético', pg_temp.id(1));
 select ok((pg_temp.arquivo(14) -> 'decisoes' ->> 0) like 'Conteúdo retirado em 05/02/2027, porque as Regras da Comunidade proíbem nudez%', 'I7 e a pessoa lê essa regra, e não o motivo da denúncia');
 select is(jsonb_array_length(pg_temp.foto('2027-02-06', 'em_analise')), 1, 'I7b a pessoa pede nova análise: a retirada continua');
 select is(pg_temp.foto('2027-02-07', 'aprovada') -> 1, to_jsonb('Conteúdo voltou a aparecer em 07/02/2027.'::text), 'I7c aprovada depois da retirada: voltou');
@@ -219,9 +219,9 @@ select throws_ok(format('insert into privado.decisao_da_foto (midia_id, situacao
 -- ── H. O encaixe da denúncia urgente ───────────────────────────────────────────
 select is((select count(*)::int from public.usuario u, privado.decisoes_da_denuncia(u.id)), 0, 'H1 vazio até a decisão da denúncia chegar');
 drop function privado.decisoes_da_denuncia(uuid);
-create function privado.decisoes_da_denuncia(p_usuario uuid) returns table (referencia uuid, situacao text, em timestamptz, regra text, conteudo text)
+create function privado.decisoes_da_denuncia(p_usuario uuid) returns table (referencia uuid, situacao text, em timestamptz, regra text, classificacao text)
 language sql stable security definer set search_path to '' as $$
-  select x.r, x.s, x.e, x.g, 'foto_perfil' from (values ('98000000-0000-4000-8000-000000000612'::uuid, 'escondido', '2027-01-16 12:00:00+00'::timestamptz, null),
+  select x.r, x.s, x.e, x.g, x.g from (values ('98000000-0000-4000-8000-000000000612'::uuid, 'escondido', '2027-01-16 12:00:00+00'::timestamptz, null),
                         ('98000000-0000-4000-8000-000000000613', 'voltou', '2027-01-16 13:00:00+00', null),
                         ('98000000-0000-4000-8000-000000000612', 'retirado', '2027-01-17 12:00:00+00', 'ofensa'),
                         ('98000000-0000-4000-8000-000000000613', 'tipo_novo', '2027-01-18 12:00:00+00', null),
@@ -231,9 +231,6 @@ language sql stable security definer set search_path to '' as $$
    where p_usuario = '98000000-0000-4000-8000-000000000012' $$;
 revoke all on function privado.decisoes_da_denuncia(uuid) from public, anon, authenticated, service_role;
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(612);
--- As retiradas do encaixe, classificadas como o gatilho da decisão as classifica.
-insert into privado.classificacao_da_retirada (conteudo, referencia, regra) values ('foto_perfil', pg_temp.id(612), 'ofensa'), ('foto_perfil', pg_temp.id(617), 'golpe')
-on conflict on constraint classificacao_da_retirada_pkey do update set regra = excluded.regra;
 -- A foto também tem uma retirada anotada pelo gatilho: a que sai é a do encaixe.
 update privado.midia set estado = 'recusada' where id = pg_temp.id(612);
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(612);
