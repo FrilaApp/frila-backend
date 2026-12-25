@@ -116,7 +116,12 @@ desfeita. O pacote não leva essa troca, e o `--conferir` reprova um arquivo que
 aparelho lembrado, cadastro sem documento, leitura da conta e a recusa do que não é documento.
 
 ## Sem prova
-A base de destino não foi lida para este pacote. A função publicada não foi comparada com a deste ramo. Nenhum app de verdade
-foi usado. A entrada com um CPF ou CNPJ válido **não** é provada por este pacote: nem por HTTP (a função confere o dígito), nem
-no ensaio (a validação é simulada). Os limites e o custo da entrada por documento, medidos para o ADR-004, não se refazem aqui;
-o script de medição volta quando houver um documento de teste que a função aceite sem ser de ninguém.
+A base de destino não foi lida para este pacote. A função publicada não foi comparada com a deste ramo. O ensaio não prova a
+entrada com documento: a validação é **simulada** nele. O custo medido para o ADR-004 não se refaz aqui.
+
+Por HTTP, fora deste ensaio, a entrada com CPF e CNPJ foi provada de ponta a ponta com o número reservado de teste
+(`20261225160000`): cadastro de profissional, de contratante e de casa; entrada certa e errada; aparelho novo e lembrado; 429 por
+número, por endereço e ao informar o documento; o limite por conta na entrada responde 401; o piso de 1.000 ms se cumpriu em
+todas as classes; retirado o número da lista, 422.
+
+**Continuam sem prova** os apps, a web e os tetos de 100 por hora por número e de 200 por hora por rede.
