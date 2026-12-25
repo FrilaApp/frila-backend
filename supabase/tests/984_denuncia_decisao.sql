@@ -105,8 +105,13 @@ begin
 end $$;
 create function pg_temp.encerrar(k text) returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_encerrar_denuncia(%L, %L, %L)', pg_temp.oc(k), 'Analisada, caso sintético', pg_temp.id(8))) $$;
+-- Liberar um caso separado pede a escolha na mesma transação (20261224321000).
+create function pg_temp.liberar(oc uuid, just text, op uuid) returns jsonb language sql as $$
+  select privado.operacao_liberar_com_regra(oc, just, op, coalesce(
+    (select case when privado.ha_retirada(c.conteudo, c.referencia) then 'termos' else 'sem-retirada' end from privado.conteudo_da_denuncia(oc) c), 'sem-retirada')) $$;
 create function pg_temp.separar(k text, op int default 8, separar boolean default true, just text default 'Roteiro próprio, caso sintético') returns text language sql as
-  $$ select pg_temp.tenta(format('select privado.operacao_separar_denuncia(%L, %L, %L, %L)', pg_temp.oc(k), just, pg_temp.id(op), separar)) $$;
+  $$ select pg_temp.tenta(case when separar then format('select privado.operacao_separar_denuncia(%L, %L, %L, true)', pg_temp.oc(k), just, pg_temp.id(op))
+                               else format('select pg_temp.liberar(%L, %L, %L)', pg_temp.oc(k), just, pg_temp.id(op)) end) $$;
 create temp table carta (n serial, tipo text, para int, dados jsonb);
 -- O consumidor da fila, na ordem dela. Devolve o que saiu: `modelo>conta`.
 create function pg_temp.correio() returns text language plpgsql as $$

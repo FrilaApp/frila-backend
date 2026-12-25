@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-996';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(62);
+select plan(99);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -165,7 +165,7 @@ select is(array[pg_temp.liberar('antiga', 'inventada'), pg_temp.liberar('antiga'
 select ok(pg_temp.liberar('antiga', 'crianca') like '%"mudou": true%', 'A9d uma pessoa olhou, liberou e disse a regra, na mesma transação');
 select is((select count(*)::int from public.ocorrencia o where o.autor_id = pg_temp.id(8) and o.motivo like 'Caso visto%' || pg_temp.oc('antiga') || '%'), 1, 'A10 e ficou registrado quem foi');
 select is(array[pg_temp.foto(531), pg_temp.correio()], array['recusada', 'nada'], 'A11 a foto não volta ao ar, e ninguém recebe e-mail');
-select is((select regra from privado.regra_da_decisao where ocorrencia_id = pg_temp.oc('antiga')), 'crianca', 'A12 a regra ficou gravada');
+select is((select regra from privado.classificacao_da_retirada where referencia = pg_temp.id(531)), 'crianca', 'A12 a classificação ficou na retirada da foto');
 select is(pg_temp.arquivo(31), '["Conteúdo retirado em 11/01/2027, porque as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes. Você pode contestar."]', 'A13 e o arquivo diz a frase do J38, sem a seção 8');
 select pg_temp.separar('antiga', true);
 select is(array[pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), pg_temp.arquivo(31)], array['falta_liberar_o_caso regra', '[]'], 'A14 separado de novo, volta a recusar e sai do arquivo');
@@ -194,6 +194,133 @@ select privado.operacao_tirar_do_arquivo(pg_temp.oc('texto'), pg_temp.id(8));
 select privado.operacao_tirar_do_arquivo(pg_temp.oc('vaga'), pg_temp.id(8));
 select is(pg_temp.arquivo(1), '[]', 'B5 e, tiradas as duas, nem a seção 8 nem frase nenhuma delas');
 select ok(privado.meus_dados(pg_temp.id(1))::text not like all (array['%seção 8%', '%Conteúdo retirado%', '%crianças e adolescentes%']), 'B6 em nenhuma parte do arquivo');
+-- ── H. A classificação mora na retirada ───────────────────────────────────────
+create function pg_temp.classe(m int) returns text language sql as
+  $$ select coalesce((select regra || case when fora then ' fora' else '' end from privado.classificacao_da_retirada where referencia = pg_temp.id(m)), '-') $$;
+create function pg_temp.muda(m int, novo text) returns void language sql as
+  $$ update privado.midia set estado = novo, atualizado_em = privado.agora() where id = pg_temp.id(m) $$;
+create function pg_temp.foto_op(m int, r text) returns text language sql as
+  $$ select pg_temp.tenta(format('select to_jsonb(privado.operacao_classificar_foto(%L, %L, %L))', pg_temp.id(m), r, pg_temp.id(8))) $$;
+create function pg_temp.encerrar_as_duas(k text) returns void language sql as $$ select pg_temp.encerrar(k), pg_temp.encerrar(k || '_b') $$;
+
+-- H(a): duas denúncias da mesma foto. Com uma separada, nada se classifica por nenhuma delas.
+select pg_temp.caminho_antigo('duas', 33);
+select pg_temp.separar('duas', true);
+select is(pg_temp.regra(pg_temp.oc('duas_b'), 'termos'), 'falta_liberar_o_caso regra', 'H1 cena (a): a outra denúncia da mesma foto não classifica');
+select is(array[pg_temp.separar('duas', false), pg_temp.regra(pg_temp.oc('duas'), 'termos'), pg_temp.foto_op(533, 'termos')],
+          array['falta_a_regra regra', 'falta_liberar_o_caso regra', 'falta_liberar_o_caso regra'], 'H2 nem a separada, nem pela foto, nem se libera sem escolha');
+select is(array[pg_temp.classe(533), pg_temp.arquivo(33)], array['pendente', '[]'], 'H3 e segue fora do arquivo');
+select is(pg_temp.liberar('duas', 'sem-retirada'), 'ha_retirada regra', 'H4 com a foto retirada, sem-retirada é recusado');
+select is(privado.denuncia_separada(pg_temp.oc('duas')), true, 'H4b e a recusa desfaz a liberação');
+select ok(pg_temp.liberar('duas', 'ofensa') like '%"mudou": true%', 'H5 liberado com a classificação');
+select is(pg_temp.classe(533), 'ofensa', 'H6 ela fica na retirada');
+-- A classificação desta liberação vale, mesmo que já houvesse outra.
+select pg_temp.separar('duas_b', true);
+select pg_temp.liberar('duas_b', 'violencia');
+select is(pg_temp.classe(533), 'violencia', 'H7 a liberação seguinte troca');
+
+-- H(b) e H(c): duas denúncias encerradas, a foto volta e é recusada de novo dias depois.
+select pg_temp.caminho_antigo('cen_b', 34), pg_temp.caminho_antigo('cen_c', 35);
+select pg_temp.agora('2027-01-12 12:00:00');
+select pg_temp.muda(534, 'aprovada'), pg_temp.muda(535, 'aprovada');
+select pg_temp.agora('2027-02-10 12:00:00');
+select pg_temp.muda(534, 'ocultada'), pg_temp.muda(535, 'ocultada');
+select pg_temp.muda(534, 'recusada'), pg_temp.muda(535, 'recusada');
+select pg_temp.separar('cen_b', true);
+select pg_temp.liberar('cen_b', 'crianca');
+select pg_temp.encerrar_as_duas('cen_b'), pg_temp.encerrar_as_duas('cen_c');
+select is(array[pg_temp.classe(534), pg_temp.classe(535)], array['crianca', 'pendente'], 'H8 partida: uma classificada crianca e a outra sem classificação');
+create temp table antes_da_limpeza as select n, pg_temp.arquivo(n)::jsonb as j from unnest(array[34, 35]) n;
+select pg_temp.agora('2032-01-15 12:00:00');
+select privado.apagar_ocorrencias_vencidas(5000), privado.apagar_decisoes_da_foto_vencidas(5000);
+select is(array[(select count(*) from public.ocorrencia where id in (pg_temp.oc('cen_b'), pg_temp.oc('cen_b_b'), pg_temp.oc('cen_c'), pg_temp.oc('cen_c_b')))::int,
+                (select count(*) from privado.decisao_da_foto where midia_id in (pg_temp.id(534), pg_temp.id(535)))::int], array[0, 2],
+  'H9 partida: as duas limpezas levaram as denúncias e a primeira retirada');
+select is((select x from jsonb_array_elements_text(pg_temp.arquivo(34)::jsonb) x where x like '%em 10/02/2027%'),
+          (select replace(x, ' Você pode contestar.', '') from antes_da_limpeza a, jsonb_array_elements_text(a.j) x where a.n = 34 and x like '%em 10/02/2027%'),
+          'H10 cena (b): a frase da crianca não muda (só o prazo de contestar passou)');
+select ok(pg_temp.arquivo(34) like '%crianças e adolescentes%' and pg_temp.arquivo(34) not like '%seção 8%', 'H10b e nunca vira seção 8');
+select is(array[pg_temp.arquivo(35), pg_temp.classe(535)], array['[]', 'pendente'], 'H11 cena (c): sem classificação continua fora');
+select ok(privado.retiradas_sem_classificar() >= 1 and privado.ha_retirada('foto_perfil', pg_temp.id(535)), 'H11b e contada');
+select pg_temp.agora('2027-02-12 12:00:00');
+
+-- ── I. O que é retirada, o que se escolhe e o que já existia ──────────────────
+-- A recusa da conferência no envio não é retirada: nunca esteve no ar.
+create temp table contagem as select privado.retiradas_sem_classificar() as n;
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values (pg_temp.id(636), pg_temp.id(36), 'profissional', 'foto_perfil', 'perfil/996-636.jpg', 'image/jpeg', 1000, 'em_analise');
+select pg_temp.muda(636, 'recusada');
+select is(array[pg_temp.classe(636), (privado.retiradas_sem_classificar() - (select n from contagem))::text], array['-', '0'], 'I1 recusada no envio: nem pendente, nem no alerta');
+select is(array[pg_temp.foto_op(636, 'crianca'), pg_temp.foto_op(636, 'termos')], array['sem_retirada midia_id', 'sem_retirada midia_id'], 'I2 e não se classifica');
+
+-- A foto retirada sem denúncia: pendente, sem seção 8 automática; crianca não entra, e a saída é fora.
+select pg_temp.muda(537, 'ocultada');
+select pg_temp.muda(537, 'recusada');
+select is(array[pg_temp.classe(537), pg_temp.arquivo(37)], array['pendente', '[]'], 'I3 retirada sem denúncia: pendente e fora do arquivo');
+select is(pg_temp.foto_op(537, 'crianca'), 'campo_invalido regra', 'I4 crianca é recusada sem denúncia liberada');
+select is(array[pg_temp.foto_op(537, 'fora'), pg_temp.classe(537)], array['true', 'pendente fora'], 'I5 a saída é fora');
+select pg_temp.muda(537, 'aprovada'), pg_temp.muda(537, 'ocultada');
+select pg_temp.muda(537, 'recusada');
+select is(array[pg_temp.classe(537), pg_temp.arquivo(37), (privado.retiradas_sem_classificar() - (select n from contagem))::text],
+          array['pendente fora', '[]', '0'], 'I6 a retirada seguinte não reaparece nem conta');
+
+-- A retirada nova volta a pendente; crianca fica.
+select pg_temp.muda(538, 'ocultada');
+select pg_temp.muda(538, 'recusada');
+select pg_temp.foto_op(538, 'termos');
+select pg_temp.muda(538, 'aprovada'), pg_temp.muda(538, 'ocultada');
+select pg_temp.muda(538, 'recusada');
+select is(array[pg_temp.classe(538), pg_temp.arquivo(38)], array['pendente', '[]'], 'I7 retirada de novo depois de voltar: pendente');
+select pg_temp.muda(534, 'aprovada'), pg_temp.muda(534, 'ocultada');
+select pg_temp.muda(534, 'recusada');
+select is(pg_temp.classe(534), 'crianca', 'I8 crianca não volta a pendente');
+
+-- crianca só sai por correção, com motivo e registro.
+select is(pg_temp.foto_op(534, 'ofensa'), 'so_por_correcao regra', 'I9 classificar por cima é recusado');
+select throws_like(format('select privado.operacao_corrigir_classificacao(%L, %L, %L, %L)', pg_temp.id(534), 'ofensa', 'curto', pg_temp.id(8)), '%justificativa_insuficiente%', 'I10 sem motivo não corrige');
+select ok(privado.operacao_corrigir_classificacao(pg_temp.id(534), 'ofensa', 'Engano na leitura, caso sintético', pg_temp.id(8)), 'I11 a correção troca');
+select is(array[pg_temp.classe(534), (select count(*)::text from public.ocorrencia where autor_id = pg_temp.id(8)
+                                        and motivo like 'Classificação corrigida de crianca para ofensa%' || pg_temp.id(534) || '%')], array['ofensa', '1'], 'I12 e deixa registro');
+
+-- Sem nada retirado: a escolha é sem-retirada, e uma regra seria falsa. Retirado depois, nasce pendente.
+select is(pg_temp.f('solta', 12, 39), '- aprovada', 'I13 partida: uma denúncia, e a foto segue no ar');
+select pg_temp.separar('solta', true);
+select is(array[pg_temp.liberar('solta', 'termos'), privado.denuncia_separada(pg_temp.oc('solta'))::text], array['sem_retirada regra', 'true'], 'I14 não há o que classificar');
+select ok(pg_temp.liberar('solta', 'sem-retirada') like '%"separada": false%', 'I15 libera com sem-retirada');
+select is(pg_temp.classe(539), '-', 'I16 sem gravar classificação');
+select pg_temp.muda(539, 'ocultada');
+select pg_temp.muda(539, 'recusada');
+select is(pg_temp.classe(539), 'pendente', 'I17 retirada depois, nasce pendente');
+
+-- O caso separado que sai do banco deixa o conteúdo fora do arquivo, também para a retirada que vier depois.
+select pg_temp.caminho_antigo('some', 40);
+select pg_temp.foto_op(540, 'termos');
+select pg_temp.separar('some', true);
+select set_config('privado.retencao', 'on', true);
+delete from public.ocorrencia where id in (pg_temp.oc('some'), pg_temp.oc('some_b'));
+select pg_temp.muda(540, 'aprovada'), pg_temp.muda(540, 'ocultada');
+select pg_temp.muda(540, 'recusada');
+select is(array[pg_temp.arquivo(40), (pg_temp.classe(540) like '% fora')::text], array['[]', 'true'], 'I18 separada e apagada: não reaparece');
+
+-- O que já existia quando a migração entrou: linhas criadas sem os gatilhos.
+alter table privado.decisao_da_foto disable trigger decisao_da_foto_classificacao;
+alter table public.ocorrencia disable trigger ocorrencia_retirada_pendente;
+insert into privado.decisao_da_foto (midia_id, situacao, em) select pg_temp.id(n), 'retirado', '2027-01-11' from unnest(array[554, 555, 556]) n;
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo) select pg_temp.id(900 + n), 'denuncia', pg_temp.id(12), pg_temp.id(n - 500), pg_temp.id(n), 'outro' from unnest(array[554, 555]) n;
+insert into privado.regra_da_decisao (ocorrencia_id, regra, gravada_por) values (pg_temp.id(1454), 'contato', pg_temp.id(8)), (pg_temp.id(1455), 'golpe', pg_temp.id(8));
+delete from public.ocorrencia where id = pg_temp.id(1455);
+select set_config('privado.retencao', 'off', true);
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, estabelecimento_id, motivo, resultado, criada_em, resolvido_em)
+values (pg_temp.id(1457), 'suporte', pg_temp.id(8), pg_temp.id(2), pg_temp.id(22), 'Moderação Diretriz 1.2: sintético', 'Vaga ocultada em até 24h pela Equipe Frila, caso sintético', privado.agora(), privado.agora());
+alter table privado.decisao_da_foto enable trigger decisao_da_foto_classificacao;
+alter table public.ocorrencia enable trigger ocorrencia_retirada_pendente;
+select is(array[pg_temp.classe(554), pg_temp.classe(555), pg_temp.classe(556)], array['-', '-', '-'], 'I19 partida: retiradas sem registro de classificação');
+select privado.classificar_o_que_ja_existe();
+select is(array[pg_temp.classe(554), pg_temp.classe(555), pg_temp.classe(556), (select regra from privado.regra_da_decisao where ocorrencia_id = pg_temp.id(1457))],
+          array['contato', 'pendente', 'pendente', 'pendente'], 'I20 a que tinha fica com ela; a da denúncia apagada e as outras, pendentes');
+select privado.classificar_o_que_ja_existe();
+select is(array[pg_temp.classe(554), pg_temp.classe(555)], array['contato', 'pendente'], 'I21 repetir não muda nada');
+
 -- ── C. Má-fé desfeita: o que mudou ────────────────────────────────────────────
 update privado.denuncia_urgente_condicao set cumprida_em = privado.agora();
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
@@ -258,9 +385,10 @@ select is(pg_temp.ma_fe('falta'), 'denuncia_confirmada -', 'E3 ela se confirmou:
 
 -- ── G. O aviso fixo sai igual, haja o que houver ──────────────────────────────
 -- A conta 60 não tem nada; a 32 teve uma foto retirada que volta a ficar sem classificação; a 31 está com o caso separado.
-delete from privado.regra_da_decisao where ocorrencia_id in (pg_temp.oc('outra'), pg_temp.oc('outra_b'));
+update privado.classificacao_da_retirada set regra = 'pendente' where referencia = pg_temp.id(532);
 select pg_temp.separar('antiga', true);
-select is(array[privado.retirado_sem_regra(pg_temp.oc('outra'))::text, privado.denuncia_separada(pg_temp.oc('antiga'))::text], array['true', 'true'], 'G1 partida: uma retirada sem classificação e um caso separado');
+select is(array[(select regra from privado.classificacao_da_retirada where referencia = pg_temp.id(532)), privado.denuncia_separada(pg_temp.oc('antiga'))::text],
+          array['pendente', 'true'], 'G1 partida: uma retirada sem classificação e um caso separado');
 select is(privado.meus_dados(pg_temp.id(n)) ->> 'aviso', 'Este arquivo não traz tudo o que o Frila guarda. Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. Para proteger outras pessoas, ele não diz se houve denúncia sobre você, quem denunciou nem se um conteúdo seu ficou escondido durante uma análise. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.', 'G2 o mesmo aviso, letra por letra: ' || o)
   from (values (60, 'conta sem nada'), (32, 'retirada não classificada'), (31, 'caso separado')) x (n, o);
 
@@ -270,7 +398,12 @@ select throws_ok(sql, '23514', 'new row for relation "denuncia_detalhe" violates
                ('denuncia_detalhe_ma_fe_desfeita_ate', format('insert into privado.denuncia_detalhe (ocorrencia_id, ma_fe_desfeita) values (%L, ''continua'')', pg_temp.oc('d1')))) x (nome, sql);
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'F2 o app não executa as funções novas')
   from unnest(array['anon', 'authenticated']) r,
-       unnest(array['privado.recusar_regra_sem_denuncia()', 'privado.retirado_sem_regra(uuid)', 'privado.retiradas_sem_classificar()', 'privado.operacao_liberar_com_regra(uuid,text,uuid,text)']) f;
+       unnest(array['privado.recusar_regra_sem_denuncia()', 'privado.ha_retirada(text,uuid)', 'privado.retiradas_sem_classificar()', 'privado.operacao_liberar_com_regra(uuid,text,uuid,text)',
+                    'privado.operacao_classificar_foto(uuid,text,uuid)', 'privado.operacao_corrigir_classificacao(uuid,text,text,uuid)', 'privado.classificar_o_que_ja_existe()']) f;
+select throws_ok(format('insert into privado.classificacao_da_retirada (conteudo, referencia, regra) values (%L, %L, %L)', 'foto_perfil', pg_temp.id(599), 'inventada'), '23514',
+  'new row for relation "classificacao_da_retirada" violates check constraint "classificacao_da_retirada_regra"', 'F3 classificacao_da_retirada_regra');
+select throws_ok(format('insert into privado.classificacao_da_retirada (conteudo, referencia) values (%L, %L)', 'outro', pg_temp.id(599)), '23514',
+  'new row for relation "classificacao_da_retirada" violates check constraint "classificacao_da_retirada_conteudo"', 'F4 classificacao_da_retirada_conteudo');
 
 select * from finish();
 rollback;

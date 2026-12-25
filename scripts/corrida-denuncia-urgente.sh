@@ -290,7 +290,7 @@ for rodada in $(seq 1 "$RODADAS"); do
   wait
   fim=$(psql -c "select resolvido_em is null, privado.denuncia_separada(id) from public.ocorrencia where id = '$denuncia'" </dev/null)
   if [ "$fim" != "t|t" ] || ! grep -q '"code" : "caso_separado"' "$TMP/ocultar"; then falhou "separar × ocultar, rodada $rodada: aberta|separada = $fim"; cat "$TMP/separar" "$TMP/ocultar" >&2; fi
-  psql -c "select privado.operacao_separar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', false)" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
+  psql -c "select privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'sem-retirada')" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
   psql -c "select privado.operacao_moderar_texto('$VAGA', 'reexibir', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null >/dev/null 2>&1
 done
 [ "$falha" = 0 ] && echo "✓ separar × ocultar: em $RODADAS disputas, o caso separado não se encerrou"
