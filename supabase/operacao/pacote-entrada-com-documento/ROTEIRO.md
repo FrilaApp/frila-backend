@@ -69,7 +69,8 @@ linha de comando; o endereço vai.
 4. **Banco:** rodar `aplicar.sql`. Tem de sair sem erro; se recusar, nada foi gravado. Ele recusa também se a coluna ou o
    recurso que cria já existirem, se houver chave da entrada ou de envio de documento no cofre, ou pedido de verificação. Rodar `conferir.sql`: `8 de 8` e todos `depois`.
    **Logo depois, guarde o retrato:** o `aplicar.sql` o imprime no fim da própria transação (linha `RETRATO`), e o `conferir.sql`
-   na linha `retrato`; os dois têm de ser iguais. Sem ele a volta não roda.
+   na linha `retrato`; os dois têm de ser iguais. Sem ele a volta não roda. **Nunca troque o retrato original por um tirado
+   depois:** um retrato novo aceitaria o que entrou no banco nesse meio tempo.
 5. **Função.** Baixar a que está publicada (`supabase functions download autenticar-senha --project-ref <ref> --use-api
    --workdir <pasta de volta>`), anotar versão e `verify_jwt` (é `false`) e ler a diferença para a deste ramo. Pode vir
    junto o prazo de 10 segundos por chamada ao serviço de contas. Publicar só ela, com o nome escrito:
@@ -89,13 +90,15 @@ Criar a chave e ligar pedem procedimento próprio, revisado e ensaiado antes, qu
 |---|---|
 | A entrada por documento deu problema | `desligar.sql`. É na hora, e o e-mail não muda. |
 | A função deu problema no e-mail | Publicar de novo a pasta guardada no passo 5. A função antiga funciona com o pacote aplicado. |
-| Desfazer o banco | Com a entrada ligada, `desligar.sql` antes. Depois `psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1 -v retrato='<o guardado>' -f $P/voltar.sql`. Antes da primeira mudança ele compara o banco com o retrato e recusa, sem mudar nada, dizendo em que grupo está a diferença. Também recusa com a entrada ligada, com o apagamento da casa com CPF já aplicado ou havendo dado que a volta perderia. Não há opção de forçar. A função nova pode ficar: sem a base, responde 503 a documento. |
+| Desfazer o banco | **Confira antes para que banco `FRILA_DB_URL` aponta.** Com a entrada ligada, `desligar.sql` antes. Depois `psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1 -v retrato='<o guardado>' -f $P/voltar.sql`. Antes da primeira mudança ele compara o banco com o retrato e recusa, sem mudar nada, dizendo em que grupo está a diferença. Recusa também, com o nome, se um objeto de fora do pacote depender do que vai sair. Também recusa com a entrada ligada, com o apagamento da casa com CPF já aplicado ou havendo dado que a volta perderia. Não há opção de forçar. A função nova pode ficar: sem a base, responde 503 a documento. |
 
 **O retrato** é um resumo, por grupo, do catálogo inteiro de `public` e `privado` (tabelas, colunas e padrões, restrições,
 índices, gatilhos, funções, políticas, tipos, donos, permissões e comentários) e das linhas de configuração que o pacote cria ou
-toca. Não traz dado de pessoa. Dois limites:
+toca. Não traz dado de pessoa. Limites aceitos:
 1. Função não se trava: sobra uma janela mínima entre a comparação e a mudança. Não rode a volta junto com outra publicação.
 2. Uma atualização da plataforma que mexa em `public` faz a volta recusar. É o lado seguro: use `desligar.sql`.
+3. O alvo de estatística de coluna (`SET STATISTICS`) não é conferido: não guarda dado e se refaz.
+4. O retrato não distingue dois bancos idênticos. Por isso o passo confere o destino antes.
 
 As voltas recusam, sem escrever nada, quando perderiam dado.
 

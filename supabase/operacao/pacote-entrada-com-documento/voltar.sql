@@ -32,6 +32,8 @@ begin
   perform set_config('TimeZone', 'UTC', true);
   perform set_config('DateStyle', 'ISO, MDY', true);
   perform set_config('IntervalStyle', 'postgres', true);
+  perform set_config('quote_all_identifiers', 'off', true);
+  perform set_config('standard_conforming_strings', 'on', true);
   v_retrato := (with esquema as (select oid, nspname, nspowner, nspacl from pg_namespace where nspname in ('public', 'privado')),
     de_extensao as (select classid, objid from pg_depend where deptype = 'e'),
     rel as (select c.* from pg_class c join esquema e on e.oid = c.relnamespace
@@ -113,6 +115,43 @@ begin
     select string_agg(split_part(a, ':', 1), ', ') into v_grupos from unnest(string_to_array(v_retrato, ';')) a
      where a <> all (string_to_array(current_setting('frila.retrato'), ';'));
     raise exception 'recusado (antes): o banco mudou desde o retrato, em: %. Desfaça a mudança antes, ou use desligar.sql', v_grupos;
+  end if;
+  select string_agg(x.objeto, '; ' order by x.objeto) into v_grupos from (
+  select distinct pg_describe_object(d.classid, d.objid, d.objsubid) as objeto
+    from (select 'pg_class'::regclass as classe, c.oid as objeto, 0 as sub from pg_class c where c.oid in ('privado.identificador_documento'::regclass::oid, 'privado.documento_reindexamento'::regclass::oid)
+          union all
+          select 'pg_type'::regclass, t.id, 0 from pg_class c join pg_type y on y.oid = c.reltype,
+                 lateral (values (y.oid), (y.typarray)) t (id) where c.oid in ('privado.identificador_documento'::regclass::oid, 'privado.documento_reindexamento'::regclass::oid)
+          union all
+          select 'pg_class'::regclass, a.attrelid, a.attnum from pg_attribute a where (a.attrelid = 'privado.config_auth'::regclass and a.attname = 'cooldown_reenvio_otp_segundos')
+          union all
+          select 'pg_proc'::regclass, f.oid, 0 from pg_proc f
+           where f.oid in ('public.criar_conta(public.perfil_conta, text, text, date, text, text, text, text, text)'::regprocedure::oid, 'privado.meus_dados(uuid)'::regprocedure::oid) or f.pronamespace::regnamespace::text || '.' || f.proname in ('privado.acionar_sincronizacao_documento_casa', 'privado.conta_do_documento', 'privado.documento_em_mascara', 'privado.exigir_resposta_inteira', 'privado.limite_de_documento_excedido', 'privado.limpar_documentos_conta_anonimizada', 'privado.normalizar_documento', 'privado.recusar_sem_desfazer', 'privado.rede_da_requisicao', 'privado.reindexar_documentos_estabelecimento', 'privado.resolver_login_por_documento', 'privado.retirar_documento_da_conta', 'privado.sincronizar_documentos_da_casa', 'public.informar_documento')
+          union all
+          select 'pg_trigger'::regclass, g.oid, 0 from pg_trigger g where (g.tgrelid = 'public.membro_estabelecimento'::regclass and g.tgname = 'documento_conta_sync_membro') or (g.tgrelid = 'public.estabelecimento'::regclass and g.tgname = 'documento_conta_sync_estabelecimento') or (g.tgrelid = 'public.usuario'::regclass and g.tgname = 'documento_conta_limpa_anonimizada')) alvo
+    join pg_depend d on d.refclassid = alvo.classe and d.refobjid = alvo.objeto and (alvo.sub = 0 or d.refobjsubid = alvo.sub)
+   where d.deptype <> 'i'
+     and pg_describe_object(d.classid, d.objid, d.objsubid) <> all (array[
+           'constraint config_auth_cooldown_reenvio_otp_segundos_check on table privado.config_auth',
+           'constraint documento_reindexamento_pkey on table privado.documento_reindexamento',
+           'constraint documento_reindexamento_singleton_check on table privado.documento_reindexamento',
+           'constraint identificador_documento_estabelecimento_id_fkey on table privado.identificador_documento',
+           'constraint identificador_documento_origem_coerente on table privado.identificador_documento',
+           'constraint identificador_documento_usuario_id_fkey on table privado.identificador_documento',
+           'default value for column atualizado_em of table privado.documento_reindexamento',
+           'default value for column cooldown_reenvio_otp_segundos of table privado.config_auth',
+           'default value for column criado_em of table privado.identificador_documento',
+           'default value for column pendente of table privado.documento_reindexamento',
+           'default value for column singleton of table privado.documento_reindexamento',
+           'index privado.identificador_documento_casa_por_membro',
+           'index privado.identificador_documento_conta_por_perfil',
+           'index privado.identificador_documento_conta_por_usuario',
+           'index privado.identificador_documento_lookup',
+           'trigger documento_conta_limpa_anonimizada on table public.usuario',
+           'trigger documento_conta_sync_estabelecimento on table public.estabelecimento',
+           'trigger documento_conta_sync_membro on table public.membro_estabelecimento'])) x;
+  if v_grupos is not null then
+    raise exception 'recusado (antes): há objeto de fora do pacote que depende do que a volta derruba: %. Desfaça antes, ou use desligar.sql', v_grupos;
   end if;
   perform set_config('search_path', caminho, true);
   if exists (select 1 from vault.secrets where name = 'documento_pepper') then

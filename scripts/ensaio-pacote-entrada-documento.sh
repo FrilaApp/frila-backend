@@ -177,6 +177,21 @@ recusa_da_volta "update privado.recurso set ligado = true where chave = 'documen
 recusa_da_volta "alter function privado.verificar_saude() set statement_timeout = '7s'" funcoes "alter function privado.verificar_saude() reset statement_timeout" "vigia mexido em outro ponto"
 recusa_da_volta "comment on function public.criar_conta(public.perfil_conta, text, text, date, text, text, text, text, text) is 'comentário de outro trabalho'" \
   comentarios "" "comentário de função posto depois"
+# O que o retrato não vê, o pg_depend vê: objeto de fora do pacote preso ao que a volta derruba. $1 a mudança, $2 como a volta o
+# chama, $3 como se desfaz, $4 o nome.
+recusa_por_dependente() {
+  zerar_real; aplicar "aplicou ($4)"
+  sql "$1" > /dev/null
+  [ "$(psql_local < "$P/conferir.sql" | sed -n 's/^0|retrato|//p')" = "$RETRATO" ] || falhou "$4: esperava que o retrato não visse"
+  if psql_local -v retrato="$RETRATO" < "$P/voltar.sql" > "$TMP/saida.log" 2>&1; then falhou "$4: a volta deveria recusar"
+  elif grep -q "depende do que a volta derruba: $2\." "$TMP/saida.log"; then ok "$4: recusa, com o nome ($2)"
+  else falhou "$4: falhou por outro motivo"; tail -3 "$TMP/saida.log" >&2; fi
+  sql "$3" > /dev/null; voltar "$4: desfeito, a volta passa"
+}
+recusa_por_dependente "create schema zz_outro; create statistics zz_outro.zz_estatistica on origem, perfil from privado.identificador_documento" \
+  "statistics object zz_outro.zz_estatistica" "drop schema zz_outro cascade" "estatística estendida em outro esquema"
+recusa_por_dependente "create rule zz_regra as on delete to privado.identificador_documento do instead nothing" \
+  "rule zz_regra on table privado.identificador_documento" "drop rule zz_regra on privado.identificador_documento" "regra na tabela nova"
 # Dado, e não catálogo: a entrada ligada prende a volta, e desligada ela passa.
 zerar_real; aplicar "aplicou (entrada ligada)"
 sql "select vault.create_secret('chave-inventada-de-depois', 'documento_pepper')" > /dev/null

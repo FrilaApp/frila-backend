@@ -236,7 +236,8 @@ def historico(vs, quantas, quando, oque="deste pacote"):
 # Um resumo por grupo do catálogo inteiro de public e privado, mais as linhas de configuração que o pacote cria ou toca. O
 # aplicar imprime, o conferir também, e a volta exige o valor guardado: qualquer coisa que tenha entrado depois a faz recusar.
 # Vale com search_path vazio e com o fuso e o formato de data fixos, para duas leituras do mesmo banco darem o mesmo texto.
-FIXAR = (("search_path", ""), ("TimeZone", "UTC"), ("DateStyle", "ISO, MDY"), ("IntervalStyle", "postgres"))
+FIXAR = (("search_path", ""), ("TimeZone", "UTC"), ("DateStyle", "ISO, MDY"), ("IntervalStyle", "postgres"),
+         ("quote_all_identifiers", "off"), ("standard_conforming_strings", "on"))
 GRUPOS = ["tabelas", "colunas", "sequencias", "restricoes", "indices", "gatilhos", "funcoes", "politicas", "tipos",
           "donos", "permissoes", "comentarios", "configuracao"]
 
@@ -334,6 +335,69 @@ def imprimir_retrato():
     return (fixar_local() + "select 'RETRATO (guarde; a volta o exige): ' || " + retrato() + " as retrato;\n")
 
 
+# ── Quem depende do que a volta derruba ───────────────────────────────────────
+# O retrato não vê estatística estendida, regra nem objeto de outro esquema; o pg_depend vê, de qualquer esquema e tipo. Só o que
+# o próprio pacote cria pode depender do que sai; o resto faz a volta recusar, com o nome. As partes internas de um objeto (o tipo
+# da linha, a tabela de textos longos) saem junto com ele e não contam.
+DERRUBA_GATILHOS = [("public.membro_estabelecimento", "documento_conta_sync_membro"),
+                    ("public.estabelecimento", "documento_conta_sync_estabelecimento"),
+                    ("public.usuario", "documento_conta_limpa_anonimizada")]
+DERRUBA_FUNCOES = ["public.criar_conta(public.perfil_conta, text, text, date, text, text, text, text, text)", "privado.meus_dados(uuid)"]
+DERRUBA_TABELAS = ["privado.identificador_documento", "privado.documento_reindexamento"]
+DERRUBA_COLUNAS = [("privado.config_auth", "cooldown_reenvio_otp_segundos")]
+# O que o pacote cria e depende disso, como o pg_describe_object escreve. O ensaio prova a lista: se faltar um, a volta limpa recusa.
+DEPENDEM_DO_PACOTE = [
+    "constraint config_auth_cooldown_reenvio_otp_segundos_check on table privado.config_auth",
+    "constraint documento_reindexamento_pkey on table privado.documento_reindexamento",
+    "constraint documento_reindexamento_singleton_check on table privado.documento_reindexamento",
+    "constraint identificador_documento_estabelecimento_id_fkey on table privado.identificador_documento",
+    "constraint identificador_documento_origem_coerente on table privado.identificador_documento",
+    "constraint identificador_documento_usuario_id_fkey on table privado.identificador_documento",
+    "default value for column atualizado_em of table privado.documento_reindexamento",
+    "default value for column cooldown_reenvio_otp_segundos of table privado.config_auth",
+    "default value for column criado_em of table privado.identificador_documento",
+    "default value for column pendente of table privado.documento_reindexamento",
+    "default value for column singleton of table privado.documento_reindexamento",
+    "index privado.identificador_documento_casa_por_membro",
+    "index privado.identificador_documento_conta_por_perfil",
+    "index privado.identificador_documento_conta_por_usuario",
+    "index privado.identificador_documento_lookup",
+    "trigger documento_conta_limpa_anonimizada on table public.usuario",
+    "trigger documento_conta_sync_estabelecimento on table public.estabelecimento",
+    "trigger documento_conta_sync_membro on table public.membro_estabelecimento",
+]
+
+
+def novas_funcoes():
+    return [n for n in tocadas if n not in antes[0]]
+
+
+def dependentes():
+    """SELECT dos objetos de fora do pacote que dependem do que a volta derruba (um por linha). Exige search_path vazio."""
+    funcoes_ = ", ".join(f"'{f}'::regprocedure::oid" for f in DERRUBA_FUNCOES)
+    nomes = ", ".join(f"'{n}'" for n in novas_funcoes())
+    tabelas = ", ".join(f"'{t}'::regclass::oid" for t in DERRUBA_TABELAS)
+    colunas = " or ".join(f"(a.attrelid = '{t}'::regclass and a.attname = '{c}')" for t, c in DERRUBA_COLUNAS)
+    gatilhos = " or ".join(f"(g.tgrelid = '{t}'::regclass and g.tgname = '{n}')" for t, n in DERRUBA_GATILHOS)
+    do_pacote = ",\n           ".join(f"'{x}'" for x in DEPENDEM_DO_PACOTE) or "''"
+    return f"""select distinct pg_describe_object(d.classid, d.objid, d.objsubid) as objeto
+    from (select 'pg_class'::regclass as classe, c.oid as objeto, 0 as sub from pg_class c where c.oid in ({tabelas})
+          union all
+          select 'pg_type'::regclass, t.id, 0 from pg_class c join pg_type y on y.oid = c.reltype,
+                 lateral (values (y.oid), (y.typarray)) t (id) where c.oid in ({tabelas})
+          union all
+          select 'pg_class'::regclass, a.attrelid, a.attnum from pg_attribute a where {colunas}
+          union all
+          select 'pg_proc'::regclass, f.oid, 0 from pg_proc f
+           where f.oid in ({funcoes_}) or f.pronamespace::regnamespace::text || '.' || f.proname in ({nomes})
+          union all
+          select 'pg_trigger'::regclass, g.oid, 0 from pg_trigger g where {gatilhos}) alvo
+    join pg_depend d on d.refclassid = alvo.classe and d.refobjid = alvo.objeto and (alvo.sub = 0 or d.refobjsubid = alvo.sub)
+   where d.deptype <> 'i'
+     and pg_describe_object(d.classid, d.objid, d.objsubid) <> all (array[
+           {do_pacote}])"""
+
+
 def exigir_retrato():
     """Na volta, antes da primeira mudança: o banco está como no retrato guardado. Diz em que grupo está a diferença."""
     fixa = "".join(f"  perform set_config('{k}', '{v}', true);\n" for k, v in FIXAR)
@@ -347,6 +411,11 @@ def exigir_retrato():
     select string_agg(split_part(a, ':', 1), ', ') into v_grupos from unnest(string_to_array(v_retrato, ';')) a
      where a <> all (string_to_array(current_setting('frila.retrato'), ';'));
     raise exception 'recusado (antes): o banco mudou desde o retrato, em: %. Desfaça a mudança antes, ou use desligar.sql', v_grupos;
+  end if;
+  select string_agg(x.objeto, '; ' order by x.objeto) into v_grupos from (
+  {dependentes()}) x;
+  if v_grupos is not null then
+    raise exception 'recusado (antes): há objeto de fora do pacote que depende do que a volta derruba: %. Desfaça antes, ou use desligar.sql', v_grupos;
   end if;
   perform set_config('search_path', caminho, true);
 """
@@ -388,7 +457,7 @@ def repor(fora=()):
 
 
 def tirar_novas():
-    novas = [n for n in tocadas if n not in antes[0]]
+    novas = novas_funcoes()
     return ("\ndo $novas$\ndeclare r record;\nbegin\n  for r in select p.oid::regprocedure as assinatura from pg_proc p\n"
             "            where (p.pronamespace::regnamespace::text || '.' || p.proname) in ("
             + ", ".join(f"'{n}'" for n in novas)
@@ -426,29 +495,25 @@ def voltar():
   end if;
 end $guarda$;
 
-drop trigger documento_conta_sync_membro on public.membro_estabelecimento;
-drop trigger documento_conta_sync_estabelecimento on public.estabelecimento;
-drop trigger documento_conta_limpa_anonimizada on public.usuario;
-drop function public.criar_conta(public.perfil_conta, text, text, date, text, text, text, text, text);
-drop function privado.meus_dados(uuid);
-alter function privado.meus_dados_sem_documento(uuid) rename to meus_dados;
 """
+    s += "".join(f"drop trigger {n} on {t};\n" for t, n in DERRUBA_GATILHOS)
+    s += "".join(f"drop function {f};\n" for f in DERRUBA_FUNCOES)
+    s += "alter function privado.meus_dados_sem_documento(uuid) rename to meus_dados;\n"
     s += repor(fora=("privado.meus_dados",))
     s += repor_vigia()
     s += """revoke execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) from public, anon;
 grant  execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) to authenticated;
 """
     s += tirar_novas()
-    s += """
-drop table privado.identificador_documento;
-drop table privado.documento_reindexamento;
-delete from privado.recurso_versao_minima where recurso = 'documento_profissional_obrigatorio';
+    s += "\n" + "".join(f"drop table {t};\n" for t in DERRUBA_TABELAS)
+    s += """delete from privado.recurso_versao_minima where recurso = 'documento_profissional_obrigatorio';
 delete from privado.recurso where chave = 'documento_profissional_obrigatorio';
 alter table privado.recurso_versao_minima drop constraint recurso_versao_minima_recurso;
 alter table privado.recurso_versao_minima add constraint recurso_versao_minima_recurso
   check (recurso in ('foto_de_perfil', 'chamada_direta', 'perfil_rico', 'checkin_por_codigo', 'busca_profissionais'));
-alter table privado.config_auth drop column cooldown_reenvio_otp_segundos;
-alter table public.estabelecimento drop constraint estabelecimento_documento_check;
+"""
+    s += "".join(f"alter table {t} drop column {c};\n" for t, c in DERRUBA_COLUNAS)
+    s += """alter table public.estabelecimento drop constraint estabelecimento_documento_check;
 alter table public.estabelecimento add constraint estabelecimento_documento_check
   check (documento ~ '^([0-9]{11}|[0-9]{14})$');
 """

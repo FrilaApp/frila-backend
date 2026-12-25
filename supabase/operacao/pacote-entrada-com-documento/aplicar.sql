@@ -1876,6 +1876,8 @@ set local search_path = '';
 set local TimeZone = 'UTC';
 set local DateStyle = 'ISO, MDY';
 set local IntervalStyle = 'postgres';
+set local quote_all_identifiers = 'off';
+set local standard_conforming_strings = 'on';
 select 'RETRATO (guarde; a volta o exige): ' || (with esquema as (select oid, nspname, nspowner, nspacl from pg_namespace where nspname in ('public', 'privado')),
     de_extensao as (select classid, objid from pg_depend where deptype = 'e'),
     rel as (select c.* from pg_class c join esquema e on e.oid = c.relnamespace
