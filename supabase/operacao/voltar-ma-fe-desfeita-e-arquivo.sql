@@ -53,11 +53,14 @@ begin
   if md5(pg_get_functiondef('privado.marcar_fora_do_arquivo(uuid)'::regprocedure)) <> '0cfa2a3aa1608cf928af70e93ff9cb7d' then
     raise exception 'voltar_ma_fe_desfeita: privado.marcar_fora_do_arquivo não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure)) <> 'd3824109c283e54f0ffbd9939c0d7910' then
+  if md5(pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure)) <> '7b513312aec352094caeef8479462c4c' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_gravar_regra não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.anotar_decisao_da_foto()'::regprocedure)) <> '1638952fa8fa7e985801f7856089f90f' then
     raise exception 'voltar_ma_fe_desfeita: privado.anotar_decisao_da_foto não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.operacao_tirar_do_arquivo(uuid,uuid)'::regprocedure)) <> '555f2bb806870102ae1ed9f0ef7c26ec' then
+    raise exception 'voltar_ma_fe_desfeita: privado.operacao_tirar_do_arquivo não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.aplicar_ma_fe(uuid,text,uuid,boolean)'::regprocedure)) <> '9da5101082cc2549085cd98dcf89cdfb' then
     raise exception 'voltar_ma_fe_desfeita: privado.aplicar_ma_fe não está como a 20261224321000 deixou';
@@ -65,13 +68,19 @@ begin
   if md5(pg_get_functiondef('privado.operacao_separar_denuncia(uuid,text,uuid,boolean)'::regprocedure)) <> 'd3477239a05aad773aee0889ea11d5a3' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_separar_denuncia não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> 'f2e387dbb1057ccfe1035c435437cbe3' then
+  if md5(pg_get_functiondef('privado.retiradas_incertas(uuid)'::regprocedure)) <> 'ac47c0a4039dd8888affc6f2a387a0a7' then
+    raise exception 'voltar_ma_fe_desfeita: privado.retiradas_incertas não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.recusar_retirada_incerta(text,text)'::regprocedure)) <> '25157ee66bb4e2ed350fc21c7c05f219' then
+    raise exception 'voltar_ma_fe_desfeita: privado.recusar_retirada_incerta não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> '20d411d3c0dd6dc9a1c6c08d45eda06f' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_liberar_com_regra não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)'::regprocedure)) <> '978568b592dfdb049b42d687adeaf910' then
+  if md5(pg_get_functiondef('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)'::regprocedure)) <> '81c1c54678af167e074736c58b5e5129' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_corrigir_classificacao não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_classificar_retirada(uuid,text,uuid)'::regprocedure)) <> 'f4d92bcfee5efa55c518fa032351338c' then
+  if md5(pg_get_functiondef('privado.operacao_classificar_retirada(uuid,text,uuid)'::regprocedure)) <> '11717d2b7ae0a1b54410c2909115be27' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_classificar_retirada não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.travar_retirada(uuid,uuid)'::regprocedure)) <> '1c830a72a09815bf85666c5e061fdce8' then
@@ -393,7 +402,29 @@ begin
   end if;
   return null;
 end $function$$antiga$;
+  execute $antiga$CREATE OR REPLACE FUNCTION privado.operacao_tirar_do_arquivo(ocorrencia_id uuid, operador_id uuid)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_o public.ocorrencia%rowtype;
+begin
+  select * into v_o from public.ocorrencia o where o.id = operacao_tirar_do_arquivo.ocorrencia_id;
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
+  end if;
+  perform privado.operacao_exigir_operador(operacao_tirar_do_arquivo.operador_id, v_o.usuario_id);
+  insert into privado.ocorrencia_fora_do_arquivo (ocorrencia_id, marcada_por)
+  values (v_o.id, operacao_tirar_do_arquivo.operador_id)
+  on conflict do nothing;
+  return true;
+end $function$$antiga$;
   comment on function privado.operacao_gravar_regra(uuid, text, uuid) is $x$Grava, ou corrige, a regra que a equipe aplicou ao retirar um conteúdo. As chaves são as de privado.regra_da_comunidade, menos crianca, que só entra por privado.operacao_decidir_denuncia. Só o service_role executa.$x$;
+  comment on function privado.operacao_tirar_do_arquivo(uuid, uuid) is $x$Tira uma decisão do arquivo automático de "Exportar meus dados". Repetir não muda nada. Só o service_role executa.$x$;
+  drop function privado.retiradas_incertas(uuid);
+  drop function privado.recusar_retirada_incerta(text,text);
   drop function privado.operacao_liberar_com_regra(uuid,text,uuid,text);
   drop function privado.operacao_corrigir_classificacao(uuid,text,text,uuid);
   drop function privado.operacao_classificar_retirada(uuid,text,uuid);

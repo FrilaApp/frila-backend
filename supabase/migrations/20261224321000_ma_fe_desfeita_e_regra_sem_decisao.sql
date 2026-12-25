@@ -603,17 +603,78 @@ begin
   return v.classificacao;
 end $$;
 
+-- Na vaga, as retiradas que podem ser a desta denúncia quando não se sabe qual é: há mais de uma no episódio, e nenhuma ligada.
+create function privado.retiradas_incertas(p_ocorrencia uuid)
+returns text language sql stable security definer set search_path to '' as $$
+  select string_agg(e.r::text, ', ' order by o.criada_em, e.r)
+    from privado.retiradas_da_equipe_no_episodio(p_ocorrencia) e (r)
+    join public.ocorrencia o on o.id = e.r
+   where not exists (select 1 from privado.retiradas_ligadas(p_ocorrencia))
+$$;
+
+create function privado.recusar_retirada_incerta(p_numeros text, p_saida text)
+returns void language plpgsql set search_path to '' as $$
+begin
+  raise sqlstate 'PGRST' using
+    message = json_build_object('code', 'retirada_incerta', 'message', 'retirada_incerta', 'details', p_numeros, 'hint', p_saida)::text,
+    detail  = json_build_object('status', 409, 'headers', json_build_object())::text;
+end $$;
+
+-- Tirar do arquivo diz o que não fez: recusa quando não sabe qual retirada é, ou quando a ocorrência não entra no arquivo.
+create or replace function privado.operacao_tirar_do_arquivo(ocorrencia_id uuid, operador_id uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+declare
+  v_o       public.ocorrencia%rowtype;
+  v_numeros text;
+begin
+  select * into v_o from public.ocorrencia o where o.id = operacao_tirar_do_arquivo.ocorrencia_id;
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
+  end if;
+  perform privado.operacao_exigir_operador(operacao_tirar_do_arquivo.operador_id, v_o.usuario_id);
+  v_numeros := privado.retiradas_incertas(v_o.id);
+  if v_numeros is not null then
+    perform privado.recusar_retirada_incerta(v_numeros,
+      'Nada foi tirado: há mais de uma retirada no episódio desta denúncia. Use ./scripts/moderar.sh classificar <retirada> <operador> fora, uma por uma.');
+  end if;
+  if v_o.tipo not in ('denuncia', 'suspensao', 'cancelamento')
+     and coalesce(privado.ato_da_equipe(v_o.motivo, v_o.resultado), '') not in ('conteudo_retirado', 'conteudo_devolvido') then
+    raise sqlstate 'PGRST' using
+      message = json_build_object('code', 'sem_efeito', 'message', 'sem_efeito', 'details', 'ocorrencia_id',
+                                  'hint', 'Nada foi tirado: esta ocorrência não entra no arquivo dos dados. Confira o número.')::text,
+      detail  = json_build_object('status', 422, 'headers', json_build_object())::text;
+  end if;
+  insert into privado.ocorrencia_fora_do_arquivo (ocorrencia_id, marcada_por)
+  values (v_o.id, operacao_tirar_do_arquivo.operador_id)
+  on conflict do nothing;
+  if not found then
+    raise notice 'Já estava fora do arquivo: nada mudou.';
+  elsif v_o.tipo = 'denuncia' and not exists (select 1 from privado.retiradas_ligadas(v_o.id)) then
+    raise notice 'Nada saiu do arquivo agora: a denúncia não está ligada a retirada nenhuma. A marca fica guardada para o que vier dela.';
+  end if;
+  return true;
+end $$;
+comment on function privado.operacao_tirar_do_arquivo(uuid, uuid) is
+  'Tira uma decisão do arquivo automático de "Exportar meus dados". Repetir não muda nada, e avisa. Recusa ocorrência que não entra no arquivo e denúncia de vaga sem saber qual retirada é a dela. Só o service_role executa.';
+
 create function privado.operacao_classificar_retirada(retirada uuid, regra text, operador_id uuid)
 returns boolean language plpgsql security definer set search_path to '' as $$
 declare
-  v_id uuid := operacao_classificar_retirada.retirada;
+  v_id    uuid := operacao_classificar_retirada.retirada;
+  v_antes text;
+  v_fora  boolean;
 begin
   if operacao_classificar_retirada.regra is null or (operacao_classificar_retirada.regra not in ('termos', 'fora')
       and privado.regra_da_comunidade(operacao_classificar_retirada.regra) is null) then
     perform public.erro(422, 'campo_invalido', 'regra');
   end if;
-  perform privado.travar_retirada(v_id, operacao_classificar_retirada.operador_id);
+  v_antes := privado.travar_retirada(v_id, operacao_classificar_retirada.operador_id);
+  select t.fora into v_fora from privado.retiradas() t where t.retirada = v_id;
   if operacao_classificar_retirada.regra = 'fora' then
+    if v_fora then
+      raise notice 'Já estava fora do arquivo: nada mudou.';
+      return true;
+    end if;
     update privado.decisao_da_foto f set fora_do_arquivo = true where f.retirada_id = v_id;
     update privado.conteudo_escondido e set fora_do_arquivo = true where e.id = v_id;
     insert into privado.ocorrencia_fora_do_arquivo (ocorrencia_id, marcada_por)
@@ -624,7 +685,14 @@ begin
   if operacao_classificar_retirada.regra = 'crianca' and not privado.retirada_com_denuncia_liberada(v_id) then
     perform privado.recusar_regra_sem_denuncia();
   end if;
+  if v_antes = operacao_classificar_retirada.regra then
+    raise notice 'Já estava classificada assim: nada mudou.';
+    return true;
+  end if;
   perform privado.gravar_classificacao(v_id, operacao_classificar_retirada.regra, operacao_classificar_retirada.operador_id);
+  if v_fora then
+    raise notice 'A classificação ficou gravada, mas esta retirada está fora do arquivo: nada aparece para a pessoa.';
+  end if;
   return true;
 end $$;
 comment on function privado.operacao_classificar_retirada(uuid, text, uuid) is
@@ -635,6 +703,7 @@ returns boolean language plpgsql security definer set search_path to '' as $$
 declare
   v_o public.ocorrencia%rowtype;
   v_r uuid;
+  v_numeros text;
 begin
   select * into v_o from public.ocorrencia o
    where o.id = operacao_gravar_regra.ocorrencia_id
@@ -661,6 +730,11 @@ begin
     end if;
     v_r := privado.retirada_da_denuncia(v_o.id);
     if v_r is null then
+      v_numeros := privado.retiradas_incertas(v_o.id);
+      if v_numeros is not null then
+        perform privado.recusar_retirada_incerta(v_numeros,
+          'Nada foi gravado: há mais de uma retirada no episódio desta denúncia. Use ./scripts/moderar.sh classificar <retirada> <operador> <regra|termos>, uma por uma.');
+      end if;
       perform public.erro(409, 'sem_retirada', 'regra');
     end if;
     if operacao_gravar_regra.regra = 'crianca'
@@ -668,8 +742,14 @@ begin
       perform public.erro(409, 'falta_liberar_o_caso', 'regra');
     end if;
   end if;
-  perform privado.travar_retirada(v_r, operacao_gravar_regra.operador_id);
+  if privado.travar_retirada(v_r, operacao_gravar_regra.operador_id) = operacao_gravar_regra.regra then
+    raise notice 'Já estava classificada assim: nada mudou.';
+    return true;
+  end if;
   perform privado.gravar_classificacao(v_r, operacao_gravar_regra.regra, operacao_gravar_regra.operador_id);
+  if exists (select 1 from privado.retiradas() t where t.retirada = v_r and t.fora) then
+    raise notice 'A classificação ficou gravada, mas esta retirada está fora do arquivo: nada aparece para a pessoa.';
+  end if;
   return true;
 end $$;
 comment on function privado.operacao_gravar_regra(uuid, text, uuid) is
@@ -693,6 +773,10 @@ begin
   if operacao_corrigir_classificacao.regra = 'crianca' and not privado.retirada_com_denuncia_liberada(v_id) then
     perform privado.recusar_regra_sem_denuncia();
   end if;
+  if v_antes = operacao_corrigir_classificacao.regra then
+    raise notice 'Já estava classificada assim: nada mudou.';
+    return true;
+  end if;
   perform set_config('frila.troca_de_classificacao', 'correcao', true);
   perform privado.gravar_classificacao(v_id, operacao_corrigir_classificacao.regra, operacao_corrigir_classificacao.operador_id);
   perform set_config('frila.troca_de_classificacao', '', true);
@@ -700,6 +784,9 @@ begin
   values ('suporte', operacao_corrigir_classificacao.operador_id,
           'Classificação corrigida de ' || v_antes || ' para ' || operacao_corrigir_classificacao.regra || ', retirada ' || v_id || ': ' || v_motivo,
           privado.agora(), privado.agora(), 'Registro interno da Equipe Frila.');
+  if exists (select 1 from privado.retiradas() t where t.retirada = v_id and t.fora) then
+    raise notice 'A classificação ficou gravada, mas esta retirada está fora do arquivo: nada aparece para a pessoa.';
+  end if;
   return true;
 end $$;
 comment on function privado.operacao_corrigir_classificacao(uuid, text, text, uuid) is
@@ -713,6 +800,8 @@ declare
   v_c        record;
   v_alvos    uuid[];
   v_alvo     uuid;
+  v_numeros  text;
+  v_espera   jsonb;
   v_antes    text;
   v_separado boolean;
   v_r        jsonb;
@@ -750,13 +839,26 @@ begin
 
   -- Daqui em diante, qualquer recusa desfaz a liberação junto. Só muda a retirada ligada a esta denúncia.
   v_alvos := array(select privado.retiradas_ligadas(v_id));
+  v_numeros := privado.retiradas_incertas(v_id);
   if v_regra = 'sem-retirada' then
     if cardinality(v_alvos) > 0 then
       perform public.erro(409, 'ha_retirada', 'regra');
     end if;
-    return v_r || jsonb_build_object('regra', v_regra);
+    -- Episódio incerto: a liberação vale, e a resposta diz o que ficou por classificar.
+    select jsonb_agg(t.retirada order by t.em, t.retirada) into v_espera
+      from privado.retiradas() t
+     where t.classificacao = 'pendente' and not t.fora and t.retirada::text = any (string_to_array(v_numeros, ', '));
+    return v_r || jsonb_build_object('regra', v_regra)
+      || case when v_espera is null then '{}'::jsonb
+              else jsonb_build_object('retiradas_pendentes', v_espera,
+                     'ATENCAO', 'Há mais de uma retirada neste episódio, e esta liberação não classificou nenhuma. Classifique cada uma: ./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>.')
+         end;
   end if;
   if cardinality(v_alvos) = 0 then
+    if v_numeros is not null then
+      perform privado.recusar_retirada_incerta(v_numeros,
+        'Nada mudou: há mais de uma retirada no episódio desta denúncia. Libere com sem-retirada e classifique cada uma: ./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>.');
+    end if;
     perform public.erro(409, 'sem_retirada', 'regra');
   end if;
   -- O caso estava separado e uma pessoa o liberou agora: a escolha dela vale no lugar do que estava gravado, menos crianca.
@@ -855,6 +957,7 @@ revoke execute on function privado.conteudo_da_denuncia(uuid), privado.vaga_da_r
   privado.retiradas_sem_classificar(), privado.retiradas_para_a_equipe(), privado.recusar_regra_sem_denuncia(),
   privado.retirada_com_denuncia_liberada(uuid), privado.gravar_classificacao(uuid, text, uuid), privado.travar_retirada(uuid, uuid),
   privado.operacao_classificar_retirada(uuid, text, uuid), privado.operacao_corrigir_classificacao(uuid, text, text, uuid),
-  privado.operacao_liberar_com_regra(uuid, text, uuid, text) from public, anon, authenticated, service_role;
+  privado.operacao_liberar_com_regra(uuid, text, uuid, text), privado.retiradas_incertas(uuid), privado.recusar_retirada_incerta(text, text)
+  from public, anon, authenticated, service_role;
 grant execute on function privado.retiradas_para_a_equipe(), privado.operacao_classificar_retirada(uuid, text, uuid),
   privado.operacao_corrigir_classificacao(uuid, text, text, uuid), privado.operacao_liberar_com_regra(uuid, text, uuid, text) to service_role;

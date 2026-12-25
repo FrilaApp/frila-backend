@@ -224,7 +224,9 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 | `termos` | (a frase da seção 8 dos Termos de Uso, quando nenhuma regra acima serve) |
 
-`./scripts/moderar.sh retiradas` mostra o que espera, com o número de cada retirada. O número é da equipe: não vai para a pessoa. Sem denúncia, ou quando há mais de uma retirada, classifique pelo número: `./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>`. Com o protocolo de uma denúncia de vaga, o `tirar-do-arquivo` não marca nada quando há mais de uma retirada no mesmo episódio, e não avisa: use `classificar <retirada> <operador> fora`.
+`./scripts/moderar.sh retiradas` mostra o que espera, com o número de cada retirada. O número é da equipe: não vai para a pessoa. Sem denúncia, ou quando há mais de uma retirada, classifique pelo número: `./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>`. Na denúncia de vaga com mais de uma retirada no mesmo episódio, não se sabe qual é: `tirar-do-arquivo`, `regra` e `liberar` com regra recusam (`retirada_incerta`) e listam os números; `liberar` com `sem-retirada` vale e lista os que ficaram sem classificação.
+
+**Nenhum comando fica calado.** Repetir o que já está feito responde e avisa que nada mudou. `tirar-do-arquivo` em ocorrência que não entra no arquivo é recusado (`sem_efeito`): confira o número.
 
 **Classificação gravada não se troca** por `regra`, `classificar` nem `retirar`: o servidor recusa (`so_por_correcao`). `liberar` um caso que está separado é a exceção: a escolha vale para a retirada ligada àquela denúncia, e a anterior fica registrada, menos `crianca`. Se estiver errada: `./scripts/moderar.sh corrigir-classificacao <retirada> <operador> <regra> "<motivo>"`, que fica registrado.
 
