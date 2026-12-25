@@ -2,6 +2,10 @@
 --
 -- A volta da migração 20261224255000. Vai ao servidor como migração nova, nunca à mão.
 --
+-- Esta volta APAGA as duas colunas de contagem das conferências já feitas (pendentes_antigas e casos_ocultos): esses números das
+-- conferências antigas se perdem. As conferências em si (operador, data, casos abertos, cópias, casos antigos) ficam.
+-- Se a 20261225130000 (corte e conferência atrasada) estiver no banco, volte antes a dela: esta volta PARA sem trocar nada.
+--
 -- As funções que a 20261224255000 muda POR SUBSTITUIÇÃO (executar_retencao_diaria, operacao_identificar_vaga,
 -- operacao_ler_guarda, operacao_marcar_ordem, operacao_encerrar_ordem, minhas_chamadas, detalhe_chamada e
 -- verificar_saude) são desfeitas aqui também POR SUBSTITUIÇÃO INVERSA no texto de agora, cada trecho exigido
@@ -15,10 +19,6 @@
 -- pendência, a tentativa diária e as regras que prendem essas peças, até acabarem. Sem nada disso, o banco fica como na 20261224254000.
 -- Pode rodar de novo quando acabarem. A conferência de relação com o caso, a contagem das pendências e o filtro das listas de chamadas
 -- só saem nesse segundo momento. A chamada que espera uma pendência continua esperando.
--- Esta volta APAGA as duas colunas de contagem das conferências já feitas (pendentes_antigas e casos_ocultos): esses números das
--- conferências antigas se perdem. As conferências em si (operador, data, casos abertos, cópias, casos antigos) ficam.
--- Se a 20261225130000 (corte e conferência atrasada) ou a 20261225120000 (a ordem sobre a vaga prende a ocorrência) estiver no
--- banco, volte antes a dela: esta volta PARA sem trocar nada. Reaplique-a depois, numa migração nova.
 
 select set_config('lock_timeout', '2s', true);
 
