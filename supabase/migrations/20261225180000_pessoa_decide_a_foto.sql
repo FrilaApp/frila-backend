@@ -6,6 +6,7 @@
 --   * Quem decide é da equipe, não é o dono nem membro da casa, e só abre a foto quem vai decidir: a marca dura 30 minutos.
 --   * Com denúncia aberta ou caso separado sobre a foto, a decisão é recusada: o caso vem antes.
 --   * O registro (quando, quem, origem, decisão, motivo) fica 5 anos, sem a foto.
+--   * Excluída a conta, ou a casa sem membros: o pedido se encerra sem decisão, nada é publicado, e a foto sai sem esperar o prazo.
 --
 -- Publicação: só vai ao servidor real junto do texto da Política (seções 4, 6 e 8). Esta migração vai ANTES das funções
 -- moderar-midia e ler-midia. Volta: supabase/operacao/voltar-pessoa-decide-a-foto.sql.
@@ -91,6 +92,35 @@ begin
 end $$;
 
 -- O que espera uma pessoa: a nova análise que saiu da fila automática ou passou do teto, e o que foi pedido ao suporte.
+-- A conta da foto continua existindo? Trava a linha dela, para a exclusão em curso terminar antes da resposta. A exclusão trava a
+-- conta antes de mexer nas fotos; quem chama aqui trava na mesma ordem, conta e depois foto. A foto da casa é da casa: vale
+-- enquanto ela tiver membro.
+create function privado.travar_conta_da_foto(p_usuario uuid, p_estabelecimento uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  if p_estabelecimento is null then
+    perform 1 from public.usuario u where u.id = p_usuario for share;
+    return exists (select 1 from public.usuario u where u.id = p_usuario and u.estado <> 'anonimizada');
+  end if;
+  perform 1 from public.usuario u
+    where u.id = p_usuario or u.id in (select x.usuario_id from public.membro_estabelecimento x where x.estabelecimento_id = p_estabelecimento)
+    order by u.id for share;
+  return exists (select 1 from public.membro_estabelecimento x join public.usuario u on u.id = x.usuario_id
+                  where x.estabelecimento_id = p_estabelecimento and u.estado <> 'anonimizada');
+end $$;
+
+-- A recusa que a equipe entende. Foto que não existe segue adiante, para a resposta de sempre.
+create function privado.exigir_conta_da_foto(p_midia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_m privado.midia%rowtype;
+begin
+  select * into v_m from privado.midia m where m.id = p_midia;
+  if v_m.id is not null and not privado.travar_conta_da_foto(v_m.dono_usuario_id, v_m.estabelecimento_id) then
+    perform public.erro(409, 'conta_excluida', 'midia_id');
+  end if;
+end $$;
+
 create function privado.fotos_para_pessoa()
 returns table (midia_id uuid, origem text, pedida_em timestamptz, da_casa boolean, em_analise_por uuid, em_analise_ate timestamptz)
 language sql stable security definer set search_path to '' as $$
@@ -100,6 +130,10 @@ language sql stable security definer set search_path to '' as $$
     from privado.midia m
     left join privado.revisao_de_foto r on r.midia_id = m.id and r.decisao is null and r.encerrada_em is null
    where m.estado = 'em_analise' and m.nova_analise_pedida_em is not null
+     -- Conta excluída, ou casa sem ninguém: não há quem esperar.
+     and (m.estabelecimento_id is null and exists (select 1 from public.usuario u where u.id = m.dono_usuario_id and u.estado <> 'anonimizada')
+          or exists (select 1 from public.membro_estabelecimento x join public.usuario u on u.id = x.usuario_id
+                      where x.estabelecimento_id = m.estabelecimento_id and u.estado <> 'anonimizada'))
      and not exists (select 1 from privado.revisao_de_foto d where d.midia_id = m.id and d.decisao is not null and d.encerrada_em is null)
      and (r.origem in ('suporte', 'suporte_sem_arquivo')
           or m.nova_analise_pedida_em <= privado.agora() - privado.teto_da_nova_analise()
@@ -129,6 +163,9 @@ begin
   end if;
   v_dono := coalesce(v_casa, v_usuario);
   perform pg_advisory_xact_lock(hashtextextended('revisao de foto ' || v_dono, 0));
+  if not privado.travar_conta_da_foto(v_usuario, v_casa) then
+    perform public.erro(409, 'conta_excluida', 'usuario_id');
+  end if;
 
   select m.* into v_m from privado.midia m
    where m.tipo = 'foto_perfil' and coalesce(m.estabelecimento_id, m.dono_usuario_id) = v_dono
@@ -244,6 +281,7 @@ declare
   v_r     privado.revisao_de_foto%rowtype;
   v_token text := encode(extensions.gen_random_bytes(32), 'hex');
 begin
+  perform privado.exigir_conta_da_foto(v_midia);
   perform privado.travar_conteudo('foto_perfil', v_midia);
   select * into v_m from privado.midia m where m.id = v_midia;
   if not found then
@@ -341,6 +379,7 @@ declare
   v_m      privado.midia%rowtype;
   v_r      privado.revisao_de_foto%rowtype;
 begin
+  perform privado.exigir_conta_da_foto(v_midia);
   perform privado.travar_conteudo('foto_perfil', v_midia);
   select * into v_m from privado.midia m where m.id = v_midia;
   if not found then
@@ -398,6 +437,9 @@ declare
   v_r uuid;
   v_id uuid;
 begin
+  if not exists (select 1 from privado.midia m where m.id = p_midia and privado.travar_conta_da_foto(m.dono_usuario_id, m.estabelecimento_id)) then
+    return 'mudou';
+  end if;
   perform privado.travar_conteudo('foto_perfil', p_midia);
   select * into v_m from privado.midia m where m.id = p_midia;
   select r.id into v_r from privado.revisao_de_foto r where r.midia_id = p_midia and r.decisao = 'aprovada' and r.encerrada_em is null;
@@ -436,6 +478,37 @@ begin
 end $$;
 create trigger midia_encerra_revisao after update of estado on privado.midia
   for each row when (old.estado = 'em_analise' and new.estado <> 'em_analise') execute function privado.encerrar_revisao_da_foto();
+
+-- Conta excluída, ou casa que ficou sem ninguém: o pedido que esperava se encerra sem decisão, a marca da próxima foto também, e o
+-- prazo da foto vence agora. A rotina de sempre apaga o arquivo; o de caso aberto ou separado continua guardado. Roda depois de
+-- usuario_devolve_prazo_da_foto, e na mesma ordem: a exclusão já tem a conta travada quando chega às fotos.
+create function privado.encerrar_pedidos_de_foto_sem_conta()
+returns trigger language plpgsql security definer set search_path to '' as $$
+declare
+  v_fotos uuid[];
+begin
+  select coalesce(array_agg(m.id), '{}') into v_fotos
+    from privado.midia m
+   where m.estado = 'em_analise' and m.nova_analise_pedida_em is not null
+     and (m.estabelecimento_id is null and m.dono_usuario_id = new.id
+          or m.estabelecimento_id in (select e.id from public.estabelecimento e
+                                       where e.sem_membros_em is not null
+                                         and not exists (select 1 from public.membro_estabelecimento x where x.estabelecimento_id = e.id)));
+  update privado.midia m set expurgo_ate = privado.agora() where m.id = any (v_fotos);
+  update privado.revisao_de_foto r set encerrada_em = privado.agora(), analise_ate = null
+   where r.encerrada_em is null and (r.decisao is null or (r.decisao = 'aprovada' and r.publicada_em is null))
+     and (r.midia_id = any (v_fotos)
+          or r.estabelecimento_id is null and r.usuario_id = new.id
+          or r.estabelecimento_id in (select e.id from public.estabelecimento e
+                                       where e.sem_membros_em is not null
+                                         and not exists (select 1 from public.membro_estabelecimento x where x.estabelecimento_id = e.id)));
+  -- Nada na fila volta a mexer na foto: nem a nova análise automática, nem a preparação para a pessoa.
+  perform pgmq.delete('moderacao_midia', q.msg_id) from pgmq.q_moderacao_midia q where q.message ->> 'midia_id' in (select x::text from unnest(v_fotos) x);
+  perform pgmq.delete('foto_pessoa', q.msg_id) from pgmq.q_foto_pessoa q where q.message ->> 'midia_id' in (select x::text from unnest(v_fotos) x);
+  return null;
+end $$;
+create trigger usuario_encerra_pedidos_de_foto after update of estado on public.usuario
+  for each row when (old.estado <> 'anonimizada' and new.estado = 'anonimizada') execute function privado.encerrar_pedidos_de_foto_sem_conta();
 
 create function privado.apagar_revisoes_de_foto_vencidas(p_limite integer default 1000)
 returns integer language plpgsql security definer set search_path to '' as $$
@@ -510,6 +583,6 @@ $b$'privado.apagar_decisoes_da_foto_vencidas(1000)'],
   end loop;
 end $troca$;
 
-revoke all on function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer)
+revoke all on function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer), privado.travar_conta_da_foto(uuid, uuid), privado.exigir_conta_da_foto(uuid), privado.encerrar_pedidos_de_foto_sem_conta()
   from public, anon, authenticated, service_role;
 grant execute on function privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.operacao_abrir_foto(uuid, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid) to service_role;

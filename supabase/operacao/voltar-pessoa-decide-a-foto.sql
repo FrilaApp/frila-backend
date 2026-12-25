@@ -78,7 +78,8 @@ end $troca$;
 
 drop trigger midia_anota_hora on privado.midia;
 drop trigger midia_encerra_revisao on privado.midia;
-drop function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer);
+drop trigger usuario_encerra_pedidos_de_foto on public.usuario;
+drop function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer), privado.travar_conta_da_foto(uuid, uuid), privado.exigir_conta_da_foto(uuid), privado.encerrar_pedidos_de_foto_sem_conta();
 drop table privado.revisao_de_foto_abertura, privado.revisao_de_foto;
 alter table privado.midia_link_leitura drop column equipe;
 alter table privado.midia drop column recusada_em, drop column arquivo_apagado_em;

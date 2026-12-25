@@ -63,8 +63,9 @@ select is(array[split_part(pg_temp.m(5), ' ', 1), (select count(*)::text from pg
           array['removida', '1'], 'B1 apagada pela própria pessoa: vai para o apagamento na hora');
 select 'preparo: ' || (privado.excluir_conta(pg_temp.id(n)) ->> 'turnos_cancelados') from unnest(array[6, 7]) n;
 select set_config('privado.retencao', 'off', true);
-select is(pg_temp.m(6), 'em_analise 02 11:00', 'B2 conta excluída: o prazo da recusa volta a valer');
-select is(pg_temp.m(7), 'em_analise 02 11:00', 'B3 foto da casa que ficou sem membros: também');
+-- Excluída a conta, o pedido se encerra e o prazo vence na hora (20261225180000).
+select is(pg_temp.m(6), 'em_analise 01 12:00', 'B2 conta excluída: o prazo vence na hora');
+select is(pg_temp.m(7), 'em_analise 01 12:00', 'B3 foto da casa que ficou sem membros: também');
 
 -- 25 horas depois da recusa a rotina roda: só as duas saem.
 select pg_temp.agora('2027-03-02 11:30:00');

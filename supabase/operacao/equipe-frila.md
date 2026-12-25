@@ -165,6 +165,7 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 - Só abra a foto se for decidir. Cada abertura fica registrada.
 - Motivos da recusa: `foto_inadequada`, `texto_ou_dado_pessoal` e `nao_e_pessoa_ou_servico`. A recusa é final, e o arquivo é apagado 24 horas depois.
 - A nota é curta (até 200 caracteres), não cita pessoa, caso nem protocolo e não traz motivo diferente do escolhido.
+- `conta_excluida`: a conta foi excluída (ou a casa ficou sem membros). O pedido já se encerrou e a foto sai; não há o que decidir nem responder.
 - `resolva_o_caso`: há denúncia aberta ou caso separado sobre a foto. Resolva o caso primeiro. Não diga nada disso a quem pediu.
 - `O arquivo já tinha sido apagado quando a denúncia chegou.`: não há o que ver; siga o caso.
 - Aprovada, a foto entra no perfil quando a fila roda, em alguns minutos.

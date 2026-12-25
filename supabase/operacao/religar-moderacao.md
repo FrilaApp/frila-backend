@@ -74,6 +74,8 @@ select id, nova_analise_pedida_em from privado.midia
 
 Sem decisão, o arquivo só é apagado se a própria pessoa apagar a foto ou mandar outra no lugar, se a conta for excluída ou se a casa ficar sem membros. A de denúncia aberta ou caso separado não é apagada, saia da lista por onde sair (removida, trocada, substituída, conta excluída ou casa sem membros): o arquivo espera o caso fechar, mesmo que a denúncia tenha chegado depois do pedido de apagar. Recusada de novo, ele sai 24 horas depois da segunda decisão.
 
+Excluída a conta, ou ficando a casa sem membros, o pedido que esperava se encerra sem decisão, a marca da próxima foto também, e o prazo da foto vence na hora. A equipe não abre nem decide mais (`conta_excluida`).
+
 Quem decide usa `./scripts/moderar.sh fotos`, `foto-ver`, `foto-aprovar` e `foto-recusar` (`equipe-frila.md`, seção 3.5). A fila da pessoa não usa o provedor: ela anda também com a moderação parada, desde que o agendamento `processar_fila_moderacao_midia` esteja ativo.
 
 **Parar à mão:** `select privado.parar_moderacao();`

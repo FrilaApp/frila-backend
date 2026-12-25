@@ -5,7 +5,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-998';
-select plan(60);
+select plan(72);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99800000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
@@ -251,6 +251,63 @@ select is(pg_temp.registro_dos_excluidos(), '23 31 recusada foto_inadequada 1 | 
 select pg_temp.agora('2027-08-15 03:00:00');
 select privado.executar_retencao_diaria() \g /dev/null
 select is(pg_temp.registro_dos_excluidos(), '23 31 recusada foto_inadequada 1 | 24 - recusada foto_inadequada 1', 'G3 e continuam depois da rotina diária');
+
+-- ── H. Excluir a conta encerra o pedido que esperava, e a foto sai ───────────
+select pg_temp.agora('2027-09-01 10:00:00');
+-- 40 profissional com pedido; 41 aprovada e ainda não publicada; 42 com denúncia aberta; 43 com a marca; 44 e 45 administram a casa 32.
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), (case when n >= 44 then 'contratante' else 'profissional' end)::public.perfil_conta,
+       'Conta sintética zq', 'c998-' || n || '@frila.test', '1990-01-01', '2026-11-13', '2027-01-01'
+  from unnest(array[40, 41, 42, 43, 44, 45]) n;
+insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[40, 41, 42, 43]) n;
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(32), 'Casa Sintética 998 C', '99999999999902', 'food_service', 'Rua Sintética 998', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) select pg_temp.id(n), pg_temp.id(32), 'administrador' from unnest(array[44, 45]) n;
+select pg_temp.poe(540, 40); select pg_temp.recusar(540);
+select pg_temp.poe(541, 41); select pg_temp.recusar(541);
+select pg_temp.poe(542, 42); select pg_temp.recusar(542);
+select pg_temp.poe(543, 43); select pg_temp.recusar(543);
+select pg_temp.poe(544, 44, 'em_analise', pg_temp.id(32)); select pg_temp.recusar(544);
+update privado.midia set estado = 'expurgada' where id = pg_temp.id(543);
+select pg_temp.agora('2027-09-01 11:00:00');
+select pg_temp.pedido(n, '2027-09-01 10:30:00') from unnest(array[40, 41, 42, 43]) n \g /dev/null
+select pg_temp.pedido(44, '2027-09-01 10:30:00', 20, pg_temp.id(32)) \g /dev/null
+select pg_temp.abrir(541) \g /dev/null
+select pg_temp.decidir(541, 'aprovar') \g /dev/null
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo) values (pg_temp.id(942), 'denuncia', pg_temp.id(12), pg_temp.id(42), pg_temp.id(542), 'outro');
+create function pg_temp.pedido_de(n int) returns text language sql as $$
+  select string_agg(case when r.encerrada_em is null then 'aberto' else 'encerrado' end || ' ' || coalesce(r.decisao, '-'), ',')
+    from privado.revisao_de_foto r where r.usuario_id = pg_temp.id(n)
+$$;
+create function pg_temp.vencida(m int) returns text language sql as
+  $$ select estado || ' ' || coalesce((expurgo_ate <= privado.agora())::text, '') from privado.midia where id = pg_temp.id(m) $$;
+
+select privado.excluir_conta(pg_temp.id(n)) from unnest(array[40, 41, 42, 43]) n \g /dev/null
+select is(array[pg_temp.pedido_de(40), pg_temp.vencida(540), pg_temp.na_lista(540)], array['encerrado -', 'em_analise true', '-'],
+          'H1 o pedido se encerra sem decisão, sai da lista da equipe, e o prazo da foto vence na hora');
+select is(array[pg_temp.abrir(540), pg_temp.decidir(540, 'aprovar'), pg_temp.decidir(540, 'recusar', 'foto_inadequada')],
+          array['conta_excluida midia_id', 'conta_excluida midia_id', 'conta_excluida midia_id'], 'H2 a equipe não abre, não aprova e não recusa');
+select is(pg_temp.pedido(40, '2027-09-01 10:30:00'), 'conta_excluida usuario_id', 'H3 nem registra pedido novo');
+select is(array[pg_temp.pedido_de(41), privado.publicar_foto_decidida(pg_temp.id(541)), pg_temp.foto(541)],
+          array['encerrado aprovada', 'mudou', 'em_analise'], 'H4 aprovada e não publicada: não é publicada');
+select is(pg_temp.pedido_de(43), 'encerrado -', 'H5 a marca da próxima foto se encerra junto');
+select pg_temp.agora('2027-09-01 12:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+select is(array[pg_temp.foto(540), pg_temp.foto(541), pg_temp.na_lista(540)], array['expurgada', 'expurgada', '-'], 'H6 a rotina de hora em hora apaga');
+select is(privado.validar_expurgo_midia_perfil(pg_temp.id(542), 'midia-perfil'), false, 'H7 a de caso aberto continua guardada');
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Caso sintético encerrado' where id = pg_temp.id(942);
+select is(privado.validar_expurgo_midia_perfil(pg_temp.id(542), 'midia-perfil'), true, 'H8 fechado o caso, sai');
+select is((select count(*)::int from privado.revisao_de_foto r
+            where r.usuario_id in (pg_temp.id(40), pg_temp.id(43)) and r.decisao is not null and (r.decisao = 'recusada' or r.publicada_em is not null)), 0,
+          'H9 o pedido encerrado pela exclusão não aparece na consulta do suporte, e o registro fica');
+-- A casa: sai quem pediu, e ela ainda tem membro.
+select privado.excluir_conta(pg_temp.id(44)) \g /dev/null
+select is(array[pg_temp.pedido_de(44), pg_temp.vencida(544), pg_temp.na_lista(544)], array['aberto -', 'em_analise ', 'suporte']::text[],
+          'H10 com outro membro, o pedido da casa e a foto dela ficam');
+select is((pg_temp.abrir(544)::jsonb) ->> 'origem', 'suporte', 'H11 e a equipe decide');
+select privado.excluir_conta(pg_temp.id(45)) \g /dev/null
+select is(array[pg_temp.pedido_de(44), pg_temp.vencida(544), pg_temp.abrir(544)], array['encerrado -', 'em_analise true', 'conta_excluida midia_id'],
+          'H12 sem membro nenhum, o pedido se encerra e a foto sai');
 
 select pg_temp.agora('2033-01-01 10:00:00');
 select privado.apagar_revisoes_de_foto_vencidas() \g /dev/null
