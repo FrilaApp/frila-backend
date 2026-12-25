@@ -15,21 +15,32 @@
 -- pendência, a tentativa diária e as regras que prendem essas peças, até acabarem. Sem nada disso, o banco fica como na 20261224254000.
 -- Pode rodar de novo quando acabarem. A conferência de relação com o caso, a contagem das pendências e o filtro das listas de chamadas
 -- só saem nesse segundo momento. A chamada que espera uma pendência continua esperando.
+--
+-- A volta inteira é um único bloco: ou tudo se aplica, ou nada. Ela não usa BEGIN nem COMMIT, para poder ser ensaiada dentro de uma
+-- transação desfeita (scripts/ensaio-voltar-guarda-nada-se-perde.sh).
+-- Antes de regravar cada uma das seis funções que a 20261224255000 reescreve inteiras, compara o resumo do texto de agora com o do que
+-- ela deixou. Se outra migração mexeu depois, PARA sem trocar nada: volte antes a dela. É o caso da 20261225120000 (a ordem sobre a
+-- vaga prende a ocorrência), com a volta em voltar-ordem-sobre-a-vaga-prende-a-ocorrencia.sql.
 
-select set_config('lock_timeout', '2s', true);
-
-do $confere$
+do $volta$
+declare
+  v_trava record;
 begin
+  perform set_config('lock_timeout', '2s', true);
   if to_regclass('privado.guarda_pendente') is null then
     raise exception 'voltar_guarda_36: a 20261224255000 não está neste banco. Não há o que voltar';
   end if;
-end $confere$;
+  -- O gatilho: como a ida deixou, ou como esta volta o deixa (segunda rodada, depois que as pendências acabam).
+  if md5(pg_get_functiondef('privado.guardar_se_em_apuracao()'::regprocedure))
+     not in ('7cddbd9247f5e45a613af1b1e2780b07', '66a14e7905ddbf9f97c85826c19b08c2') then
+    raise exception 'voltar_guarda_36: guardar_se_em_apuracao não está como a 20261224255000 deixou';
+  end if;
 
-drop trigger if exists evento_guarda_da_apuracao on public.evento;
-drop trigger if exists convite_guarda_da_apuracao on privado.convite_membro;
-drop trigger if exists chamada_apagada_guarda_da_apuracao on public.chamada;
+  drop trigger if exists evento_guarda_da_apuracao on public.evento;
+  drop trigger if exists convite_guarda_da_apuracao on privado.convite_membro;
+  drop trigger if exists chamada_apagada_guarda_da_apuracao on public.chamada;
 
-CREATE OR REPLACE FUNCTION privado.guardar_se_em_apuracao()
+  execute $antes$CREATE OR REPLACE FUNCTION privado.guardar_se_em_apuracao()
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -75,12 +86,10 @@ begin
   end;
   -- Antes de apagar, devolver nulo cancelaria o apagamento.
   return case when tg_op = 'DELETE' then old else null end;
-end $function$;
+end $function$$antes$;
 
-CREATE TRIGGER chamada_apagada_guarda_da_apuracao BEFORE DELETE ON public.chamada FOR EACH ROW WHEN ((old.recado IS NOT NULL)) EXECUTE FUNCTION privado.guardar_se_em_apuracao('chamada', 'recado');
+  CREATE TRIGGER chamada_apagada_guarda_da_apuracao BEFORE DELETE ON public.chamada FOR EACH ROW WHEN ((old.recado IS NOT NULL)) EXECUTE FUNCTION privado.guardar_se_em_apuracao('chamada', 'recado');
 
-do $volta$
-begin
   drop trigger if exists chamada_espera_pendencia on public.chamada;
   drop function if exists privado.chamada_espera_pendencia();
   if exists (select 1 from privado.guarda_pendente where origem = 'chamada') then
@@ -99,6 +108,20 @@ begin
     raise notice 'voltar_guarda_36: há pendência ou cópia de evento, convite ou foto. O que as segura fica até acabarem';
     return;
   end if;
+  -- As outras cinco que a ida reescreve inteiras: só se regravam se estiverem como ela deixou.
+  for v_trava in
+    select * from (values
+      ('privado.guardar_foto_da_ordem(uuid)',           'a26553d89da6a59a3921d2b3940590d3'),
+      ('privado.casos_que_prendem(text,uuid)',          'e71ca0c2b20b6c93136bdedb9efeb011'),
+      ('privado.ordens_que_prendem(text,uuid)',         'edfb97f15e08a885513843a6559a5aaf'),
+      ('privado.operacao_casos_da_guarda(uuid)',        '7c0189db52fa8f07786efaa416df3523'),
+      ('privado.operacao_conferir_guarda(jsonb,uuid)',  '0499e9a505b3e37a3a04a0c808c45ef8')
+    ) x(funcao, resumo)
+  loop
+    if md5(pg_get_functiondef(v_trava.funcao::regprocedure)) <> v_trava.resumo then
+      raise exception 'voltar_guarda_36: % não está como a 20261224255000 deixou', split_part(split_part(v_trava.funcao, '.', 2), '(', 1);
+    end if;
+  end loop;
   execute $antes$CREATE OR REPLACE FUNCTION privado.guardar_foto_da_ordem(p_midia uuid)
  RETURNS boolean
  LANGUAGE plpgsql
