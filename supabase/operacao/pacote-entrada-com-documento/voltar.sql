@@ -12,8 +12,8 @@ begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261223050000','20261223060000')) <> 0 then
     raise exception 'recusado (antes): o histórico não tem 0 das 2 migrações do apagamento da casa com CPF';
   end if;
-  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 6 then
-    raise exception 'recusado (antes): o histórico não tem 6 das 6 migrações deste pacote';
+  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000','20261225140000','20261225150000')) <> 8 then
+    raise exception 'recusado (antes): o histórico não tem 8 das 8 migrações deste pacote';
   end if;
   perform set_config('search_path', '', true);
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
@@ -37,7 +37,7 @@ begin
     raise exception 'recusado (antes): privado.exigir_resposta_inteira não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'limite_de_documento_excedido') <> 'f87dc4bfbe0f688b2b1bda293c40a602' then
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'limite_de_documento_excedido') <> 'ecb39ff5ac0206a0b5761df50c3b17e8' then
     raise exception 'recusado (antes): privado.limite_de_documento_excedido não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
@@ -57,7 +57,7 @@ begin
     raise exception 'recusado (antes): privado.recusar_sem_desfazer não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'rede_da_requisicao') <> 'e32f7fcb2345a2bf68173ea88ad1ae3b' then
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'rede_da_requisicao') <> '84e8aaab2008891ab53c40834602a992' then
     raise exception 'recusado (antes): privado.rede_da_requisicao não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
@@ -113,6 +113,30 @@ begin
     raise exception 'recusado (antes): privado.recurso_versao_minima.recurso_versao_minima_recurso não está como esperado';
   end if;
   perform set_config('search_path', caminho, true);
+  if strpos(pg_get_functiondef('privado.verificar_saude()'::regprocedure), $novo$    from privado.falha_execucao
+   where criada_em > v_agora - interval '15 minutes' and origem <> 'limite_documento';
+  if v_falhas_exec > 0 then
+    if privado.emitir_alerta('falha_execucao_edge_function', v_falhas_exec) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+
+  -- Alerta próprio para o limite de tentativas ao informar o documento: um por código, sem disputar a vez de outra falha.
+  declare v_limite record;
+  begin
+    for v_limite in
+      select f.codigo, count(*) as total from privado.falha_execucao f
+       where f.origem = 'limite_documento' and f.criada_em > v_agora - interval '15 minutes'
+       group by f.codigo
+    loop
+      if privado.emitir_alerta(left('limite_documento_' || v_limite.codigo, 60), v_limite.total) then
+        v_alertas := v_alertas + 1;
+      end if;
+    end loop;
+  end;
+$novo$) = 0 then
+    raise exception 'recusado (antes): privado.verificar_saude não tem o trecho que o pacote pôs';
+  end if;
   if exists (select 1 from public.estabelecimento where documento !~ '^([0-9]{11}|[0-9]{14})$') then
     raise exception 'recusado: já há CNPJ com letras cadastrado; a restrição antiga não o aceita';
   end if;
@@ -551,6 +575,43 @@ begin
 end $$;
 comment on function public.vaga_publica(text) is
   'Vaga pelo link, sem login (contrato 0.2.101). Só os campos de VagaPublica: o nome do estabelecimento só de casa com CNPJ e só com a vaga aberta (senão null); sem endereço, ponto, texto livre nem dado de pessoa. Vaga direta, oculta, de conta de demonstração, id que não é uuid e vaga inexistente: o mesmo 404 nao_encontrado. Fora disso, 200 com o estado real.';
+
+-- ═══ privado.verificar_saude: o item das falhas de execução, como antes ═══
+do $vigia$
+declare
+  c_antes constant text := $antes$    from privado.falha_execucao
+   where criada_em > v_agora - interval '15 minutes';
+  if v_falhas_exec > 0 then
+    if privado.emitir_alerta('falha_execucao_edge_function', v_falhas_exec) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+$antes$;
+  c_novo  constant text := $novo$    from privado.falha_execucao
+   where criada_em > v_agora - interval '15 minutes' and origem <> 'limite_documento';
+  if v_falhas_exec > 0 then
+    if privado.emitir_alerta('falha_execucao_edge_function', v_falhas_exec) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+
+  -- Alerta próprio para o limite de tentativas ao informar o documento: um por código, sem disputar a vez de outra falha.
+  declare v_limite record;
+  begin
+    for v_limite in
+      select f.codigo, count(*) as total from privado.falha_execucao f
+       where f.origem = 'limite_documento' and f.criada_em > v_agora - interval '15 minutes'
+       group by f.codigo
+    loop
+      if privado.emitir_alerta(left('limite_documento_' || v_limite.codigo, 60), v_limite.total) then
+        v_alertas := v_alertas + 1;
+      end if;
+    end loop;
+  end;
+$novo$;
+begin
+  execute replace(pg_get_functiondef('privado.verificar_saude()'::regprocedure), c_novo, c_antes);
+end $vigia$;
 revoke execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) from public, anon;
 grant  execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) to authenticated;
 
@@ -576,13 +637,13 @@ alter table public.estabelecimento drop constraint estabelecimento_documento_che
 alter table public.estabelecimento add constraint estabelecimento_documento_check
   check (documento ~ '^([0-9]{11}|[0-9]{14})$');
 
-delete from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')
+delete from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000','20261225140000','20261225150000')
    and statements = array['aplicada pelo pacote da entrada com documento'];
 do $confere$
 declare caminho text := current_setting('search_path');
 begin
-  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 0 then
-    raise exception 'recusado (depois): o histórico não tem 0 das 6 migrações deste pacote';
+  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000','20261225140000','20261225150000')) <> 0 then
+    raise exception 'recusado (depois): o histórico não tem 0 das 8 migrações deste pacote';
   end if;
   perform set_config('search_path', '', true);
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p

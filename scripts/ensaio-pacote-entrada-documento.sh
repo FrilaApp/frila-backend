@@ -81,6 +81,8 @@ retrato "$TMP/develop"
 echo "▸ 2. banco como a base de destino, e os resumos do pacote"
 resumo() { ./scripts/gerar-pacote-entrada-documento.py --consulta | psql_local | LC_ALL=C sort > "$1" || nao_medi "resumos"; }
 zerar_real; resumo "$TMP/antes"
+# Arquivo que falta não pode passar por migração aplicada: a medida sairia sem ela.
+for v in $ENTRAM; do ls supabase/migrations/"$v"_*.sql > /dev/null || nao_medi "falta a migração $v"; done
 for v in $ENTRAM; do { echo "begin;"; cat supabase/migrations/"$v"_*.sql; echo; echo "commit;"; } | psql_local > "$TMP/saida.log" 2>&1 || nao_medi "migração $v"; done
 resumo "$TMP/depois"
 { echo "# objeto	antes	depois — medido por scripts/ensaio-pacote-entrada-documento.sh; não edite à mão."
@@ -99,11 +101,19 @@ if ./scripts/gerar-pacote-entrada-documento.py --conferir > "$TMP/gerador.log" 2
 else ok "o --conferir reprova o pacote com a validação simulada"; fi
 cp "$TMP/aplicar.original" "$P/aplicar.sql"
 ./scripts/gerar-pacote-entrada-documento.py --conferir || nao_medi "o pacote não voltou ao gerado"
+# Troca por trecho que o gerador não declare reprova, em vez de sumir da guarda e da volta.
+for sem in 's/^TROCA_VIGIA = .*/TROCA_VIGIA = ""/' 's/^TROCA_TRECHOS = .*/TROCA_TRECHOS = {}/'; do
+  sed "$sem" scripts/gerar-pacote-entrada-documento.py > "$TMP/gerador-sem.py"
+  if python3 "$TMP/gerador-sem.py" --conferir > "$TMP/gerador.log" 2>&1; then falhou "sem a declaração, o gerador deveria reprovar"
+  elif grep -q 'declare a troca' "$TMP/gerador.log"; then ok "troca não declarada reprova: $(head -c 60 "$TMP/gerador.log")..."
+  else falhou "sem a declaração, falhou por outro motivo"; tail -3 "$TMP/gerador.log" >&2; fi
+done
 zerar_real; retrato "$TMP/real"; funcoes
 echo "▸ 3. aplicar, recusar e voltar"
 recusa_preexistente "alter table privado.config_auth add column cooldown_reenvio_otp_segundos integer" "cooldown_reenvio_otp_segundos já existe" "coluna que já existe"
 recusa_preexistente "insert into privado.recurso(chave, ligado) values ('documento_profissional_obrigatorio', false)" "documento_profissional_obrigatorio já existe" "recurso que já existe"
 recusa_preexistente "alter function public.criar_conta(public.perfil_conta, text, text, date, text, text) set statement_timeout = '7s'" "public.criar_conta não está como esperado" "função com atributo diferente"
+recusa_preexistente "alter function privado.verificar_saude() set statement_timeout = '7s'" "privado.verificar_saude não está como esperado" "vigia diferente"
 zerar_real
 recusa "$P/voltar.sql" "voltar o que não entrou"
 entra "$P/aplicar.sql" "aplicou"; funcoes
@@ -111,12 +121,19 @@ entra "$P/aplicar.sql" "aplicou"; funcoes
 recusa "$P/aplicar.sql" "aplicar de novo"
 entra "$P/voltar.sql" "voltou"; retrato "$TMP/voltou"; igual "$TMP/real" "$TMP/voltou" "catálogo igual ao de antes"
 entra "$P/aplicar.sql" "aplicou outra vez"
+# O vigia mexido noutro ponto não prende a volta; mexido no trecho do pacote, prende.
+sql "alter function privado.verificar_saude() set statement_timeout = '7s'" > /dev/null
+entra "$P/voltar.sql" "voltou com o vigia mexido em outro ponto"
+sql "alter function privado.verificar_saude() reset statement_timeout" > /dev/null
+entra "$P/aplicar.sql" "aplicou de novo"
+sql "do \$m\$ begin execute replace(pg_get_functiondef('privado.verificar_saude()'::regprocedure), 'um por código', 'mexido'); end \$m\$" > /dev/null
+recusa "$P/voltar.sql" "voltar com o trecho do vigia mexido"
 echo "▸ 4. só com o que a base de destino tem, sem o resto da develop"
 if supabase db lint --local --workdir "$PILHA/real" --level warning --schema public,privado > "$TMP/lint.log" 2>&1 \
    && grep -q 'No schema errors found' "$TMP/lint.log"; then ok "nenhuma função aponta para o que não existe"
 else falhou "lint do pacote sobre a base de destino"; head -30 "$TMP/lint.log" >&2; fi
 mkdir -p "$PILHA/real/supabase/tests"
-for t in 932_cnpj_alfanumerico 933_documento_conta 934_login_por_documento 979_documento_limite_e_retirada; do
+for t in 932_cnpj_alfanumerico 933_documento_conta 934_login_por_documento 979_documento_limite_e_retirada 979_alerta_do_limite_de_documento; do
   cp "supabase/tests/$t.sql" "$PILHA/real/supabase/tests/" || nao_medi "$t"
 done
 supabase test db --local --workdir "$PILHA/real" > "$TMP/pgtap-real.log" 2>&1

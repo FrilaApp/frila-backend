@@ -8,7 +8,7 @@ O desenho, os limites medidos e a regra da chave estão no `frila-docs`, `arquit
 ## O que tem
 | O quê | O que faz |
 |---|---|
-| 6 migrações, em `aplicar.sql`: `20261127041000`, `20261127051000`, `20261216120000`, `20261216153000`, `20261216170000`, `20261224280000` | A base da entrada por documento, desligada, com o limite de tentativas ao informar e a retirada pelo suporte. CNPJ com letras passa a ser aceito no cadastro da casa. |
+| 8 migrações, em `aplicar.sql`: `20261127041000`, `20261127051000`, `20261216120000`, `20261216153000`, `20261216170000`, `20261224280000`, `20261225140000`, `20261225150000` | A base da entrada por documento, desligada, com o limite de tentativas ao informar, os alertas dele no vigia e a retirada pelo suporte. CNPJ com letras passa a ser aceito no cadastro da casa. |
 | função `autenticar-senha` | Aceita CPF ou CNPJ no lugar do e-mail. Sem a chave no cofre, responde 503 a documento, e o e-mail segue igual. |
 
 **Não tem o apagamento da casa com CPF que fica sem ninguém** (`20261223050000` e `20261223060000`): é outro trabalho, com
@@ -43,7 +43,7 @@ exige CPF e o que o iPhone mostra. Consequências:
 | 2 | Política, Termos e página "Excluir conta" no mesmo dia | Texto pronto no `frila-docs`. |
 | 3 | O número digitado não fica em registro | Provado em banco local (#822, `scripts/prova-documento-fora-dos-registros.ts`). Na base de destino, conferir as linhas `registro do banco` do `conferir.sql`: `log_statement` em `none` ou `ddl`; as durações `log_min_duration_*` em `-1`; `log_parameter_max_length_on_error` em `0`; `auto_explain.log_min_duration` em `-1` ou `10000` ou mais; `pgaudit.log` em `none`; e `prazo por comando` de `authenticated` e `authenticator` em `8s`, menor que o do registro de comando lento. **Diferente: não crie a chave.** |
 | 4 e 5 | O suporte retira o documento, também o contestado | Neste pacote (`20261224280000`). |
-| 6 | Limite de tentativas ao informar o documento | Neste pacote, a mesma migração. |
+| 6 | Limite de tentativas ao informar o documento | Neste pacote: a `20261216170000`, com as `20261225140000` e `20261225150000`. |
 | 7 | Teste do legítimo interesse, registro das operações e formulários das lojas | No `frila-docs`. |
 
 **A função é a da `develop`,** com o prazo de 8 segundos por comando ao banco (#822).
@@ -61,11 +61,11 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
    migrações que a base de destino tem e a `main` não; rodar o ensaio. Se os resumos mudaram, rodar com `PACOTE_MEDIR=1`,
    revisar a diferença e commitar.
 2. **Cópia de segurança do dia,** com sucesso.
-3. **Antes:** rodar `conferir.sql` e guardar a saída. Esperado: `0 de 6`; nenhum objeto `DIFERENTE`, todos `antes`;
+3. **Antes:** rodar `conferir.sql` e guardar a saída. Esperado: `0 de 8`; nenhum objeto `DIFERENTE`, todos `antes`;
    as três linhas de chaves e de verificação de identidade em `0`.
    **Qualquer `DIFERENTE`: pare,** meça de novo com a `main` em dia e repita o ensaio.
 4. **Banco:** rodar `aplicar.sql`. Tem de sair sem erro; se recusar, nada foi gravado. Ele recusa também se a coluna ou o
-   recurso que cria já existirem. Rodar `conferir.sql`: `6 de 6` e todos `depois`.
+   recurso que cria já existirem. Rodar `conferir.sql`: `8 de 8` e todos `depois`.
 5. **Função.** Baixar a que está publicada (`supabase functions download autenticar-senha --project-ref <ref> --use-api
    --workdir <pasta de volta>`), anotar versão e `verify_jwt` (é `false`) e ler a diferença para a deste ramo. Pode vir
    junto o prazo de 10 segundos por chamada ao serviço de contas. Publicar só ela, com o nome escrito:
@@ -89,7 +89,7 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
 |---|---|
 | A entrada por documento deu problema | `desligar.sql`. É na hora, e o e-mail não muda. |
 | A função deu problema no e-mail | Publicar de novo a pasta guardada no passo 5. A função antiga funciona com o pacote aplicado. |
-| Desfazer o banco | `voltar.sql`. Recusa se o apagamento da casa com CPF já tiver entrado, ou se outra migração tiver mudado alguma das funções. A função nova pode ficar: sem a base, responde 503 a documento. |
+| Desfazer o banco | `voltar.sql`. Recusa se o apagamento da casa com CPF já tiver entrado, ou se outra migração tiver mudado alguma das funções (no vigia, só o trecho dos alertas do limite). A função nova pode ficar: sem a base, responde 503 a documento. |
 
 As voltas recusam, sem escrever nada, quando perderiam dado.
 

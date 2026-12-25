@@ -8,12 +8,12 @@ with f(nome, antes, depois) as (values
     ('privado.documento_em_mascara', 'ausente', '323f7dcc8760fdaa258513c9d6b6cc5a'),
     ('privado.documento_valido', 'b8b1443c344f8526db06db76d6d8ce8b', '3927a2ac04f4e5946c54858d17abf06d'),
     ('privado.exigir_resposta_inteira', 'ausente', '0893766cc538a5f98a8b0aef67d0befe'),
-    ('privado.limite_de_documento_excedido', 'ausente', 'f87dc4bfbe0f688b2b1bda293c40a602'),
+    ('privado.limite_de_documento_excedido', 'ausente', 'ecb39ff5ac0206a0b5761df50c3b17e8'),
     ('privado.limpar_documentos_conta_anonimizada', 'ausente', 'e791bbabd73fe9685a4970d821d74934'),
     ('privado.meus_dados', '27d86f9d403e4c0db12caa9e87faaa55', 'e74f806d4bbb23febd6ebf78f0c6d92f'),
     ('privado.normalizar_documento', 'ausente', 'f53307040d182d511668085de0557be2'),
     ('privado.recusar_sem_desfazer', 'ausente', '9ce964443c3a42cc61876ffe3cc7d27c'),
-    ('privado.rede_da_requisicao', 'ausente', 'e32f7fcb2345a2bf68173ea88ad1ae3b'),
+    ('privado.rede_da_requisicao', 'ausente', '84e8aaab2008891ab53c40834602a992'),
     ('privado.reindexar_documentos_estabelecimento', 'ausente', '06721c5882a48415f40634e60fccf398'),
     ('privado.reservar_reenvio_desafio', '29b5416e5bb2b1df3b39f5591df8f7db', 'a97ec42647047e6d04d2d5b98fd2dc36'),
     ('privado.resolver_login_por_documento', 'ausente', '9499f6a69d89fb12e1c4054cb2884465'),
@@ -25,6 +25,7 @@ with f(nome, antes, depois) as (values
     ('public.criar_conta', 'b2e9b6d03d484a2d84b749fcca56d4d7', 'd743a944fce07fde82aed03c8b371fc3'),
     ('public.informar_documento', 'ausente', '9b5bc751219c776ff09b05d329cf4b94'),
     ('public.vaga_publica', '30bef801202cbbc0758eeddd43ef0fb5', '02ba96a42c4c5b33ed3ec5893bb4304b'),
+    ('privado.verificar_saude', 'bf8c323b1d5608415c5ce9406725cfae', 'a09c2026f686fbd966d326d3bc39c66a'),
     ('public.estabelecimento.estabelecimento_documento_check', 'da7527d8a95b856f16503b9178d44bae', '77940defdbbb8cb13e05c98bb7aec465'),
     ('privado.recurso_versao_minima.recurso_versao_minima_recurso', '99c5d8ebf3c46f8473349887ba834eeb', 'fb0963b4d1723243ef2416d0fce251f0')
 ), atual as (
@@ -73,6 +74,8 @@ with f(nome, antes, depois) as (values
       where p.pronamespace = 'public'::regnamespace and p.proname = 'informar_documento')
       when 'public.vaga_publica' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'vaga_publica')
+      when 'privado.verificar_saude' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'verificar_saude')
       when 'public.estabelecimento.estabelecimento_documento_check' then (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
       where conrelid = 'public.estabelecimento'::regclass and conname = 'estabelecimento_documento_check')
       when 'privado.recurso_versao_minima.recurso_versao_minima_recurso' then (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
@@ -82,7 +85,7 @@ with f(nome, antes, depois) as (values
 ), julgada as (
   select nome, case agora when depois then 'depois' when antes then 'antes' else 'DIFERENTE' end as situacao from atual
 )
-select 1, 'historico do pacote', count(*) || ' de 6' from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')
+select 1, 'historico do pacote', count(*) || ' de 8' from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000','20261225140000','20261225150000')
 union all
 select 2, 'objetos do pacote', count(*) filter (where situacao = 'antes') || ' antes, '
        || count(*) filter (where situacao = 'depois') || ' depois, ' || count(*) filter (where situacao = 'DIFERENTE') || ' DIFERENTES'

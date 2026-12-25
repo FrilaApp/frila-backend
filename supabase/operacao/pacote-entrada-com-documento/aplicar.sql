@@ -8,8 +8,8 @@ lock table supabase_migrations.schema_migrations in share row exclusive mode;
 do $guarda$
 declare caminho text := current_setting('search_path');
 begin
-  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 0 then
-    raise exception 'recusado (antes): o histórico não tem 0 das 6 migrações deste pacote';
+  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000','20261225140000','20261225150000')) <> 0 then
+    raise exception 'recusado (antes): o histórico não tem 0 das 8 migrações deste pacote';
   end if;
   if exists (select 1 from pg_attribute where attrelid = 'privado.config_auth'::regclass
               and attname = 'cooldown_reenvio_otp_segundos' and not attisdropped) then
@@ -107,6 +107,10 @@ begin
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'vaga_publica') <> '30bef801202cbbc0758eeddd43ef0fb5' then
     raise exception 'recusado (antes): public.vaga_publica não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'verificar_saude') <> 'bf8c323b1d5608415c5ce9406725cfae' then
+    raise exception 'recusado (antes): privado.verificar_saude não está como esperado';
   end if;
   if (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
       where conrelid = 'public.estabelecimento'::regclass and conname = 'estabelecimento_documento_check') <> 'da7527d8a95b856f16503b9178d44bae' then
@@ -1321,6 +1325,184 @@ comment on function privado.retirar_documento_da_conta(uuid, text, uuid) is
 revoke all on function privado.retirar_documento_da_conta(uuid, text, uuid) from public, anon, authenticated;
 grant execute on function privado.retirar_documento_da_conta(uuid, text, uuid) to service_role;
 
+-- ═══ supabase/migrations/20261225140000_contagem_do_documento_sem_rede.sql (byte a byte) ═══
+-- A contagem de tentativas ao informar o documento vale também quando a rede não é conhecida.
+--
+-- Volta: supabase/operacao/voltar-contagem-do-documento-sem-rede.sql.
+
+select set_config('lock_timeout', '2s', true);
+
+create or replace function privado.rede_da_requisicao(p_uid uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_cabecalhos text := nullif(current_setting('request.headers', true), '');
+  v_ip         text;
+  v_inet       inet;
+begin
+  if v_cabecalhos is null then return null; end if;
+  if strpos(v_cabecalhos, 'x-frila-ip-') > 0 then
+    -- Pela web, o endereço assinado; sem assinatura que valha, a avaliação já devolve o da conexão.
+    select a.p_ip into v_ip from privado.avaliar_ip_do_acesso(v_cabecalhos::json, p_uid) a;
+  else
+    v_ip := v_cabecalhos::json ->> 'cf-connecting-ip';
+  end if;
+  if v_ip is null or not pg_input_is_valid(v_ip, 'inet') then return null; end if;
+  v_inet := v_ip::inet;
+  if family(v_inet) = 6 then
+    if v_inet << '::ffff:0.0.0.0/96'::inet then
+      return host('0.0.0.0'::inet + (v_inet - '::ffff:0.0.0.0'::inet));
+    end if;
+    return network(set_masklen(v_inet, 64))::text;  -- a mesma casa ou aparelho troca de endereço dentro do /64
+  end if;
+  return host(v_inet);
+end $$;
+comment on function privado.rede_da_requisicao(uuid) is
+  'A rede de quem chama: o IPv4, ou o /64 do IPv6. Na web, o endereço assinado pelo servidor dela; sem assinatura que valha, o da conexão. Nulo quando não dá para saber.';
+revoke all on function privado.rede_da_requisicao(uuid) from public, anon, authenticated;
+grant execute on function privado.rede_da_requisicao(uuid) to service_role;
+
+create or replace function privado.limite_de_documento_excedido(p_uid uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_cabecalhos jsonb := nullif(current_setting('request.headers', true), '')::jsonb;
+  v_rede       text;
+  v_chave      text;
+  v_assinada   boolean;
+begin
+  if not privado.consumir_rate_limit_auth('documento:conta:' || p_uid::text, 5, 3600) then
+    return true;
+  end if;
+  v_rede := privado.rede_da_requisicao(p_uid);
+  v_chave := 'documento:rede:' || coalesce(encode(sha256(convert_to(v_rede, 'UTF8')), 'hex'), 'desconhecida');
+  if v_rede is null then
+    -- O endereço da conexão veio e não se lê: recusa.
+    if v_cabecalhos ? 'cf-connecting-ip' then return true; end if;
+    -- Não veio: conta à parte, não recusa, e avisa uma vez por hora.
+    perform privado.consumir_rate_limit_auth(v_chave, 200, 3600);
+    if privado.consumir_rate_limit_auth('documento:aviso:rede-nao-conhecida', 1, 3600) then
+      perform privado.registrar_falha_execucao('limite_documento', 'rede_nao_conhecida');
+    end if;
+    return false;
+  end if;
+  if not privado.consumir_rate_limit_auth(v_chave, 200, 3600) then
+    return true;
+  end if;
+  -- Aos 100 numa conexão sem assinatura que valha, um aviso por hora, sem endereço nem conta.
+  if v_cabecalhos ? 'x-frila-ip-assinatura' then
+    select a.p_motivo is null into v_assinada from privado.avaliar_ip_do_acesso(v_cabecalhos::json, p_uid) a;
+  end if;
+  if v_assinada is not true then
+    if (select r.contagem from privado.rate_limit_auth r where r.chave = v_chave order by r.janela desc limit 1) >= 100 then
+      if privado.consumir_rate_limit_auth('documento:aviso:contagem-na-metade', 1, 3600) then
+        perform privado.registrar_falha_execucao('limite_documento', 'contagem_na_metade');
+      end if;
+    end if;
+  end if;
+  return false;
+end $$;
+comment on function privado.limite_de_documento_excedido(uuid) is
+  'Conta uma tentativa de informar documento e diz se passou do limite: 5 por hora por conta e 200 por hora por rede; a contagem vale também quando a rede não é conhecida. Guarda só o id da conta e a rede embaralhada, em privado.rate_limit_auth, nunca o documento.';
+revoke all on function privado.limite_de_documento_excedido(uuid) from public, anon, authenticated;
+grant execute on function privado.limite_de_documento_excedido(uuid) to service_role;
+
+-- ═══ supabase/migrations/20261225150000_alerta_do_limite_de_documento.sql (byte a byte) ═══
+-- Alerta próprio para o limite de tentativas ao informar o documento.
+--
+-- Volta: supabase/operacao/voltar-alerta-do-limite-de-documento.sql.
+
+select set_config('lock_timeout', '2s', true);
+
+create or replace function privado.limite_de_documento_excedido(p_uid uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_cabecalhos jsonb := nullif(current_setting('request.headers', true), '')::jsonb;
+  v_rede       text;
+  v_chave      text;
+  v_assinada   boolean;
+  v_aviso      text := 'contagem_na_metade';
+begin
+  if not privado.consumir_rate_limit_auth('documento:conta:' || p_uid::text, 5, 3600) then
+    return true;
+  end if;
+  v_rede := privado.rede_da_requisicao(p_uid);
+  v_chave := 'documento:rede:' || coalesce(encode(sha256(convert_to(v_rede, 'UTF8')), 'hex'), 'desconhecida');
+  if v_rede is null then
+    -- O endereço da conexão veio e não se lê: recusa.
+    if v_cabecalhos ? 'cf-connecting-ip' then return true; end if;
+    -- Não veio: conta à parte, não recusa, e avisa uma vez por hora.
+    perform privado.consumir_rate_limit_auth(v_chave, 200, 3600);
+    if privado.consumir_rate_limit_auth('documento:aviso:rede-nao-conhecida', 1, 3600) then
+      perform privado.registrar_falha_execucao('limite_documento', 'rede_nao_conhecida');
+    end if;
+    return false;
+  end if;
+  if not privado.consumir_rate_limit_auth(v_chave, 200, 3600) then
+    return true;
+  end if;
+  -- Aos 100 numa conexão sem assinatura que valha, um aviso por hora, sem endereço nem conta. O da web tem a vez dele,
+  -- separada da das outras conexões: web é a assinatura presente que não vale, ou a rede abaixo.
+  if v_cabecalhos ? 'x-frila-ip-assinatura' then
+    select a.p_motivo is null into v_assinada from privado.avaliar_ip_do_acesso(v_cabecalhos::json, p_uid) a;
+    v_aviso := 'contagem_na_metade_web';
+  end if;
+  -- A rede de saída dos Workers da Cloudflare também conta como web, para o aviso. A contagem e o teto não mudam.
+  if v_rede = '2a06:98c0:3600::/64' then
+    v_aviso := 'contagem_na_metade_web';
+  end if;
+  if v_assinada is not true then
+    if (select r.contagem from privado.rate_limit_auth r where r.chave = v_chave order by r.janela desc limit 1) >= 100 then
+      if privado.consumir_rate_limit_auth('documento:aviso:' || v_aviso, 1, 3600) then
+        perform privado.registrar_falha_execucao('limite_documento', v_aviso);
+      end if;
+    end if;
+  end if;
+  return false;
+end $$;
+comment on function privado.limite_de_documento_excedido(uuid) is
+  'Conta uma tentativa de informar documento e diz se passou do limite: 5 por hora por conta e 200 por hora por rede; a contagem vale também quando a rede não é conhecida. Guarda só o id da conta e a rede embaralhada, em privado.rate_limit_auth, nunca o documento.';
+revoke all on function privado.limite_de_documento_excedido(uuid) from public, anon, authenticated;
+grant execute on function privado.limite_de_documento_excedido(uuid) to service_role;
+
+do $vigia$
+declare
+  c_antes constant text := $antes$    from privado.falha_execucao
+   where criada_em > v_agora - interval '15 minutes';
+  if v_falhas_exec > 0 then
+    if privado.emitir_alerta('falha_execucao_edge_function', v_falhas_exec) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+$antes$;
+  c_novo  constant text := $novo$    from privado.falha_execucao
+   where criada_em > v_agora - interval '15 minutes' and origem <> 'limite_documento';
+  if v_falhas_exec > 0 then
+    if privado.emitir_alerta('falha_execucao_edge_function', v_falhas_exec) then
+      v_alertas := v_alertas + 1;
+    end if;
+  end if;
+
+  -- Alerta próprio para o limite de tentativas ao informar o documento: um por código, sem disputar a vez de outra falha.
+  declare v_limite record;
+  begin
+    for v_limite in
+      select f.codigo, count(*) as total from privado.falha_execucao f
+       where f.origem = 'limite_documento' and f.criada_em > v_agora - interval '15 minutes'
+       group by f.codigo
+    loop
+      if privado.emitir_alerta(left('limite_documento_' || v_limite.codigo, 60), v_limite.total) then
+        v_alertas := v_alertas + 1;
+      end if;
+    end loop;
+  end;
+$novo$;
+  v_def text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
+begin
+  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
+    raise exception 'verificar_saude mudou: confira o item das falhas de execução';
+  end if;
+  execute replace(v_def, c_antes, c_novo);
+end $vigia$;
+
 -- ═══ histórico ═══
 insert into supabase_migrations.schema_migrations (version, name, statements) values
   ('20261127041000', 'reenvio_otp_cooldown_30s', array['aplicada pelo pacote da entrada com documento']),
@@ -1328,13 +1510,15 @@ insert into supabase_migrations.schema_migrations (version, name, statements) va
   ('20261216120000', 'cnpj_alfanumerico', array['aplicada pelo pacote da entrada com documento']),
   ('20261216153000', 'documento_da_conta', array['aplicada pelo pacote da entrada com documento']),
   ('20261216170000', 'resolver_login_documento', array['aplicada pelo pacote da entrada com documento']),
-  ('20261224280000', 'documento_limite_e_retirada', array['aplicada pelo pacote da entrada com documento']);
+  ('20261224280000', 'documento_limite_e_retirada', array['aplicada pelo pacote da entrada com documento']),
+  ('20261225140000', 'contagem_do_documento_sem_rede', array['aplicada pelo pacote da entrada com documento']),
+  ('20261225150000', 'alerta_do_limite_de_documento', array['aplicada pelo pacote da entrada com documento']);
 
 do $confere$
 declare caminho text := current_setting('search_path');
 begin
-  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000')) <> 6 then
-    raise exception 'recusado (depois): o histórico não tem 6 das 6 migrações deste pacote';
+  if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000','20261225140000','20261225150000')) <> 8 then
+    raise exception 'recusado (depois): o histórico não tem 8 das 8 migrações deste pacote';
   end if;
   perform set_config('search_path', '', true);
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
@@ -1358,7 +1542,7 @@ begin
     raise exception 'recusado (depois): privado.exigir_resposta_inteira não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'limite_de_documento_excedido') <> 'f87dc4bfbe0f688b2b1bda293c40a602' then
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'limite_de_documento_excedido') <> 'ecb39ff5ac0206a0b5761df50c3b17e8' then
     raise exception 'recusado (depois): privado.limite_de_documento_excedido não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
@@ -1378,7 +1562,7 @@ begin
     raise exception 'recusado (depois): privado.recusar_sem_desfazer não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'rede_da_requisicao') <> 'e32f7fcb2345a2bf68173ea88ad1ae3b' then
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'rede_da_requisicao') <> '84e8aaab2008891ab53c40834602a992' then
     raise exception 'recusado (depois): privado.rede_da_requisicao não está como esperado';
   end if;
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
@@ -1424,6 +1608,10 @@ begin
   if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'vaga_publica') <> '02ba96a42c4c5b33ed3ec5893bb4304b' then
     raise exception 'recusado (depois): public.vaga_publica não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'verificar_saude') <> 'a09c2026f686fbd966d326d3bc39c66a' then
+    raise exception 'recusado (depois): privado.verificar_saude não está como esperado';
   end if;
   if (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
       where conrelid = 'public.estabelecimento'::regclass and conname = 'estabelecimento_documento_check') <> '77940defdbbb8cb13e05c98bb7aec465' then

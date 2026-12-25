@@ -23,7 +23,12 @@ DESTINO, NOVO = "origin/main", "origin/develop"
 JA_NO_DESTINO = ["20261220180000"]
 PASTA = pathlib.Path("supabase/operacao/pacote-entrada-com-documento")
 MARCA = "aplicada pelo pacote da entrada com documento"
-ENTRAM = ["20261127041000", "20261127051000", "20261216120000", "20261216153000", "20261216170000", "20261224280000"]
+ENTRAM = ["20261127041000", "20261127051000", "20261216120000", "20261216153000", "20261216170000", "20261224280000", "20261225140000", "20261225150000"]
+# Há migração que troca trechos de uma função em vez de recriá-la, e o `create or replace` não aparece no texto dela. Cada troca
+# é declarada: TROCA_TRECHOS (acima do `trocar_trechos`) reconstrói a definição; a do vigia, que já existe no destino, é conferida
+# no banco e voltada pelo par $antes$/$novo$. `conferir_trocas` reprova a que ficar de fora, para não sumir da guarda e da volta.
+TROCA_VIGIA = "20261225150000"
+VIGIA = "privado.verificar_saude"
 # O apagamento da casa com CPF (outro trabalho) troca uma função deste pacote: com ele no banco, a volta recusa.
 APAGAMENTO = ["20261223050000", "20261223060000"]
 
@@ -93,6 +98,26 @@ def estado(versoes):
     return defs, coments
 
 
+def conferir_trocas():
+    """Toda migração do pacote que lê a definição de uma função para trocá-la cita só funções de troca declarada."""
+    for v in ENTRAM:
+        sql = re.sub(r"--[^\n]*", "", texto[v])
+        if "pg_get_functiondef" not in sql:
+            continue
+        declaradas = {TROCA_TRECHOS[v]} if v in TROCA_TRECHOS else set()
+        if v == TROCA_VIGIA:
+            declaradas.add(VIGIA)
+        citadas = {n.lower() for n in re.findall(r"((?:public|privado)\.\w+)\([^)']*\)'::regprocedure", sql)}
+        if not declaradas or citadas != declaradas:
+            sys.exit(f"{v} troca trecho de {', '.join(sorted(citadas)) or 'função que o gerador não leu'} e o declarado é "
+                     f"{', '.join(sorted(declaradas)) or 'nada'}: declare a troca")
+        if v == TROCA_VIGIA:
+            vezes = (sql.count("$antes$"), sql.count("$novo$"), len(re.findall(r"^\s*execute\s+replace\(", sql, re.M)))
+            if vezes != (2, 2, 1):
+                sys.exit(f"{v}: o gerador só sabe voltar um par de trechos do vigia: declare a troca")
+
+
+conferir_trocas()
 base = sorted({versao(f) for f in na_main} | set(JA_NO_DESTINO))
 assert not set(ENTRAM) & set(base), "o pacote já está na base de destino"
 antes, depois = estado(base), estado(base + ENTRAM)
@@ -102,7 +127,7 @@ tocadas = sorted({n for v in ENTRAM for n, _, _ in funcoes(texto[v])})
 # As duas restrições que o pacote derruba e recria.
 RESTRICOES = ["public.estabelecimento.estabelecimento_documento_check",
               "privado.recurso_versao_minima.recurso_versao_minima_recurso"]
-OBJETOS = tocadas + RESTRICOES
+OBJETOS = tocadas + [VIGIA] + RESTRICOES
 
 
 def no_banco(n):
@@ -132,11 +157,13 @@ def resumos():
     return r
 
 
-def exigir(quem, quando):
+def exigir(quem, quando, fora=()):
     """quem: 0 = como antes do pacote; 1 = como depois."""
     r = resumos()
     s = "  perform set_config('search_path', '', true);\n"
     for n in OBJETOS:
+        if n in fora:
+            continue
         s += (f"  if {no_banco(n)} <> '{r[n][quem]}' then\n"
               f"    raise exception 'recusado ({quando}): {n} não está como esperado';\n  end if;\n")
     return s + "  perform set_config('search_path', caminho, true);\n"
@@ -208,11 +235,31 @@ def tirar_novas():
             + ")\n  loop\n    execute 'drop function ' || r.assinatura;\n  end loop;\nend $novas$;\n")
 
 
+def trechos_do_vigia():
+    """(o que saía, o que entrou), lidos do texto da migração."""
+    s = texto[TROCA_VIGIA]
+    return s.split("$antes$")[1], s.split("$novo$")[1]
+
+
+def exigir_trecho_do_vigia():
+    """Na volta o vigia não é conferido inteiro: outra migração pode ter mexido em outro item dele. Basta o trecho do pacote."""
+    return (f"  if strpos(pg_get_functiondef('{VIGIA}()'::regprocedure), $novo${trechos_do_vigia()[1]}$novo$) = 0 then\n"
+            f"    raise exception 'recusado (antes): {VIGIA} não tem o trecho que o pacote pôs';\n  end if;\n")
+
+
+def repor_vigia():
+    """O trecho do vigia, como era antes. A guarda já conferiu que o do pacote está lá."""
+    antes_, novo = trechos_do_vigia()
+    return (f"\n-- ═══ {VIGIA}: o item das falhas de execução, como antes ═══\ndo $vigia$\ndeclare\n"
+            f"  c_antes constant text := $antes${antes_}$antes$;\n  c_novo  constant text := $novo${novo}$novo$;\n"
+            f"begin\n  execute replace(pg_get_functiondef('{VIGIA}()'::regprocedure), c_novo, c_antes);\nend $vigia$;\n")
+
+
 def voltar():
     s = ("-- VOLTAR o pacote. Uma transação só.\n" + GERADO
          + "-- Recusa se já houver CNPJ com letras cadastrado ou documento informado por alguém na própria conta.\n")
     s += CABECA + GUARDA + historico(APAGAMENTO, 0, "antes", "do apagamento da casa com CPF")
-    s += historico(ENTRAM, len(ENTRAM), "antes") + exigir(1, "antes")
+    s += historico(ENTRAM, len(ENTRAM), "antes") + exigir(1, "antes", fora=(VIGIA,)) + exigir_trecho_do_vigia()
     s += """  if exists (select 1 from public.estabelecimento where documento !~ '^([0-9]{11}|[0-9]{14})$') then
     raise exception 'recusado: já há CNPJ com letras cadastrado; a restrição antiga não o aceita';
   end if;
@@ -229,6 +276,7 @@ drop function privado.meus_dados(uuid);
 alter function privado.meus_dados_sem_documento(uuid) rename to meus_dados;
 """
     s += repor(fora=("privado.meus_dados",))
+    s += repor_vigia()
     s += """revoke execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) from public, anon;
 grant  execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) to authenticated;
 """
@@ -248,7 +296,7 @@ alter table public.estabelecimento add constraint estabelecimento_documento_chec
 """
     s += (f"\ndelete from supabase_migrations.schema_migrations where version in ({lista_sql(ENTRAM)})\n"
           f"   and statements = array['{MARCA}'];\n" + CONFERE + historico(ENTRAM, 0, "depois"))
-    return s + exigir(0, "depois") + "end $confere$;\ncommit;\n"
+    return s + exigir(0, "depois", fora=(VIGIA,)) + "end $confere$;\ncommit;\n"
 
 
 def conferir():
