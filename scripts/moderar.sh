@@ -51,7 +51,8 @@
 # Pede a escolha: a classificação do que foi retirado, ou `sem-retirada`, aceito só quando nada saiu do ar. Caso que não está
 # separado é recusado, salvo para soltar o aviso segurado.
 #
-# Classificação gravada não se troca por `regra`, `classificar-foto`, `liberar` nem `retirar`: só por `corrigir-classificacao`.
+# Classificação gravada não se troca por `regra`, `classificar-foto` nem `retirar`: só por `corrigir-classificacao`, ou por `liberar`
+# um caso que está separado, menos quando a gravada é `crianca`.
 #
 # `ma-fe` registra que uma pessoa da equipe reconheceu a má-fé de uma denúncia já analisada. Denúncia que não se confirmou, ou que se
 # repetiu, não é má-fé por isso. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sair do ar sozinha; imagem

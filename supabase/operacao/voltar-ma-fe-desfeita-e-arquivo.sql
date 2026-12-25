@@ -68,7 +68,7 @@ begin
   if md5(pg_get_functiondef('privado.operacao_separar_denuncia(uuid,text,uuid,boolean)'::regprocedure)) <> 'd3477239a05aad773aee0889ea11d5a3' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_separar_denuncia não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> '3d8d6011ba75b22d26ac4416260f91b7' then
+  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> 'bd6ac0ba6871afea00cb718af8e7e2aa' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_liberar_com_regra não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)'::regprocedure)) <> 'e03525210f6a9356cdff3b091631e620' then
@@ -122,7 +122,7 @@ begin
   if md5(pg_get_functiondef('privado.conteudo_da_denuncia(uuid)'::regprocedure)) <> '5a6ab555fb4455363a67653199f3eb65' then
     raise exception 'voltar_ma_fe_desfeita: privado.conteudo_da_denuncia não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.recusar_troca_de_classificacao()'::regprocedure)) <> '8da12eb57c9f7f0473c541eb738d094b' then
+  if md5(pg_get_functiondef('privado.recusar_troca_de_classificacao()'::regprocedure)) <> '1104220149e397ba777661e4c0e3f45d' then
     raise exception 'voltar_ma_fe_desfeita: privado.recusar_troca_de_classificacao não está como a 20261224321000 deixou';
   end if;
   -- O aviso fixo e o vigia: só o pedaço desta migração, porque outra pode ter mexido noutra parte.

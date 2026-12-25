@@ -13,9 +13,9 @@
 --     a equipe. A seção 8 nunca é o padrão.
 --   * Enquanto houver denúncia separada daquele conteúdo, ele fica fora do arquivo e não se classifica avulso. Liberar o caso
 --     pede, na mesma transação, a classificação ou `sem-retirada`, aceito só quando não há retirada.
---   * Classificação gravada não se troca, por comando nenhum: a tabela recusa. Só privado.operacao_corrigir_classificacao, com
---     motivo e registro, e a retirada nova, que volta a `pendente` (menos `crianca`).
---   * Liberar só classifica quando o caso estava mesmo separado, conferido sob trava.
+--   * Classificação gravada não se troca: a tabela recusa. Passam a correção (privado.operacao_corrigir_classificacao, com
+--     motivo e registro), a retirada nova, que volta a `pendente`, e a liberação de um caso que estava mesmo separado,
+--     conferido sob trava, em que a escolha vale e a anterior fica registrada. As duas últimas não tiram `crianca`.
 --   * A separação e o "tirar do arquivo" também ficam guardados na retirada.
 --   * O que já existe nasce com a classificação que tinha ou `pendente`: nada é decidido em lote.
 --   * O aviso fixo do arquivo passa a dizer que pode faltar decisão da equipe. É o mesmo para todas as contas, haja ou não
@@ -101,15 +101,15 @@ comment on table privado.classificacao_da_retirada is
 alter table privado.classificacao_da_retirada enable row level security;
 revoke all on privado.classificacao_da_retirada from public, anon, authenticated, service_role;
 
--- Classificação gravada não se troca, venha o comando de onde vier. Passam só a correção e a retirada nova, e quem faz uma das
--- duas diz isso numa variável da transação. `crianca` nem na retirada nova.
+-- Classificação gravada não se troca, venha o comando de onde vier. Passam só a correção, a retirada nova e a liberação de um
+-- caso separado, e quem faz uma das três diz isso numa variável da transação. `crianca` só sai pela correção.
 create function privado.recusar_troca_de_classificacao()
 returns trigger language plpgsql set search_path to '' as $$
 declare
   v_troca text := coalesce(current_setting('frila.troca_de_classificacao', true), '');
 begin
   if old.regra <> 'pendente' and new.regra <> old.regra
-     and v_troca <> 'correcao' and not (v_troca = 'retirada_nova' and old.regra <> 'crianca') then
+     and v_troca <> 'correcao' and not (v_troca in ('retirada_nova', 'liberacao') and old.regra <> 'crianca') then
     perform public.erro(409, 'so_por_correcao', 'regra');
   end if;
   return new;
@@ -566,6 +566,7 @@ declare
   v_c     record;
   v_tem      boolean;
   v_separado boolean;
+  v_antes    text;
   v_r        jsonb;
 begin
   if v_regra is null then
@@ -609,18 +610,35 @@ begin
     if not v_tem then
       perform public.erro(409, 'sem_retirada', 'regra');
     end if;
+    -- O caso estava separado e uma pessoa o liberou agora: a escolha dela vale no lugar do que estava gravado.
+    select string_agg(x.regra, ', ' order by x.regra) into v_antes from (
+      select c.regra from privado.classificacao_da_retirada c where c.conteudo = v_c.conteudo and c.referencia = v_c.referencia
+      union
+      select r.regra from privado.regra_da_decisao r join public.ocorrencia o on o.id = r.ocorrencia_id
+       where v_c.conteudo = 'texto_vaga' and o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'
+         and privado.vaga_da_retirada(o.id) = v_c.referencia) x
+     where x.regra not in ('pendente', v_regra);
+    perform set_config('frila.troca_de_classificacao', 'liberacao', true);
     perform privado.classificar_retirada(v_c.conteudo, v_c.referencia, v_regra, operacao_liberar_com_regra.operador_id);
     if v_c.conteudo = 'texto_vaga' then
       update privado.regra_da_decisao r set regra = v_regra, gravada_por = operacao_liberar_com_regra.operador_id, gravada_em = privado.agora()
         from public.ocorrencia o
-       where r.regra = 'pendente' and o.id = r.ocorrencia_id and o.tipo = 'suporte'
-         and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado' and privado.vaga_da_retirada(o.id) = v_c.referencia;
+       where o.id = r.ocorrencia_id and o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'
+         and privado.vaga_da_retirada(o.id) = v_c.referencia;
+    end if;
+    perform set_config('frila.troca_de_classificacao', '', true);
+    if v_antes is not null then
+      insert into public.ocorrencia (tipo, autor_id, motivo, criada_em, resolvido_em, resultado)
+      values ('suporte', operacao_liberar_com_regra.operador_id,
+              'Classificação substituída na liberação, de ' || v_antes || ' para ' || v_regra || ', conteúdo ' || v_c.referencia || ': '
+                || btrim(operacao_liberar_com_regra.justificativa),
+              privado.agora(), privado.agora(), 'Registro interno da Equipe Frila.');
     end if;
   end if;
   return v_r || jsonb_build_object('regra', v_regra);
 end $$;
 comment on function privado.operacao_liberar_com_regra(uuid, text, uuid, text) is
-  'Libera o caso separado com uma escolha explícita na mesma transação: a classificação da retirada, ou sem-retirada, aceita só quando não há retirada. Recusada a escolha, nada muda. Caso não separado é recusado, salvo para soltar o aviso segurado. Só o service_role executa.';
+  'Libera o caso separado com uma escolha explícita na mesma transação: a classificação da retirada, ou sem-retirada, aceita só quando não há retirada. A escolhida substitui a gravada, com registro, menos crianca. Recusada a escolha, nada muda. Caso não separado é recusado, salvo para soltar o aviso segurado. Só o service_role executa.';
 
 do $troca$
 declare

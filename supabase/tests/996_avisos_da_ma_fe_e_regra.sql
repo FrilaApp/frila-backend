@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-996';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(120);
+select plan(129);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -214,11 +214,12 @@ select is(pg_temp.liberar('duas', 'sem-retirada'), 'ha_retirada regra', 'H4 com 
 select is(privado.denuncia_separada(pg_temp.oc('duas')), true, 'H4b e a recusa desfaz a liberação');
 select ok(pg_temp.liberar('duas', 'ofensa') like '%"mudou": true%', 'H5 liberado com a classificação');
 select is(pg_temp.classe(533), 'ofensa', 'H6 ela fica na retirada');
--- Classificação gravada não se troca, nem ao liberar outra denúncia da mesma foto.
+-- A liberação real de outra denúncia da mesma foto troca a classificação, e a anterior fica registrada.
 select pg_temp.separar('duas_b', true);
-select is(array[pg_temp.liberar('duas_b', 'violencia'), privado.denuncia_separada(pg_temp.oc('duas_b'))::text, pg_temp.classe(533)],
-          array['so_por_correcao regra', 'true', 'ofensa'], 'H7 outra regra é recusada, e nada muda');
-select ok(pg_temp.liberar('duas_b', 'ofensa') like '%"separada": false%', 'H7b com a mesma, libera');
+select pg_temp.liberar('duas_b', 'violencia');
+select is(array[pg_temp.classe(533), (select count(*)::text from public.ocorrencia where autor_id = pg_temp.id(8)
+                                        and motivo like 'Classificação substituída na liberação, de ofensa para violencia, conteúdo ' || pg_temp.id(533) || ':%')],
+          array['violencia', '1'], 'H7 a liberação seguinte troca e registra');
 
 -- H(b) e H(c): duas denúncias encerradas, a foto volta e é recusada de novo dias depois.
 select pg_temp.caminho_antigo('cen_b', 34), pg_temp.caminho_antigo('cen_c', 35);
@@ -402,7 +403,8 @@ select is(array[pg_temp.liberar('fixa_b', 'ofensa'), pg_temp.liberar('fixa', 'se
 select pg_temp.separar('fixa', true);
 select is(array[pg_temp.liberar('fixa', 'termos'), privado.denuncia_separada(pg_temp.oc('fixa'))::text, pg_temp.classe(549)],
           array['so_por_correcao regra', 'true', 'crianca'], 'J5 separada de novo, liberar com termos é recusado e nada muda');
-select ok(pg_temp.liberar('fixa', 'crianca') like '%"separada": false%' and pg_temp.igual_a_antes(), 'J6 com a mesma, libera, e o arquivo volta a ser o de antes');
+select ok(pg_temp.liberar('fixa', 'crianca') like '%"separada": false%', 'J6 com a mesma, libera');
+select ok(pg_temp.igual_a_antes(), 'J6b e o arquivo volta a ser o de antes');
 select is(array[pg_temp.regra(pg_temp.oc('fixa'), 'termos'), pg_temp.regra(pg_temp.oc('fixa_b'), 'ofensa'), pg_temp.foto_op(549, 'termos'), pg_temp.foto_op(549, 'violencia'),
                 pg_temp.igual_a_antes()::text],
           array['so_por_correcao regra', 'so_por_correcao regra', 'so_por_correcao regra', 'so_por_correcao regra', 'true'], 'J7 nem regra, nem classificar-foto');
@@ -450,6 +452,31 @@ select is(array[pg_temp.regra(pg_temp.oc('vaga_c'), 'contato'), (select regra fr
           array['so_por_correcao regra', 'termos'], 'J18 a vaga de volta: a classificação não troca');
 select ok(privado.operacao_corrigir_classificacao(pg_temp.oc('vaga_c'), 'contato', 'Engano na leitura, caso sintético', pg_temp.id(8)), 'J19 a da vaga também se corrige, com motivo');
 select is((select regra from privado.regra_da_decisao where ocorrencia_id = pg_temp.oc('vaga_c')), 'contato', 'J20 e a correção vale');
+
+-- ── K. A liberação real vale sobre o que estava gravado, menos crianca ─────────
+select privado.mudar_denuncia_urgente(false, 'Teste sintético');
+select pg_temp.agora('2027-02-17 12:00:00');
+-- `termos` gravado pela denúncia B; a A separada; a liberação de A com outra classificação troca numa transação só.
+select pg_temp.caminho_antigo(k, n) from (values ('k_termos', 51), ('k_ofensa', 52)) x (k, n);
+select pg_temp.regra(pg_temp.oc('k_termos_b'), 'termos'), pg_temp.regra(pg_temp.oc('k_ofensa_b'), 'ofensa');
+select ok(pg_temp.arquivo(51) like '%seção 8%' and pg_temp.arquivo(52) like '%ofender%', 'K1 partida: as duas no arquivo');
+select pg_temp.separar('k_termos', true), pg_temp.separar('k_ofensa', true);
+select is(array[pg_temp.arquivo(51), pg_temp.arquivo(52)], array['[]', '[]'], 'K2 separadas, fora do arquivo');
+select pg_temp.liberar('k_termos', 'crianca'), pg_temp.liberar('k_ofensa', 'crianca');
+select ok(pg_temp.arquivo(51) like '%crianças e adolescentes%' and pg_temp.arquivo(51) not like '%seção 8%', 'K3 liberada como crianca: nunca a seção 8');
+select ok(pg_temp.arquivo(52) like '%crianças e adolescentes%' and pg_temp.arquivo(52) not like '%ofender%', 'K4 e o mesmo sobre outra regra');
+select is((select count(*)::int from public.ocorrencia where autor_id = pg_temp.id(8) and motivo like 'Classificação substituída na liberação, de % para crianca%'
+             and (motivo like '%' || pg_temp.id(551) || '%' or motivo like '%' || pg_temp.id(552) || '%')), 2, 'K5 com a anterior registrada');
+-- `crianca` gravada não sai nem na liberação real; repetir a liberação é recusado.
+create temp table antes_k as select pg_temp.como_esta(551, 51) as j;
+select is(array[pg_temp.liberar('k_termos', 'termos'), pg_temp.liberar('k_termos_b', 'crianca')], array['caso_nao_separado ocorrencia_id', 'caso_nao_separado ocorrencia_id'],
+          'K6 repetir a liberação é recusado');
+select pg_temp.separar('k_termos_b', true);
+select is(array[pg_temp.liberar('k_termos_b', 'termos'), privado.denuncia_separada(pg_temp.oc('k_termos_b'))::text, pg_temp.classe(551)],
+          array['so_por_correcao regra', 'true', 'crianca'], 'K7 crianca gravada: liberar com termos é recusado e nada muda');
+select ok(pg_temp.liberar('k_termos_b', 'crianca') like '%"separada": false%', 'K8 com crianca, libera');
+select ok(pg_temp.como_esta(551, 51) = (select j from antes_k), 'K8b e tudo fica como antes');
+select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 
 -- ── G. O aviso fixo sai igual, haja o que houver ──────────────────────────────
 -- A conta 60 não tem nada; a 32 teve uma foto retirada que volta a ficar sem classificação; a 31 está com o caso separado.

@@ -226,7 +226,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 Foto retirada sem denúncia se classifica pela própria foto: `./scripts/moderar.sh classificar-foto <foto> <operador> <regra|termos|fora>`. Foto retirada de novo, depois de ter voltado, volta a `pendente`, menos a que é `crianca`.
 
-**Classificação gravada não se troca** por `regra`, `classificar-foto`, `liberar` nem `retirar`: o servidor recusa (`so_por_correcao`). Se estiver errada: `./scripts/moderar.sh corrigir-classificacao <foto, conteúdo ou ocorrência da retirada> <operador> <regra> "<motivo>"`, que fica registrado. Caso separado primeiro se libera, repetindo a classificação que já tem, e depois se corrige.
+**Classificação gravada não se troca** por `regra`, `classificar-foto` nem `retirar`: o servidor recusa (`so_por_correcao`). `liberar` um caso que está separado é a exceção: a escolha vale no lugar da gravada, e a anterior fica registrada, menos `crianca`. Se estiver errada: `./scripts/moderar.sh corrigir-classificacao <foto, conteúdo ou ocorrência da retirada> <operador> <regra> "<motivo>"`, que fica registrado. Caso separado primeiro se libera e depois se corrige.
 
 **Liberar** só vale para caso separado, ou para soltar o aviso segurado com `sem-retirada`. Nos outros, o servidor recusa (`caso_nao_separado`) e nada muda.
 
