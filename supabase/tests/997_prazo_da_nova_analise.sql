@@ -123,7 +123,7 @@ select is(pg_temp.vigia(), 'nova_analise_espera_pessoa=2', 'H4 as decididas saem
 select is(privado.teto_da_nova_analise(), interval '7 days', 'I1 o teto num lugar só');
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'I2 o app não executa as funções novas')
   from unnest(array['anon', 'authenticated']) r,
-       unnest(array['privado.teto_da_nova_analise()', 'privado.devolver_prazo_das_fotos_sem_conta()', 'privado.devolver_prazo_na_exclusao()']) f;
+       unnest(array['privado.teto_da_nova_analise()']) f;
 select ok(not has_table_privilege('authenticated', 'privado.midia', 'select'), 'I3 e não lê o prazo guardado');
 
 -- ── J. Outra foto troca a que espera uma nova análise ─────────────────────────

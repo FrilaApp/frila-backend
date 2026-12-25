@@ -90,6 +90,30 @@ drop trigger midia_encerra_revisao on privado.midia;
 drop trigger midia_da_pessoa on privado.midia;
 drop trigger midia_apaga_de_novo on privado.midia;
 drop trigger usuario_encerra_pedidos_de_foto on public.usuario;
+
+-- Conta excluída e casa sem nenhum membro não seguram o arquivo: o prazo da recusa volta, e a rotina de sempre apaga.
+create function privado.devolver_prazo_das_fotos_sem_conta()
+returns void language sql security definer set search_path to '' as $$
+  update privado.midia m set expurgo_ate = m.recusa_expurgo_ate
+   where m.estado = 'em_analise' and m.expurgo_ate is null and m.recusa_expurgo_ate is not null
+     and (m.estabelecimento_id is null
+          and exists (select 1 from public.usuario u where u.id = m.dono_usuario_id and u.estado = 'anonimizada')
+          or exists (select 1 from public.estabelecimento e
+                      where e.id = m.estabelecimento_id and e.sem_membros_em is not null
+                        and not exists (select 1 from public.membro_estabelecimento x where x.estabelecimento_id = e.id)))
+$$;
+create function privado.devolver_prazo_na_exclusao()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.devolver_prazo_das_fotos_sem_conta();
+  return null;
+end $$;
+create trigger usuario_devolve_prazo_da_foto after update of estado on public.usuario
+  for each row when (old.estado <> 'anonimizada' and new.estado = 'anonimizada') execute function privado.devolver_prazo_na_exclusao();
+revoke all on function privado.devolver_prazo_das_fotos_sem_conta(), privado.devolver_prazo_na_exclusao() from public, anon, authenticated, service_role;
+comment on column privado.midia.recusa_expurgo_ate is
+  'Só com nova análise pedida: o prazo que a recusa tinha. Volta a valer se a conta for excluída antes de a análise sair.';
+
 drop function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer), privado.travar_conta_da_foto(uuid, uuid), privado.exigir_conta_da_foto(uuid), privado.foto_e_da_pessoa(uuid), privado.foto_tem_conta(uuid), privado.deixar_foto_com_a_pessoa(), privado.recusar_foto_da_pessoa(uuid, text, text), privado.apagar_a_foto_de_novo(), privado.encerrar_pedidos_de_foto_sem_conta();
 drop table privado.revisao_de_foto_abertura, privado.revisao_de_foto;
 alter table privado.midia_link_leitura drop column equipe;
