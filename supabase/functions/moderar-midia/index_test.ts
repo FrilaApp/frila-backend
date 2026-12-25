@@ -31,6 +31,7 @@ import {
   lerTetoMensal,
   PERCENTUAL_AVISO_COTA,
   reservarViaFuncao,
+  MensagemDaPessoa,
   MensagemModeracao,
   MOTIVOS_RECUSA,
   provedorAzure,
@@ -516,6 +517,10 @@ interface Mundo {
   midias: Map<string, MidiaFake>;
   fila: MensagemModeracao[];
   removidosDaFila: number[];
+  /** Espelho de pgmq.foto_pessoa e da resposta de privado.publicar_foto_decidida. */
+  filaPessoa: MensagemDaPessoa[];
+  removidosDaPessoa: number[];
+  publicar?: (midiaId: string) => "publicada" | "caso" | "mudou";
   /** Espelho de privado.moderacao_chamada. `antiga` é envio anterior às tentativas; `aberta` é envio em voo. */
   reservas: Array<{ midia_id: string; provedor: string; mes: string; desfecho?: "falha" | "veredito" | "descartado"; antiga?: boolean; aberta?: boolean; reanalise?: boolean }>;
   /** Mensagens fora de vista e por quantos segundos: a espera entre envios. */
@@ -551,6 +556,8 @@ function novoMundo(): Mundo {
     midias: new Map(),
     fila: [],
     removidosDaFila: [],
+    filaPessoa: [],
+    removidosDaPessoa: [],
     reservas: [],
     marcasAviso: new Set(),
     confirmacoesAviso: [],
@@ -796,6 +803,16 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
         mundo.controle.testeOk = sucesso;
         if (sucesso) mundo.controle.testeProvedor = provedor;
         return Promise.resolve();
+      },
+      lerFotosDaPessoa: () => Promise.resolve(mundo.filaPessoa.filter((x) => !mundo.removidosDaPessoa.includes(x.msg_id))),
+      removerDaFilaDaPessoa: (msgId) => {
+        mundo.removidosDaPessoa.push(msgId);
+        return Promise.resolve();
+      },
+      publicarFotoDecidida: (midiaId) => {
+        const r = mundo.publicar?.(midiaId) ?? "publicada";
+        if (r === "publicada") mundo.midias.get(midiaId)!.estado = "aprovada";
+        return Promise.resolve(r);
       },
       lerLote: (q, v) => {
         mundo.lerLoteArgs.push([q, v]);
@@ -1286,6 +1303,55 @@ Deno.test("handler: a primeira análise que responde depois de a foto já espera
   assertEquals(mundo.objetos.get(`perfil/${MIDIA_1}.jpg`), original);
   assertFalse(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`));
   assertEquals(mundo.removidosDaFila, [msg.msg_id]);
+});
+
+Deno.test("handler: a fila da pessoa sai com a moderação parada, sem provedor: prepara e publica", async () => {
+  const mundo = novoMundo();
+  mundo.controle.parada = true;
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  semear(mundo, MIDIA_2, fazerJpeg(400, 300), { reanalise: true });
+  Object.assign(mundo.midias.get(MIDIA_2)!, { novaAnalise: true });
+  const original2 = mundo.objetos.get(`perfil/${MIDIA_2}.jpg`);
+  mundo.filaPessoa.push({ msg_id: 9001, midia_id: MIDIA_1, acao: "preparar" }, { msg_id: 9002, midia_id: MIDIA_2, acao: "publicar" });
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+
+  assertEquals(corpo.parada, true);
+  assertEquals(corpo.da_pessoa, { preparadas: 1, publicadas: 1, pendentes: 0 });
+  assertEquals(mundo.chamadasProvedor, 0);
+  assertFalse(contem(mundo.objetos.get(`perfil/${MIDIA_1}.jpg`)!, "Exif"), "o preparo tira os metadados");
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise", "preparar não decide nada");
+  assertEquals(mundo.midias.get(MIDIA_2)?.estado, "aprovada");
+  assertEquals(mundo.objetos.get(`perfil/${MIDIA_2}.jpg`), original2);
+  assert(mundo.objetos.has(`perfil/${MIDIA_2}_thumb.jpg`));
+  assertEquals(mundo.removidosDaPessoa, [9001, 9002]);
+});
+
+Deno.test("handler: a aprovação que o banco não publica não deixa miniatura nem repete", async () => {
+  for (const resultado of ["caso", "mudou"] as const) {
+    const mundo = novoMundo();
+    semear(mundo, MIDIA_1, fazerJpeg(400, 300));
+    mundo.publicar = () => {
+      Object.assign(mundo.midias.get(MIDIA_1)!, resultado === "mudou" ? { estado: "removida" } : { presaACaso: true });
+      return resultado;
+    };
+    mundo.filaPessoa.push({ msg_id: 9003, midia_id: MIDIA_1, acao: "publicar" });
+    await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    // Com caso aberto nada é apagado; a trocada sem caso não fica com a miniatura que esta criou.
+    assertEquals(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`), resultado === "caso", resultado);
+    assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`));
+    assertEquals(mundo.removidosDaPessoa, [9003]);
+  }
+});
+
+Deno.test("handler: o que falha na fila da pessoa fica na fila e avisa", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, fazerJpeg(400, 300));
+  mundo.falhaStorage = (metodo) => metodo === "POST" ? 500 : undefined;
+  mundo.filaPessoa.push({ msg_id: 9004, midia_id: MIDIA_1, acao: "publicar" });
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals((corpo.da_pessoa as { pendentes: number }).pendentes, 1);
+  assertEquals(mundo.removidosDaPessoa, []);
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise");
 });
 
 Deno.test("handler: processa várias mensagens do lote de forma independente", async () => {

@@ -132,6 +132,45 @@ Se um usuário acionar "Ajuda no turno" no aplicativo (abrindo o chamado na fila
 - A Equipe Frila fecha o chamado manualmente executando o script dedicado `fechar-chamado-sem-email.sql` (seção 5.4).
 - O encerramento grava formalmente `resultado = 'sem_email_recebido'` e `resolvido_em = now()`.
 
+### 3.5. Pedido de revisão de foto e decisão por uma pessoa
+
+Vão para uma pessoa da equipe: a nova análise que falhou ou passou de 7 dias; a revisão pedida ao suporte até 24 horas depois da recusa; e, quando o arquivo já tinha sido apagado no registro, a próxima foto da conta, por até 7 dias da resposta, sem a conferência automática.
+
+Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o dono nem membro da casa. **A foto vem sempre pelo app, nunca por e-mail. A equipe nunca pede foto com nudez.** Não baixe, não copie e não encaminhe a foto, o link ou o id.
+
+**O pedido chegou por e-mail.** Ache a conta pelo remetente (`select id from public.usuario where email = '<remetente>';`) e registre com a hora em que o e-mail **chegou**, no horário de Brasília. Se for a foto de uma casa, informe também o id dela.
+
+```bash
+./scripts/moderar.sh foto-pedido <usuario_id> "AAAA-MM-DD HH:MM" <operador> [casa]
+```
+
+| Resposta | O que fazer |
+| --- | --- |
+| `na_fila_da_equipe` | O arquivo está guardado. Decida (abaixo) e responda ao e-mail. |
+| `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam dela. |
+| `sem_recusa_no_prazo` | Não há recusa nas 24 horas antes da chegada do e-mail. |
+| `decisao_de_denuncia` | A foto saiu por uma denúncia: a contestação é pelo app. |
+| `ja_decidida_por_pessoa` | Uma pessoa já decidiu essa foto. A decisão é final. |
+| `foto_trocada` | A conta já mandou outra foto: vale a nova. |
+
+**Decidir.**
+
+```bash
+./scripts/moderar.sh fotos                                  # o que espera
+./scripts/moderar.sh foto-ver <midia> <operador>            # assume por 30 minutos; o link vale 10
+./scripts/moderar.sh foto-aprovar <midia> <operador> [nota]
+./scripts/moderar.sh foto-recusar <midia> <operador> <motivo> [nota]
+```
+
+- Só abra a foto se for decidir. Cada abertura fica registrada.
+- Motivos da recusa: `foto_inadequada`, `texto_ou_dado_pessoal` e `nao_e_pessoa_ou_servico`. A recusa é final, e o arquivo é apagado 24 horas depois.
+- A nota é curta (até 200 caracteres) e não cita pessoa, caso nem protocolo.
+- `resolva_o_caso`: há denúncia aberta ou caso separado sobre a foto. Resolva o caso primeiro. Não diga nada disso a quem pediu.
+- `O arquivo já tinha sido apagado quando a denúncia chegou.`: não há o que ver; siga o caso.
+- Aprovada, a foto entra no perfil quando a fila roda, em alguns minutos.
+
+O registro (quando, quem, origem, decisão, motivo e nota) fica 5 anos, sem a foto.
+
 ---
 
 ## 4. Critérios de Classificação de Denúncias

@@ -16,6 +16,12 @@
 #   ./scripts/moderar.sh ma-fe          <protocolo da denúncia> <operador> <motivo…>
 #   ./scripts/moderar.sh desfazer-ma-fe <protocolo da denúncia> <operador> <motivo…>
 #   ./scripts/moderar.sh volume
+#   ./scripts/moderar.sh fotos
+#   ./scripts/moderar.sh foto-pedido     <usuario_id> "<AAAA-MM-DD HH:MM em que o e-mail chegou>" <operador> [casa]
+#   ./scripts/moderar.sh foto-respondida <pedido> "<AAAA-MM-DD HH:MM em que a resposta saiu>" <operador>
+#   ./scripts/moderar.sh foto-ver        <midia> <operador>
+#   ./scripts/moderar.sh foto-aprovar    <midia> <operador> [nota…]
+#   ./scripts/moderar.sh foto-recusar    <midia> <operador> <foto_inadequada|texto_ou_dado_pessoal|nao_e_pessoa_ou_servico> [nota…]
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -52,6 +58,12 @@
 # denunciou, que pode contestar: escreva para essa pessoa, sem citar quem foi denunciado. O script mostra o e-mail e pede a confirmação.
 #
 # `volume` mostra as contas que mais esconderam conteúdo hoje, só com o id, para a equipe ver de onde vem um ataque.
+#
+# `fotos` lista o que espera a decisão de uma pessoa sobre foto de perfil. `foto-ver` assume a foto por 30 minutos e dá um link de
+# 10 minutos: só abra se for decidir. `foto-aprovar` e `foto-recusar` decidem; a recusa é final. A nota é curta, fica no registro e
+# não cita pessoa, caso nem protocolo. `foto-pedido` registra o pedido de revisão que chegou ao suporte: a hora é a da chegada do
+# e-mail, no horário de Brasília. Se o arquivo já tinha sido apagado, o comando imprime a resposta pronta, e `foto-respondida`
+# registra a hora em que ela saiu. A foto vem sempre pelo app, nunca por e-mail. A equipe nunca pede foto com nudez.
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -193,6 +205,64 @@ select o.autor_id as conta,
  group by o.autor_id
  order by count(*) desc, o.autor_id
  limit 20;
+SQL
+    ;;
+
+  fotos)
+    psql <<'SQL'
+\pset border 2
+\pset title 'Fotos que esperam a decisão de uma pessoa (horário de Brasília)'
+select midia_id as midia,
+       origem,
+       to_char(pedida_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as pedida,
+       case when da_casa then 'casa' else 'profissional' end as de,
+       em_analise_por as aberta_por,
+       to_char(em_analise_ate at time zone 'America/Sao_Paulo', 'HH24:MI') as ate
+  from privado.fotos_para_pessoa();
+SQL
+    ;;
+
+  foto-pedido)
+    psql -qtA -v usuario="${2:?usuario_id}" -v chegou="${3:?data e hora em que o e-mail chegou}" -v operador="${4:?operador}" -v casa="${5:-}" <<'SQL'
+with r as materialized (
+  select privado.operacao_registrar_pedido_de_foto(:'usuario'::uuid, (:'chegou')::timestamp at time zone 'America/Sao_Paulo', :'operador'::uuid, nullif(:'casa', '')::uuid) as j
+)
+select jsonb_pretty(j - 'responda_assim')
+       || coalesce(E'\n\nResponda ao e-mail exatamente assim:\n\n' || (j ->> 'responda_assim')
+                   || E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>', '')
+  from r;
+SQL
+    ;;
+
+  foto-respondida)
+    psql -qtA -v pedido="${2:?pedido}" -v quando="${3:?data e hora em que a resposta saiu}" -v operador="${4:?operador}" <<'SQL'
+select privado.operacao_registrar_resposta_de_foto(:'pedido'::uuid, (:'quando')::timestamp at time zone 'America/Sao_Paulo', :'operador'::uuid) \g /dev/null
+select 'Resposta registrada.';
+SQL
+    ;;
+
+  foto-ver)
+    psql -qtA -v midia="${2:?midia}" -v operador="${3:?operador}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_abrir_foto(:'midia'::uuid, :'operador'::uuid));
+SQL
+    ;;
+
+  foto-aprovar|foto-recusar)
+    midia="${2:?midia}" operador="${3:?operador}" motivo=""
+    if [ "$1" = foto-recusar ]; then
+      decisao=recusar
+      motivo="${4:?motivo: foto_inadequada, texto_ou_dado_pessoal ou nao_e_pessoa_ou_servico}"
+      nota="${*:5}"
+      printf 'Recusar é final: não há nova análise, e o arquivo é apagado em 24 horas. Para recusar, digite CONFIRMO: '
+      read -r resposta
+      [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    else
+      decisao=aprovar
+      nota="${*:4}"
+    fi
+    psql -qtA -v midia="$midia" -v operador="$operador" -v decisao="$decisao" -v motivo="$motivo" -v nota="$nota" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_foto(:'midia'::uuid, :'decisao', :'motivo', :'nota', :'operador'::uuid));
 SQL
     ;;
 

@@ -25,6 +25,9 @@
 // Antes de qualquer gravação, a foto é relida: se já não está em análise, ou passou a esperar uma nova, nada é gravado.
 // Publicação: a migração 20261225170000 vai antes desta função.
 //
+// FILA DA PESSOA (`pgmq.foto_pessoa`, 20261225180000): a foto que alguém da equipe vai decidir, ou já aprovou. Sai antes da chave de
+// parada e sem provedor. `preparar` só tira os metadados; `publicar` cria a miniatura e o banco publica numa transação.
+//
 // FALHA FECHADA. Qualquer dúvida mantém `em_analise`: nada é publicado e a mensagem NÃO sai
 // da fila, voltando quando a visibilidade expira. Vale para erro de rede, de Storage, de
 // banco, timeout, provedor fora do ar e teto mensal estourado. Só é "recusada" o que é
@@ -726,7 +729,17 @@ export async function registrarFalhaNoBanco(
   return { parada: linha.parada !== false, avisar: linha.avisar === true, encerrada: linha.encerrada === true };
 }
 
+export interface MensagemDaPessoa {
+  msg_id: number;
+  midia_id: string;
+  acao: "preparar" | "publicar";
+}
+
 export interface SqlClient {
+  lerFotosDaPessoa: (quantidade: number, visibilidade: number) => Promise<MensagemDaPessoa[]>;
+  removerDaFilaDaPessoa: (msgId: number) => Promise<void>;
+  /** `publicada`, `caso` (há um caso aberto: a decisão se desfez) ou `mudou` (a foto já não é a que esperava). */
+  publicarFotoDecidida: (midiaId: string) => Promise<"publicada" | "caso" | "mudou">;
   /** A chave da moderação. Lança quando não dá para ler. */
   lerParada: () => Promise<boolean>;
   /** Para por configuração inválida; devolve se esta execução deve avisar. */
@@ -804,6 +817,24 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
   const dbUrl = obterVariavel("SUPABASE_DB_URL", deps?.dbUrl);
   const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
   return {
+    async lerFotosDaPessoa(quantidade, visibilidade) {
+      const res = await sql`
+        select msg_id, message->>'midia_id' as midia_id, message->>'acao' as acao
+          from pgmq.read('foto_pessoa', ${visibilidade}::integer, ${quantidade}::integer)
+      `;
+      return res.map((r) => ({
+        msg_id: Number(r.msg_id),
+        midia_id: String(r.midia_id ?? ""),
+        acao: r.acao === "publicar" ? "publicar" : "preparar",
+      }));
+    },
+    async removerDaFilaDaPessoa(msgId) {
+      await sql`select pgmq.delete('foto_pessoa', ${msgId}::bigint)`;
+    },
+    async publicarFotoDecidida(midiaId) {
+      const [linha] = await sql`select privado.publicar_foto_decidida(${midiaId}::uuid) as r`;
+      return linha?.r === "publicada" || linha?.r === "caso" ? linha.r : "mudou";
+    },
     lerParada: () => lerParadaDoBanco(sql as unknown as SqlTag),
     async pararPorConfiguracao() {
       const [linha] = await sql`select privado.parar_moderacao('configuracao_invalida') as avisar`;
@@ -1077,6 +1108,58 @@ async function removerObjetoMelhorEsforco(ctx: ContextoStorage, caminho: string)
 }
 
 // ---------------------------------------------------------------------------------------
+// A fila da pessoa
+// ---------------------------------------------------------------------------------------
+
+/** Prepara e publica o que a equipe decide. Nulo com a fila vazia; o que falha fica na fila e volta. */
+async function fotosDaPessoa(
+  ctx: ContextoStorage,
+  sqlClient: SqlClient,
+  alerta: (evento: Record<string, unknown>) => void,
+): Promise<{ preparadas: number; publicadas: number; pendentes: number } | null> {
+  let mensagens: MensagemDaPessoa[];
+  try {
+    mensagens = await sqlClient.lerFotosDaPessoa(LOTE_PADRAO, VISIBILIDADE_SEGUNDOS);
+  } catch (_err) {
+    alerta({ evento: "moderacao_fila_da_pessoa_ilegivel" });
+    return null;
+  }
+  if (mensagens.length === 0) return null;
+  const contagem = { preparadas: 0, publicadas: 0, pendentes: 0 };
+  for (const msg of mensagens) {
+    try {
+      const midia = await sqlClient.obterMidia(msg.midia_id);
+      if (midia?.estado !== "em_analise") {
+        await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+        continue;
+      }
+      const original = await baixarObjeto(ctx, midia.storage_path);
+      const analise = sanitizarJpeg(original);
+      // RN15: metadado não fica guardado enquanto a foto espera. A de um caso não se regrava.
+      if (analise.ok && !midia.presaACaso && await sha256(analise.sanitizado) !== await sha256(original)) {
+        await gravarObjeto(ctx, midia.storage_path, analise.sanitizado);
+      }
+      if (msg.acao === "preparar") {
+        await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+        contagem.preparadas += 1;
+        continue;
+      }
+      if (!analise.ok) throw new FalhaTransitoria("formato_invalido");
+      const caminhoThumb = caminhoMiniatura(midia.id);
+      const criada = await gravarObjeto(ctx, caminhoThumb, recodificarOriginalJpeg(analise.sanitizado).miniatura, false);
+      const resultado = await sqlClient.publicarFotoDecidida(midia.id);
+      if (resultado === "publicada") contagem.publicadas += 1;
+      else if (criada && apagaOQueFoiGravado(await sqlClient.obterMidia(midia.id))) await removerObjetoMelhorEsforco(ctx, caminhoThumb);
+      await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+    } catch (_err) {
+      contagem.pendentes += 1;
+      alerta({ evento: "moderacao_foto_da_pessoa_pendente", midia_id: msg.midia_id, acao: msg.acao });
+    }
+  }
+  return contagem;
+}
+
+// ---------------------------------------------------------------------------------------
 // Handler
 // ---------------------------------------------------------------------------------------
 
@@ -1194,6 +1277,10 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   }
 
   try {
+    // A fila da pessoa não usa provedor: sai antes da chave de parada e de qualquer configuração.
+    const daPessoa = testar ? null : await fotosDaPessoa(ctx, sqlClient, alerta);
+    const comPessoa = daPessoa ? { da_pessoa: daPessoa } : {};
+
     if (!testar) {
       let parada: boolean;
       try {
@@ -1204,6 +1291,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       }
       if (parada) {
         return resposta(200, {
+          ...comPessoa,
           ok: true,
           parada: true,
           em_espera: false,
@@ -1571,6 +1659,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
     }
 
     return resposta(200, {
+      ...comPessoa,
       ok: true,
       parada,
       em_espera: emEspera,

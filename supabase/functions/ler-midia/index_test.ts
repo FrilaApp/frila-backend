@@ -4,7 +4,7 @@
 // redirecionamento), com `private, no-store` em TODA resposta, e que toda recusa é o mesmo 404, sem
 // token nem caminho no log.
 import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
-import { handler, HandlerDeps, LIMITE_BYTES } from "./index.ts";
+import { handler, HandlerDeps, LIMITE_BYTES, LIMITE_ENVIADO_BYTES } from "./index.ts";
 
 const MIDIA = "85800000-0000-4000-8000-0000000000a1";
 const TOKEN = "c".repeat(64);
@@ -137,6 +137,29 @@ Deno.test("ler-midia: o banco recusa (token adivinhado, token de outra mídia, s
     semSegredoNoLog(m);
   }
   assertEquals(new Set(respostas).size, 1, "as recusas são indistinguíveis pelo corpo");
+});
+
+Deno.test("ler-midia: só o link marcado da equipe serve o arquivo enviado, até o teto do envio", async () => {
+  const corpo = new Uint8Array(LIMITE_BYTES + 10).fill(0);
+  corpo.set([0xff, 0xd8, 0xff]);
+  const m = mundo();
+  const r = await handler(pedido(), deps(m, { resolverLink: resolvedor(m, `equipe:perfil/${MIDIA}.jpg`), fetchFn: storageFalso(m, { corpo }) }));
+  assertEquals(r.status, 200);
+  assertEquals((await r.arrayBuffer()).byteLength, corpo.length);
+
+  for (const caminho of [`equipe:perfil/${MIDIA}_thumb.jpg`, `equipe:outra/${MIDIA}.jpg`, "equipe:perfil/../x.jpg", "equipe:"]) {
+    const n = mundo();
+    const recusa = await handler(pedido(), deps(n, { resolverLink: resolvedor(n, caminho), fetchFn: storageFalso(n) }));
+    assertEquals(recusa.status, 404, caminho);
+    await recusa.body?.cancel();
+  }
+  const g = mundo();
+  const grande = await handler(
+    pedido(),
+    deps(g, { resolverLink: resolvedor(g, `equipe:perfil/${MIDIA}.jpg`), fetchFn: storageFalso(g, { tamanho: String(LIMITE_ENVIADO_BYTES + 1) }) }),
+  );
+  assertEquals(grande.status, 502);
+  await grande.body?.cancel();
 });
 
 Deno.test("ler-midia: caminho do banco que não é a miniatura de perfil/ é recusado (o original nunca sai)", async () => {
