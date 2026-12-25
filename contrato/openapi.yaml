@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.144
+  version: 0.2.145
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,9 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.145, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`minhas_midias` e `MeusDados.midias`:** a foto removida ou trocada sai na hora, em vez de continuar com o estado `removida`.
 
     **Versão 0.2.144, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`pedir_nova_analise_midia`:** com o pedido feito, a foto espera a resposta, e nada é apagado por demora.
@@ -3499,7 +3502,8 @@ paths:
       operationId: minhasMidias
       summary: Listar as próprias fotos
       description: |
-        0.2.54. Todas as mídias do chamador, em qualquer estado, com o motivo genérico de recusa.
+        0.2.54. Todas as mídias do chamador, menos as removidas, com o motivo genérico de recusa. A foto
+        removida ou trocada sai da lista na hora (0.2.145).
         Nunca traz o código fino da análise, o caminho no Storage nem o registro interno da decisão.
         Desde a 0.2.82, a foto `aprovada` vem com `url` (link da `ler-midia`) quando a chamada é por
         `POST`. Por `GET` (transação só-leitura), `url` fica ausente.
@@ -11739,7 +11743,7 @@ components:
             - type: 'null'
         midias:
           description: |
-            0.2.59. As fotos do titular, em qualquer estado, no mesmo objeto que `/rpc/minhas_midias`
+            0.2.59. As fotos do titular, menos as removidas (0.2.145), no mesmo objeto que `/rpc/minhas_midias`
             devolve, e com as mesmas exclusões: nunca o caminho no Storage, o código fino da análise,
             o classificador usado nem o hash. `url`, quando vem, vale 1 h, como lá. Mídia já expurgada
             (RN14) aparece só com o que sobrou do registro dela, sem `url`.

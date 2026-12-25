@@ -10,6 +10,7 @@
 --   * Mandar outra foto troca a que espera uma nova análise: o pedido antigo se encerra e a antiga sai como qualquer foto
 --     trocada. A primeira conferência continua uma por vez. A de denúncia aberta ou caso separado fica guardada até o caso fechar.
 --
+-- Publicação: esta migração vai ao servidor ANTES da função moderar-midia, que passa a ler privado.foto_presa_a_caso.
 -- Volta: supabase/operacao/voltar-prazo-da-nova-analise.sql.
 
 select set_config('lock_timeout', '2s', true);

@@ -23,6 +23,7 @@
 // Com nova análise pedida o arquivo enviado não é regravado, porque pode estar guardado por um caso: a saída é só a
 // miniatura, criada se ainda não existir (`x-upsert: false`, que o Storage garante sem janela entre olhar e gravar).
 // Antes de qualquer gravação, a foto é relida: se já não está em análise, ou passou a esperar uma nova, nada é gravado.
+// Publicação: a migração 20261225170000 vai antes desta função.
 //
 // FALHA FECHADA. Qualquer dúvida mantém `em_analise`: nada é publicado e a mensagem NÃO sai
 // da fila, voltando quando a visibilidade expira. Vale para erro de rede, de Storage, de
