@@ -6,9 +6,9 @@
 --
 -- Também PARA:
 --   1. se ainda houver número na lista: tire-o à mão e rode de novo;
---   2. se sobrar conta ou casa com número reservado: exclua as de teste. Para mantê-las, ponha na mesma migração, antes deste
---      bloco, `select set_config('frila.manter_contas_de_teste', 'sim', true);`. Mantidas, elas entram por e-mail e não pelo
---      número.
+--   2. se sobrar conta ou casa com número reservado. A conta sai pela exclusão de conta. A casa com CNPJ reservado continua com
+--      o número mesmo sem membros. Para voltar mantendo o que sobrou, ponha na mesma migração, antes deste bloco,
+--      `select set_config('frila.manter_contas_de_teste', 'sim', true);`. A conta mantida entra por e-mail e não pelo número.
 
 do $volta$
 declare
