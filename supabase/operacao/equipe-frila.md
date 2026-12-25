@@ -136,7 +136,9 @@ Se um usuário acionar "Ajuda no turno" no aplicativo (abrindo o chamado na fila
 
 Vão para uma pessoa da equipe: a nova análise que falhou ou passou de 7 dias; a revisão pedida ao suporte até 24 horas depois da recusa; e, quando o arquivo já tinha sido apagado no registro, a próxima foto da conta, por até 7 dias da resposta, sem a conferência automática.
 
-Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o dono nem membro da casa. **A foto vem sempre pelo app, nunca por e-mail. A equipe nunca pede foto com nudez.** Não baixe, não copie e não encaminhe a foto, o link ou o id.
+Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o dono nem membro da casa. **A foto vem sempre pelo app, nunca por e-mail. A equipe nunca pede foto com nudez.**
+
+**Leia o e-mail de suporte ao menos uma vez por dia, também em fim de semana e feriado.** O prazo para registrar um pedido corre a partir da chegada do e-mail, e o arquivo não espera. Não baixe, não copie e não encaminhe a foto, o link ou o id.
 
 **O pedido chegou por e-mail.** Ache a conta pelo remetente (`select id from public.usuario where email = '<remetente>';`) e registre com a hora em que o e-mail **chegou**, no horário de Brasília. Se for a foto de uma casa, informe também o id dela.
 
@@ -153,6 +155,7 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 | `decisao_de_denuncia` | A foto saiu por uma denúncia: a contestação é pelo app. |
 | `ja_decidida_por_pessoa` | Uma pessoa já decidiu essa foto. A decisão é final. Se era a foto mandada de novo, use o texto da recusada, abaixo. |
 | `foto_trocada` | A conta já mandou outra foto: vale a nova. Se a outra é a reenviada, há texto pronto abaixo, um para cada situação. |
+| `barrada_sem_arquivo` | A foto barrada já tinha saído. O comando imprime a resposta: envie **exatamente** esse texto, nunca o convite para mandar de novo, e **guarde o e-mail e a resposta por 5 anos** (este pedido não cria registro). |
 
 **Textos do reenvio (Jurídico).** Olhe o registro antes, e use cada texto só na situação dele.
 
@@ -214,6 +217,30 @@ select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pe
 ```
 
 **A nota** fica fora dessa resposta, mas não se nega que ela existe. Se a pessoa a pedir ao suporte, a equipe confere se a nota não expõe terceiro e entrega. A nota não pode trazer motivo diferente do informado.
+
+### 3.6. Foto igual a uma já retirada
+
+Com a chave da denúncia urgente ligada, a foto que a equipe retirou, ou a de um caso separado, não entra de novo, por qualquer conta. A que chega igual ou muito parecida é recusada. O arquivo fica guardado, escondido e com acesso restrito, por até 72 horas da recusa, e a limpeza termina dentro desse prazo. A recusa comum continua com 24 horas.
+
+O pedido de revisão continua valendo só para o e-mail que **chegou nas primeiras 24 horas**; o resto do prazo é para a equipe registrar. Quando o arquivo já saiu, a resposta é esta, e só esta:
+
+> Recebemos o seu pedido de revisão dentro do prazo, mas o arquivo da foto já tinha sido apagado quando o registramos. Por isso, uma pessoa da equipe não consegue mais olhar essa foto. O atraso foi nosso, não seu. Você pode continuar a usar o app sem foto ou pôr outra foto no perfil quando quiser.
+
+O pedido de revisão dela, pelo app ou pelo suporte, entra na mesma fila da seção 3.5, com a origem `barrada`. **Confira em até 24 horas.** Não diga à pessoa que houve denúncia nem com o que a foto se parece.
+
+- `foto-aprovar`: foi engano. Aquela foto é publicada; o código continua valendo para as outras.
+- `foto-recusar`: é a última palavra nela. O motivo é sempre `foto_inadequada`, e o arquivo sai 24 horas depois.
+- O pedido da barrada vai sempre a uma pessoa, também com a chave desligada: a conferência automática não a publica.
+- Na resposta à pessoa e no registro que ela pedir, nada diz que a foto foi barrada: vale "nova análise no app" ou "pedido ao suporte", conforme por onde ela pediu, e "foto inadequada para o perfil".
+- A barrada igual à foto de um caso separado não é apagada: segue o prazo do caso. A revisão dela se decide como as outras. `foto-ver` mostra o aviso `parecida com conteúdo de um caso separado`, que é só para quem decide. Mantida a recusa, o arquivo fica até o caso sair; aprovada, ela sai do caso e é publicada.
+
+Ao aprovar qualquer outra foto, o servidor confere de novo: `foto_nao_conferida` quer dizer que a fila ainda não leu o arquivo (espere alguns minutos); a resposta `barrada` quer dizer que uma igual foi retirada no meio, e a foto foi barrada.
+
+| Alerta | O que fazer |
+| --- | --- |
+| `reenvio_sem_codigo` | Um caso de foto ficou sem código por mais de 30 minutos, ou o arquivo não pôde ser lido. Confira o caso: sem código, a mesma foto entra de novo. |
+| `foto_barrada_sem_apagar` | O arquivo de uma foto barrada passou de 72 horas. Veja a rotina de expurgo e a fila `expurgo_midia`. |
+| `codigos_de_reenvio_para_rever` | Há código com 11 meses sem revisão. O comando de revisão anual tem de existir antes de a chave ligar. |
 
 ---
 

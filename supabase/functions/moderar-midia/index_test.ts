@@ -26,6 +26,10 @@ import {
   imagemDeTeste,
   Liberacao,
   liberarViaFuncao,
+  Conferencia,
+  marcaDaFoto,
+  PedidoDeCodigo,
+  Publicacao,
   lerParadaDoBanco,
   registrarFalhaNoBanco,
   HOST_PROD,
@@ -558,7 +562,17 @@ interface Mundo {
   /** Espelho de pgmq.foto_pessoa e da resposta de privado.publicar_foto_decidida. */
   filaPessoa: MensagemDaPessoa[];
   removidosDaPessoa: number[];
-  publicar?: (midiaId: string) => "publicada" | "caso" | "mudou";
+  publicar?: (midiaId: string) => Publicacao;
+  /** Espelho da chave do reenvio, da fila de código e das respostas do banco. */
+  reenvio: boolean;
+  filaCodigo: PedidoDeCodigo[];
+  codigosRemovidos: number[];
+  codigos: Array<{ midia_id: string; exato: string | null; marca: string | null }>;
+  conferir?: (midiaId: string) => Conferencia;
+  conferencias: Array<{ midia_id: string; exatos: string[]; marca: string | null; msg_id: number | null }>;
+  concluir?: (midiaId: string) => "publicada" | "barrada" | "espera" | "mudou";
+  /** O que o banco do reenvio foi chamado a fazer, na ordem. */
+  ordemDoReenvio: string[];
   /** Espelho de privado.moderacao_chamada. `antiga` é envio anterior às tentativas; `aberta` é envio em voo. */
   reservas: Array<{ midia_id: string; provedor: string; mes: string; desfecho?: "falha" | "veredito" | "descartado"; antiga?: boolean; aberta?: boolean; reanalise?: boolean }>;
   /** Mensagens fora de vista e por quantos segundos: a espera entre envios. */
@@ -596,6 +610,12 @@ function novoMundo(): Mundo {
     removidosDaFila: [],
     filaPessoa: [],
     removidosDaPessoa: [],
+    reenvio: false,
+    filaCodigo: [],
+    codigosRemovidos: [],
+    codigos: [],
+    conferencias: [],
+    ordemDoReenvio: [],
     reservas: [],
     marcasAviso: new Set(),
     confirmacoesAviso: [],
@@ -843,7 +863,39 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
         if (sucesso) mundo.controle.testeProvedor = provedor;
         return Promise.resolve();
       },
-      lerFotosDaPessoa: () => Promise.resolve(mundo.filaPessoa.filter((x) => !mundo.removidosDaPessoa.includes(x.msg_id))),
+      lerFotosDaPessoa: () => Promise.resolve({ reenvio: mundo.reenvio, mensagens: mundo.filaPessoa.filter((x) => !mundo.removidosDaPessoa.includes(x.msg_id)) }),
+      lerPedidosDeCodigo: () => {
+        mundo.ordemDoReenvio.push("lerCodigos");
+        return Promise.resolve(mundo.filaCodigo.filter((x) => !mundo.codigosRemovidos.includes(x.msg_id)));
+      },
+      removerPedidoDeCodigo: (msgId) => {
+        mundo.codigosRemovidos.push(msgId);
+        return Promise.resolve();
+      },
+      guardarCodigo: (midia_id, exato, marca) => {
+        mundo.ordemDoReenvio.push("guardar");
+        mundo.codigos.push({ midia_id, exato, marca });
+        return Promise.resolve();
+      },
+      conferirFoto: (midia_id, exatos, marca, msg_id) => {
+        mundo.ordemDoReenvio.push("conferir");
+        mundo.conferencias.push({ midia_id, exatos, marca, msg_id });
+        const r = mundo.conferir?.(midia_id) ?? "segue";
+        if (r === "barrada") mundo.midias.get(midia_id)!.estado = "recusada";
+        // O banco apaga a mensagem da barrada e adia a que espera.
+        if (msg_id !== null && r === "barrada") mundo.removidosDaFila.push(msg_id);
+        if (msg_id !== null && r === "espera") mundo.esperas.set(msg_id, 120);
+        return Promise.resolve(r);
+      },
+      concluirFoto: (msgId, midiaId) => {
+        mundo.ordemDoReenvio.push("concluir");
+        const r = mundo.concluir?.(midiaId) ?? "publicada";
+        if (r === "publicada") mundo.midias.get(midiaId)!.estado = "aprovada";
+        if (r === "barrada") mundo.midias.get(midiaId)!.estado = "recusada";
+        if (r === "espera") mundo.esperas.set(msgId, 120);
+        else mundo.removidosDaFila.push(msgId);
+        return Promise.resolve(r);
+      },
       removerDaFilaDaPessoa: (msgId) => {
         mundo.removidosDaPessoa.push(msgId);
         return Promise.resolve();
@@ -3318,4 +3370,168 @@ Deno.test("handler: se a foto mudou na hora de recusar o arquivo, a mensagem fic
   deps.sqlClient!.recusarFotoDaPessoa = () => Promise.resolve("mudou");
   await rodar(deps);
   assertEquals(mundo.removidosDaPessoa, []);
+});
+
+// ---------------------------------------------------------------------------------------
+// Reenvio de foto retirada
+// ---------------------------------------------------------------------------------------
+
+const sha = async (b: Uint8Array) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b.slice().buffer)), (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** Imagem com desenho: blocos de claro e escuro que a marca distingue. */
+function desenhada(largura: number, altura: number, semente: number, qualidade = 85): Uint8Array {
+  const dados = new Uint8Array(largura * altura * 4);
+  for (let y = 0; y < altura; y++) {
+    for (let x = 0; x < largura; x++) {
+      const bloco = Math.floor((x * 9) / largura) * 37 + Math.floor((y * 8) / altura) * 101 + semente * 53;
+      const tom = (bloco * bloco * 7919 + semente * 13) % 256;
+      dados.set([tom, tom, tom, 255], (y * largura + x) * 4);
+    }
+  }
+  return new Uint8Array(jpeg.encode({ data: dados, width: largura, height: altura }, qualidade).data);
+}
+/** Valor de teste. O do servidor é outro e fica fora do repositório. */
+const LIMITE_DE_TESTE = 11;
+const distancia = (a: string, b: string) => [...(BigInt("0x" + a) ^ BigInt("0x" + b)).toString(2)].filter((c) => c === "1").length;
+
+Deno.test("reenvio, marca: a cópia da mesma foto é reconhecida, outra foto não, e a que não distingue nada não tem marca", () => {
+  const original = marcaDaFoto(desenhada(450, 400, 1))!;
+  assert(distancia(original, marcaDaFoto(desenhada(450, 400, 1, 40))!) <= LIMITE_DE_TESTE);
+  assert(distancia(original, marcaDaFoto(desenhada(225, 200, 1, 70))!) <= LIMITE_DE_TESTE);
+  assert(distancia(original, marcaDaFoto(desenhada(450, 400, 2))!) > LIMITE_DE_TESTE);
+  const lisa = new Uint8Array(300 * 300 * 4).fill(128);
+  assertEquals(marcaDaFoto(new Uint8Array(jpeg.encode({ data: lisa, width: 300, height: 300 }, 85).data)), null);
+});
+
+Deno.test("reenvio desligado: nada se lê, se calcula nem se confere, e a foto é publicada pelo caminho de sempre", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  mundo.filaCodigo.push({ msg_id: 7001, read_ct: 1, midia_id: MIDIA_2 });
+  mundo.filaPessoa.push({ msg_id: 7002, midia_id: MIDIA_1, acao: "preparar" });
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  const lerFotos = deps.sqlClient!.lerFotosDaPessoa;
+  const pedidas: number[] = [];
+  deps.sqlClient!.lerFotosDaPessoa = (quantidade, visibilidade) => {
+    pedidas.push(quantidade);
+    return lerFotos(quantidade, visibilidade);
+  };
+  const { corpo } = await rodar(deps);
+  assertEquals([corpo.aprovadas, mundo.ordemDoReenvio, mundo.codigosRemovidos, mundo.conferencias.length, mundo.codigos.length], [1, [], [], 0, 0]);
+  // Uma leitura só, a da fila da pessoa, que já traz a chave.
+  assertEquals(pedidas.length, 1);
+});
+
+Deno.test("reenvio: o teste do provedor pedido por gente não faz chamada a mais ao banco", async () => {
+  const mundo = novoMundo();
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  let lidas = 0;
+  deps.sqlClient!.lerFotosDaPessoa = () => {
+    lidas += 1;
+    return Promise.resolve({ reenvio: false, mensagens: [] });
+  };
+  await rodar(deps, { acao: "testar" });
+  assertEquals([lidas, mundo.ordemDoReenvio, mundo.lerLoteArgs.length], [0, [], 0]);
+});
+
+Deno.test("reenvio: o preparo de foto que não é de uma pessoa e não serve sai da fila, sem recusar por esse caminho", async () => {
+  const mundo = novoMundo();
+  mundo.reenvio = true;
+  semear(mundo, MIDIA_1, new Uint8Array([1, 2, 3]));
+  mundo.fila = [];
+  mundo.filaPessoa.push({ msg_id: 7008, midia_id: MIDIA_1, acao: "preparar" });
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  deps.sqlClient!.recusarFotoDaPessoa = () => Promise.resolve("mudou");
+  await rodar(deps);
+  assertEquals([mundo.removidosDaPessoa, mundo.midias.get(MIDIA_1)!.estado], [[7008], "em_analise"]);
+});
+
+Deno.test("reenvio: a barrada e a que espera não vão ao provedor; a que segue é publicada pela função do banco", async () => {
+  for (const [conferencia, esperado] of [["barrada", [1, 0, 0]], ["espera", [0, 0, 0]], ["segue", [0, 1, 1]]] as const) {
+    const mundo = novoMundo();
+    mundo.reenvio = true;
+    mundo.conferir = () => conferencia;
+    mundo.falhaBanco = { marcarAprovada: () => true };
+    semear(mundo, MIDIA_1, IMAGEM_BOA);
+    const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    assertEquals([corpo.recusadas, corpo.aprovadas, mundo.chamadasProvedor], [...esperado], conferencia);
+    assertEquals(mundo.ordemDoReenvio, conferencia === "segue" ? ["lerCodigos", "conferir", "concluir"] : ["lerCodigos", "conferir"]);
+    assertEquals([mundo.conferencias[0].msg_id !== null, mundo.conferencias[0].exatos.length >= 2], [true, true]);
+    // O arquivo da barrada fica: o pedido de revisão precisa dele.
+    assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`), conferencia);
+  }
+});
+
+Deno.test("reenvio: a conclusão que manda esperar não publica, e a rodada seguinte não paga o provedor de novo", async () => {
+  const mundo = novoMundo();
+  mundo.reenvio = true;
+  mundo.concluir = () => "espera";
+  const msg = semear(mundo, MIDIA_1, IMAGEM_BOA);
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  await rodar(deps);
+  assertEquals([mundo.midias.get(MIDIA_1)!.estado, mundo.chamadasProvedor], ["em_analise", 1]);
+  mundo.esperas.delete(msg.msg_id);
+  mundo.concluir = () => "publicada";
+  await rodar(deps);
+  assertEquals([mundo.midias.get(MIDIA_1)!.estado, mundo.chamadasProvedor], ["aprovada", 1]);
+});
+
+Deno.test("reenvio: o código é tirado antes das outras filas, também com a moderação parada", async () => {
+  const mundo = novoMundo();
+  mundo.reenvio = true;
+  mundo.controle.parada = true;
+  semear(mundo, MIDIA_1, IMAGEM_LIMPA, { estado: "ocultada" });
+  mundo.filaCodigo.push({ msg_id: 7003, read_ct: 1, midia_id: MIDIA_1 });
+  semear(mundo, MIDIA_2, IMAGEM_BOA);
+  mundo.filaPessoa.push({ msg_id: 7004, midia_id: MIDIA_2, acao: "preparar" });
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.ordemDoReenvio, ["lerCodigos", "guardar", "conferir"]);
+  assertEquals([mundo.codigos[0].exato, mundo.codigosRemovidos, mundo.removidosDaPessoa], [await sha(IMAGEM_LIMPA), [7003], [7004]]);
+  assertEquals([mundo.conferencias[0].msg_id, mundo.chamadasProvedor], [null, 0]);
+});
+
+Deno.test("reenvio: arquivo que sumiu insiste na foto escondida e depois desiste, para não segurar as outras", async () => {
+  for (const [lidas, estado, guardados] of [[1, "ocultada", 0], [5, "ocultada", 1], [1, "removida", 1]] as const) {
+    const mundo = novoMundo();
+    mundo.reenvio = true;
+    semear(mundo, MIDIA_1, IMAGEM_LIMPA, { estado });
+    mundo.objetos.clear();
+    mundo.fila = [];
+    mundo.filaCodigo.push({ msg_id: 7005, read_ct: lidas, midia_id: MIDIA_1 });
+    await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    assertEquals([mundo.codigos.length, mundo.codigosRemovidos.length], [guardados, guardados], `${lidas} ${estado}`);
+    if (guardados) assertEquals([mundo.codigos[0].exato, mundo.codigos[0].marca], [null, null]);
+  }
+});
+
+Deno.test("reenvio na fila da pessoa: espera fica na fila, e a barrada ao publicar perde a miniatura", async () => {
+  const mundo = novoMundo();
+  mundo.reenvio = true;
+  mundo.conferir = () => "espera";
+  semear(mundo, MIDIA_1, IMAGEM_LIMPA);
+  mundo.fila = [];
+  mundo.filaPessoa.push({ msg_id: 7006, midia_id: MIDIA_1, acao: "preparar" });
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  await rodar(deps);
+  assertEquals(mundo.removidosDaPessoa, []);
+
+  mundo.filaPessoa = [{ msg_id: 7007, midia_id: MIDIA_1, acao: "publicar" }];
+  mundo.publicar = () => "espera";
+  await rodar(deps);
+  assertEquals(mundo.removidosDaPessoa, []);
+  mundo.publicar = () => {
+    mundo.midias.get(MIDIA_1)!.estado = "recusada";
+    return "barrada";
+  };
+  await rodar(deps);
+  assertEquals([mundo.removidosDaPessoa, mundo.objetos.has(`perfil/${MIDIA_1}.jpg`)], [[7007], true]);
+});
+
+Deno.test("reenvio: sem ler a chave, nenhuma fila é tocada", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  deps.sqlClient!.lerFotosDaPessoa = () => Promise.reject(new Error("banco fora"));
+  const { resp } = await rodar(deps);
+  assertEquals([resp.status, mundo.lerLoteArgs.length, mundo.chamadasStorage.length], [500, 0, 0]);
 });

@@ -406,7 +406,8 @@ select pg_temp.agora('2027-12-03 12:00:00');
 select is(privado.operacao_registrar_resposta_de_foto((select (j ->> 'pedido_id')::uuid from k1), '2027-12-03 11:00:00+00', pg_temp.id(20)), true,
           'K1 a primeira resposta vale');
 select pg_temp.agora('2027-12-05 12:00:00');
-select is(array[privado.operacao_registrar_resposta_de_foto((select (j ->> 'pedido_id')::uuid from k1), '2027-12-05 11:00:00+00', pg_temp.id(20))::text,
+create temp table k2 as select privado.operacao_registrar_resposta_de_foto((select (j ->> 'pedido_id')::uuid from k1), '2027-12-05 11:00:00+00', pg_temp.id(20))::text as r;
+select is(array[(select r from k2),
                 (select to_char(vale_ate at time zone 'UTC', 'DD HH24:MI') from privado.revisao_de_foto where id = (select (j ->> 'pedido_id')::uuid from k1))],
           array['false', '10 11:00'], 'K2 registrar outra vez não estende o prazo');
 select is(pg_temp.enviar(50, 'marcada'), 'em_analise', 'K3 a foto enviada pela marca vai à pessoa');
@@ -429,7 +430,8 @@ select pg_temp.agora('2027-12-06 13:00:00');
 select privado.expurgar_midias_recusadas() \g /dev/null
 select pg_temp.pedido(51, '2027-12-05 13:00:00') \g /dev/null
 select pg_temp.agora('2027-12-20 10:00:00');
-select is(array[pg_temp.pedido(51, '2027-12-05 13:00:00')::jsonb ->> 'resultado',
+create temp table k11 as select pg_temp.pedido(51, '2027-12-05 13:00:00')::jsonb ->> 'resultado' as r;
+select is(array[(select r from k11),
                 (select count(*)::text from privado.revisao_de_foto where usuario_id = pg_temp.id(51))], array['reenvio_ja_concedido', '1'],
           'K11 vencida a marca, o mesmo e-mail não cria outra');
 -- A foto que entrou por uma marca e saiu sem decisão não gera outra marca.

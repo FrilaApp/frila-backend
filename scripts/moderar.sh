@@ -281,6 +281,8 @@ select jsonb_pretty(j - 'responda_assim')
        -- Com `prazo_ate` a resposta já tinha sido registrada: não há hora nova a anotar.
        || case when j ? 'prazo_ate' then '' else
             coalesce(E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>', '') end
+       -- Sem registro (a barrada que já saiu), não há hora a anotar: guarda-se o e-mail e a resposta.
+       || case when j ->> 'resultado' = 'barrada_sem_arquivo' then E'\n\nGuarde o e-mail e a resposta por 5 anos: este pedido não cria registro.' else '' end
   from r;
 SQL
     ;;
