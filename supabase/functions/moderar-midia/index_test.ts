@@ -503,6 +503,10 @@ interface MidiaFake {
   motivo_codigo: string | null;
   motivo_recusa: string | null;
   guardada?: boolean;
+  /** Com nova análise pedida: o arquivo enviado já passou por aqui e não se regrava. */
+  novaAnalise?: boolean;
+  /** Há denúncia aberta ou caso separado sobre a foto. */
+  presaACaso?: boolean;
 }
 
 type FalhaStorage = number | "rede" | undefined;
@@ -675,7 +679,10 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
       return Promise.resolve(new Response(obj.slice(), { status: 200 }));
     }
     if (metodo === "POST") {
-      if (cabecalhos["x-upsert"] !== "true") return Promise.resolve(new Response("{}", { status: 409 }));
+      // O Storage de verdade, sem `x-upsert`, recusa o que já existe com 400 e `Duplicate` no corpo.
+      if (cabecalhos["x-upsert"] !== "true" && mundo.objetos.has(caminho)) {
+        return Promise.resolve(new Response('{"statusCode":"409","error":"Duplicate"}', { status: 400 }));
+      }
       mundo.objetos.set(caminho, (init?.body as Uint8Array).slice());
       return Promise.resolve(new Response("{}", { status: 200 }));
     }
@@ -799,7 +806,17 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
         if (quebrar(mundo, "obterMidia")) return Promise.reject(new Error("banco fora"));
         const m = mundo.midias.get(id);
         return Promise.resolve(
-          m ? { id: m.id, storage_path: m.storage_path, estado: m.estado, guardada: m.guardada, veredito: mundo.vereditos.get(id) ?? null } : null,
+          m
+            ? {
+              id: m.id,
+              storage_path: m.storage_path,
+              estado: m.estado,
+              guardada: m.guardada,
+              novaAnalise: m.novaAnalise,
+              presaACaso: m.presaACaso,
+              veredito: mundo.vereditos.get(id) ?? null,
+            }
+            : null,
         );
       },
       marcarAprovada: (id) => {
@@ -1190,6 +1207,73 @@ Deno.test("handler: a foto trocada com denúncia aberta não perde o arquivo qua
     assertEquals(mundo.midias.get(MIDIA_1)?.estado, "removida");
     assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`), "o original ficou");
   }
+});
+
+/** Foto que já foi publicada, saiu do ar e espera a nova análise: o arquivo sem metadados e a miniatura antiga. */
+function semearNovaAnalise(mundo: Mundo, opcoes: { presaACaso: boolean; comMiniatura: boolean }) {
+  const original = fazerJpeg(400, 300);
+  const miniatura = fazerJpeg(256, 192);
+  const msg = semear(mundo, MIDIA_1, original, { reanalise: true });
+  Object.assign(mundo.midias.get(MIDIA_1)!, { novaAnalise: true, presaACaso: opcoes.presaACaso });
+  if (opcoes.comMiniatura) mundo.objetos.set(`perfil/${MIDIA_1}_thumb.jpg`, miniatura);
+  return { msg, original, miniatura };
+}
+
+Deno.test("handler: o arquivo guardado por um caso não muda um byte, nas duas ordens, aprovando ou recusando", async () => {
+  for (const aprovada of [true, false]) {
+    for (const ordem of ["a troca antes da resposta", "a resposta antes da troca"]) {
+      const mundo = novoMundo();
+      const { original, miniatura } = semearNovaAnalise(mundo, { presaACaso: true, comMiniatura: true });
+      const trocar = () => Object.assign(mundo.midias.get(MIDIA_1)!, { estado: "removida", guardada: true });
+      const provedor = provedorMock(mundo, () => {
+        if (ordem === "a troca antes da resposta") trocar();
+        return aprovada;
+      });
+      await rodar(criarDeps(mundo, { provedor }));
+      if (ordem === "a resposta antes da troca") trocar();
+      const caso = `${ordem}, ${aprovada ? "aprovada" : "recusada"}`;
+      assertEquals(mundo.objetos.get(`perfil/${MIDIA_1}.jpg`), original, `original: ${caso}`);
+      assertEquals(mundo.objetos.get(`perfil/${MIDIA_1}_thumb.jpg`), miniatura, `miniatura: ${caso}`);
+    }
+  }
+});
+
+Deno.test("handler: a nova análise aprovada não regrava o arquivo enviado e cria a miniatura que falta", async () => {
+  const mundo = novoMundo();
+  const { original } = semearNovaAnalise(mundo, { presaACaso: false, comMiniatura: false });
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(corpo.aprovadas, 1);
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "aprovada");
+  assertEquals(mundo.objetos.get(`perfil/${MIDIA_1}.jpg`), original);
+  assert(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`));
+});
+
+Deno.test("handler: a foto comum trocada no meio da nova análise não fica com a miniatura que esta criou", async () => {
+  const mundo = novoMundo();
+  semearNovaAnalise(mundo, { presaACaso: false, comMiniatura: false });
+  const provedor = provedorMock(mundo, () => {
+    mundo.midias.get(MIDIA_1)!.estado = "removida";
+    return true;
+  });
+  await rodar(criarDeps(mundo, { provedor }));
+  assertFalse(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`));
+});
+
+Deno.test("handler: a primeira análise que responde depois de a foto já esperar uma nova não grava nada", async () => {
+  const mundo = novoMundo();
+  const msg = semear(mundo, MIDIA_1, fazerJpeg(400, 300));
+  const original = mundo.objetos.get(`perfil/${MIDIA_1}.jpg`);
+  // Enquanto o provedor pensa, outra execução recusa a foto e a pessoa pede a nova análise: ela volta a `em_analise`.
+  const provedor = provedorMock(mundo, () => {
+    mundo.midias.get(MIDIA_1)!.novaAnalise = true;
+    return true;
+  });
+  const { corpo } = await rodar(criarDeps(mundo, { provedor }));
+  assertEquals([corpo.aprovadas, corpo.ignoradas], [0, 1]);
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise");
+  assertEquals(mundo.objetos.get(`perfil/${MIDIA_1}.jpg`), original);
+  assertFalse(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`));
+  assertEquals(mundo.removidosDaFila, [msg.msg_id]);
 });
 
 Deno.test("handler: processa várias mensagens do lote de forma independente", async () => {

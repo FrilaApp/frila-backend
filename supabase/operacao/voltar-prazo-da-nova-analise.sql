@@ -85,8 +85,33 @@ $a$  -- Nova análise de foto esperando: a equipe sabe com 24 horas de espera, d
     end if;
   end;
 
-  -- 7. Denúncias abertas além do prazo do tipo$a$,
-$b$  -- 7. Denúncias abertas além do prazo do tipo$b$)
+$a$,
+$b$$b$),
+      ('public.minhas_midias()'::regprocedure,
+$a$where m.estado not in ('expurgada', 'removida')$a$,
+$b$where m.estado <> 'expurgada'$b$),
+      ('privado.midias_do_arquivo(uuid, jsonb)'::regprocedure,
+$a$  -- A trocada ou removida não sai, nem a escondida que já deu lugar a outra: igual, haja ou não um caso sobre ela.
+  select coalesce(jsonb_agg(z.m order by z.n) filter (where z.m ->> 'estado' <> 'removida'), '[]'::jsonb)
+    from (select x.n, case when x.m ->> 'estado' <> 'ocultada' then x.m
+           else x.m || jsonb_build_object('estado', case
+             when exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = (x.m ->> 'id')::uuid and d.situacao = 'retirado') then 'recusada'
+             when exists (select 1 from jsonb_array_elements(p_midias) with ordinality y (m, n)
+                           where y.m -> 'estabelecimento_id' is not distinct from x.m -> 'estabelecimento_id'
+                             and (y.m ->> 'estado' = 'aprovada' or (y.m ->> 'estado' = 'ocultada' and y.n < x.n))) then 'removida'
+             else 'aprovada' end) end as m
+    from jsonb_array_elements(p_midias) with ordinality x (m, n)) z$a$,
+$b$  select coalesce(jsonb_agg(case when x.m ->> 'estado' <> 'ocultada' then x.m
+           else x.m || jsonb_build_object('estado', case
+             when exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = (x.m ->> 'id')::uuid and d.situacao = 'retirado') then 'recusada'
+             when exists (select 1 from jsonb_array_elements(p_midias) with ordinality y (m, n)
+                           where y.m -> 'estabelecimento_id' is not distinct from x.m -> 'estabelecimento_id'
+                             and (y.m ->> 'estado' = 'aprovada' or (y.m ->> 'estado' = 'ocultada' and y.n < x.n))) then 'removida'
+             else 'aprovada' end) end order by x.n), '[]'::jsonb)
+    from jsonb_array_elements(p_midias) with ordinality x (m, n)$b$),
+      ('public.pedir_nova_analise_midia(uuid)'::regprocedure,
+$a$if v_m.estado in ('expurgada', 'removida')$a$,
+$b$if v_m.estado = 'expurgada'$b$)
     ) t (funcao, trecho, novo)
   loop
     v_antes := pg_get_functiondef(v_alvo.funcao);

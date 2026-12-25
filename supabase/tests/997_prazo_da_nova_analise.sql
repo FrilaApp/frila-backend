@@ -4,7 +4,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-997';
-select plan(46);
+select plan(57);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99700000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
@@ -211,5 +211,75 @@ select is(array[pg_temp.enviar(14, 'f', pg_temp.id(214)), pg_temp.estado(pg_temp
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'J14 o app não executa as funções da troca')
   from unnest(array['anon', 'authenticated']) r,
        unnest(array['privado.trocar_foto_pendente(uuid)', 'privado.foto_presa_a_caso(uuid)', 'privado.pedir_expurgo_da_foto(uuid)', 'privado.soltar_fotos_guardadas_pelo_caso()']) f;
+
+-- ── K. O dono lê o mesmo, haja ou não um caso sobre a foto trocada ────────────
+-- Contas 15 (troca comum) e 16 (denúncia aberta), com a mesma foto esperando a nova análise.
+select pg_temp.agora('2027-05-02 12:00:00');
+delete from pgmq.q_expurgo_midia;
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), 'profissional'::public.perfil_conta, 'Conta sintética zq', 'c997-' || n || '@frila.test', '1990-01-01', '2026-11-13', '2027-01-01' from generate_series(15, 16) n;
+insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(15, 16) n;
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, motivo_recusa, criado_em, atualizado_em)
+select pg_temp.id(500 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'perfil/997-' || n || '.jpg', 'image/jpeg', 1000, 'recusada', 'foto_inadequada',
+       privado.agora() - interval '1 hour', privado.agora() from generate_series(15, 16) n;
+select pg_temp.pedir(n) from generate_series(15, 16) n;
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo) values (pg_temp.id(916), 'denuncia', pg_temp.id(13), pg_temp.id(16), pg_temp.id(516), 'outro');
+-- Tudo o que o dono lê, com as ids trocadas por A (a antiga) e B (a nova), para as duas contas darem o mesmo texto.
+create function pg_temp.chama(n int, sql text) returns text language plpgsql as $$
+declare r text;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(n), 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  begin
+    execute sql into r;
+  exception when sqlstate 'PGRST' then
+    r := (sqlerrm::jsonb ->> 'code') || ' ' || coalesce(sqlerrm::jsonb ->> 'details', '-');
+  end;
+  reset role;
+  return r;
+end $$;
+create function pg_temp.sem_ids(t text, n int) returns text language sql as
+  $$ select replace(replace(replace(t, pg_temp.id(500 + n)::text, 'A'), coalesce(pg_temp.de('k' || n)::text, '-'), 'B'), pg_temp.id(n)::text, 'DONO') $$;
+create function pg_temp.lista(n int) returns text language sql as
+  $$ select pg_temp.sem_ids((select jsonb_agg(x - 'url')::text from jsonb_array_elements(pg_temp.chama(n, 'select public.minhas_midias()')::jsonb) x), n) $$;
+create function pg_temp.exportado(n int) returns text language sql as
+  $$ select pg_temp.sem_ids((select jsonb_build_object('midias', d -> 'midias', 'decisoes', d -> 'decisoes', 'ocorrencias', d -> 'ocorrencias')::text
+                               from (select privado.meus_dados(pg_temp.id(n)) as d) x), n) $$;
+create function pg_temp.por_id(n int) returns text language plpgsql as $$
+declare r text := ''; f text;
+begin
+  foreach f in array array['remover_midia', 'pedir_nova_analise_midia', 'confirmar_upload_midia'] loop
+    r := r || f || '=' || coalesce(pg_temp.chama(n, format('select public.%I(%L)::text', f, pg_temp.id(500 + n))), '-') || ';';
+  end loop;
+  return pg_temp.sem_ids(r, n);
+end $$;
+create function pg_temp.le(n int) returns text language sql as $$ select concat_ws(' | ', pg_temp.lista(n), pg_temp.exportado(n)) $$;
+
+select is(pg_temp.le(16), pg_temp.le(15), 'K1 antes da troca, o mesmo');
+select pg_temp.agora('2027-05-02 13:00:00');
+select pg_temp.enviar(15, 'k15');
+select pg_temp.enviar(16, 'k16');
+select is(array[pg_temp.estado(pg_temp.id(515)), pg_temp.estado(pg_temp.id(516))], array['removida', 'removida guardada'], 'K2 partida: uma comum, uma guardada');
+select is(pg_temp.le(16), pg_temp.le(15), 'K3 no instante da troca, o mesmo');
+select is(array(select x ->> 'id' from jsonb_array_elements(pg_temp.chama(16, 'select public.minhas_midias()')::jsonb) x), array[pg_temp.de('k16')::text],
+          'K4 a trocada sai da lista na hora');
+select is(pg_temp.exportado(16) like '%"A"%', false, 'K5 e da exportação');
+select is(pg_temp.por_id(16), pg_temp.por_id(15), 'K6 por id, o mesmo');
+-- O expurgo: a comum é apagada; a guardada não.
+select is(array[privado.validar_expurgo_midia_perfil(pg_temp.id(515), 'midia-perfil'), privado.validar_expurgo_midia_perfil(pg_temp.id(516), 'midia-perfil')],
+          array[true, false], 'K7 partida: só a comum pode ser apagada');
+select privado.confirmar_expurgo_midia_perfil(pg_temp.id(515)) \g /dev/null
+select is(array[pg_temp.estado(pg_temp.id(515)), pg_temp.estado(pg_temp.id(516))], array['expurgada', 'removida guardada'], 'K8 partida: depois do expurgo');
+select is(array[pg_temp.le(16), pg_temp.por_id(16)], array[pg_temp.le(15), pg_temp.por_id(15)], 'K9 depois do expurgo, o mesmo');
+-- O caso fecha, a rotina solta a guardada e ela também é apagada.
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Caso sintético encerrado' where id = pg_temp.id(916);
+select pg_temp.agora('2027-05-02 14:00:00');
+create temp table antes_k as select pg_temp.le(15) as l, pg_temp.por_id(15) as p;
+select privado.expurgar_midias_recusadas() \g /dev/null
+select privado.confirmar_expurgo_midia_perfil(pg_temp.id(516)) \g /dev/null
+select is(array[pg_temp.le(16), pg_temp.por_id(16)], (select array[l, p] from antes_k), 'K10 depois de o caso fechar, o mesmo');
+-- Quem remove a própria foto também a vê sair na hora.
+select pg_temp.chama(16, format('select public.remover_midia(%L)::text', pg_temp.de('k16'))) \g /dev/null
+select is(array[coalesce(pg_temp.lista(16), 'vazia'), (pg_temp.exportado(16)::jsonb -> 'midias')::text], array['vazia', '[]'], 'K11 a removida pela pessoa também');
 select * from finish();
 rollback;

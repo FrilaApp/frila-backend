@@ -6,6 +6,7 @@
 --     passa a esperar uma pessoa, e o aviso se repete uma vez por dia.
 --   * Se a nova análise automática falhar, a foto não é encerrada: espera uma pessoa.
 --   * A foto trocada ou apagada pela própria pessoa, de conta excluída ou de casa que ficou sem membros sai no prazo de sempre.
+--   * A foto trocada ou removida sai na hora da lista e da exportação de quem é dono, igual haja ou não um caso sobre ela.
 --   * Mandar outra foto troca a que espera uma nova análise: o pedido antigo se encerra e a antiga sai como qualquer foto
 --     trocada. A primeira conferência continua uma por vez. A de denúncia aberta ou caso separado fica guardada até o caso fechar.
 --
@@ -170,7 +171,32 @@ $b$  -- Nova análise de foto esperando: a equipe sabe com 24 horas de espera, d
     end if;
   end;
 
-  -- 7. Denúncias abertas além do prazo do tipo$b$)
+  -- 7. Denúncias abertas além do prazo do tipo$b$),
+      ('public.minhas_midias()'::regprocedure,
+$a$where m.estado <> 'expurgada'$a$,
+$b$where m.estado not in ('expurgada', 'removida')$b$),
+      ('privado.midias_do_arquivo(uuid, jsonb)'::regprocedure,
+$a$  select coalesce(jsonb_agg(case when x.m ->> 'estado' <> 'ocultada' then x.m
+           else x.m || jsonb_build_object('estado', case
+             when exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = (x.m ->> 'id')::uuid and d.situacao = 'retirado') then 'recusada'
+             when exists (select 1 from jsonb_array_elements(p_midias) with ordinality y (m, n)
+                           where y.m -> 'estabelecimento_id' is not distinct from x.m -> 'estabelecimento_id'
+                             and (y.m ->> 'estado' = 'aprovada' or (y.m ->> 'estado' = 'ocultada' and y.n < x.n))) then 'removida'
+             else 'aprovada' end) end order by x.n), '[]'::jsonb)
+    from jsonb_array_elements(p_midias) with ordinality x (m, n)$a$,
+$b$  -- A trocada ou removida não sai, nem a escondida que já deu lugar a outra: igual, haja ou não um caso sobre ela.
+  select coalesce(jsonb_agg(z.m order by z.n) filter (where z.m ->> 'estado' <> 'removida'), '[]'::jsonb)
+    from (select x.n, case when x.m ->> 'estado' <> 'ocultada' then x.m
+           else x.m || jsonb_build_object('estado', case
+             when exists (select 1 from privado.decisoes_da_denuncia(p_usuario) d where d.referencia = (x.m ->> 'id')::uuid and d.situacao = 'retirado') then 'recusada'
+             when exists (select 1 from jsonb_array_elements(p_midias) with ordinality y (m, n)
+                           where y.m -> 'estabelecimento_id' is not distinct from x.m -> 'estabelecimento_id'
+                             and (y.m ->> 'estado' = 'aprovada' or (y.m ->> 'estado' = 'ocultada' and y.n < x.n))) then 'removida'
+             else 'aprovada' end) end as m
+    from jsonb_array_elements(p_midias) with ordinality x (m, n)) z$b$),
+      ('public.pedir_nova_analise_midia(uuid)'::regprocedure,
+$a$if v_m.estado = 'expurgada'$a$,
+$b$if v_m.estado in ('expurgada', 'removida')$b$)
     ) t (funcao, trecho, novo)
   loop
     v_antes := pg_get_functiondef(v_alvo.funcao);
