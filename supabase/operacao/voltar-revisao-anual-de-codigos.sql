@@ -5,6 +5,8 @@
 -- RECUSA se há revisão registrada: o registro de quem reviu não se refaz. Os códigos e a data da última revisão ficam como estão.
 begin;
 set local lock_timeout = '2s';
+-- Travada antes de conferida e até o fim: uma revisão que confirma no meio é vista, ou espera a volta.
+lock table privado.revisao_de_codigo in access exclusive mode;
 
 do $guarda$
 begin

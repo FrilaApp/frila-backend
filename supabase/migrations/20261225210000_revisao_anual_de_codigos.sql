@@ -37,10 +37,15 @@ revoke all on privado.revisao_de_codigo from public, anon, authenticated, servic
 
 -- ── 2. Os lotes ───────────────────────────────────────────────────────────────
 
+-- O prazo é somado à data da última revisão, ou à de criação, no calendário de Brasília: o código de 31/03 vence em 28/02, e o de
+-- 29/02 faz um ano em 28/02. Tirar os meses de agora atrasaria um dia ou três.
 create function privado.codigos_de_reenvio()
-returns table (codigo uuid, tipo text, lote date, criado_em timestamptz, revisto_em timestamptz, com_caso boolean)
+returns table (codigo uuid, tipo text, lote date, criado_em timestamptz, revisto_em timestamptz, com_caso boolean, vence_em timestamptz,
+               atrasa_em timestamptz)
 language sql stable security definer set search_path to '' as $$
-  select x.codigo, x.tipo, date_trunc('month', x.criado_em at time zone 'America/Sao_Paulo')::date, x.criado_em, x.revisto_em, x.com_caso
+  select x.codigo, x.tipo, date_trunc('month', x.criado_em at time zone 'America/Sao_Paulo')::date, x.criado_em, x.revisto_em, x.com_caso,
+         (coalesce(x.revisto_em, x.criado_em) at time zone 'America/Sao_Paulo' + interval '11 months') at time zone 'America/Sao_Paulo',
+         (coalesce(x.revisto_em, x.criado_em) at time zone 'America/Sao_Paulo' + interval '12 months') at time zone 'America/Sao_Paulo'
     from (
       select c.id, 'foto', c.criado_em, c.revisto_em, exists (select 1 from privado.codigo_do_caso k where k.codigo_id = c.id)
         from privado.codigo_de_reenvio c
@@ -58,7 +63,7 @@ language sql stable security definer set search_path to '' as $$
          (count(*) filter (where c.com_caso))::int
     from privado.codigos_de_reenvio() c
    group by c.tipo, c.lote
-  having bool_or(coalesce(c.revisto_em, c.criado_em) <= privado.agora() - interval '11 months')
+  having bool_or(c.vence_em <= privado.agora())
    order by min(coalesce(c.revisto_em, c.criado_em)), c.tipo
 $$;
 
@@ -194,9 +199,9 @@ begin
   end if;
   -- Antes de fazer um ano, e o aviso uma vez por dia até alguém rever. Passado o ano, o aviso diz que a revisão está atrasada.
   -- Atrasada ou não, nada se apaga sozinho.
-  select count(*), count(*) filter (where coalesce(c.revisto_em, c.criado_em) <= v_agora - interval '12 months')
+  select count(*), count(*) filter (where c.atrasa_em <= v_agora)
     into v_n, v_atrasados
-    from privado.codigos_de_reenvio() c where coalesce(c.revisto_em, c.criado_em) <= v_agora - interval '11 months';
+    from privado.codigos_de_reenvio() c where c.vence_em <= v_agora;
   v_aviso := case when v_atrasados > 0 then 'codigos_de_reenvio_revisao_atrasada' else 'codigos_de_reenvio_para_rever' end;
   if v_n > 0 and not exists (select 1 from privado.alerta_emitido a where a.codigo = v_aviso and a.ultimo_em > v_agora - interval '24 hours')
      and privado.emitir_alerta(v_aviso, v_n) then

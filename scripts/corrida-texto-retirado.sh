@@ -27,7 +27,7 @@ create temp table casos on commit drop as select d.ocorrencia_id as o, d.escondi
   join public.ocorrencia o on o.id = d.ocorrencia_id where o.usuario_id in (select id from gente);
 delete from privado.liberacao_de_texto where liberado_por in (select id from gente);
 delete from privado.revisao_de_codigo where feito_por in (select id from gente);
-delete from privado.codigo_de_texto where criado_em < '2002-01-01';
+delete from privado.codigo_de_texto where id = any ('{$(paste -sd, "$TMP/codigos")}'::uuid[]);
 delete from privado.codigo_de_texto where escondido_id in (select e from casos);
 delete from privado.denuncia_detalhe where ocorrencia_id in (select o from casos);
 delete from privado.conteudo_escondido where id in (select e from casos);
@@ -43,6 +43,13 @@ commit;
 SQL
   rm -rf "$TMP"
 }
+# As disputas da revisão anual apagam lotes inteiros de 2001. Havendo ali código que não é desta execução, nada começa.
+outros=$(um "select count(*) from privado.codigo_de_texto where criado_em >= '2001-01-01 00:00-03' and criado_em < '2002-01-01 00:00-03'") || exit 2
+if [ "$outros" != 0 ]; then
+  echo "O ano de 2001 já tem código de texto neste banco ($outros), que não é desta execução. Nada foi feito." >&2
+  rm -rf "$TMP"; exit 2
+fi
+: > "$TMP/codigos"
 trap limpar EXIT
 
 pessoa() { # cria uma conta de profissional e devolve a id
@@ -78,9 +85,13 @@ apagar() { echo "begin; select 'apagados=' || (privado.operacao_apagar_codigos('
 manter() { echo "begin; select privado.operacao_manter_codigos('texto', '$1', 'em_uso', '$EQUIPE'); select pg_sleep($2); commit;"; }
 # Um código sem caso, num mês antigo que só a corrida usa. Devolve o lote.
 codigo_sem_caso() { # <texto> <rodada>
-  um "insert into privado.codigo_de_texto (codigo, criado_em) values (privado.codigo_do_texto('$1'), make_timestamptz(2001, $2, 15, 12, 0, 0))
+  local id
+  id=$(um "select gen_random_uuid()")
+  echo "$id" >> "$TMP/codigos"
+  um "insert into privado.codigo_de_texto (id, codigo, criado_em) values ('$id', privado.codigo_do_texto('$1'), make_timestamptz(2001, $2, 15, 12, 0, 0, 'America/Sao_Paulo'))
         returning to_char(criado_em at time zone 'America/Sao_Paulo', 'MM/YYYY')"
 }
+apagar_os_meus() { um "delete from privado.codigo_de_texto where id = any ('{$(paste -sd, "$TMP/codigos")}'::uuid[])" >/dev/null; }
 separar() { echo "begin; select privado.operacao_separar_denuncia('$1', 'Justificativa sintética da corrida', '$EQUIPE', true) is not null; select pg_sleep($2); commit;"; }
 codigos() { um "select count(*) || ' ' || count(*) filter (where so_do_autor) from privado.codigo_de_texto where codigo = privado.codigo_do_texto('$1')"; }
 liberacoes() { um "select count(*) from privado.liberacao_de_texto where liberado_por = '$EQUIPE'"; }
@@ -136,7 +147,7 @@ antes=$falhas
 for rodada in $(seq 1 "$RODADAS"); do
   t="Frase $MARCA revista duas vezes $rodada"
   um "delete from privado.revisao_de_codigo where feito_por = '$EQUIPE'" >/dev/null
-  um "delete from privado.codigo_de_texto where criado_em < '2002-01-01'" >/dev/null
+  [ ! -s "$TMP/codigos" ] || apagar_os_meus
   lote=$(codigo_sem_caso "$t" $(( (rodada - 1) % 12 + 1 )))
   if disputa "$(manter "$lote" 0.5)" "$(manter "$lote" 0)" 2>/dev/null; then falhou "duas revisões, rodada $rodada: as duas passaram"; continue; fi
   grep -q 'fora_da_revisao' "$TMP/dois" || falhou "duas revisões, rodada $rodada: a segunda não foi recusada como revista"

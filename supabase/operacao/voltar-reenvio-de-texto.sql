@@ -8,6 +8,8 @@
 begin;
 set local lock_timeout = '2s';
 lock table privado.conteudo_escondido in share row exclusive mode;
+-- O que se confere antes de apagar fica travado até o fim: o que confirma no meio é visto, ou espera a volta.
+lock table privado.codigo_de_texto, privado.liberacao_de_texto in access exclusive mode;
 
 do $guarda$
 begin

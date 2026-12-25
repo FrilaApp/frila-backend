@@ -5,7 +5,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1003';
-select plan(64);
+select plan(73);
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10030000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -193,6 +193,44 @@ select is(array[pg_temp.revisar(false)::jsonb ->> 'casou', jsonb_array_length(pg
 update privado.denuncia_detalhe set separada_em = null where ocorrencia_id = pg_temp.id(720);
 select is(pg_temp.revisar(true)::jsonb ->> 'liberado', 'true', 'G4 visto o caso, o comum guardado é liberado como antes');
 select is(pg_temp.restam(), '0 3', 'G5 saem os três, e cada liberação fica registrada');
+
+-- ── H. O prazo no calendário, e a troca do aviso ─────────────────────────────
+-- Um código de 31/03 e, depois, um de 29/02. O histórico dos avisos só é limpo entre os dois cenários.
+delete from privado.codigo_de_reenvio;
+delete from privado.codigo_de_texto;
+delete from privado.alerta_emitido where codigo like 'codigos_de_reenvio%';
+insert into privado.codigo_de_reenvio (exato, criado_em) values (repeat('c', 64), '2026-03-31 12:00-03');
+create function pg_temp.em(quando timestamptz) returns text language sql as $$
+  select set_config('frila.agora', quando::text, true);
+  select privado.vigiar_reenvio();
+  select coalesce(string_agg(tipo || ' ' || mes, ', '), 'nada') from privado.lotes_para_rever();
+$$;
+create function pg_temp.historico() returns text language sql as $$
+  select coalesce(string_agg(replace(codigo, 'codigos_de_reenvio_', '') || ' ' || to_char(ultimo_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI'),
+                             '; ' order by codigo), '') from privado.alerta_emitido where codigo like 'codigos_de_reenvio%'
+$$;
+create temp table h (n int, visto text);
+insert into h values (1, pg_temp.em('2027-02-28 11:59-03'));
+select is((select visto from h where n = 1) || ' | ' || pg_temp.historico(), 'nada | ', 'H1 o de 31/03 ainda não venceu às 11h59 de 28/02');
+insert into h values (2, pg_temp.em('2027-02-28 12:00-03'));
+select is((select visto from h where n = 2) || ' | ' || pg_temp.historico(), 'foto 03/2026 | para_rever 28/02/2027 12:00', 'H2 onze meses depois é 28/02, e não 03/03');
+insert into h values (3, pg_temp.em('2027-03-30 12:00-03'));
+select is(pg_temp.historico(), 'para_rever 30/03/2027 12:00', 'H3 ainda é só para rever');
+insert into h values (4, pg_temp.em('2027-03-31 12:00-03'));
+select is(pg_temp.historico(), 'para_rever 30/03/2027 12:00; revisao_atrasada 31/03/2027 12:00', 'H4 passado o ano sai o de atrasada, sem o histórico limpo');
+insert into h values (5, pg_temp.em('2027-04-01 12:00-03'));
+select is(pg_temp.historico(), 'para_rever 30/03/2027 12:00; revisao_atrasada 01/04/2027 12:00', 'H5 e daí em diante só ele se repete');
+delete from privado.codigo_de_reenvio;
+delete from privado.alerta_emitido where codigo like 'codigos_de_reenvio%';
+insert into privado.codigo_de_texto (codigo, criado_em) values (repeat('d', 64), '2028-02-29 12:00-03');
+insert into h values (6, pg_temp.em('2029-01-29 11:59-03'));
+select is((select visto from h where n = 6) || ' | ' || pg_temp.historico(), 'nada | ', 'H6 o de 29/02 não vence antes de 29/01');
+insert into h values (7, pg_temp.em('2029-01-29 12:00-03'));
+select is((select visto from h where n = 7) || ' | ' || pg_temp.historico(), 'texto 02/2028 | para_rever 29/01/2029 12:00', 'H7 e vence em 29/01');
+insert into h values (8, pg_temp.em('2029-02-28 11:59-03'));
+select ok(pg_temp.historico() !~ 'atrasada', 'H8 às 11h59 de 28/02 não está atrasado');
+insert into h values (9, pg_temp.em('2029-02-28 12:00-03'));
+select is(pg_temp.historico(), 'para_rever 28/02/2029 11:59; revisao_atrasada 28/02/2029 12:00', 'H9 faz um ano em 28/02, e não em 01/03');
 
 select * from finish();
 rollback;
