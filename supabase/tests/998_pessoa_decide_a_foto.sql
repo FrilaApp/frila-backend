@@ -5,7 +5,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-998';
-select plan(55);
+select plan(60);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99800000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
@@ -161,6 +161,7 @@ select is(privado.publicar_foto_decidida(pg_temp.id(504)), 'publicada', 'D9 publ
 select is(array[pg_temp.foto(504), pg_temp.foto(604)], array['aprovada', 'removida'], 'D10 e a anterior dá lugar a ela');
 select is((select array[origem, decisao, motivo, nota] from privado.revisao_de_foto where midia_id = pg_temp.id(504)),
           array['suporte', 'aprovada', 'sem_problema', 'Rosto nítido, sem texto.'], 'D11 fica o registro, sem a foto');
+select ok((select publicada_em is not null from privado.revisao_de_foto where midia_id = pg_temp.id(504)), 'D11b e a hora em que a foto foi publicada');
 -- Recusar é final: sem nova análise, e o arquivo sai 24 horas depois.
 select pg_temp.agora('2027-04-04 16:00:00');
 select pg_temp.abrir(501) \g /dev/null
@@ -175,6 +176,7 @@ select pg_temp.decidir(502, 'aprovar') \g /dev/null
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo) values (pg_temp.id(902), 'denuncia', pg_temp.id(12), pg_temp.id(2), pg_temp.id(502), 'outro');
 select is(array[privado.publicar_foto_decidida(pg_temp.id(502)), pg_temp.foto(502), pg_temp.na_lista(502)],
           array['caso', 'em_analise', 'nova_analise'], 'D15 não publica, e a foto volta a esperar');
+select ok((select publicada_em is null from privado.revisao_de_foto where midia_id = pg_temp.id(502)), 'D16 a que não saiu não tem hora de publicação');
 
 -- ── E. O arquivo já apagado: a próxima foto vai direto à pessoa ──────────────
 select pg_temp.agora('2027-05-01 10:00:00');
@@ -218,6 +220,38 @@ select isnt(privado.disparar_moderar_midia(), null, 'F2 com a fila da pessoa, é
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo) values (pg_temp.id(911), 'denuncia', pg_temp.id(12), pg_temp.id(12), pg_temp.id(512), 'outro');
 select is((select array[j ->> 'resultado', j ->> 'aviso', j ->> 'apagado_em'] from (select pg_temp.abrir(512)::jsonb as j) x),
           array['arquivo_ja_apagado', 'O arquivo já tinha sido apagado quando a denúncia chegou.', '02/06/2027'], 'F3 o aviso, e não um erro');
+-- ── G. Excluir a conta não apaga o registro: ele é a prova da decisão por 5 anos ──
+select pg_temp.agora('2027-07-01 10:00:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(23), 'contratante', 'Conta sintética zq', 'c998-23@frila.test', '1990-01-01', '2026-11-13', '2027-01-01'),
+       (pg_temp.id(24), 'profissional', 'Conta sintética zq', 'c998-24@frila.test', '1990-01-01', '2026-11-13', '2027-01-01');
+insert into public.profissional (id, usuario_id, ponto_base) values (pg_temp.id(124), pg_temp.id(24), 'POINT(-47.8822 -15.7852)');
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(31), 'Casa Sintética 998 B', '99999999999901', 'food_service', 'Rua Sintética 998', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(23), pg_temp.id(31), 'administrador');
+select pg_temp.poe(520, 23, 'em_analise', pg_temp.id(31)); select pg_temp.recusar(520);
+select pg_temp.poe(521, 24); select pg_temp.recusar(521);
+select pg_temp.agora('2027-07-01 11:00:00');
+select pg_temp.pedido(23, '2027-07-01 10:30:00', 20, pg_temp.id(31)) \g /dev/null
+select pg_temp.pedido(24, '2027-07-01 10:30:00') \g /dev/null
+select pg_temp.abrir(520) \g /dev/null
+select pg_temp.abrir(521) \g /dev/null
+select pg_temp.decidir(520, 'recusar', 'foto_inadequada') \g /dev/null
+select pg_temp.decidir(521, 'recusar', 'foto_inadequada') \g /dev/null
+create function pg_temp.registro_dos_excluidos() returns text language sql as $$
+  select string_agg(concat_ws(' ', right(r.usuario_id::text, 2), coalesce(right(r.estabelecimento_id::text, 2), '-'), r.decisao, r.motivo,
+                              (select count(*) from privado.revisao_de_foto_abertura a where a.revisao_id = r.id)), ' | ' order by r.usuario_id)
+    from privado.revisao_de_foto r where r.usuario_id in (pg_temp.id(23), pg_temp.id(24))
+$$;
+select privado.excluir_conta(pg_temp.id(23)) \g /dev/null
+select privado.excluir_conta(pg_temp.id(24)) \g /dev/null
+select is((select array_agg(estado::text order by id) from public.usuario where id in (pg_temp.id(23), pg_temp.id(24))), array['anonimizada', 'anonimizada'],
+          'G1 as duas contas foram excluídas, a da casa e a do profissional');
+select is(pg_temp.registro_dos_excluidos(), '23 31 recusada foto_inadequada 1 | 24 - recusada foto_inadequada 1', 'G2 o registro e quem abriu ficam');
+select pg_temp.agora('2027-08-15 03:00:00');
+select privado.executar_retencao_diaria() \g /dev/null
+select is(pg_temp.registro_dos_excluidos(), '23 31 recusada foto_inadequada 1 | 24 - recusada foto_inadequada 1', 'G3 e continuam depois da rotina diária');
+
 select pg_temp.agora('2033-01-01 10:00:00');
 select privado.apagar_revisoes_de_foto_vencidas() \g /dev/null
 select is((select count(*)::int from privado.revisao_de_foto), 0, 'F4 o registro sai 5 anos depois');

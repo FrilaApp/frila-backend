@@ -59,6 +59,7 @@ create table privado.revisao_de_foto (
   decidida_por       uuid references public.usuario (id) on delete set null,
   decidida_em        timestamptz,
   encerrada_em       timestamptz,
+  publicada_em       timestamptz,
   constraint revisao_de_foto_decidida check ((decisao is null) = (decidida_em is null))
 );
 comment on table privado.revisao_de_foto is
@@ -420,6 +421,8 @@ begin
   update privado.midia m
      set estado = 'aprovada', motivo_recusa = null, motivo_codigo = null, expurgo_ate = null, recusa_expurgo_ate = null, atualizado_em = privado.agora()
    where m.id = p_midia;
+  -- Aprovada e publicada são coisas diferentes: entre uma e outra a decisão pode se desfazer, ou a foto ser trocada.
+  update privado.revisao_de_foto r set publicada_em = privado.agora() where r.id = v_r;
   return 'publicada';
 end $$;
 

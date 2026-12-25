@@ -164,12 +164,36 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 
 - Só abra a foto se for decidir. Cada abertura fica registrada.
 - Motivos da recusa: `foto_inadequada`, `texto_ou_dado_pessoal` e `nao_e_pessoa_ou_servico`. A recusa é final, e o arquivo é apagado 24 horas depois.
-- A nota é curta (até 200 caracteres) e não cita pessoa, caso nem protocolo.
+- A nota é curta (até 200 caracteres), não cita pessoa, caso nem protocolo e não traz motivo diferente do escolhido.
 - `resolva_o_caso`: há denúncia aberta ou caso separado sobre a foto. Resolva o caso primeiro. Não diga nada disso a quem pediu.
 - `O arquivo já tinha sido apagado quando a denúncia chegou.`: não há o que ver; siga o caso.
 - Aprovada, a foto entra no perfil quando a fila roda, em alguns minutos.
 
-O registro (quando, quem, origem, decisão, motivo e nota) fica 5 anos, sem a foto.
+O registro (quando, quem, origem, decisão, motivo e nota) fica 5 anos, sem a foto, também depois de a conta ser excluída.
+
+**Se a pessoa perguntar.**
+
+- Pelo pedido: "O seu pedido continua em análise. Uma pessoa da equipe vai decidir e responder."
+- Se houve denúncia: não confirme nem negue, e nunca diga que o arquivo exportado está completo.
+
+**Se a pessoa pedir o registro.** Enquanto "Exportar meus dados" não o trouxer, o suporte o entrega a quem pedir, em até 15 dias corridos. A consulta abaixo dá só o que sai: decisão concluída, e a aprovação só depois de a foto ser publicada. Pedido aberto ou encerrado sem decisão não aparece, nem quem decidiu ou abriu a foto.
+
+```sql
+select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pedido,
+       to_char(r.decidida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as decisao_em,
+       case r.origem when 'nova_analise' then 'nova análise no app' else 'pedido ao suporte' end as origem,
+       case when r.estabelecimento_id is null then 'perfil profissional' else 'estabelecimento' end as foto,
+       r.decisao,
+       case r.motivo when 'foto_inadequada' then 'foto inadequada para o perfil'
+                     when 'texto_ou_dado_pessoal' then 'texto ou dado pessoal na foto'
+                     when 'nao_e_pessoa_ou_servico' then 'a foto não mostra uma pessoa nem um serviço' end as motivo
+  from privado.revisao_de_foto r
+ where r.usuario_id = '<uuid de quem pediu>' and r.decisao is not null
+   and (r.decisao = 'recusada' or r.publicada_em is not null)
+ order by r.decidida_em;
+```
+
+**A nota** fica fora dessa resposta, mas não se nega que ela existe. Se a pessoa a pedir ao suporte, a equipe confere se a nota não expõe terceiro e entrega. A nota não pode trazer motivo diferente do informado.
 
 ---
 
