@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.145
+  version: 0.2.146
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,10 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.146, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`cancelar_posicao` e `cancelar_vaga`:** o `motivo` com telefone, e-mail, link, rede social (`@`) ou chave Pix é recusado com
+      `422 campo_invalido`, `details: motivo`, como os outros textos. Nada fica cancelado: a pessoa troca o texto e cancela.
 
     **Versão 0.2.145, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`minhas_midias` e `MeusDados.midias`:** a foto removida ou trocada sai na hora, em vez de continuar com o estado `removida`.
@@ -4744,7 +4748,9 @@ paths:
         vaga foi cancelada por outro autor (outro membro da casa ou moderação).
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
-        diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`. Vaga que não
+        diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`. **Contato (0.2.146):**
+        telefone, e-mail, link, `@` e chave Pix no motivo recebem o mesmo `422 campo_invalido`; o reenvio
+        de um cancelamento que já aconteceu continua respondendo `200`. Vaga que não
         existe, ou de outra casa, é `404 nao_encontrado`. É do contratante: conta de profissional
         recebe `422 perfil_incompativel` (RN25).
       x-requisitos: [RF14, RN12]
@@ -6552,6 +6558,10 @@ paths:
         horas, sai da taxa de comparecimento. **Regra 4 (0.2.107):** quando a confirmação ocorreu em
         `inicio_em − 15 min` ou depois, desistência até `confirmado_em + 10 min` (inclusive)
         encerra sem falta; depois da carência volta a valer a regra normal. A casa não ganha falta. Nenhum cancelamento suspende ninguém (RN13).
+
+        **Motivo (0.2.146):** com menos de 3 caracteres é `422 campo_obrigatorio`; recusado pelo filtro da
+        diretriz 1.2, ou com telefone, e-mail, link, `@` ou chave Pix, é `422 campo_invalido`, os dois com
+        `details: motivo`. Nada fica cancelado, e a pessoa troca o texto e cancela.
 
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo autor do
         cancelamento (o próprio profissional, ou o mesmo membro da casa) devolve `200` com o

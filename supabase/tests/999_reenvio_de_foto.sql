@@ -111,7 +111,7 @@ select is((select cumprida_em is null from privado.denuncia_urgente_condicao whe
 select ok(not bool_or(has_table_privilege(r, 'privado.reenvio_limite', 'select')), 'B3c nenhum papel lê o limite')
   from unnest(array['anon', 'authenticated', 'service_role']) r;
 -- Valor de teste. O do servidor é outro, preenchido à mão, e fica fora do repositório.
-insert into privado.reenvio_limite (distancia) values (11);
+insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20);
 select privado.chave_do_reenvio() \g /dev/null
 select is((select cumprida_em is not null from privado.denuncia_urgente_condicao where codigo = 'reenvio'), true, 'B4 com as duas e o limite, cumpre');
 select lives_ok($$select privado.mudar_denuncia_urgente(true, 'teste sintetico')$$, 'B5 e a chave liga');
@@ -133,7 +133,7 @@ delete from privado.reenvio_limite;
 select pg_temp.poe(618, 2);
 select is(array[pg_temp.conferir(618, 'b', 'f0f0f0f0f0f0f0f0'), (select (cumprida_em is null)::text from privado.denuncia_urgente_condicao where codigo = 'reenvio')],
   array['segue', 'true'], 'C5c sem o limite, só o arquivo idêntico, e a condição deixa de estar cumprida');
-insert into privado.reenvio_limite (distancia) values (11);
+insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20);
 select pg_temp.poe(604, 4);
 select is(pg_temp.conferir(604, 'b', 'f0f0f0f0f0f0f70f'), 'barrada', 'C6 a cópia com a marca dentro do limite também');
 select pg_temp.poe(605, 5);

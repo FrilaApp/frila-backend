@@ -623,7 +623,7 @@ select ok(not bool_or(has_function_privilege(r, p.oid, 'execute')), 'M4 o app n�
                      'aplicar_decisao', 'emails_da_decisao', 'confirmar_correio_das_decisoes', 'avisar_decisao_perto_do_prazo', 'conferir_motivo_da_decisao', 'exigir_equipe_sem_relacao', 'travar_conteudo', 'conteudo_no_ar', 'operacao_decidir_denuncia', 'operacao_separar_denuncia',
                      'motivo_do_caso', 'motivo_da_resposta_pronta', 'aviso_segurado', 'avisar_caso_separado', 'denuncia_exige_decisao', 'dados_do_email_da_decisao', 'registrar_email_da_decisao', 'marcar_texto_apagado');
 select ok(bool_and(has_function_privilege('service_role', f, 'execute')), 'M5 a operação e o correio, só com a conta de serviço')
-  from unnest(array['privado.operacao_decidir_denuncia(uuid,text,text,uuid,uuid[],text,boolean,text)', 'privado.confirmar_correio_das_decisoes()', 'privado.operacao_separar_denuncia(uuid,text,uuid,boolean)',
+  from unnest(array['privado.operacao_decidir_denuncia(uuid,text,text,uuid,uuid[],text,boolean,text,text[])', 'privado.confirmar_correio_das_decisoes()', 'privado.operacao_separar_denuncia(uuid,text,uuid,boolean)',
                     'privado.dados_do_email_da_decisao(text,uuid)', 'privado.registrar_email_da_decisao(text,uuid)']) f;
 select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original, decisao, decisao_motivo, decidido_em) values ('foto_perfil', gen_random_uuid(), '{}', 'apagar', 'x', privado.agora()) $$, '23514', null, 'M6 conteudo_escondido_decisao: só as duas decisões');
 select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original, decisao) values ('foto_perfil', gen_random_uuid(), '{}', 'manter') $$, '23514', null, 'M7 e nunca sem motivo e hora');

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Corridas do texto retirado (20261225200000), com duas conexões de verdade, só no banco local.
+#   A. duas marcas do mesmo texto, de autores diferentes: as duas ficam gerais, e nunca as duas "só de quem publicou".
+#   B. marca × liberação: libera-se o que foi conferido, e o código marcado no meio fica.
+# Uso: [DB_CONTAINER=…] [RODADAS=10] ./scripts/corrida-texto-retirado.sh
+set -uo pipefail
+DB=${DB_CONTAINER:-supabase_db_frila-backend}
+RODADAS=${RODADAS:-10}
+psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
+um() { psql -c "$1" </dev/null; }
+TMP=$(mktemp -d)
+MARCA="corrida-texto-$(( (RANDOM % 90000) + 10000 ))"
+falhas=0
+falhou() { printf '  ✗ %s\n' "$1"; falhas=$((falhas + 1)); }
+antes_limite=$(um "select coalesce((select distancia || ' ' || coalesce(texto_minimo::text, 'null') from privado.reenvio_limite), '')") || { echo "sem banco local em $DB" >&2; exit 2; }
+antes_chave=$(um "select ligada from privado.denuncia_urgente_chave")
+
+limpar() {
+  psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $MARCA" >&2
+begin;
+set local session_replication_role = 'replica';
+create temp table gente on commit drop as select id from public.usuario where email like '$MARCA-%';
+create temp table casos on commit drop as select d.ocorrencia_id as o, d.escondido_id as e from privado.denuncia_detalhe d
+  join public.ocorrencia o on o.id = d.ocorrencia_id where o.usuario_id in (select id from gente);
+delete from privado.liberacao_de_texto where liberado_por in (select id from gente);
+delete from privado.codigo_de_texto where escondido_id in (select e from casos);
+delete from privado.denuncia_detalhe where ocorrencia_id in (select o from casos);
+delete from privado.conteudo_escondido where id in (select e from casos);
+delete from public.ocorrencia where id in (select o from casos);
+delete from privado.conta_equipe where usuario_id in (select id from gente);
+delete from public.notificacao where usuario_id in (select id from gente);
+delete from public.profissional where usuario_id in (select id from gente);
+delete from public.usuario where id in (select id from gente);
+update privado.denuncia_urgente_chave set ligada = '$antes_chave';
+delete from privado.reenvio_limite where '$antes_limite' = '';
+update privado.reenvio_limite set texto_minimo = nullif(nullif(split_part('$antes_limite', ' ', 2), 'null'), '')::smallint where '$antes_limite' <> '';
+commit;
+SQL
+  rm -rf "$TMP"
+}
+trap limpar EXIT
+
+pessoa() { # cria uma conta de profissional e devolve a id
+  um "with u as (insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+        values (gen_random_uuid(), 'profissional', 'Conta Sintética', '$MARCA-' || left(gen_random_uuid()::text, 8) || '@frila.test', '1990-01-01', '2026-11-13', now()) returning id),
+      p as (insert into public.profissional (id, usuario_id, ponto_base) select id, id, 'POINT(-47.8822 -15.7852)' from u)
+      select id from u"
+}
+EQUIPE=$(pessoa); DENUNCIA=$(pessoa)
+um "insert into privado.conta_equipe (usuario_id) values ('$EQUIPE')" >/dev/null
+um "update privado.denuncia_urgente_chave set ligada = true" >/dev/null
+# Valor de teste, que não é o do servidor.
+um "insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20) on conflict (unico) do update set texto_minimo = 20" >/dev/null
+
+# Uma conta com o texto retirado, ainda sem marca. Devolve a retirada.
+retirada() { # <texto>
+  local dono
+  dono=$(pessoa)
+  psql <<SQL
+update public.profissional set apresentacao = '$1' where id = '$dono';
+insert into public.ocorrencia (tipo, autor_id, usuario_id, motivo) values ('denuncia', '$DENUNCIA', '$dono', 'violencia_mulher');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo) select id, 'texto_perfil' from public.ocorrencia where usuario_id = '$dono';
+update privado.denuncia_detalhe d set escondido_id = privado.esconder_conteudo(d.ocorrencia_id) from public.ocorrencia o where o.id = d.ocorrencia_id and o.usuario_id = '$dono';
+update privado.conteudo_escondido e set decisao = 'retirar', decisao_motivo = 'Caso sintético', decidido_em = now(), regra_aplicada = 'ofensa'
+  from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id where d.escondido_id = e.id and o.usuario_id = '$dono';
+update public.ocorrencia set resolvido_em = now(), resultado = 'Caso sintético' where usuario_id = '$dono';
+select d.escondido_id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id where o.usuario_id = '$dono';
+SQL
+}
+marcar() { echo "begin; select privado.operacao_marcar_texto('$1', array['apresentacao'], '$EQUIPE') is not null; select pg_sleep($2); commit;"; }
+liberar() { echo "begin; select 'liberado=' || jsonb_array_length(privado.operacao_revisar_texto('$1', '$EQUIPE', true) -> 'codigos'); select pg_sleep($2); commit;"; }
+codigos() { um "select count(*) || ' ' || count(*) filter (where so_do_autor) from privado.codigo_de_texto where codigo = privado.codigo_do_texto('$1')"; }
+liberacoes() { um "select count(*) from privado.liberacao_de_texto where liberado_por = '$EQUIPE'"; }
+disputa() { # <primeiro> <segundo>
+  echo "$1" | psql > "$TMP/um" 2>&1 & sleep 0.2; echo "$2" | psql > "$TMP/dois" 2>&1 & wait
+  if grep -q '^ERROR' "$TMP/um" "$TMP/dois"; then cat "$TMP/um" "$TMP/dois" >&2; return 1; fi
+}
+
+antes=$falhas
+for rodada in $(seq 1 "$RODADAS"); do
+  t="Frase $MARCA marcada duas vezes $rodada"
+  a=$(retirada "$t"); b=$(retirada "$t")
+  disputa "$(marcar "$a" 0.5)" "$(marcar "$b" 0)" || { falhou "marca × marca, rodada $rodada: erro"; continue; }
+  fim=$(codigos "$t"); [ "$fim" = "2 0" ] || falhou "marca × marca, rodada $rodada: $fim (queria 2 gerais)"
+done
+[ "$falhas" = "$antes" ] && echo "✓ marca × marca: $RODADAS disputas, as duas ficam gerais"
+
+antes=$falhas
+for rodada in $(seq 1 "$RODADAS"); do
+  t="Frase $MARCA liberada e marcada $rodada"
+  a=$(retirada "$t"); b=$(retirada "$t")
+  um "select privado.operacao_marcar_texto('$a', array['apresentacao'], '$EQUIPE') is not null" >/dev/null
+  antes_lib=$(liberacoes)
+  if (( rodada % 2 )); then
+    # Libera primeiro: confere um código, e o marcado no meio fica.
+    disputa "$(liberar "$t" 0.5)" "$(marcar "$b" 0)" || { falhou "marca × liberação, rodada $rodada: erro"; continue; }
+    # O que sobra vale só para quem publicou: a primeira retirada ficou sem código, e conta como um uso.
+    fim="$(grep -o 'liberado=[0-9]*' "$TMP/um") $(codigos "$t") $(( $(liberacoes) - antes_lib ))"; quer="liberado=1 1 1 1"
+  else
+    # Marca primeiro: a liberação espera, confere os dois e leva os dois.
+    disputa "$(marcar "$b" 0.5)" "$(liberar "$t" 0)" || { falhou "marca × liberação, rodada $rodada: erro"; continue; }
+    fim="$(grep -o 'liberado=[0-9]*' "$TMP/dois") $(codigos "$t") $(( $(liberacoes) - antes_lib ))"; quer="liberado=2 0 0 2"
+  fi
+  [ "$fim" = "$quer" ] || falhou "marca × liberação, rodada $rodada: $fim (queria $quer)"
+done
+[ "$falhas" = "$antes" ] && echo "✓ marca × liberação: $RODADAS disputas, libera-se o conferido e o marcado no meio fica"
+exit $((falhas > 0))

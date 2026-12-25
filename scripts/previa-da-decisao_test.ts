@@ -24,3 +24,9 @@ Deno.test("prévia: diz quando um lado não recebe, quando é cedo, e para se fa
   assertStringIncludes(maFe, "── A QUEM DENUNCIOU\nAssunto: Decisão da equipe sobre o protocolo 3F2A1B9C\n\nOlá!");
   assertThrows(() => previa({ emails: [{ lado: "quem_publicou", modelo: "retirado", para: "", conteudo: "foto_perfil", regra: null }] }), Error, "não confirme");
 });
+
+Deno.test("prévia: o que ganha código de texto aparece para quem decide", () => {
+  const saida = previa({ emails: [], codigo_de_texto: { marcados: ["apresentacao"], curtos: [] } });
+  if (!saida.includes("CÓDIGO DO TEXTO") || !saida.includes("apresentacao")) throw new Error(saida);
+  if (previa({ emails: [] }).includes("CÓDIGO DO TEXTO")) throw new Error("sem texto não há seção");
+});
