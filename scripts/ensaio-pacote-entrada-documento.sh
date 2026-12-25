@@ -14,12 +14,16 @@
 # Com PACOTE_MEDIR=1, mede os resumos, grava resumos.tsv e refaz os .sql antes de seguir.
 #
 # Uso: ./scripts/ensaio-pacote-entrada-documento.sh <pasta da pilha>
-#   A pasta tem supabase/ com um config.toml de project_id e portas próprios (nunca o "frila-backend").
+#   A pasta é DESCARTÁVEL: o ensaio zera o banco dela e apaga real/ e supabase/tests. Ela tem supabase/ com um config.toml de
+#   project_id e portas próprios (nunca o "frila-backend") e o arquivo-marca .pilha-descartavel, criado para isto
+#   (`touch <pasta>/.pilha-descartavel`). O ensaio recusa uma pasta sem a marca ou que seja um repositório git.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 nao_medi() { echo "✗ não medi: $1" >&2; exit 2; }
 PILHA="${1:-}"
 [ -f "$PILHA/supabase/config.toml" ] || nao_medi "diga a pasta da pilha própria"
+[ ! -e "$PILHA/.git" ] || nao_medi "a pasta é um repositório git: o ensaio apaga arquivos nela; use uma pasta descartável"
+[ -f "$PILHA/.pilha-descartavel" ] || nao_medi "falta a marca $PILHA/.pilha-descartavel: o ensaio apaga real/ e supabase/tests desta pasta"
 PROJETO=$(sed -n 's/^project_id = "\(.*\)"$/\1/p' "$PILHA/supabase/config.toml")
 [ -n "$PROJETO" ] && [ "$PROJETO" != "frila-backend" ] || nao_medi "use outro project_id: a pilha frila-backend é de todos"
 DB="supabase_db_$PROJETO"
@@ -114,12 +118,17 @@ recusa_preexistente "alter table privado.config_auth add column cooldown_reenvio
 recusa_preexistente "insert into privado.recurso(chave, ligado) values ('documento_profissional_obrigatorio', false)" "documento_profissional_obrigatorio já existe" "recurso que já existe"
 recusa_preexistente "alter function public.criar_conta(public.perfil_conta, text, text, date, text, text) set statement_timeout = '7s'" "public.criar_conta não está como esperado" "função com atributo diferente"
 recusa_preexistente "alter function privado.verificar_saude() set statement_timeout = '7s'" "privado.verificar_saude não está como esperado" "vigia diferente"
+recusa_preexistente "comment on function public.criar_conta(public.perfil_conta, text, text, date, text, text) is 'comentário de outro trabalho'" "public.criar_conta não está como esperado" "função com comentário diferente"
+recusa_preexistente "revoke execute on function public.criar_conta(public.perfil_conta, text, text, date, text, text) from authenticated" "public.criar_conta não está como esperado" "função com permissão diferente"
+recusa_preexistente "select vault.create_secret('chave-inventada-de-antes', 'documento_pepper')" "já há chave da entrada por documento" "chave já no cofre"
+recusa_preexistente "select vault.create_secret('chave-inventada-de-envio', 'storage_url')" "há chave de envio de documento" "chave de envio no cofre"
 zerar_real
 recusa "$P/voltar.sql" "voltar o que não entrou"
 entra "$P/aplicar.sql" "aplicou"; funcoes
 [ "$(situacao a)" = 503 ] && ok "sem a chave, a entrada por documento responde 503" || falhou "sem a chave deveria ser 503"
 recusa "$P/aplicar.sql" "aplicar de novo"
 entra "$P/voltar.sql" "voltou"; retrato "$TMP/voltou"; igual "$TMP/real" "$TMP/voltou" "catálogo igual ao de antes"
+resumo "$TMP/voltou-resumos"; igual "$TMP/antes" "$TMP/voltou-resumos" "definição, dono, comentário e permissões iguais aos de antes"
 entra "$P/aplicar.sql" "aplicou outra vez"
 # O vigia mexido noutro ponto não prende a volta; mexido no trecho do pacote, prende.
 sql "alter function privado.verificar_saude() set statement_timeout = '7s'" > /dev/null
@@ -128,7 +137,32 @@ sql "alter function privado.verificar_saude() reset statement_timeout" > /dev/nu
 entra "$P/aplicar.sql" "aplicou de novo"
 sql "do \$m\$ begin execute replace(pg_get_functiondef('privado.verificar_saude()'::regprocedure), 'um por código', 'mexido'); end \$m\$" > /dev/null
 recusa "$P/voltar.sql" "voltar com o trecho do vigia mexido"
+# Cada recusa nova da volta: o que se muda depois de aplicar, o que a volta tem de dizer, e como se desfaz.
+recusa_da_volta() {
+  zerar_real; entra "$P/aplicar.sql" "aplicou ($4)"
+  sql "$1" > /dev/null
+  if psql_local < "$P/voltar.sql" > "$TMP/saida.log" 2>&1; then falhou "$4: a volta deveria recusar"
+  elif grep -q "$2" "$TMP/saida.log"; then ok "$4: a volta recusa"
+  else falhou "$4: falhou por outro motivo"; tail -3 "$TMP/saida.log" >&2; fi
+  [ -z "$3" ] || { sql "$3" > /dev/null; entra "$P/voltar.sql" "$4: desfeito, a volta passa"; }
+}
+recusa_da_volta "insert into privado.recurso_versao_minima(recurso, plataforma, versao_minima) values ('documento_profissional_obrigatorio', 'ios', '2.0')" \
+  "há versão mínima" "delete from privado.recurso_versao_minima where recurso = 'documento_profissional_obrigatorio'" "versão mínima posta depois"
+recusa_da_volta "update privado.recurso set ligado = true where chave = 'documento_profissional_obrigatorio'" \
+  "não está como o pacote deixou" "update privado.recurso set ligado = false where chave = 'documento_profissional_obrigatorio'" "recurso ligado"
+recusa_da_volta "alter table privado.identificador_documento add column de_outro_trabalho text" \
+  "privado.identificador_documento não está como esperado" "alter table privado.identificador_documento drop column de_outro_trabalho" "coluna de outra migração"
+recusa_da_volta "comment on function public.criar_conta(public.perfil_conta, text, text, date, text, text, text, text, text) is 'comentário de outro trabalho'" \
+  "public.criar_conta não está como esperado" "" "comentário posto depois"
+recusa_da_volta "revoke execute on function public.informar_documento(text) from authenticated" \
+  "public.informar_documento não está como esperado" "grant execute on function public.informar_documento(text) to authenticated" "permissão mudada depois"
+# O trecho do vigia repetido (a cópia em comentário): sem contar as vezes, o replace trocaria os dois.
+recusa_da_volta "do \$m\$ declare d text := pg_get_functiondef('privado.verificar_saude()'::regprocedure); i int; f int; t text; begin i := strpos(d, '  -- Alerta próprio para o limite'); f := i + strpos(substr(d, i), E'    end loop;\n  end;\n') + length(E'    end loop;\n  end;\n') - 1; t := substr(d, strpos(d, '    from privado.falha_execucao'), f - strpos(d, '    from privado.falha_execucao')); execute replace(d, t, t || E'/*\n' || t || E'*/\n'); end \$m\$" \
+  "uma vez só" "" "trecho do vigia repetido"
+recusa_da_volta "select vault.create_secret('chave-inventada-de-depois', 'documento_pepper')" \
+  "a entrada por documento está ligada" "select vault.update_secret(id, new_name => 'documento_pepper_desligada') from vault.secrets where name = 'documento_pepper'" "entrada ligada"
 echo "▸ 4. só com o que a base de destino tem, sem o resto da develop"
+zerar_real; entra "$P/aplicar.sql" "aplicou"
 if supabase db lint --local --workdir "$PILHA/real" --level warning --schema public,privado > "$TMP/lint.log" 2>&1 \
    && grep -q 'No schema errors found' "$TMP/lint.log"; then ok "nenhuma função aponta para o que não existe"
 else falhou "lint do pacote sobre a base de destino"; head -30 "$TMP/lint.log" >&2; fi

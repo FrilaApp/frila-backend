@@ -127,19 +127,43 @@ tocadas = sorted({n for v in ENTRAM for n, _, _ in funcoes(texto[v])})
 # As duas restrições que o pacote derruba e recria.
 RESTRICOES = ["public.estabelecimento.estabelecimento_documento_check",
               "privado.recurso_versao_minima.recurso_versao_minima_recurso"]
-OBJETOS = tocadas + [VIGIA] + RESTRICOES
+# As tabelas que o pacote cria e a volta derruba: confere a estrutura inteira, para não levar junto o que outra migração pôs.
+TABELAS = ["privado.identificador_documento", "privado.documento_reindexamento"]
+OBJETOS = tocadas + [VIGIA] + RESTRICOES + TABELAS
 
 
 def no_banco(n):
     """Resumo do que está no banco. Vale com search_path vazio, para os nomes saírem sempre por inteiro."""
+    if n in TABELAS:
+        return estrutura(n)
     if n in RESTRICOES:
         esquema, tabela, restricao = n.split(".")
         return (f"(select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint\n"
                 f"      where conrelid = '{esquema}.{tabela}'::regclass and conname = '{restricao}')")
     esquema, f = n.split(".")
-    um = "md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))"
+    # Definição, dono, comentário e permissões.
+    um = ("md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)\n"
+          "      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')\n"
+          "      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))")
     return (f"(select coalesce(string_agg({um}, ',' order by {um}), 'ausente') from pg_proc p\n"
             f"      where p.pronamespace = '{esquema}'::regnamespace and p.proname = '{f}')")
+
+
+def estrutura(n):
+    """Dono, RLS, comentários, permissões, colunas, restrições, índices, gatilhos e políticas de uma tabela."""
+    lista = lambda x: f"(select string_agg(a, ',' order by a) from unnest({x}::text[]) a)"
+    return f"""(select coalesce((select md5(concat_ws(' | ', pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
+      obj_description(c.oid, 'pg_class'), {lista('c.relacl')},
+      (select string_agg(concat_ws(':', t.attname, format_type(t.atttypid, t.atttypmod), t.attnotnull, t.attidentity, t.attgenerated,
+              pg_get_expr(d.adbin, d.adrelid), col_description(c.oid, t.attnum), {lista('t.attacl')}), ';' order by t.attname)
+         from pg_attribute t left join pg_attrdef d on d.adrelid = t.attrelid and d.adnum = t.attnum
+        where t.attrelid = c.oid and t.attnum > 0 and not t.attisdropped),
+      (select string_agg(conname || ' ' || pg_get_constraintdef(oid), ';' order by conname) from pg_constraint where conrelid = c.oid),
+      (select string_agg(pg_get_indexdef(indexrelid), ';' order by pg_get_indexdef(indexrelid)) from pg_index where indrelid = c.oid),
+      (select string_agg(pg_get_triggerdef(oid), ';' order by tgname) from pg_trigger where tgrelid = c.oid and not tgisinternal),
+      (select string_agg(concat_ws(':', polname, polcmd, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid), polroles::regrole[]), ';' order by polname)
+         from pg_policy where polrelid = c.oid)))
+    from pg_class c where c.oid = to_regclass('{n}')), 'ausente'))"""
 
 
 def consulta():
@@ -179,6 +203,28 @@ PREEXISTENCIA = """  if exists (select 1 from pg_attribute where attrelid = 'pri
     raise exception 'recusado (antes): o recurso documento_profissional_obrigatorio já existe';
   end if;
 """
+# Divergência que o conferir.sql mostra e que os resumos não pegam. Com chave no cofre, o aplicar reindexaria na hora.
+ANTES_DE_APLICAR = """  if exists (select 1 from vault.secrets where name in ('documento_pepper', 'documento_pepper_desligada')) then
+    raise exception 'recusado (antes): já há chave da entrada por documento no cofre; pare e apure de onde veio';
+  end if;
+  if exists (select 1 from vault.secrets where name in ('storage_url', 'storage_jwt_secret')) then
+    raise exception 'recusado (antes): há chave de envio de documento no cofre; pare e apure de onde veio';
+  end if;
+  if exists (select 1 from privado.verificacao_identidade) then
+    raise exception 'recusado (antes): há pedido de verificação de identidade; pare e apure de onde veio';
+  end if;
+"""
+# O que a volta apagaria sem ser do pacote, e a entrada ainda ligada.
+ANTES_DE_VOLTAR = """  if exists (select 1 from vault.secrets where name = 'documento_pepper') then
+    raise exception 'recusado (antes): a entrada por documento está ligada; rode desligar.sql antes';
+  end if;
+  if exists (select 1 from privado.recurso_versao_minima where recurso = 'documento_profissional_obrigatorio') then
+    raise exception 'recusado (antes): há versão mínima em privado.recurso_versao_minima para documento_profissional_obrigatorio; apague-a antes';
+  end if;
+  if not exists (select 1 from privado.recurso where chave = 'documento_profissional_obrigatorio' and not ligado) then
+    raise exception 'recusado (antes): o recurso documento_profissional_obrigatorio não está como o pacote deixou; desligue-o antes';
+  end if;
+"""
 GUARDA = "do $guarda$\ndeclare caminho text := current_setting('search_path');\nbegin\n"
 CONFERE = "do $confere$\ndeclare caminho text := current_setting('search_path');\nbegin\n"
 
@@ -203,7 +249,7 @@ GERADO = "-- Gerado por scripts/gerar-pacote-entrada-documento.py; não edite à
 
 def aplicar():
     s = "-- APLICAR o pacote. Uma transação só; recusa, sem escrever nada, se o banco não estiver como no ensaio.\n" + GERADO
-    s += CABECA + GUARDA + historico(ENTRAM, 0, "antes") + PREEXISTENCIA + exigir(0, "antes") + "end $guarda$;\n"
+    s += CABECA + GUARDA + historico(ENTRAM, 0, "antes") + ANTES_DE_APLICAR + PREEXISTENCIA + exigir(0, "antes") + "end $guarda$;\n"
     for v in ENTRAM:
         s += f"\n-- ═══ {por_versao[v]} (byte a byte) ═══\n" + texto[v].rstrip("\n") + "\n"
     s += "\n-- ═══ histórico ═══\ninsert into supabase_migrations.schema_migrations (version, name, statements) values\n"
@@ -243,8 +289,9 @@ def trechos_do_vigia():
 
 def exigir_trecho_do_vigia():
     """Na volta o vigia não é conferido inteiro: outra migração pode ter mexido em outro item dele. Basta o trecho do pacote."""
-    return (f"  if strpos(pg_get_functiondef('{VIGIA}()'::regprocedure), $novo${trechos_do_vigia()[1]}$novo$) = 0 then\n"
-            f"    raise exception 'recusado (antes): {VIGIA} não tem o trecho que o pacote pôs';\n  end if;\n")
+    return (f"  if (select length(f) - length(replace(f, t, '')) <> length(t)\n"
+            f"        from (select pg_get_functiondef('{VIGIA}()'::regprocedure) as f, $novo${trechos_do_vigia()[1]}$novo$::text as t) x) then\n"
+            f"    raise exception 'recusado (antes): {VIGIA} não tem, uma vez só, o trecho que o pacote pôs';\n  end if;\n")
 
 
 def repor_vigia():
@@ -257,9 +304,10 @@ def repor_vigia():
 
 def voltar():
     s = ("-- VOLTAR o pacote. Uma transação só.\n" + GERADO
-         + "-- Recusa se já houver CNPJ com letras cadastrado ou documento informado por alguém na própria conta.\n")
+         + "-- Recusa, antes da primeira mudança: entrada ligada; versão mínima ou recurso ligado; função, comentário, permissão ou\n"
+         + "-- tabela do pacote com mudança que não é dele; CNPJ com letras; documento informado por alguém na própria conta.\n")
     s += CABECA + GUARDA + historico(APAGAMENTO, 0, "antes", "do apagamento da casa com CPF")
-    s += historico(ENTRAM, len(ENTRAM), "antes") + exigir(1, "antes", fora=(VIGIA,)) + exigir_trecho_do_vigia()
+    s += historico(ENTRAM, len(ENTRAM), "antes") + exigir(1, "antes", fora=(VIGIA,)) + exigir_trecho_do_vigia() + ANTES_DE_VOLTAR
     s += """  if exists (select 1 from public.estabelecimento where documento !~ '^([0-9]{11}|[0-9]{14})$') then
     raise exception 'recusado: já há CNPJ com letras cadastrado; a restrição antiga não o aceita';
   end if;
