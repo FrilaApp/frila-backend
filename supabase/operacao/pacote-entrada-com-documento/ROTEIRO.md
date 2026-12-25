@@ -1,0 +1,125 @@
+# Pacote da entrada com CPF ou CNPJ
+
+**Aplicar, publicar a função, criar a chave e ligar nos apps são quatro atos separados, cada um com o seu ok. Criar a chave e
+ligar pedem um ok próprio de um sócio (ADR-004).** Aqui, "base de destino" é o banco em que o pacote vai ser aplicado.
+
+O desenho, os limites medidos e a regra da chave estão no `frila-docs`, `arquitetura/ADR-004-login-por-documento.md`.
+
+## O que tem
+| O quê | O que faz |
+|---|---|
+| 6 migrações, em `aplicar.sql`: `20261127041000`, `20261127051000`, `20261216120000`, `20261216153000`, `20261216170000`, `20261224280000` | A base da entrada por documento, desligada, com o limite de tentativas ao informar e a retirada pelo suporte. CNPJ com letras passa a ser aceito no cadastro da casa. |
+| função `autenticar-senha` | Aceita CPF ou CNPJ no lugar do e-mail. Sem a chave no cofre, responde 503 a documento, e o e-mail segue igual. |
+
+**Não tem o apagamento da casa com CPF que fica sem ninguém** (`20261223050000` e `20261223060000`): é outro trabalho, com
+condições próprias e sem volta. Este pacote não depende dele; ele depende deste, porque troca uma função daqui. Na base de destino, ele
+tem de levar junto a `20261224249000`: a `20261223050000` recria a exclusão da conta e apagaria o que a `20261224246000` pôs lá.
+
+As duas primeiras (tempo de reenvio do código) entram porque a `20261216153000` depende delas. Se ficassem
+para depois, a `20261127051000` desfaria a configuração nova do app. O tempo de reenvio continua em 60 segundos.
+
+**De onde vem.** Do pacote das 18 migrações (`frila-backend` #773, rascunho): vêm de lá o método (`gerar`,
+`conferir`, `ensaio`) e quase toda a volta. Aqui mudou: só as migrações deste assunto; a guarda olha a definição inteira e o dono de
+cada função, as duas restrições recriadas e o que o pacote cria, e não o total do histórico, porque outros pacotes entram antes; e há `desligar.sql` e `religar.sql`. **Se o #773 for aplicado
+antes,** o `conferir.sql` mostra o que já entrou, e este pacote recusa: meça de novo com a `main` em dia.
+
+## O que liga e o que desliga
+**No servidor, o interruptor é a chave `documento_pepper` no cofre.** A função não consulta
+`privado.recurso` antes de aceitar um documento: a linha `documento_profissional_obrigatorio` só decide se o cadastro
+exige CPF e o que o iPhone mostra. Consequências:
+- com a chave no cofre, a entrada por documento responde a quem chamar a função, mesmo com os apps desligados;
+- desligar para todos é `desligar.sql`: troca o nome da chave, sem apagar, e volta com `religar.sql`;
+- por plataforma, cada app tem a sua chave: iPhone, a linha acima, por versão mínima (e ela também torna o CPF
+  obrigatório, e por isso precisa ser separada antes de ligar); Android, `FRILA_LOGIN_DOCUMENTO` na montagem; web, `LOGIN_DOCUMENTO`.
+
+## Condições
+**Para o banco e a função, desligados:** ok de um sócio e cópia de segurança do dia.
+
+**Para criar a chave e ligar,** as condições estão no `frila-docs`, `juridico/entrada-com-cpf-cnpj.md`:
+
+| Nº | Condição | Situação neste pacote |
+|---|---|---|
+| 1 | CPF opcional nos apps, com "Agora não" | Fora do servidor. `documento_profissional_obrigatorio` fica **desligado**; nenhum passo daqui o liga. |
+| 2 | Política, Termos e página "Excluir conta" no mesmo dia | Texto pronto no `frila-docs`. |
+| 3 | O número digitado não fica em registro | Provado em banco local (#822, `scripts/prova-documento-fora-dos-registros.ts`). Na base de destino, conferir as linhas `registro do banco` do `conferir.sql`: `log_statement` em `none` ou `ddl`; as durações `log_min_duration_*` em `-1`; `log_parameter_max_length_on_error` em `0`; `auto_explain.log_min_duration` em `-1` ou `10000` ou mais; `pgaudit.log` em `none`; e `prazo por comando` de `authenticated` e `authenticator` em `8s`, menor que o do registro de comando lento. **Diferente: não crie a chave.** |
+| 4 e 5 | O suporte retira o documento, também o contestado | Neste pacote (`20261224280000`). |
+| 6 | Limite de tentativas ao informar o documento | Neste pacote, a mesma migração. |
+| 7 | Teste do legítimo interesse, registro das operações e formulários das lojas | No `frila-docs`. |
+
+**A função é a da `develop`,** com o prazo de 8 segundos por comando ao banco (#822).
+
+Faltam também as condições técnicas do ADR-004, seção "Antes de ligar", e esta, achada na revisão: com a chave no cofre, duas
+pessoas gravadas **direto no banco** na equipe da mesma casa, ao mesmo tempo, fazem uma das gravações falhar (`23505`, no
+gatilho da `20261216153000`). O convite do app passa pela trava da casa. Consertar o gatilho antes de ligar.
+
+## Passos
+Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOKEN` só na memória da sessão.
+`source scripts/pg-sem-senha.sh`; "rodar" é `psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1 -f <arquivo>`.
+`P=supabase/operacao/pacote-entrada-com-documento`.
+
+1. **Medir e ensaiar.** `git fetch`; conferir em `JA_NO_DESTINO` (`scripts/gerar-pacote-entrada-documento.py`) as
+   migrações que a base de destino tem e a `main` não; rodar o ensaio. Se os resumos mudaram, rodar com `PACOTE_MEDIR=1`,
+   revisar a diferença e commitar.
+2. **Cópia de segurança do dia,** com sucesso.
+3. **Antes:** rodar `conferir.sql` e guardar a saída. Esperado: `0 de 6`; nenhum objeto `DIFERENTE`, todos `antes`;
+   as três linhas de chaves e de verificação de identidade em `0`.
+   **Qualquer `DIFERENTE`: pare,** meça de novo com a `main` em dia e repita o ensaio.
+4. **Banco:** rodar `aplicar.sql`. Tem de sair sem erro; se recusar, nada foi gravado. Ele recusa também se a coluna ou o
+   recurso que cria já existirem. Rodar `conferir.sql`: `6 de 6` e todos `depois`.
+5. **Função.** Baixar a que está publicada (`supabase functions download autenticar-senha --project-ref <ref> --use-api
+   --workdir <pasta de volta>`), anotar versão e `verify_jwt` (é `false`) e ler a diferença para a deste ramo. Pode vir
+   junto o prazo de 10 segundos por chamada ao serviço de contas. Publicar só ela, com o nome escrito:
+   `supabase functions deploy autenticar-senha --project-ref <ref> --use-api`. Sem o nome, a ferramenta publica todas.
+6. **Prova sem a chave,** com conta criada para isso: senha errada, aparelho novo com código, aparelho lembrado e sair,
+   no iPhone e na web. **Não invente número de CPF ou CNPJ para provar:** o que não é documento a função recusa com 422, e o
+   503 da entrada sem a chave é provado no ensaio.
+7. **PR espelho** das migrações aplicadas para a `main`, com os testes que mudam junto.
+
+### Ligar (outro ato; não faz parte deste pacote)
+1. Criar a chave `documento_pepper` no cofre da base de destino, uma vez, gerada sem aparecer na tela, com cópia no cofre de
+   senhas da equipe **antes** de gravar. O passo a passo é o do #773, seção "`documento_pepper`". Nunca criar `storage_url`
+   nem `storage_jwt_secret`: são da verificação de identidade, que continua sem uso.
+2. `select privado.reindexar_documentos_estabelecimento();` tem de responder `t`.
+3. `conferir.sql`: chave `1`; chaves de envio `0`; pedidos de verificação `0`.
+4. Prova com contas criadas para isso, com o documento que um sócio decidir, nunca um inventado; depois, os apps, um de cada
+   vez.
+
+## Volta
+| Situação | O que fazer |
+|---|---|
+| A entrada por documento deu problema | `desligar.sql`. É na hora, e o e-mail não muda. |
+| A função deu problema no e-mail | Publicar de novo a pasta guardada no passo 5. A função antiga funciona com o pacote aplicado. |
+| Desfazer o banco | `voltar.sql`. Recusa se o apagamento da casa com CPF já tiver entrado, ou se outra migração tiver mudado alguma das funções. A função nova pode ficar: sem a base, responde 503 a documento. |
+
+As voltas recusam, sem escrever nada, quando perderiam dado.
+
+## O que não tem volta
+1. **A chave.** Perdida ou trocada, os documentos informados pelas contas não são mais reconhecidos, e não há como
+   recalcular: cada pessoa teria de informar de novo. O das casas é refeito pela reindexação.
+2. **O código calculado de cada documento.** Assim que a chave existe, o servidor passa a guardar um por pessoa da equipe
+   de cada casa. Tirar a tabela é possível, mas ele fica nas cópias de segurança até elas vencerem.
+3. **Documento informado por alguém na própria conta.** A volta recusa enquanto houver um. Apagar é decisão à
+   parte.
+4. **CNPJ com letras já cadastrado.** A regra antiga não o aceita, e a volta recusa.
+
+## Ensaio
+Numa pilha local só sua (outro `project_id`, outras portas), com `supabase/` copiado deste ramo:
+```bash
+./scripts/ensaio-pacote-entrada-documento.sh <pasta da pilha>
+```
+Ele monta a base de destino com a `main` e o `JA_NO_DESTINO`, mede os resumos, prova as recusas (função com atributo
+diferente, coluna e recurso que já existem, segunda rodada), aplica, volta com o catálogo igual ao de antes, reaplica, roda os
+testes do documento só com o que a base de destino tem, liga, desliga e religa, aplica por cima o que falta da `develop` e roda
+os testes do banco.
+
+A entrada por documento é exercitada no ensaio com um texto obviamente falso e a validação **simulada**, dentro de uma transação
+desfeita. O pacote não leva essa troca, e o `--conferir` reprova um arquivo que a leve.
+
+**Entrar com e-mail e senha** (`scripts/prova-entrada-email-senha.ts`, por HTTP): senha errada, aparelho novo com código,
+aparelho lembrado, cadastro sem documento, leitura da conta e a recusa do que não é documento.
+
+## Sem prova
+A base de destino não foi lida para este pacote. A função publicada não foi comparada com a deste ramo. Nenhum app de verdade
+foi usado. A entrada com um CPF ou CNPJ válido **não** é provada por este pacote: nem por HTTP (a função confere o dígito), nem
+no ensaio (a validação é simulada). Os limites e o custo da entrada por documento, medidos para o ADR-004, não se refazem aqui;
+o script de medição volta quando houver um documento de teste que a função aceite sem ser de ninguém.
