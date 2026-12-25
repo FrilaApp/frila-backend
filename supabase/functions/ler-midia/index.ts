@@ -19,6 +19,7 @@
 // token. Nada de token ou caminho em log: só o evento, o status e o midia_id.
 
 import postgres from "npm:postgres@3.4.4";
+import { sanitizarJpeg } from "../_shared/jpeg.ts";
 
 export const BUCKET = "midia-perfil";
 /** A miniatura tem 320 px (moderar-midia); acima disto algo está errado e nada é servido. */
@@ -212,6 +213,17 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   if (corpo === null || !ehJpeg(corpo)) {
     registrar({ evento: "ler_midia_storage_falhou", motivo: corpo === null ? "tamanho" : "formato", midia_id: midiaId });
     return resposta(502, "storage_indisponivel");
+  }
+
+  // O arquivo enviado pode trazer localização e outros metadados: a equipe só recebe a cópia sem eles, feita aqui, sem mexer no
+  // que está guardado. Se não dá para limpar, nada sai.
+  if (daEquipe) {
+    const limpo = sanitizarJpeg(corpo);
+    if (!limpo.ok) {
+      registrar({ evento: "ler_midia_recusado", motivo: "formato", midia_id: midiaId });
+      return resposta(404, "nao_encontrado");
+    }
+    corpo = limpo.sanitizado;
   }
 
   registrar({ evento: "ler_midia_servida", midia_id: midiaId, bytes: corpo.byteLength });

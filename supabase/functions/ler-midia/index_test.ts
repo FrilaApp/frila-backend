@@ -33,6 +33,21 @@ function resolvedor(m: Mundo, caminho: string | null = MINIATURA) {
   };
 }
 
+/** APP1 com localização de mentira: é o que não pode chegar à equipe. */
+const SEGMENTO_EXIF = (() => {
+  const texto = new TextEncoder().encode("Exif\0\0localizacao-sintetica");
+  return new Uint8Array([0xff, 0xe1, 0, texto.length + 2, ...texto]);
+})();
+
+/** Um JPEG de 16×16 com metadados e `dados` bytes de imagem. */
+function jpegEnviado(dados: number): Uint8Array {
+  const antes = [0xff, 0xd8, ...SEGMENTO_EXIF, 0xff, 0xc0, 0, 11, 8, 0, 16, 0, 16, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0];
+  const corpo = new Uint8Array(dados + SEGMENTO_EXIF.length);
+  corpo.set(antes);
+  corpo.set([0xff, 0xd9], corpo.length - 2);
+  return corpo;
+}
+
 function storageFalso(m: Mundo, opcoes: { status?: number; corpo?: Uint8Array; tamanho?: string } = {}): typeof fetch {
   return (async (entrada: RequestInfo | URL, init?: RequestInit) => {
     const url = String(entrada);
@@ -140,12 +155,12 @@ Deno.test("ler-midia: o banco recusa (token adivinhado, token de outra mídia, s
 });
 
 Deno.test("ler-midia: só o link marcado da equipe serve o arquivo enviado, até o teto do envio", async () => {
-  const corpo = new Uint8Array(LIMITE_BYTES + 10).fill(0);
-  corpo.set([0xff, 0xd8, 0xff]);
+  const corpo = jpegEnviado(LIMITE_BYTES + 10);
   const m = mundo();
   const r = await handler(pedido(), deps(m, { resolverLink: resolvedor(m, `equipe:perfil/${MIDIA}.jpg`), fetchFn: storageFalso(m, { corpo }) }));
   assertEquals(r.status, 200);
-  assertEquals((await r.arrayBuffer()).byteLength, corpo.length);
+  // Sai a cópia sem os metadados: o resto, byte a byte.
+  assertEquals((await r.arrayBuffer()).byteLength, corpo.length - SEGMENTO_EXIF.length);
 
   for (const caminho of [`equipe:perfil/${MIDIA}_thumb.jpg`, `equipe:outra/${MIDIA}.jpg`, "equipe:perfil/../x.jpg", "equipe:"]) {
     const n = mundo();
@@ -160,6 +175,23 @@ Deno.test("ler-midia: só o link marcado da equipe serve o arquivo enviado, até
   );
   assertEquals(grande.status, 502);
   await grande.body?.cancel();
+});
+
+Deno.test("ler-midia: a equipe nunca recebe os metadados do arquivo enviado, e o que não dá para limpar não sai", async () => {
+  const m = mundo();
+  const r = await handler(pedido(), deps(m, { resolverLink: resolvedor(m, `equipe:perfil/${MIDIA}.jpg`), fetchFn: storageFalso(m, { corpo: jpegEnviado(64) }) }));
+  assertEquals(r.status, 200);
+  const servido = new TextDecoder("latin1").decode(await r.arrayBuffer());
+  assert(!servido.includes("Exif") && !servido.includes("localizacao-sintetica"));
+  assertEquals(Number(r.headers.get("content-length")), servido.length);
+
+  // Cortado no meio, não há como afirmar o que sobraria.
+  for (const corpo of [jpegEnviado(64).subarray(0, 40), new Uint8Array([0xff, 0xd8, 0xff, 0, 0, 0])]) {
+    const n = mundo();
+    const recusa = await handler(pedido(), deps(n, { resolverLink: resolvedor(n, `equipe:perfil/${MIDIA}.jpg`), fetchFn: storageFalso(n, { corpo }) }));
+    assertEquals(recusa.status, 404);
+    assert(!(await recusa.text()).includes("sintetica"));
+  }
 });
 
 Deno.test("ler-midia: caminho do banco que não é a miniatura de perfil/ é recusado (o original nunca sai)", async () => {

@@ -229,16 +229,17 @@ with r as materialized (
   select privado.operacao_registrar_pedido_de_foto(:'usuario'::uuid, (:'chegou')::timestamp at time zone 'America/Sao_Paulo', :'operador'::uuid, nullif(:'casa', '')::uuid) as j
 )
 select jsonb_pretty(j - 'responda_assim')
-       || coalesce(E'\n\nResponda ao e-mail exatamente assim:\n\n' || (j ->> 'responda_assim')
-                   || E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>', '')
+       || coalesce(E'\n\nResponda ao e-mail exatamente assim:\n\n' || (j ->> 'responda_assim'), '')
+       || coalesce(E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>',
+                   '')
   from r;
 SQL
     ;;
 
   foto-respondida)
     psql -qtA -v pedido="${2:?pedido}" -v quando="${3:?data e hora em que a resposta saiu}" -v operador="${4:?operador}" <<'SQL'
-select privado.operacao_registrar_resposta_de_foto(:'pedido'::uuid, (:'quando')::timestamp at time zone 'America/Sao_Paulo', :'operador'::uuid) \g /dev/null
-select 'Resposta registrada.';
+select case when privado.operacao_registrar_resposta_de_foto(:'pedido'::uuid, (:'quando')::timestamp at time zone 'America/Sao_Paulo', :'operador'::uuid)
+            then 'Resposta registrada.' else 'Este pedido já tinha resposta registrada: o prazo conta da primeira, e nada mudou.' end;
 SQL
     ;;
 

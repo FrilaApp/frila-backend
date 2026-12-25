@@ -147,7 +147,8 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 | Resposta | O que fazer |
 | --- | --- |
 | `na_fila_da_equipe` | O arquivo está guardado. Decida (abaixo) e responda ao e-mail. |
-| `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam dela. |
+| `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam da primeira resposta, e registrar de novo devolve `false` sem mudar o prazo. |
+| `reenvio_ja_concedido` | Essa recusa já deu a foto de volta uma vez, ou a foto recusada entrou por essa concessão. O comando imprime a resposta: envie esse texto. |
 | `sem_recusa_no_prazo` | Não há recusa nas 24 horas antes da chegada do e-mail. |
 | `decisao_de_denuncia` | A foto saiu por uma denúncia: a contestação é pelo app. |
 | `ja_decidida_por_pessoa` | Uma pessoa já decidiu essa foto. A decisão é final. |
@@ -169,6 +170,8 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 - `resolva_o_caso`: há denúncia aberta ou caso separado sobre a foto. Resolva o caso primeiro. Não diga nada disso a quem pediu.
 - `O arquivo já tinha sido apagado quando a denúncia chegou.`: não há o que ver; siga o caso.
 - Aprovada, a foto entra no perfil quando a fila roda, em alguns minutos.
+- Aberta ou pedida ao suporte, a foto é de uma pessoa: a conferência automática não a aprova, não a recusa e não a encerra mais.
+- O link mostra o arquivo sem localização e outros metadados. Se o arquivo não dá para ler, ele não abre, e a fila da pessoa o encerra como formato inválido: não conta como decisão, e quem tinha a concessão de reenvio pode mandar outra foto no prazo que resta.
 
 O registro (quando, quem, origem, decisão, motivo e nota) fica 5 anos, sem a foto, também depois de a conta ser excluída.
 

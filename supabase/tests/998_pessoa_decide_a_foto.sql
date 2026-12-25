@@ -5,7 +5,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-998';
-select plan(79);
+select plan(101);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99800000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
@@ -327,9 +327,9 @@ select pg_temp.poe(560, 46, 'aprovada');
 -- Uma linha válida com as colunas do caso trocadas; devolve o código do erro, ou "entrou".
 create function pg_temp.grava(troca jsonb) returns text language plpgsql as $$
 begin
-  insert into privado.revisao_de_foto
-  select * from jsonb_populate_record(null::privado.revisao_de_foto,
-    jsonb_build_object('id', gen_random_uuid(), 'usuario_id', pg_temp.id(46), 'origem', 'suporte', 'pedida_em', privado.agora(), 'registrada_em', privado.agora()) || troca);
+  insert into privado.revisao_de_foto (midia_id, usuario_id, origem, pedida_em, decisao, motivo, nota, decidida_em, recusa_de)
+  select c.midia_id, pg_temp.id(46), coalesce(c.origem, 'suporte'), privado.agora(), c.decisao, c.motivo, c.nota, c.decidida_em, c.recusa_de
+    from jsonb_to_record(troca) as c (midia_id uuid, origem text, decisao text, motivo text, nota text, decidida_em timestamptz, recusa_de uuid);
   return 'entrou';
 exception when others then
   return sqlstate;
@@ -344,6 +344,107 @@ select is(array[pg_temp.grava(jsonb_build_object('midia_id', pg_temp.id(560))), 
           array['entrou', '23505'], 'I6 um pedido aberto por foto');
 select is(array[pg_temp.grava('{"origem": "suporte_sem_arquivo"}'), pg_temp.grava('{"origem": "suporte_sem_arquivo"}')],
           array['entrou', '23505'], 'I7 uma marca da próxima foto por conta');
+
+-- ── J. A foto que passou para a pessoa só o caminho da pessoa muda ────────────
+select pg_temp.agora('2027-11-01 10:00:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), 'profissional', 'Conta sintética zq', 'c998-' || n || '@frila.test', '1990-01-01', '2026-11-13', '2027-01-01'
+  from unnest(array[47, 48, 49, 50, 51, 52, 53, 54]) n;
+insert into public.profissional (id, usuario_id, ponto_base)
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[47, 48, 49, 50, 51, 52, 53, 54]) n;
+-- Quantas linhas a conferência automática conseguiu mudar.
+create function pg_temp.automatica(m int, para text) returns int language plpgsql as $$
+declare n int;
+begin
+  update privado.midia set estado = para, atualizado_em = privado.agora() where id = pg_temp.id(m) and estado = 'em_analise';
+  get diagnostics n = row_count;
+  return n;
+end $$;
+select pg_temp.poe(647, 47, 'aprovada');
+select pg_temp.poe(547, 47); select pg_temp.recusar(547); select pg_temp.pedir_nova(547);
+select pg_temp.abrir(547) \g /dev/null
+select is(array[pg_temp.automatica(547, 'aprovada'), pg_temp.automatica(547, 'recusada'), pg_temp.automatica(547, 'nao_publicada')], array[0, 0, 0],
+          'J1 aberta pela equipe: a conferência automática não aprova, não recusa e não encerra');
+select is(array[pg_temp.foto(547), pg_temp.foto(647)], array['em_analise', 'aprovada'], 'J2 a foto segue esperando, e a anterior segue no ar');
+select pg_temp.decidir(547, 'aprovar') \g /dev/null
+select is(array[pg_temp.automatica(547, 'recusada'), (pg_temp.foto(547) = 'em_analise')::int], array[0, 1],
+          'J3 aprovada e ainda não publicada: a automática também não a recusa');
+select is(privado.publicar_foto_decidida(pg_temp.id(547)), 'publicada', 'J4 e o caminho da pessoa publica');
+select is(array[pg_temp.foto(547), pg_temp.foto(647)], array['aprovada', 'removida'], 'J5 só então a anterior sai');
+-- Quem é dono apagar continua valendo.
+select pg_temp.poe(548, 48); select pg_temp.recusar(548); select pg_temp.pedir_nova(548);
+select pg_temp.abrir(548) \g /dev/null
+select is(pg_temp.automatica(548, 'removida'), 1, 'J6 apagar a foto continua valendo');
+-- Encerrar em lote com a moderação parada deixa a da pessoa como está.
+select pg_temp.poe(549, 49); select pg_temp.recusar(549); select pg_temp.pedir_nova(549);
+select pg_temp.abrir(549) \g /dev/null
+update privado.moderacao_controle set parada = true, parada_motivo = 'manual';
+select is(array[privado.encerrar_fotos_presas(array[pg_temp.id(549)]), (pg_temp.foto(549) = 'em_analise')::int], array[0, 1],
+          'J7 o encerramento em lote pula a da pessoa, sem erro');
+update privado.moderacao_controle set parada = false;
+-- O link de quem abriu deixa de servir se a pessoa virou membro da casa da foto.
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(33), 'Casa Sintética 998 D', '99999999999', 'food_service', 'Rua Sintética 998', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(55), 'contratante', 'Conta sintética zq', 'c998-55@frila.test', '1990-01-01', '2026-11-13', '2027-01-01'),
+       (pg_temp.id(56), 'contratante', 'Equipe sintética zq', 'c998-56@frila.test', '1990-01-01', '2026-11-13', '2027-01-01');
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(56));
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(55), pg_temp.id(33), 'administrador');
+select pg_temp.poe(555, 55, 'em_analise', pg_temp.id(33)); select pg_temp.recusar(555); select pg_temp.pedir_nova(555);
+select pg_temp.abrir(555, 56) \g /dev/null
+select is(privado.caminho_para_a_equipe(pg_temp.id(555), pg_temp.id(56)), 'equipe:perfil/998-555.jpg', 'J8 quem abriu vê');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(56), pg_temp.id(33), 'administrador');
+select is(privado.caminho_para_a_equipe(pg_temp.id(555), pg_temp.id(56)), null, 'J9 virou membro da casa: o link não serve');
+
+-- ── K. O reenvio se concede uma vez, e o arquivo que não serve não gasta a decisão ──
+select pg_temp.agora('2027-12-01 10:00:00');
+select pg_temp.poe(550, 50); select pg_temp.recusar(550);
+select pg_temp.agora('2027-12-02 11:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+create temp table k1 as select pg_temp.pedido(50, '2027-12-02 09:00:00')::jsonb as j;
+select pg_temp.agora('2027-12-03 12:00:00');
+select is(privado.operacao_registrar_resposta_de_foto((select (j ->> 'pedido_id')::uuid from k1), '2027-12-03 11:00:00+00', pg_temp.id(20)), true,
+          'K1 a primeira resposta vale');
+select pg_temp.agora('2027-12-05 12:00:00');
+select is(array[privado.operacao_registrar_resposta_de_foto((select (j ->> 'pedido_id')::uuid from k1), '2027-12-05 11:00:00+00', pg_temp.id(20))::text,
+                (select to_char(vale_ate at time zone 'UTC', 'DD HH24:MI') from privado.revisao_de_foto where id = (select (j ->> 'pedido_id')::uuid from k1))],
+          array['false', '10 11:00'], 'K2 registrar outra vez não estende o prazo');
+select is(pg_temp.enviar(50, 'marcada'), 'em_analise', 'K3 a foto enviada pela marca vai à pessoa');
+-- O arquivo dela não serve.
+select is(privado.recusar_foto_da_pessoa((select id from nova where k = 'marcada'), 'formato_invalido', 'formato_invalido'), 'recusada', 'K4 sai como formato inválido');
+select is((select array[m.estado, m.motivo_codigo, to_char(m.expurgo_ate at time zone 'UTC', 'DD HH24:MI')] from privado.midia m where m.id = (select id from nova where k = 'marcada')),
+          array['recusada', 'formato_invalido', '06 12:00'], 'K5 com 24 horas de prazo do arquivo');
+select is((select count(*)::int from privado.revisao_de_foto where midia_id = (select id from nova where k = 'marcada') and (decisao is not null or encerrada_em is null)), 0,
+          'K6 sem decisão registrada, e o pedido dela encerrado');
+select is((select array_agg(concat_ws(' ', to_char(vale_ate at time zone 'UTC', 'DD HH24:MI'), (recusa_de is null)::text)) from privado.revisao_de_foto
+            where usuario_id = pg_temp.id(50) and midia_id is null and encerrada_em is null), array['10 11:00 true'], 'K7 a marca volta, com o mesmo prazo');
+select is(pg_temp.enviar(50, 'valida'), 'em_analise', 'K8 e a próxima foto vai à pessoa');
+select is(pg_temp.filas_de('valida'), array[0, 1], 'K9 pela fila da pessoa');
+-- Usada, a marca não se repete: a pessoa apaga a foto nova e escreve de novo sobre a mesma recusa.
+update privado.midia set estado = 'removida' where id = (select id from nova where k = 'valida');
+select is(pg_temp.pedido(50, '2027-12-02 09:00:00')::jsonb ->> 'resultado', 'reenvio_ja_concedido', 'K10 a mesma recusa não dá outra marca');
+-- Vencida sem uso, também não.
+select pg_temp.poe(551, 51); select pg_temp.recusar(551);
+select pg_temp.agora('2027-12-06 13:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+select pg_temp.pedido(51, '2027-12-05 13:00:00') \g /dev/null
+select pg_temp.agora('2027-12-20 10:00:00');
+select is(array[pg_temp.pedido(51, '2027-12-05 13:00:00')::jsonb ->> 'resultado',
+                (select count(*)::text from privado.revisao_de_foto where usuario_id = pg_temp.id(51))], array['reenvio_ja_concedido', '1'],
+          'K11 vencida a marca, o mesmo e-mail não cria outra');
+-- A foto que entrou por uma marca e saiu sem decisão não gera outra marca.
+select pg_temp.poe(552, 52); select pg_temp.recusar(552);
+select pg_temp.agora('2027-12-21 11:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+select pg_temp.pedido(52, '2027-12-21 09:00:00') \g /dev/null
+select pg_temp.agora('2027-12-27 10:00:00');
+select pg_temp.enviar(52, 'da_marca') \g /dev/null
+select privado.recusar_foto_da_pessoa((select id from nova where k = 'da_marca'), 'formato_invalido', 'formato_invalido') \g /dev/null
+select pg_temp.agora('2027-12-28 11:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+select is(pg_temp.pedido(52, '2027-12-28 09:00:00')::jsonb ->> 'resultado', 'reenvio_ja_concedido', 'K12 a foto enviada por uma marca não gera outra');
+select is(array[pg_temp.grava(jsonb_build_object('recusa_de', pg_temp.id(999))), pg_temp.grava(jsonb_build_object('recusa_de', pg_temp.id(999), 'origem', 'nova_analise'))],
+          array['entrou', '23505'], 'K13 uma recusa, uma marca');
 
 select * from finish();
 rollback;

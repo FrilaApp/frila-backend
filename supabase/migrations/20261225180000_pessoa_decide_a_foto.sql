@@ -61,11 +61,14 @@ create table privado.revisao_de_foto (
   decidida_em        timestamptz,
   encerrada_em       timestamptz,
   publicada_em       timestamptz,
+  recusa_de          uuid,
   constraint revisao_de_foto_decidida check ((decisao is null) = (decidida_em is null))
 );
 comment on table privado.revisao_de_foto is
   'O pedido e a decisão de uma pessoa sobre uma foto: quando, quem, origem, decisão e motivo, sem a foto. Fica 5 anos.';
 create unique index revisao_de_foto_aberta on privado.revisao_de_foto (midia_id) where decisao is null and encerrada_em is null;
+-- Cada recusa dá a marca uma vez.
+create unique index revisao_de_foto_recusa on privado.revisao_de_foto (recusa_de) where recusa_de is not null;
 create unique index revisao_de_foto_marca on privado.revisao_de_foto (coalesce(estabelecimento_id, usuario_id))
   where origem = 'suporte_sem_arquivo' and midia_id is null and encerrada_em is null;
 alter table privado.revisao_de_foto enable row level security;
@@ -79,6 +82,38 @@ create table privado.revisao_de_foto_abertura (
 comment on table privado.revisao_de_foto_abertura is 'Quem abriu a foto para decidir, e quando.';
 alter table privado.revisao_de_foto_abertura enable row level security;
 revoke all on privado.revisao_de_foto_abertura from public, anon, authenticated, service_role;
+
+-- A foto é da pessoa: há pedido aberto sem decisão, ou aprovação ainda não publicada. Só o caminho da pessoa muda o estado dela.
+create function privado.foto_e_da_pessoa(p_midia uuid)
+returns boolean language sql security definer set search_path to '' as $$
+  select exists (select 1 from privado.revisao_de_foto r
+                  where r.midia_id = p_midia and r.encerrada_em is null
+                    and (r.decisao is null or (r.decisao = 'aprovada' and r.publicada_em is null)))
+$$;
+
+-- A conferência automática não decide o que já é de uma pessoa: a mudança não acontece, e quem a pediu lê que nada mudou.
+create function privado.deixar_foto_com_a_pessoa()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  if privado.foto_e_da_pessoa(old.id) then
+    return null;
+  end if;
+  return new;
+end $$;
+create trigger midia_da_pessoa before update of estado on privado.midia
+  for each row when (old.estado = 'em_analise' and new.estado in ('aprovada', 'recusada', 'nao_publicada'))
+  execute function privado.deixar_foto_com_a_pessoa();
+
+-- Há quem esperar: a conta existe, ou a casa da foto tem alguém.
+create function privado.foto_tem_conta(p_midia uuid)
+returns boolean language sql security definer set search_path to '' as $$
+  select exists (
+    select 1 from privado.midia m
+     where m.id = p_midia
+       and (m.estabelecimento_id is null and exists (select 1 from public.usuario u where u.id = m.dono_usuario_id and u.estado <> 'anonimizada')
+            or exists (select 1 from public.membro_estabelecimento x join public.usuario u on u.id = x.usuario_id
+                        where x.estabelecimento_id = m.estabelecimento_id and u.estado <> 'anonimizada')))
+$$;
 
 -- Da equipe, ativa, que não é o dono nem membro da casa da foto.
 create function privado.exigir_equipe_da_foto(p_operador uuid, p_usuario uuid, p_estabelecimento uuid)
@@ -197,8 +232,12 @@ begin
       v_id := null;
     end if;
     if v_id is null then
-      insert into privado.revisao_de_foto (usuario_id, estabelecimento_id, origem, pedida_em, registrada_por, vale_ate)
-      values (v_usuario, v_casa, 'suporte_sem_arquivo', v_chegou, operacao_registrar_pedido_de_foto.operador_id, privado.agora() + interval '7 days')
+      -- A marca se dá uma vez: nem de novo pela mesma recusa, nem pela foto que entrou por uma marca.
+      if exists (select 1 from privado.revisao_de_foto r where r.recusa_de = v_m.id or (r.midia_id = v_m.id and r.origem = 'suporte_sem_arquivo')) then
+        return jsonb_build_object('resultado', 'reenvio_ja_concedido', 'responda_assim', 'Recebemos o seu pedido. A revisão dessa recusa já foi dada, e ela vale uma vez só. Você pode mandar outra foto pelo app quando quiser.');
+      end if;
+      insert into privado.revisao_de_foto (usuario_id, estabelecimento_id, origem, pedida_em, registrada_por, vale_ate, recusa_de)
+      values (v_usuario, v_casa, 'suporte_sem_arquivo', v_chegou, operacao_registrar_pedido_de_foto.operador_id, privado.agora() + interval '7 days', v_m.id)
       returning id into v_id;
     end if;
     return jsonb_build_object('resultado', 'arquivo_ja_apagado', 'pedido_id', v_id, 'responda_assim', 'Recebemos o seu pedido de revisão, mas o arquivo da foto já tinha sido apagado. Se quiser continuar, mande a foto de novo pelo app em até 7 dias. Uma pessoa da equipe vai olhar e decidir, sem a conferência automática. Não mande foto com nudez ou violência: nesse caso, a recusa fica mantida.');
@@ -247,8 +286,9 @@ begin
      set respondida_em = operacao_registrar_resposta_de_foto.respondida_em,
          vale_ate = case when r.origem = 'suporte_sem_arquivo' and r.midia_id is null and r.encerrada_em is null
                          then operacao_registrar_resposta_de_foto.respondida_em + interval '7 days' else r.vale_ate end
-   where r.id = v_r.id;
-  return true;
+   where r.id = v_r.id and r.respondida_em is null;
+  -- Falso: a resposta já estava registrada, e o prazo conta da primeira.
+  return found;
 end $$;
 
 -- A próxima foto da conta marcada vai direto à pessoa. A marca some ao usar.
@@ -283,7 +323,8 @@ declare
 begin
   perform privado.exigir_conta_da_foto(v_midia);
   perform privado.travar_conteudo('foto_perfil', v_midia);
-  select * into v_m from privado.midia m where m.id = v_midia;
+  -- A linha travada: a conferência automática em voo espera, e depois lê que a foto é da pessoa.
+  select * into v_m from privado.midia m where m.id = v_midia for no key update;
   if not found then
     perform public.erro(404, 'nao_encontrado', 'midia_id');
   end if;
@@ -328,6 +369,8 @@ returns text language sql stable security definer set search_path to '' as $$
     join privado.revisao_de_foto r on r.midia_id = m.id and r.decisao is null and r.encerrada_em is null
    where m.id = p_midia and m.estado = 'em_analise' and r.analise_por = p_operador and r.analise_ate > privado.agora()
      and exists (select 1 from privado.conta_equipe c where c.usuario_id = p_operador)
+     and m.dono_usuario_id <> p_operador
+     and not exists (select 1 from public.membro_estabelecimento x where x.estabelecimento_id = m.estabelecimento_id and x.usuario_id = p_operador)
 $$;
 
 -- A nota é curta e não cita pessoa, caso nem protocolo.
@@ -451,6 +494,9 @@ begin
     update privado.revisao_de_foto r set decisao = null, motivo = null, nota = null, decidida_por = null, decidida_em = null where r.id = v_r;
     return 'caso';
   end if;
+  -- Aprovada e publicada são coisas diferentes: entre uma e outra a decisão pode se desfazer, ou a foto ser trocada. Gravada
+  -- antes do estado, a hora da publicação tira a foto da espera pela pessoa.
+  update privado.revisao_de_foto r set publicada_em = privado.agora() where r.id = v_r;
   for v_id in
     select m.id from privado.midia m
      where m.tipo = 'foto_perfil' and m.estado = 'aprovada' and m.dono_tipo = v_m.dono_tipo and m.id <> p_midia
@@ -463,9 +509,46 @@ begin
   update privado.midia m
      set estado = 'aprovada', motivo_recusa = null, motivo_codigo = null, expurgo_ate = null, recusa_expurgo_ate = null, atualizado_em = privado.agora()
    where m.id = p_midia;
-  -- Aprovada e publicada são coisas diferentes: entre uma e outra a decisão pode se desfazer, ou a foto ser trocada.
-  update privado.revisao_de_foto r set publicada_em = privado.agora() where r.id = v_r;
   return 'publicada';
+end $$;
+
+-- O arquivo da foto que espera a pessoa não serve: ela sai como a conferência a recusaria, sem decisão registrada. Se veio de
+-- uma marca de reenvio, a marca volta a esperar no prazo que resta.
+create function privado.recusar_foto_da_pessoa(p_midia uuid, p_codigo text, p_motivo text)
+returns text language plpgsql security definer set search_path to '' as $$
+declare
+  v_m privado.midia%rowtype;
+  v_r privado.revisao_de_foto%rowtype;
+begin
+  if not exists (select 1 from privado.midia m where m.id = p_midia and privado.travar_conta_da_foto(m.dono_usuario_id, m.estabelecimento_id)) then
+    return 'mudou';
+  end if;
+  perform privado.travar_conteudo('foto_perfil', p_midia);
+  select * into v_m from privado.midia m where m.id = p_midia for no key update;
+  select * into v_r from privado.revisao_de_foto r
+   where r.midia_id = p_midia and r.encerrada_em is null and (r.decisao is null or (r.decisao = 'aprovada' and r.publicada_em is null))
+     for update;
+  if v_r.id is null or v_m.estado <> 'em_analise' then
+    return 'mudou';
+  end if;
+  -- A foto de um caso é do caso: a aprovação se desfaz, e nada mais muda.
+  if privado.foto_presa_a_caso(p_midia) then
+    update privado.revisao_de_foto r set decisao = null, motivo = null, nota = null, decidida_por = null, decidida_em = null where r.id = v_r.id;
+    return 'caso';
+  end if;
+  update privado.revisao_de_foto r
+     set encerrada_em = privado.agora(), analise_ate = null, decisao = null, motivo = null, nota = null, decidida_por = null, decidida_em = null
+   where r.id = v_r.id;
+  update privado.midia m
+     set estado = 'recusada', motivo_codigo = p_codigo, motivo_recusa = p_motivo, expurgo_ate = privado.agora() + interval '24 hours',
+         recusa_expurgo_ate = null, atualizado_em = privado.agora()
+   where m.id = p_midia;
+  if v_r.origem = 'suporte_sem_arquivo' and v_r.vale_ate > privado.agora() then
+    insert into privado.revisao_de_foto (usuario_id, estabelecimento_id, origem, pedida_em, registrada_por, respondida_em, vale_ate)
+    values (v_r.usuario_id, v_r.estabelecimento_id, v_r.origem, v_r.pedida_em, v_r.registrada_por, v_r.respondida_em, v_r.vale_ate)
+    on conflict do nothing;
+  end if;
+  return 'recusada';
 end $$;
 
 -- A foto que saiu da conferência sem decisão encerra o pedido dela.
@@ -502,9 +585,9 @@ begin
           or r.estabelecimento_id in (select e.id from public.estabelecimento e
                                        where e.sem_membros_em is not null
                                          and not exists (select 1 from public.membro_estabelecimento x where x.estabelecimento_id = e.id)));
-  -- Nada na fila volta a mexer na foto: nem a nova análise automática, nem a preparação para a pessoa.
+  -- A nova análise automática não a vê mais. A mensagem da pessoa fica: sem gravar nada enquanto a foto espera o apagamento, é
+  -- por ela que o que tenha sobrado sai do Storage.
   perform pgmq.delete('moderacao_midia', q.msg_id) from pgmq.q_moderacao_midia q where q.message ->> 'midia_id' in (select x::text from unnest(v_fotos) x);
-  perform pgmq.delete('foto_pessoa', q.msg_id) from pgmq.q_foto_pessoa q where q.message ->> 'midia_id' in (select x::text from unnest(v_fotos) x);
   return null;
 end $$;
 create trigger usuario_encerra_pedidos_de_foto after update of estado on public.usuario
@@ -569,6 +652,15 @@ $b$  -- O link de quem da equipe está decidindo a foto serve o arquivo enviado,
 
   select m.* into v_m from privado.midia m where m.id = p_midia_id;
 $b$),
+      ('privado.encerrar_fotos_presas(uuid[])'::regprocedure,
+$a$from privado.conferir_fotos_presas(p_ids) f where f.situacao <> 'encerrar';$a$,
+$b$from privado.conferir_fotos_presas(p_ids) f where f.situacao <> 'encerrar' and not privado.foto_e_da_pessoa(f.midia_id);$b$),
+      ('privado.encerrar_fotos_presas(uuid[])'::regprocedure,
+$a$  perform privado.encerrar_foto_sem_analise(i.id) from (select distinct unnest(p_ids) as id) i;
+  return (select count(distinct x) from unnest(p_ids) x);$a$,
+$b$  -- A foto que espera uma pessoa não é desta lista: fica como está, sem desfazer o resto.
+  perform privado.encerrar_foto_sem_analise(i.id) from (select distinct unnest(p_ids) as id) i where not privado.foto_e_da_pessoa(i.id);
+  return (select count(distinct x) from unnest(p_ids) x where not privado.foto_e_da_pessoa(x));$b$),
       ('privado.executar_retencao_diaria()'::regprocedure,
 $a$'privado.apagar_decisoes_da_foto_vencidas(1000)']$a$,
 $b$'privado.apagar_decisoes_da_foto_vencidas(1000)'],
@@ -583,6 +675,6 @@ $b$'privado.apagar_decisoes_da_foto_vencidas(1000)'],
   end loop;
 end $troca$;
 
-revoke all on function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer), privado.travar_conta_da_foto(uuid, uuid), privado.exigir_conta_da_foto(uuid), privado.encerrar_pedidos_de_foto_sem_conta()
+revoke all on function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer), privado.travar_conta_da_foto(uuid, uuid), privado.exigir_conta_da_foto(uuid), privado.foto_e_da_pessoa(uuid), privado.foto_tem_conta(uuid), privado.deixar_foto_com_a_pessoa(), privado.recusar_foto_da_pessoa(uuid, text, text), privado.encerrar_pedidos_de_foto_sem_conta()
   from public, anon, authenticated, service_role;
-grant execute on function privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.operacao_abrir_foto(uuid, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid) to service_role;
+grant execute on function privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.operacao_abrir_foto(uuid, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.recusar_foto_da_pessoa(uuid, text, text) to service_role;

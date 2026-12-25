@@ -3,6 +3,7 @@
 #   A. As duas abrem ao mesmo tempo: uma assume, a outra lê `em_analise_por_outra_pessoa`, e fica um registro e uma abertura.
 #   B. As duas registram o mesmo e-mail ao mesmo tempo: um pedido só, e as duas recebem o mesmo número.
 #   C. A mesma decisão duas vezes ao mesmo tempo: uma decide, a outra lê que já estava decidida, e a foto é mandada publicar uma vez.
+#   C2. Dois registros sobre a recusa cujo arquivo já saiu: uma marca de reenvio, e nenhuma outra depois de usada.
 #   D. Decisão × troca da foto pelo dono, nas duas ordens. Ou a decisão vem antes e a troca tira a foto decidida, que não é
 #      publicada, ou a troca vem antes e a decisão lê `foto_trocada`.
 #   E a H. Exclusão da conta × aprovar, publicar, abrir e registrar o pedido, nas duas ordens. Quem chega depois da exclusão lê
@@ -206,6 +207,29 @@ recusada() {
   um "update privado.midia set estado = 'recusada', motivo_recusa = 'foto_inadequada' where id = '$FOTO'" >/dev/null
   um "update privado.midia set recusada_em = now() - interval '1 hour' where id = '$FOTO'" >/dev/null
 }
+
+# Com o arquivo já apagado, a recusa dá a marca uma vez, mesmo com dois registros ao mesmo tempo.
+respondendo() { echo "begin; select r ->> 'resultado', coalesce(r ->> 'pedido_id', '-') from (select privado.operacao_registrar_pedido_de_foto('$DONO', now() - interval '1 minute', '$1') as r) x; select pg_sleep(0.3); commit;"; }
+antes=$falhas
+for rodada in $(seq 1 "$RODADAS"); do
+  conta_nova
+  recusada
+  um "update privado.midia set estado = 'expurgada' where id = '$FOTO'" >/dev/null
+  respondendo "$UMA" | psql > "$TMP/um" 2>&1 &
+  respondendo "$OUTRA" | psql > "$TMP/dois" 2>&1 &
+  wait
+  numeros=$(cat "$TMP/um" "$TMP/dois" | grep '^arquivo_ja_apagado|' | sort -u | wc -l | tr -d ' ')
+  fim="$numeros $(um "select count(*) from privado.revisao_de_foto where usuario_id = '$DONO'")"
+  [ "$fim" = "1 1" ] || { falhou "dois registros sem o arquivo, rodada $rodada: $fim, esperava 1 1"; cat "$TMP/um" "$TMP/dois" >&2; }
+  # Usada ou vencida a marca, o mesmo e-mail não dá outra.
+  um "update privado.revisao_de_foto set encerrada_em = now() where usuario_id = '$DONO'" >/dev/null
+  respondendo "$UMA" | psql > "$TMP/um" 2>&1 &
+  respondendo "$OUTRA" | psql > "$TMP/dois" 2>&1 &
+  wait
+  fim="$(cat "$TMP/um" "$TMP/dois" | grep -c '^reenvio_ja_concedido|-') $(um "select count(*) from privado.revisao_de_foto where usuario_id = '$DONO'")"
+  [ "$fim" = "2 1" ] || { falhou "registro repetido da mesma recusa, rodada $rodada: $fim, esperava 2 1"; cat "$TMP/um" "$TMP/dois" >&2; }
+done
+[ "$falhas" = "$antes" ] && echo "✓ a mesma recusa registrada duas vezes ao mesmo tempo: em $RODADAS disputas, uma marca só, antes e depois de usada"
 
 com_exclusao "aprovação" aberta aprovar ok=aprovada conta_excluida
 com_exclusao "publicação" aprovada_na_fila publicar ok=publicada ok=mudou
