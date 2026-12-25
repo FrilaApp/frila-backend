@@ -6,7 +6,16 @@
 #   ./scripts/moderar.sh reexibir       <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh fora           <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh separar        <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh liberar        <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh ma-fe          <protocolo da denúncia> <operador> <motivo…>
+#   ./scripts/moderar.sh desfazer-ma-fe <protocolo da denúncia> <operador> <motivo…>
+#   ./scripts/moderar.sh volume
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -18,6 +27,31 @@
 #
 # `encerrar` termina a análise que não pediu nenhuma dessas ações. Não avisa ninguém, e a falta que a denúncia
 # suspendia volta a contar. Para tirar a falta de vez, `privado.anular_falta`, que também encerra a denúncia.
+#
+# `retirar` e `manter` decidem o conteúdo de uma denúncia de imagem íntima ou de violência contra a mulher, e a foto de perfil denunciada
+# por qualquer motivo com o esconder ligado, e encerram a denúncia. O motivo vai por e-mail a
+# quem publicou e a quem denunciou: não pode citar a denúncia, o relato, um contato nem o nome de alguém do caso. Se a recusa
+# listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
+#
+# Ao retirar, o script mostra as Regras da Comunidade e pede qual delas o conteúdo descumpre. Quem publicou lê essa regra. A de crianças e
+# adolescentes pede que alguém tenha olhado: rode `separar` e depois `liberar`, mesmo que o caso não esteja separado. Sem isso, o servidor
+# recusa (`falta_liberar_o_caso`). Motivo: "aparece na foto uma criança ou um adolescente", sem falar em crime. Na dúvida, o caso fica
+# separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
+#
+# Antes de decidir, o script mostra os e-mails como vão sair e pede a confirmação. Se algo mudar no meio, nada é feito, e a resposta vem com
+# `"confirmada": false`: rode de novo.
+#
+# `fora` responde a quem denunciou algo que não está no Frila, com o caminho a seguir, e encerra. A justificativa fica com a equipe.
+#
+# `separar` tira do caminho comum o caso com criança ou adolescente: quem publicou não recebe nada, e a decisão segue o roteiro próprio.
+# `liberar` diz que alguém olhou e não é esse caso: a denúncia segue o caminho comum, e o aviso a quem publicou, se estava segurado, sai.
+#
+# `ma-fe` registra que uma pessoa da equipe reconheceu a má-fé de uma denúncia já analisada. Denúncia que não se confirmou, ou que se
+# repetiu, não é má-fé por isso. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sair do ar sozinha; imagem
+# íntima e violência contra a mulher continuam saindo. Não suspende a conta. `desfazer-ma-fe` volta atrás. O motivo vai por e-mail a quem
+# denunciou, que pode contestar: escreva para essa pessoa, sem citar quem foi denunciado. O script mostra o e-mail e pede a confirmação.
+#
+# `volume` mostra as contas que mais esconderam conteúdo hoje, só com o id, para a equipe ver de onde vem um ataque.
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -39,7 +73,8 @@ DB=${DB_CONTAINER:-supabase_db_frila-backend}
 
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
 
-if ! psql -tAc 'select 1' >/dev/null 2>&1; then
+# Sem fechar a entrada, este teste engoliria o que se digita mais adiante.
+if ! psql -tAc 'select 1' </dev/null >/dev/null 2>&1; then
   echo "Banco '$DB' não responde. Suba com 'supabase start' ou aponte DB_CONTAINER." >&2
   exit 2
 fi
@@ -74,11 +109,92 @@ SQL
   ocultar-texto)  acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" ocultar  "${*:4}" ;;
   reexibir-texto) acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
 
+  # A regra que a equipe aplicou, lida por quem publicou no arquivo dos dados. As chaves estão em supabase/operacao/equipe-frila.md.
+  regra)
+    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid);
+SQL
+    ;;
+
   encerrar)
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
 select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid));
 SQL
     ;;
 
-  *) sed -n '2,34p' "$0"; exit 2 ;;
+  retirar|manter|fora)
+    decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
+    decidir() {
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', '')));
+SQL
+    }
+    publico=false regra=""
+    if [ "$decisao" = retirar ]; then
+      lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
+      printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
+      sed 's/^[a-z_]* //' <<<"$lista" | cat -n
+      printf 'A de crianças e adolescentes: rode separar e depois liberar, mesmo que o caso não esteja separado. Sem isso, o servidor recusa. Na dúvida, deixe separado.\n'
+      printf 'Número: '
+      read -r numero
+      [[ "$numero" =~ ^[1-9]$ ]] && regra=$(sed -n "${numero}p" <<<"$lista" | cut -d' ' -f1)
+      [ -n "$regra" ] || { echo "Nada foi feito: escolha um número da lista." >&2; exit 1; }
+    fi
+    if [ "$decisao" = manter ]; then
+      printf 'Quem denunciar o mesmo conteúdo depois pode receber este motivo na hora. Ele cita alguém, ou algo que só esta denúncia contou? (s/n) '
+      read -r cita
+      [ "$cita" != n ] || publico=true
+    fi
+    previa=$(decidir "${2:-}" "${3:-}" "${*:4}" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    printf '\nLeia os textos acima. Nada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
+    read -r resposta
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    decidir "$2" "$3" "${*:4}" "$codigo"
+    ;;
+
+  separar|liberar)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" -v acao="$1" <<'SQL'
+select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'acao' = 'separar'));
+SQL
+    ;;
+
+  ma-fe|desfazer-ma-fe)
+    acao="$1"
+    ma_fe() {
+      psql -tA -v denuncia="${1:?protocolo}" -v operador="${2:?operador}" -v motivo="$3" -v acao="$acao" -v codigo="$4" <<'SQL'
+select jsonb_pretty(privado.operacao_reconhecer_ma_fe(:'denuncia'::uuid, :'motivo', :'operador'::uuid, :'acao' = 'ma-fe', nullif(:'codigo', '')));
+SQL
+    }
+    previa=$(ma_fe "${2:-}" "${3:-}" "${*:4}" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    printf '\nLeia o texto acima. Nada mudou ainda. Para registrar e enviar, digite CONFIRMO: '
+    read -r resposta
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    ma_fe "$2" "$3" "${*:4}" "$codigo"
+    ;;
+
+  volume)
+    psql <<'SQL'
+\pset border 2
+\pset title 'Conteúdos que saíram do ar hoje por denúncia, por conta, e denúncias de foto acima do limite'
+select o.autor_id as conta,
+       count(*) filter (where d.automatico = 'escondeu') as sairam_do_ar,
+       count(*) filter (where d.automatico = 'limite')   as acima_do_limite,
+       privado.denuncias_de_ma_fe(o.autor_id)            as ma_fe_em_90_dias
+  from public.ocorrencia o
+  join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+ where o.tipo = 'denuncia' and d.automatico in ('escondeu', 'limite')
+   and o.criada_em >= date_trunc('day', privado.agora() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo'
+ group by o.autor_id
+ order by count(*) desc, o.autor_id
+ limit 20;
+SQL
+    ;;
+
+  *) sed -n '2,/^set -euo/{/^#/p;}' "$0"; exit 2 ;;
 esac

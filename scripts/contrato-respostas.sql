@@ -605,6 +605,12 @@ select pg_temp.guarda('denunciar', pg_temp.como('cc000000-0000-4000-8000-0000000
        'Relato do teste de contrato.', gen_random_uuid()) $$,
   (select p.id from public.profissional p
     where p.usuario_id = 'cc000000-0000-4000-8000-000000000002'))));
+-- Motivo com prazo em lei (0.2.139): o Protocolo ganha conteudo_oculto e decidir_ate.
+select pg_temp.guarda('denunciar', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.denunciar(alvo_tipo => 'profissional', alvo_id => %L::uuid, motivo => 'violencia_mulher',
+       relato => 'Relato do teste de contrato.', chave => gen_random_uuid(), conteudo => 'nenhum') $$,
+  (select p.id from public.profissional p
+    where p.usuario_id = 'cc000000-0000-4000-8000-000000000002'))));
 
 -- ── Suspensão e contestação (0.2.27) ─────────────────────────────────────────
 --
@@ -1689,6 +1695,13 @@ select pg_temp.guarda('promete:abrirSuporte:429',
     ((select r from cand)->>'turno_id')::uuid)));
 
 
+-- ── A tabela para comparar ao publicar a vaga (contrato 0.2.142) ──
+-- Ligada só para estas duas chamadas; o relógio do roteiro fica antes de 30/04/2027, o último dia da tabela.
+update privado.recurso set ligado = true where chave = 'valor_sugerido';
+select pg_temp.guarda('valoresParaComparar', pg_temp.como('cc000000-0000-4000-8000-000000000001', $$ select public.valores_para_comparar() $$));
+select pg_temp.guarda('promete:valoresParaComparar:401', pg_temp.observado(null, $$ select public.valores_para_comparar() $$));
+update privado.recurso set ligado = false where chave = 'valor_sugerido';
+
 -- ── Parar de procurar gente para a vaga (contrato 0.2.138): a resposta e as 5 recusas vigiadas ──
 -- Uma vaga só para isto, igual à vaga1 e daqui a três dias, com um lugar vazio.
 create temp table vaga_parar as
@@ -1812,7 +1825,11 @@ values (
 
 -- Semeia mídia para exercitar a coleção midias em MeusDados (0.2.59)
 insert into privado.midia (dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02.jpg', 'image/jpeg', 1024, 'aprovada');
+values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02.jpg', 'image/jpeg', 1024, 'aprovada'),
+       ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02-antiga.jpg', 'image/jpeg', 1024, 'em_analise');
+-- A segunda é retirada, como no produto: é a mudança que anota o dia, e a coleção decisoes vem com item (0.2.140).
+update privado.midia set estado = 'ocultada' where storage_path = 'perfil/cc02-antiga.jpg';
+update privado.midia set estado = 'recusada' where storage_path = 'perfil/cc02-antiga.jpg';
 
 -- `eventos_app` (LGPD nUpPFCpM) já consta em MeusDados desde o contrato 0.2.45 (frila-docs#96).
 select pg_temp.guarda('exportarMeusDados',

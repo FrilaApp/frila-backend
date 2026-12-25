@@ -214,7 +214,7 @@ select throws_ok(
 create temp table susp_res as
   select privado.suspender(
     'f7000000-0000-4000-8000-000000000002',
-    'Denúncia grave confirmada de fraude',
+    'Fraude confirmada no turno',
     'f7000000-0000-4000-8000-000000000001'
   ) as r;
 
@@ -228,7 +228,7 @@ select is(
   (select count(*)::int from public.ocorrencia o
     where o.usuario_id = 'f7000000-0000-4000-8000-000000000002'
       and o.tipo = 'suspensao'
-      and o.motivo = 'Denúncia grave confirmada de fraude'
+      and o.motivo = 'Fraude confirmada no turno'
       and o.autor_id = 'f7000000-0000-4000-8000-000000000001'),
   1,
   'ocorrencia de suspensao foi registrada com motivo e assinada pelo operador'
@@ -300,7 +300,7 @@ select is(
 
 select is(
   ((select s from sit_antes)->'suspensao'->>'motivo'),
-  'Denúncia grave confirmada de fraude',
+  'Fraude confirmada no turno',
   'situacao_da_conta expõe o motivo registrado ao titular'
 );
 

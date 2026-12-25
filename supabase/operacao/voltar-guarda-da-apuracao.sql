@@ -56,6 +56,18 @@ begin
   execute replace(v_rotina, c_passo, '');
   execute format('comment on function privado.limpar_trilha_e_sessoes_auth(integer, integer) is %L', replace(v_trilha, c_texto, ''));
 
+  -- A decisão das denúncias (20261224300000) lê da guarda o motivo de quem excluiu a conta. Sem ela, fica o do conteúdo escondido.
+  if to_regprocedure('privado.motivo_do_caso(uuid)') is not null then
+    execute $motivo$
+      create or replace function privado.motivo_do_caso(p_ocorrencia uuid)
+      returns text language sql stable security definer set search_path to '' as $f$
+        select case when o.motivo <> '[removido por exclusão de conta]' then o.motivo
+                    else (select e.regra::text from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = o.id) end
+          from public.ocorrencia o
+         where o.id = p_ocorrencia
+      $f$ $motivo$;
+  end if;
+
   drop function privado.operacao_conferir_guarda(jsonb, uuid), privado.operacao_casos_da_guarda(uuid), privado.operacao_identificar_vaga(uuid, uuid, uuid),
     privado.operacao_ler_guarda(uuid, text, uuid), privado.operacao_encerrar_ordem(uuid, uuid), privado.operacao_marcar_ordem(text, uuid, text, date, uuid, text[]),
     privado.limpar_guarda_da_apuracao(), privado.guardar_foto_da_ordem(uuid), privado.guardar_se_em_apuracao(),

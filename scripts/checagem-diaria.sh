@@ -223,6 +223,14 @@ if [ "$ocorrencias_abertas" -gt 0 ]; then
 else
   echo "  ✓ Todos os chamados operacionais e contestações estão resolvidos."
 fi
+# O texto do pedido sai 15 dias depois da exclusão da conta: antes disso alguém precisa ler e marcar.
+suporte_excluida=$(exec_sql_quiet "SELECT count(*) FROM privado.suporte_de_conta_excluida();" || echo "0")
+suporte_excluida="${suporte_excluida:-0}"
+if [ "$suporte_excluida" -gt 0 ]; then
+  echo "  [!] $suporte_excluida pedido(s) de suporte aberto(s) de conta excluída. Leia e responda antes que o texto saia:"
+  exec_sql "SELECT ocorrencia_id as protocolo, categoria, to_char(aberto_em at time zone 'America/Sao_Paulo', 'DD/MM') as aberto, to_char(texto_sai_a_partir_de at time zone 'America/Sao_Paulo', 'DD/MM') as texto_sai FROM privado.suporte_de_conta_excluida();"
+  ALERTA_MODERADO=$((ALERTA_MODERADO + 1))
+fi
 echo ""
 
 # ── 5. FILA DE E-MAILS TRANSACIONAIS (pgmq.q_email) ───────────────────────────

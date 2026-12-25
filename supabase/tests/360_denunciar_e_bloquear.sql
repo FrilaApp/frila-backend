@@ -77,18 +77,18 @@ select pg_temp.autenticar(paulo,  'paulo@frila.test')  from ids;
 
 select has_function('public', 'bloquear', array['text', 'uuid'],
   'public.bloquear(alvo_tipo, alvo_id) existe');
-select has_function('public', 'denunciar', array['text', 'uuid', 'text', 'text', 'uuid', 'uuid', 'uuid', 'uuid'],
-  'public.denunciar(alvo_tipo, alvo_id, motivo, relato, chave, turno_id, midia_id, chamada_id) existe');
+select has_function('public', 'denunciar', array['text', 'uuid', 'text', 'text', 'uuid', 'uuid', 'uuid', 'uuid', 'text', 'uuid', 'text', 'text', 'text'],
+  'public.denunciar(alvo_tipo, alvo_id, motivo, relato, chave, turno_id, midia_id, chamada_id, conteudo, vaga_id, papel, representacao, parece_menor) existe');
 
 select is(
   has_function_privilege('anon', 'public.bloquear(text, uuid)', 'execute')
-  or has_function_privilege('anon', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid)', 'execute'),
+  or has_function_privilege('anon', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text)', 'execute'),
   false,
   'anon não chama bloquear nem denunciar');
 
 select is(
   has_function_privilege('authenticated', 'public.bloquear(text, uuid)', 'execute')
-  and has_function_privilege('authenticated', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid)', 'execute'),
+  and has_function_privilege('authenticated', 'public.denunciar(text, uuid, text, text, uuid, uuid, uuid, uuid, text, uuid, text, text, text)', 'execute'),
   true,
   'authenticated chama bloquear e denunciar');
 
@@ -425,19 +425,15 @@ select is(
                      'motivo', 'risco_seguranca'),
   'denúncia de profissional aponta a conta dele');
 
-select is(
-  (pg_temp.como((select felipe from ids), format(
-     $$ select to_jsonb(count(*)) from public.ocorrencia o where o.id = %L $$,
-     (select j->>'ocorrencia_id' from d2))))::int,
-  0,
+select throws_ok(
+  $$ select pg_temp.como((select felipe from ids), 'select to_jsonb(count(*)) from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
   'o denunciado não lê a denúncia');
 
-select is(
-  (pg_temp.como((select zelia from ids), format(
-     $$ select to_jsonb(count(*)) from public.ocorrencia o where o.id = %L $$,
-     (select j->>'ocorrencia_id' from d2))))::int,
-  1,
-  'quem denunciou lê a própria denúncia');
+select throws_ok(
+  $$ select pg_temp.como((select zelia from ids), 'select to_jsonb(count(*)) from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
+  'quem denunciou também não a lê pela tabela (20261224293000)');
 
 -- ── 8. denunciar: recusas ─────────────────────────────────────────────────────
 

@@ -87,9 +87,11 @@ begin
   select string_agg(o.tipo || ':' || coalesce(o.resultado, '-') || ':' || o.motivo, ' / ' order by o.criada_em, o.tipo) into r from public.ocorrencia o where o.tipo in ('denuncia', 'suporte');
   reset role;
   return coalesce(r, 'nada');
+exception when insufficient_privilege then
+  return 'sem leitura';
 end $$;
-select ok(pg_temp.le(11) like '%Denúncia analisada e encerrada pela Equipe Frila.%' and pg_temp.le(11) !~ 'caso sintético|Encerramento', 'C1 quem denunciou lê o texto fixo, e não a justificativa');
-select ok(pg_temp.le(1) !~ 'assedio|Encerramento|caso sintético', 'C2 a casa não lê a denúncia nem o encerramento');
+select is(pg_temp.le(11), 'sem leitura', 'C1 quem denunciou não lê a tabela (20261224293000)');
+select is(pg_temp.le(1), 'sem leitura', 'C2 nem a casa');
 select ok(not has_function_privilege('authenticated', 'privado.operacao_encerrar_denuncia(uuid,text,uuid)', 'execute')
       and not has_function_privilege('anon', 'privado.operacao_encerrar_denuncia(uuid,text,uuid)', 'execute'), 'C3 o app não executa a operação');
 select ok(not has_function_privilege('authenticated', 'privado.tem_relacao_com_a_denuncia(uuid,uuid)', 'execute')

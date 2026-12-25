@@ -1,6 +1,14 @@
 -- supabase/operacao/voltar-guarda-nada-se-perde.sql
 --
--- A volta da migração 20261224255000. Vai ao servidor como migração nova, nunca à mão. Gerada a partir das funções da 20261224254000.
+-- A volta da migração 20261224255000. Vai ao servidor como migração nova, nunca à mão.
+--
+-- As funções que a 20261224255000 muda POR SUBSTITUIÇÃO (executar_retencao_diaria, operacao_identificar_vaga,
+-- operacao_ler_guarda, operacao_marcar_ordem, operacao_encerrar_ordem, minhas_chamadas, detalhe_chamada e
+-- verificar_saude) são desfeitas aqui também POR SUBSTITUIÇÃO INVERSA no texto de agora, cada trecho exigido
+-- exatamente uma vez, senão a volta PARA com erro claro — para não apagar o que outros PRs puseram nessas
+-- funções (a rotina diária, em especial, ganha passos de vários PRs). As que a 255000 reescreve inteiras
+-- (guardar_se_em_apuracao, guardar_foto_da_ordem, casos_que_prendem, ordens_que_prendem, operacao_casos_da_guarda
+-- e operacao_conferir_guarda) voltam à forma da 20261224254000, que é o inverso exato de uma reescrita inteira.
 --
 -- Sempre: a cópia volta a funcionar como na 20261224254000 (sem pendência), e o evento, o convite e a foto da casa deixam de entrar.
 -- O que já está pendente ou guardado NÃO se apaga aqui. Se houver pendência, ou cópia de evento, convite ou foto, ficam a tabela da
@@ -187,118 +195,41 @@ AS $function$
    where p_origem = any (m.pecas)
      and m.encerrada_em is null and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)
 $function$$antes$;
-  execute $antes$CREATE OR REPLACE FUNCTION privado.executar_retencao_diaria()
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  -- (chave do resultado, chamada). As chamadas são fixas e qualificadas; nada vem de fora.
-  c_passos constant text[][] := array[
-    ['contas_anonimizadas_limpas',       'privado.limpar_contas_anonimizadas(15)'],
-    ['vagas_de_casa_sem_ninguem',        'privado.limpar_vagas_de_casa_sem_ninguem(15)'],
-    ['foto_e_perfil_rico_de_contas_excluidas', 'privado.limpar_foto_e_perfil_rico_de_contas_anonimizadas(15)'],
-    ['higiene',                          'privado.higienizar_tabelas()'],
-    ['eventos_app_limpos',               'privado.limpar_eventos_app(90)'],
-    ['expurgo_midia_identidade',         'privado.expurgar_midias_verificacao_identidade()'],
-    ['expurgo_midia_perfil',             'privado.expurgar_midias_recusadas()'],
-    ['expurgo_chamadas_nao_aceitas',     'privado.limpar_chamadas_expurgadas(90)'],
-    ['expurgo_checkin_por_codigo',       'privado.limpar_checkin_por_codigo(90, 500)'],
-    ['expurgo_equipe_confianca',         'privado.expurgar_equipe_confianca_inativa(5, 500)'],
-    ['expurgo_turnos_antigos',           'privado.expurgar_turnos_antigos(5, 500)'],
-    ['expurgo_vagas_antigas',            'privado.expurgar_vagas_antigas(5, 500)'],
-    ['anonimizacao_ocorrencias_antigas', 'privado.anonimizar_ocorrencias_antigas(5, 500)'],
-    ['expurgo_marcas_notificacao',       'privado.limpar_marcas_notificacao(5, 1000)'],
-    ['expurgo_registros_acesso',         'privado.limpar_registros_acesso(6, 1000)'],
-    ['expurgo_inventario_leituras',      'privado.limpar_inventario_leituras_registro_acesso(5, 1000)'],
-    ['guarda_da_apuracao_vencida',      'privado.limpar_guarda_da_apuracao()']
-  ];
-  v_resultado jsonb := jsonb_build_object('executado_em', privado.agora());
-  v_falhas    jsonb := '[]'::jsonb;
-  v_valor     jsonb;
-begin
-  for i in 1 .. array_length(c_passos, 1) loop
-    begin
-      execute format('select to_jsonb(%s)', c_passos[i][2]) into v_valor;
-    exception when others then
-      v_valor := null;
-      v_falhas := v_falhas || jsonb_build_object('passo', c_passos[i][1], 'sqlstate', sqlstate);
-      begin
-        perform privado.registrar_falha_execucao('executar_retencao_diaria', 'retencao_passo_falhou',
-          jsonb_build_object('passo', c_passos[i][1], 'sqlstate', sqlstate));
-      exception when others then
-        null;  -- a falha segue no retorno ('falhas'); o registro não pode parar a rotina
-      end;
-    end;
-    v_resultado := v_resultado || jsonb_build_object(c_passos[i][1], v_valor);
-  end loop;
-
-  return v_resultado || jsonb_build_object('falhas', v_falhas);
-end $function$$antes$;
-  execute $antes$CREATE OR REPLACE FUNCTION privado.operacao_identificar_vaga(p_denuncia uuid, p_vaga uuid, p_operador uuid)
- RETURNS integer
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_o      public.ocorrencia%rowtype;
-  v_soltos uuid[];
-  v_total  integer;
-begin
-  perform privado.operacao_exigir_operador(p_operador, null);
-  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
-    perform public.erro(403, 'sem_permissao', 'operador_id');
-  end if;
-  select * into v_o from public.ocorrencia o where o.id = p_denuncia and o.tipo = 'denuncia' and o.resolvido_em is null;
-  if not found then
-    perform public.erro(404, 'nao_encontrado', 'denuncia_id');
-  end if;
-  -- A que veio de um turno ou de uma chamada já diz a vaga.
-  if v_o.estabelecimento_id is null or v_o.turno_id is not null or v_o.chamada_id is not null or v_o.posicao_id is not null then
-    perform public.erro(422, 'campo_invalido', 'denuncia_id');
-  end if;
-  if not exists (select 1 from public.vaga v where v.id = p_vaga and v.estabelecimento_id = v_o.estabelecimento_id) then
-    perform public.erro(404, 'nao_encontrado', 'vaga_id');
-  end if;
-  insert into privado.denuncia_vaga (denuncia_id, vaga_id, identificada_por) values (p_denuncia, p_vaga, p_operador)
-  on conflict (denuncia_id) do update set vaga_id = excluded.vaga_id, identificada_por = excluded.identificada_por, identificada_em = privado.agora();
-
-  -- A denúncia e as contestações que só tratam dela.
-  select array_agg(distinct a.prende) into v_soltos from privado.casos_em_apuracao() a
-   where a.caso = p_denuncia
-     and not exists (select 1 from privado.casos_em_apuracao() b where b.prende = a.prende and b.caso not in (a.prende, p_denuncia));
-  update privado.guarda_da_apuracao g
-     set casos = array(select x from unnest(g.casos) x where x <> all (v_soltos) union select unnest(privado.casos_que_prendem(g.origem, g.origem_id)))
-   where g.origem in ('vaga', 'chamada') and g.vaga_id is distinct from p_vaga and g.casos && v_soltos;
-  get diagnostics v_total = row_count;
-  return v_total;
-end $function$$antes$;
-  execute $antes$CREATE OR REPLACE FUNCTION privado.operacao_ler_guarda(p_caso uuid, p_motivo text, p_operador uuid)
- RETURNS TABLE(origem text, origem_id uuid, dados jsonb, guardado_em timestamp with time zone)
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_linhas integer;
-begin
-  perform privado.operacao_exigir_operador(p_operador, null);
-  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
-    perform public.erro(403, 'sem_permissao', 'operador_id');
-  end if;
-  if p_motivo is null or length(btrim(p_motivo)) < 3 then
-    perform public.erro(422, 'campo_obrigatorio', 'motivo');
-  end if;
-  if p_caso is null then
-    perform public.erro(422, 'campo_obrigatorio', 'caso_id');
-  end if;
-  select count(*) into v_linhas from privado.guarda_da_apuracao g where p_caso = any (g.casos || g.ordens);
-  insert into privado.guarda_da_apuracao_leitura (operador_id, caso_id, motivo, linhas) values (p_operador, p_caso, btrim(p_motivo), v_linhas);
-  return query select g.origem, g.origem_id, g.dados, g.guardado_em from privado.guarda_da_apuracao g
-                where p_caso = any (g.casos || g.ordens) order by g.guardado_em, g.id;
-end $function$$antes$;
+  -- A rotina diária: tira SÓ o passo da pendência que a 20261224255000 pôs, por substituição no texto de
+  -- AGORA da função (o inverso exato da ida), nunca regravando a função inteira — senão a volta apagaria os
+  -- passos que outros PRs acrescentaram depois. Se o passo não estiver exatamente uma vez, PARA sem trocar.
+  declare
+    v_def   text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+    c_passo constant text := E'    [\'guarda_da_apuracao_pendente\',     \'privado.concluir_guarda_pendente()\'],\n';
+  begin
+    if length(v_def) - length(replace(v_def, c_passo, '')) <> length(c_passo) then
+      raise exception 'voltar_guarda_36: executar_retencao_diaria não está como a 20261224255000 deixou (passo da pendência)';
+    end if;
+    execute replace(v_def, c_passo, '');
+  end;
+  -- operacao_identificar_vaga: desfaz as duas inserções da ida (o 'evento' no filtro e o cheque de relação).
+  declare
+    v_def    text := pg_get_functiondef('privado.operacao_identificar_vaga(uuid,uuid,uuid)'::regprocedure);
+    c_triag3 constant text := E'where g.origem in (\'vaga\', \'chamada\', \'evento\')';
+    c_triag2 constant text := E'where g.origem in (\'vaga\', \'chamada\')';
+    c_denun  constant text := E'  if privado.tem_relacao_com_a_denuncia(p_denuncia, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
+  begin
+    if length(v_def) - length(replace(v_def, c_triag3, '')) <> length(c_triag3)
+       or length(v_def) - length(replace(v_def, c_denun, '')) <> length(c_denun) then
+      raise exception 'voltar_guarda_36: operacao_identificar_vaga não está como a 20261224255000 deixou';
+    end if;
+    execute replace(replace(v_def, c_denun, ''), c_triag3, c_triag2);
+  end;
+  -- operacao_ler_guarda: tira o cheque de relação que a ida pôs.
+  declare
+    v_def  text := pg_get_functiondef('privado.operacao_ler_guarda(uuid,text,uuid)'::regprocedure);
+    c_caso constant text := E'  if privado.tem_relacao_com_o_caso(p_caso, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
+  begin
+    if length(v_def) - length(replace(v_def, c_caso, '')) <> length(c_caso) then
+      raise exception 'voltar_guarda_36: operacao_ler_guarda não está como a 20261224255000 deixou';
+    end if;
+    execute replace(v_def, c_caso, '');
+  end;
   execute $antes$CREATE OR REPLACE FUNCTION privado.operacao_casos_da_guarda(p_operador uuid)
  RETURNS TABLE(caso_id uuid, tipo text, aberto_em timestamp with time zone, dias integer, copias integer)
  LANGUAGE plpgsql
@@ -340,321 +271,56 @@ begin
   return jsonb_build_object('conferida_em', v_c.conferida_em, 'casos_abertos', v_c.casos_abertos, 'ordens_em_vigor', v_c.ordens_em_vigor,
                             'copias', v_c.copias, 'casos_antigos', v_c.casos_antigos);
 end $function$$antes$;
-  execute $antes$CREATE OR REPLACE FUNCTION privado.operacao_marcar_ordem(p_alvo text, p_alvo_id uuid, p_referencia text, p_vale_ate date, p_operador uuid, p_pecas text[] DEFAULT ARRAY['vaga'::text, 'chamada'::text, 'ocorrencia'::text, 'estabelecimento'::text])
- RETURNS uuid
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_id uuid;
-begin
-  perform privado.operacao_exigir_operador(p_operador, null);
-  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
-    perform public.erro(403, 'sem_permissao', 'operador_id');
-  end if;
-  if p_referencia is null or length(btrim(p_referencia)) not between 3 and 120 then
-    perform public.erro(422, 'campo_obrigatorio', 'referencia');
-  end if;
-  if p_alvo is null or p_alvo not in ('conta', 'estabelecimento', 'vaga', 'chamada', 'ocorrencia') then
-    perform public.erro(422, 'campo_invalido', 'alvo');
-  end if;
-  if p_pecas is null or cardinality(p_pecas) = 0 or not p_pecas <@ array['vaga', 'chamada', 'ocorrencia', 'estabelecimento', 'nome', 'email', 'foto']
-     or (p_alvo <> 'conta' and p_pecas && array['nome', 'email']) or (p_alvo not in ('conta', 'estabelecimento') and 'foto' = any (p_pecas)) then
-    perform public.erro(422, 'campo_invalido', 'pecas');
-  end if;
-  if not (case p_alvo when 'conta' then exists (select 1 from public.usuario x where x.id = p_alvo_id)
-                     when 'estabelecimento' then exists (select 1 from public.estabelecimento x where x.id = p_alvo_id)
-                     when 'vaga' then exists (select 1 from public.vaga x where x.id = p_alvo_id)
-                     when 'chamada' then exists (select 1 from public.chamada x where x.id = p_alvo_id)
-                     else exists (select 1 from public.ocorrencia x where x.id = p_alvo_id) end) then
-    perform public.erro(404, 'nao_encontrado', 'alvo_id');
-  end if;
-  insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, vale_ate, criada_por)
-  values (p_alvo, p_alvo_id, btrim(p_referencia), p_pecas, p_vale_ate, p_operador) returning id into v_id;
-  -- O que já está guardado passa a ser preso também pela ordem.
-  update privado.guarda_da_apuracao g set ordens = array_append(g.ordens, v_id)
-   where v_id = any (privado.ordens_que_prendem(g.origem, g.origem_id));
-  return v_id;
-end $function$$antes$;
-  execute $antes$CREATE OR REPLACE FUNCTION privado.operacao_encerrar_ordem(p_ordem uuid, p_operador uuid)
- RETURNS boolean
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-begin
-  perform privado.operacao_exigir_operador(p_operador, null);
-  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
-    perform public.erro(403, 'sem_permissao', 'operador_id');
-  end if;
-  update privado.ordem_de_autoridade set encerrada_em = privado.agora(), encerrada_por = p_operador where id = p_ordem and encerrada_em is null;
-  if not found and not exists (select 1 from privado.ordem_de_autoridade where id = p_ordem) then
-    perform public.erro(404, 'nao_encontrado', 'ordem_id');
-  end if;
-  return true;
-end $function$$antes$;
-  execute $antes$CREATE OR REPLACE FUNCTION public.minhas_chamadas(estado text DEFAULT NULL::text, cursor text DEFAULT NULL::text, limite integer DEFAULT 20)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_uid       uuid := (select auth.uid());
-  v_perfil    text;
-  v_prof_id   uuid;
-  v_limite    int := coalesce(minhas_chamadas.limite, 20);
-  v_cursor_ts timestamptz;
-  v_cursor_id uuid;
-  v_itens     jsonb := '[]'::jsonb;
-  v_prox      text := null;
-  v_ult_ts    timestamptz;
-  v_ult_id    uuid;
-  r           record;
-  v_cont      int := 0;
-begin
-  if v_uid is null then perform public.erro(401, 'nao_autenticado'); end if;
-  if not coalesce((select rec.ligado from privado.recurso rec where rec.chave = 'chamada_direta'), false) then
-    perform public.erro(403, 'sem_permissao', 'recurso_desligado');
-  end if;
-  -- Conta anonimizada (excluída) é 401 e suspensa é 403, pela mesma porta das outras RPCs (RF25,
-  -- RN13). O JWT pode seguir válido depois da exclusão: a recusa tem de vir do banco.
-  perform privado.exigir_conta_ativa();
-
-  select perfil into v_perfil from public.usuario where id = v_uid;
-  if v_perfil is null then perform public.erro(404, 'nao_encontrado'); end if;
-
-  if v_limite < 1 or v_limite > 20 then
-    perform public.erro(422, 'campo_invalido', 'limite');
-  end if;
-
-  if minhas_chamadas.estado is not null
-     and minhas_chamadas.estado not in ('aberta', 'aceita', 'recusada', 'expirada', 'cancelada', 'encerrada') then
-    perform public.erro(422, 'campo_invalido', 'estado');
-  end if;
-
-  if minhas_chamadas.cursor is not null then
-    begin
-      v_cursor_ts := (split_part(convert_from(decode(minhas_chamadas.cursor, 'base64'), 'UTF8'), '#', 1))::timestamptz;
-      v_cursor_id := (split_part(convert_from(decode(minhas_chamadas.cursor, 'base64'), 'UTF8'), '#', 2))::uuid;
-    exception when others then
-      perform public.erro(422, 'cursor_invalido');
-    end;
-    if v_cursor_ts is null or v_cursor_id is null then
-      perform public.erro(422, 'cursor_invalido');
-    end if;
-  end if;
-
-  if v_perfil = 'profissional' then
-    select id into v_prof_id from public.profissional where usuario_id = v_uid;
-    for r in
-      select c.*, v.funcao_id, v.inicio_em, v.fim_em, v.valor_centavos, f.nome as funcao_nome, f.categoria as funcao_categoria
-        from public.chamada c
-        join public.vaga v on v.id = c.vaga_id
-        join public.funcao f on f.id = v.funcao_id
-       where c.profissional_id = v_prof_id
-         and (minhas_chamadas.estado is null or c.estado = minhas_chamadas.estado)
-         and not privado.bloqueado_com_estabelecimento(v_uid, c.estabelecimento_id)
-         and (v_cursor_ts is null or (c.criada_em, c.id) < (v_cursor_ts, v_cursor_id))
-       order by c.criada_em desc, c.id desc
-       limit (v_limite + 1)
-    loop
-      v_cont := v_cont + 1;
-      if v_cont <= v_limite then
-        v_itens := v_itens || jsonb_build_array(
-          jsonb_build_object(
-            'id',                 r.id,
-            'vaga_id',            r.vaga_id,
-            'profissional_id',    r.profissional_id,
-            'estabelecimento_id', r.estabelecimento_id,
-            'estado',             r.estado,
-            'recado',             r.recado,
-            'motivo_recusa',      r.motivo_recusa,
-            'expira_em',          r.expira_em,
-            'respondida_em',      r.respondida_em,
-            'criada_em',          r.criada_em,
-            'funcao',             jsonb_build_object('id', r.funcao_id, 'nome', r.funcao_nome, 'categoria', r.funcao_categoria),
-            'inicio_em',          r.inicio_em,
-            'fim_em',             r.fim_em,
-            'valor_centavos',     r.valor_centavos,
-            'outra_parte',        privado.estabelecimento_publico(r.estabelecimento_id)
-          )
-        );
-        v_ult_ts := r.criada_em;
-        v_ult_id := r.id;
-      else
-        v_prox := encode(convert_to(v_ult_ts::text || '#' || v_ult_id::text, 'UTF8'), 'base64');
-      end if;
-    end loop;
-  else
-    -- Contratante: chamadas das casas de que é membro
-    for r in
-      select c.*, v.funcao_id, v.inicio_em, v.fim_em, v.valor_centavos, f.nome as funcao_nome, f.categoria as funcao_categoria
-        from public.chamada c
-        join public.vaga v on v.id = c.vaga_id
-        join public.funcao f on f.id = v.funcao_id
-        join public.membro_estabelecimento me on me.estabelecimento_id = c.estabelecimento_id
-       where me.usuario_id = v_uid
-         and (minhas_chamadas.estado is null or c.estado = minhas_chamadas.estado)
-         and not privado.bloqueado_com_estabelecimento(privado.usuario_do_profissional(c.profissional_id), c.estabelecimento_id)
-         and (v_cursor_ts is null or (c.criada_em, c.id) < (v_cursor_ts, v_cursor_id))
-       order by c.criada_em desc, c.id desc
-       limit (v_limite + 1)
-    loop
-      v_cont := v_cont + 1;
-      if v_cont <= v_limite then
-        v_itens := v_itens || jsonb_build_array(
-          jsonb_build_object(
-            'id',                 r.id,
-            'vaga_id',            r.vaga_id,
-            'profissional_id',    r.profissional_id,
-            'estabelecimento_id', r.estabelecimento_id,
-            'estado',             r.estado,
-            'recado',             r.recado,
-            'motivo_recusa',      r.motivo_recusa,
-            'expira_em',          r.expira_em,
-            'respondida_em',      r.respondida_em,
-            'criada_em',          r.criada_em,
-            'funcao',             jsonb_build_object('id', r.funcao_id, 'nome', r.funcao_nome, 'categoria', r.funcao_categoria),
-            'inicio_em',          r.inicio_em,
-            'fim_em',             r.fim_em,
-            'valor_centavos',     r.valor_centavos,
-            'outra_parte',        privado.perfil_publico_profissional(r.profissional_id)
-          )
-        );
-        v_ult_ts := r.criada_em;
-        v_ult_id := r.id;
-      else
-        v_prox := encode(convert_to(v_ult_ts::text || '#' || v_ult_id::text, 'UTF8'), 'base64');
-      end if;
-    end loop;
-  end if;
-
-  return jsonb_build_object('itens', v_itens, 'proximo_cursor', v_prox);
-end $function$$antes$;
-  execute $antes$CREATE OR REPLACE FUNCTION public.detalhe_chamada(chamada_id uuid)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_uid         uuid := (select auth.uid());
-  v_c           public.chamada%rowtype;
-  v_v           public.vaga%rowtype;
-  v_f           public.funcao%rowtype;
-  v_e           public.estabelecimento%rowtype;
-  v_prof        public.profissional%rowtype;
-  v_eh_prof     boolean := false;
-  v_eh_membro   boolean := false;
-  v_tudo        boolean;
-  v_faixa       text := null;
-  v_conta_nova  boolean;
-  v_outra_parte jsonb;
-  v_res         jsonb;
-  v_turno_id    uuid;
-begin
-  if v_uid is null then perform public.erro(401, 'nao_autenticado'); end if;
-  if not coalesce((select rec.ligado from privado.recurso rec where rec.chave = 'chamada_direta'), false) then
-    perform public.erro(403, 'sem_permissao', 'recurso_desligado');
-  end if;
-  -- Conta anonimizada (excluída) é 401 e suspensa é 403, pela mesma porta das outras RPCs (RF25,
-  -- RN13). O JWT pode seguir válido depois da exclusão: a recusa tem de vir do banco.
-  perform privado.exigir_conta_ativa();
-  if detalhe_chamada.chamada_id is null then
-    perform public.erro(422, 'campo_obrigatorio', 'chamada_id');
-  end if;
-
-  select * into v_c from public.chamada where id = detalhe_chamada.chamada_id;
-  if not found then perform public.erro(404, 'nao_encontrado'); end if;
-
-  select * into v_v from public.vaga where id = v_c.vaga_id;
-  select * into v_f from public.funcao where id = v_v.funcao_id;
-  select * into v_e from public.estabelecimento where id = v_c.estabelecimento_id;
-  select * into v_prof from public.profissional where id = v_c.profissional_id;
-
-  if v_prof.usuario_id = v_uid then v_eh_prof := true; end if;
-  if privado.eh_membro(v_c.estabelecimento_id) then v_eh_membro := true; end if;
-
-  -- Apenas as partes autorizadas e sem bloqueio mútuo (RF26)
-  if (not v_eh_prof and not v_eh_membro)
-     or privado.bloqueado_com_estabelecimento(v_prof.usuario_id, v_c.estabelecimento_id) then
-    perform public.erro(404, 'nao_encontrado');
-  end if;
-
-  v_tudo := v_eh_membro or privado.turno_confirmado_na_vaga(v_c.vaga_id, v_c.profissional_id);
-
-  -- Conta nova se estabelecimento não tem turnos cumpridos/verificados
-  v_conta_nova := not exists (
-    select 1 from public.turno t
-      join public.posicao pos on pos.id = t.posicao_id
-      join public.vaga vg on vg.id = pos.vaga_id
-     where vg.estabelecimento_id = v_c.estabelecimento_id
-       and pos.estado = 'cumprida'
-       and t.verificacao = 'verificado'
-  );
-
-  if v_eh_prof then
-    v_outra_parte := privado.estabelecimento_publico(v_c.estabelecimento_id)
-                     || privado.foto_de_perfil_projecao(null, v_c.estabelecimento_id, v_uid);
-    if v_prof.ponto_base is not null and v_v.ponto is not null then
-      v_faixa := privado.faixa_de_distancia(
-        extensions.st_distance(v_prof.ponto_base, privado.ponto_da_vaga(v_v, v_tudo), false));
-    end if;
-  else
-    v_outra_parte := privado.perfil_publico_profissional(v_c.profissional_id)
-                     || privado.foto_de_perfil_projecao(v_c.profissional_id, null, v_uid);
-  end if;
-
-  v_res := jsonb_build_object(
-    'id',                     v_c.id,
-    'vaga_id',                v_c.vaga_id,
-    'profissional_id',        v_c.profissional_id,
-    'estabelecimento_id',     v_c.estabelecimento_id,
-    'estado',                 v_c.estado,
-    'recado',                 v_c.recado,
-    'motivo_recusa',          v_c.motivo_recusa,
-    'expira_em',              v_c.expira_em,
-    'respondida_em',          v_c.respondida_em,
-    'criada_em',              v_c.criada_em,
-    'funcao',                 jsonb_build_object('id', v_f.id, 'nome', v_f.nome, 'categoria', v_f.categoria),
-    'inicio_em',              v_v.inicio_em,
-    'fim_em',                 v_v.fim_em,
-    'valor_centavos',         v_v.valor_centavos,
-    'outra_parte',            v_outra_parte,
-    'tipo_estabelecimento',   v_e.tipo,
-    'conta_nova',             v_conta_nova,
-    'regiao_administrativa',  v_v.regiao_administrativa,
-    'distancia_faixa',        v_faixa,
-    'inclui_refeicao',        v_v.inclui_refeicao,
-    'inclui_transporte',      v_v.inclui_transporte,
-    'exige_material_proprio', v_v.exige_material_proprio
-  );
-
-  -- Endereço e ponto só liberados com estado = 'aceita' (RN36). Nunca telefone.
-  if v_c.estado = 'aceita' then
-    -- O turno que o aceite criou na posição da vaga (o mesmo `turno_id` que `responder_chamada` devolveu, 0.2.56).
-    select t.id into v_turno_id
-      from public.turno t
-      join public.posicao pos on pos.id = t.posicao_id
-     where pos.vaga_id = v_c.vaga_id and pos.profissional_id = v_c.profissional_id
-     limit 1;
-    v_res := v_res || jsonb_build_object(
-      'local',             privado.local_da_vaga(v_v, v_tudo),
-      'ponto',             privado.ponto_em_json(privado.ponto_da_vaga(v_v, v_tudo)),
-      'responsavel_local', privado.responsavel_da_vaga(v_v, v_tudo)
-    ) || case when v_turno_id is not null then jsonb_build_object('turno_id', v_turno_id) else '{}'::jsonb end;
-  end if;
-
-  return v_res;
-end $function$$antes$;
-  -- Tira o alerta do ponto cego do verificar_saude (se o bloco estiver lá como a 20261224255000 deixou).
-  declare v_vs text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
+  -- operacao_marcar_ordem: tira o cheque de relação que a ida pôs depois do returning.
+  declare
+    v_def     text := pg_get_functiondef('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])'::regprocedure);
+    c_marca_v constant text := E'  if privado.tem_relacao_com_o_caso(v_id, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
   begin
-    if strpos(v_vs, 'caso_guarda_sem_conferencia') > 0 then
-      execute replace(v_vs, E'  -- Ponto cego das listas: caso aberto há mais de 30 dias que, mesmo havendo conferência depois disso, não entrou em nenhuma\n  -- (a lista esconde de cada operador os casos com que ele tem relação). Só a contagem; nunca o id.\n  declare v_guarda_cegos int;\n  begin\n    select count(*) into v_guarda_cegos from public.ocorrencia o\n     where o.tipo in (''denuncia'', ''contestacao'') and o.resolvido_em is null\n       and o.criada_em < v_agora - interval ''30 days''\n       and exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.conferida_em > o.criada_em + interval ''30 days'')\n       and not exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.casos_antigos ? o.id::text);\n    if v_guarda_cegos > 0 and privado.emitir_alerta(''caso_guarda_sem_conferencia'', v_guarda_cegos) then\n      v_alertas := v_alertas + 1;\n    end if;\n  exception when others then null;\n  end;\n', '');
+    if length(v_def) - length(replace(v_def, c_marca_v, '')) <> length(c_marca_v) then
+      raise exception 'voltar_guarda_36: operacao_marcar_ordem não está como a 20261224255000 deixou';
     end if;
+    execute replace(v_def, c_marca_v, '');
+  end;
+  -- operacao_encerrar_ordem: tira o cheque de relação que a ida pôs antes do update.
+  declare
+    v_def   text := pg_get_functiondef('privado.operacao_encerrar_ordem(uuid,uuid)'::regprocedure);
+    c_ordem constant text := E'  if privado.tem_relacao_com_o_caso(p_ordem, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
+  begin
+    if length(v_def) - length(replace(v_def, c_ordem, '')) <> length(c_ordem) then
+      raise exception 'voltar_guarda_36: operacao_encerrar_ordem não está como a 20261224255000 deixou';
+    end if;
+    execute replace(v_def, c_ordem, '');
+  end;
+  -- minhas_chamadas: tira as duas linhas "and not exists(... guarda_pendente ...)" que a ida pôs (profissional e casa).
+  declare
+    v_def    text := pg_get_functiondef('public.minhas_chamadas(text,text,integer)'::regprocedure);
+    c_saiu_l constant text := E'         and not exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = c.id and x.apagando)\n';
+  begin
+    if length(v_def) - length(replace(v_def, c_saiu_l, '')) <> 2 * length(c_saiu_l) then
+      raise exception 'voltar_guarda_36: minhas_chamadas não está como a 20261224255000 deixou';
+    end if;
+    execute replace(v_def, c_saiu_l, '');
+  end;
+  -- detalhe_chamada: tira o "or exists(... guarda_pendente ... v_c.id ...)" que a ida pôs no if not found.
+  declare
+    v_def text := pg_get_functiondef('public.detalhe_chamada(uuid)'::regprocedure);
+    c_ou  constant text := E' or exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = v_c.id and x.apagando)';
+  begin
+    if length(v_def) - length(replace(v_def, c_ou, '')) <> length(c_ou) then
+      raise exception 'voltar_guarda_36: detalhe_chamada não está como a 20261224255000 deixou';
+    end if;
+    execute replace(v_def, c_ou, '');
+  end;
+  -- verificar_saude: tira o alerta do ponto cego que a ida pôs, por substituição, com a mesma disciplina:
+  -- o bloco tem de estar exatamente uma vez, senão PARA sem trocar.
+  declare
+    v_vs   text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
+    c_cego constant text := E'  -- Ponto cego das listas: caso aberto há mais de 30 dias que, mesmo havendo conferência depois disso, não entrou em nenhuma\n  -- (a lista esconde de cada operador os casos com que ele tem relação). Só a contagem; nunca o id.\n  declare v_guarda_cegos int;\n  begin\n    select count(*) into v_guarda_cegos from public.ocorrencia o\n     where o.tipo in (''denuncia'', ''contestacao'') and o.resolvido_em is null\n       and o.criada_em < v_agora - interval ''30 days''\n       and exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.conferida_em > o.criada_em + interval ''30 days'')\n       and not exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.casos_antigos ? o.id::text);\n    if v_guarda_cegos > 0 and privado.emitir_alerta(''caso_guarda_sem_conferencia'', v_guarda_cegos) then\n      v_alertas := v_alertas + 1;\n    end if;\n  exception when others then null;\n  end;\n';
+  begin
+    if length(v_vs) - length(replace(v_vs, c_cego, '')) <> length(c_cego) then
+      raise exception 'voltar_guarda_36: verificar_saude não está como a 20261224255000 deixou (alerta do ponto cego)';
+    end if;
+    execute replace(v_vs, c_cego, '');
   end;
   alter table privado.guarda_da_apuracao_conferencia drop column pendentes_antigas;
   alter table privado.guarda_da_apuracao_conferencia drop column casos_ocultos;
