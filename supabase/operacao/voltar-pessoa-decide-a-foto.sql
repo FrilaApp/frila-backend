@@ -7,6 +7,8 @@
 begin;
 set local lock_timeout = '2s';
 lock table privado.midia, privado.revisao_de_foto in share row exclusive mode;
+-- O que se confere antes de apagar fica travado até o fim: o que confirma no meio é visto, ou espera a volta.
+lock table privado.revisao_de_foto, pgmq.q_foto_pessoa in access exclusive mode;
 
 do $guarda$
 begin

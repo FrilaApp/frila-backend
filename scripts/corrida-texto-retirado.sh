@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Corridas do texto retirado (20261225200000), com duas conexões de verdade, só no banco local.
+# Corridas do texto retirado (20261225200000 e 20261225210000), com duas conexões de verdade, só no banco local.
 #   A. duas marcas do mesmo texto, de autores diferentes: as duas ficam gerais, e nunca as duas "só de quem publicou".
 #   B. marca × liberação: libera-se o que foi conferido, e o código marcado no meio fica.
+#   C. revisão anual apaga o lote × marca do mesmo texto: o código sem caso sai, e o marcado fica só para quem publicou.
+#   D. duas revisões do mesmo lote ao mesmo tempo: uma vale, a outra é recusada, e o registro conta uma vez.
+#   E. liberação por e-mail × separação do caso: separado primeiro, a liberação espera e recusa; liberado primeiro, o código já saiu.
 # Uso: [DB_CONTAINER=…] [RODADAS=10] ./scripts/corrida-texto-retirado.sh
 set -uo pipefail
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
@@ -23,10 +26,12 @@ create temp table gente on commit drop as select id from public.usuario where em
 create temp table casos on commit drop as select d.ocorrencia_id as o, d.escondido_id as e from privado.denuncia_detalhe d
   join public.ocorrencia o on o.id = d.ocorrencia_id where o.usuario_id in (select id from gente);
 delete from privado.liberacao_de_texto where liberado_por in (select id from gente);
+delete from privado.revisao_de_codigo where feito_por in (select id from gente);
+delete from privado.codigo_de_texto where id = any ('{$(paste -sd, "$TMP/codigos")}'::uuid[]);
 delete from privado.codigo_de_texto where escondido_id in (select e from casos);
 delete from privado.denuncia_detalhe where ocorrencia_id in (select o from casos);
 delete from privado.conteudo_escondido where id in (select e from casos);
-delete from public.ocorrencia where id in (select o from casos);
+delete from public.ocorrencia where id in (select o from casos) or autor_id in (select id from gente);
 delete from privado.conta_equipe where usuario_id in (select id from gente);
 delete from public.notificacao where usuario_id in (select id from gente);
 delete from public.profissional where usuario_id in (select id from gente);
@@ -38,6 +43,13 @@ commit;
 SQL
   rm -rf "$TMP"
 }
+# As disputas da revisão anual apagam lotes inteiros de 2001. Havendo ali código que não é desta execução, nada começa.
+outros=$(um "select count(*) from privado.codigo_de_texto where criado_em >= '2001-01-01 00:00-03' and criado_em < '2002-01-01 00:00-03'") || exit 2
+if [ "$outros" != 0 ]; then
+  echo "O ano de 2001 já tem código de texto neste banco ($outros), que não é desta execução. Nada foi feito." >&2
+  rm -rf "$TMP"; exit 2
+fi
+: > "$TMP/codigos"
 trap limpar EXIT
 
 pessoa() { # cria uma conta de profissional e devolve a id
@@ -69,6 +81,18 @@ SQL
 }
 marcar() { echo "begin; select privado.operacao_marcar_texto('$1', array['apresentacao'], '$EQUIPE') is not null; select pg_sleep($2); commit;"; }
 liberar() { echo "begin; select 'liberado=' || jsonb_array_length(privado.operacao_revisar_texto('$1', '$EQUIPE', true) -> 'codigos'); select pg_sleep($2); commit;"; }
+apagar() { echo "begin; select 'apagados=' || (privado.operacao_apagar_codigos('texto', '$1', 'criado_por_erro', '$EQUIPE') ->> 'apagados'); select pg_sleep($2); commit;"; }
+manter() { echo "begin; select privado.operacao_manter_codigos('texto', '$1', 'em_uso', '$EQUIPE'); select pg_sleep($2); commit;"; }
+# Um código sem caso, num mês antigo que só a corrida usa. Devolve o lote.
+codigo_sem_caso() { # <texto> <rodada>
+  local id
+  id=$(um "select gen_random_uuid()")
+  echo "$id" >> "$TMP/codigos"
+  um "insert into privado.codigo_de_texto (id, codigo, criado_em) values ('$id', privado.codigo_do_texto('$1'), make_timestamptz(2001, $2, 15, 12, 0, 0, 'America/Sao_Paulo'))
+        returning to_char(criado_em at time zone 'America/Sao_Paulo', 'MM/YYYY')"
+}
+apagar_os_meus() { um "delete from privado.codigo_de_texto where id = any ('{$(paste -sd, "$TMP/codigos")}'::uuid[])" >/dev/null; }
+separar() { echo "begin; select privado.operacao_separar_denuncia('$1', 'Justificativa sintética da corrida', '$EQUIPE', true) is not null; select pg_sleep($2); commit;"; }
 codigos() { um "select count(*) || ' ' || count(*) filter (where so_do_autor) from privado.codigo_de_texto where codigo = privado.codigo_do_texto('$1')"; }
 liberacoes() { um "select count(*) from privado.liberacao_de_texto where liberado_por = '$EQUIPE'"; }
 disputa() { # <primeiro> <segundo>
@@ -104,4 +128,50 @@ for rodada in $(seq 1 "$RODADAS"); do
   [ "$fim" = "$quer" ] || falhou "marca × liberação, rodada $rodada: $fim (queria $quer)"
 done
 [ "$falhas" = "$antes" ] && echo "✓ marca × liberação: $RODADAS disputas, libera-se o conferido e o marcado no meio fica"
+
+antes=$falhas
+for rodada in $(seq 1 "$RODADAS"); do
+  t="Frase $MARCA revista e marcada $rodada"
+  retirada "$t" >/dev/null; b=$(retirada "$t")  # a primeira, sem marca, é o outro uso
+  lote=$(codigo_sem_caso "$t" $(( (rodada - 1) % 12 + 1 )))
+  if (( rodada % 2 )); then
+    disputa "$(apagar "$lote" 0.5)" "$(marcar "$b" 0)" || { falhou "revisão × marca, rodada $rodada: erro"; continue; }
+  else
+    disputa "$(marcar "$b" 0.5)" "$(apagar "$lote" 0)" || { falhou "revisão × marca, rodada $rodada: erro"; continue; }
+  fi
+  fim=$(codigos "$t"); [ "$fim" = "1 1" ] || falhou "revisão × marca, rodada $rodada: $fim (queria 1, só de quem publicou)"
+done
+[ "$falhas" = "$antes" ] && echo "✓ revisão × marca: $RODADAS disputas, sai o sem caso e fica o marcado"
+
+antes=$falhas
+for rodada in $(seq 1 "$RODADAS"); do
+  t="Frase $MARCA revista duas vezes $rodada"
+  um "delete from privado.revisao_de_codigo where feito_por = '$EQUIPE'" >/dev/null
+  [ ! -s "$TMP/codigos" ] || apagar_os_meus
+  lote=$(codigo_sem_caso "$t" $(( (rodada - 1) % 12 + 1 )))
+  if disputa "$(manter "$lote" 0.5)" "$(manter "$lote" 0)" 2>/dev/null; then falhou "duas revisões, rodada $rodada: as duas passaram"; continue; fi
+  grep -q 'fora_da_revisao' "$TMP/dois" || falhou "duas revisões, rodada $rodada: a segunda não foi recusada como revista"
+  fim=$(um "select count(*) || ' ' || coalesce(sum(quantidade), 0) from privado.revisao_de_codigo where feito_por = '$EQUIPE'")
+  [ "$fim" = "1 1" ] || falhou "duas revisões, rodada $rodada: registro $fim (queria 1 ato de 1 código)"
+done
+[ "$falhas" = "$antes" ] && echo "✓ duas revisões do mesmo lote: $RODADAS disputas, uma vale e o registro conta uma vez"
+
+antes=$falhas
+for rodada in $(seq 1 "$RODADAS"); do
+  t="Frase $MARCA liberada e separada $rodada"
+  a=$(retirada "$t")
+  um "select privado.operacao_marcar_texto('$a', array['apresentacao'], '$EQUIPE') is not null" >/dev/null
+  oc=$(um "select ocorrencia_id from privado.denuncia_detalhe where escondido_id = '$a' limit 1")
+  if (( rodada % 2 )); then
+    if disputa "$(separar "$oc" 0.5)" "$(liberar "$t" 0)" 2>/dev/null; then falhou "separação × liberação, rodada $rodada: liberou caso separado"; continue; fi
+    grep -q 'caso_separado' "$TMP/dois" || falhou "separação × liberação, rodada $rodada: a recusa não foi a do caso separado"
+    quer="1"
+  else
+    disputa "$(liberar "$t" 0.5)" "$(separar "$oc" 0)" || { falhou "liberação × separação, rodada $rodada: erro"; continue; }
+    quer="0"
+  fi
+  fim=$(um "select count(*) from privado.codigo_de_texto where codigo = privado.codigo_do_texto('$t')")
+  [ "$fim" = "$quer" ] || falhou "separação × liberação, rodada $rodada: $fim códigos (queria $quer)"
+done
+[ "$falhas" = "$antes" ] && echo "✓ liberação × separação: $RODADAS disputas, caso separado não é liberado"
 exit $((falhas > 0))

@@ -22,6 +22,9 @@
 #   ./scripts/moderar.sh textos-para-marcar
 #   ./scripts/moderar.sh marcar-texto   <retirada> <operador> [campo,campo…]
 #   ./scripts/moderar.sh revisar-texto  <operador> [liberar]      (o texto entra pela entrada padrão)
+#   ./scripts/moderar.sh codigos-para-rever
+#   ./scripts/moderar.sh manter-codigos <operador> <foto|texto> <MM/AAAA> <em_uso|caso_guardado>
+#   ./scripts/moderar.sh apagar-codigos <operador> <foto|texto> <MM/AAAA> <funcao_encerrada|calculo_mudou|criado_por_erro|ordem_ou_lei>
 #   ./scripts/moderar.sh volume
 #   ./scripts/moderar.sh fotos
 #   ./scripts/moderar.sh foto-pedido     <usuario_id> "<AAAA-MM-DD HH:MM em que o e-mail chegou>" <operador> [casa]
@@ -79,6 +82,14 @@
 # não cita pessoa, caso nem protocolo. `foto-pedido` registra o pedido de revisão que chegou ao suporte: a hora é a da chegada do
 # e-mail, no horário de Brasília. Se o arquivo já tinha sido apagado, o comando imprime a resposta pronta, e `foto-respondida`
 # registra a hora em que ela saiu. A foto vem sempre pelo app, nunca por e-mail. A equipe nunca pede foto com nudez.
+#
+# `codigos-para-rever` lista os lotes de códigos que impedem o reenvio (tipo e mês de criação) com código há 11 meses sem revisão.
+# `manter-codigos` grava a revisão do lote. `apagar-codigos` apaga os códigos sem caso guardado: o conteúdo volta a poder ser
+# publicado, e não se desfaz. O código com caso guardado fica, nos dois comandos. O motivo é um destes:
+#   em_uso            função em uso e código útil            funcao_encerrada  função encerrada
+#   caso_guardado     caso ainda guardado                    calculo_mudou     modo de calcular mudou
+#                                                            criado_por_erro   lote criado por erro
+#                                                            ordem_ou_lei      ordem ou mudança na lei
 #
 # ── Por que um script, e não uma RPC ──────────────────────────────────────────
 #
@@ -244,6 +255,31 @@ SQL
 select jsonb_pretty(privado.operacao_revisar_texto(convert_from(decode($1, 'base64'), 'UTF8'), $2::uuid, $3::boolean)) \bind :texto :operador :liberar \g
 SQL
     } | psql -tA -v operador="$operador" -v liberar="$liberar"
+    ;;
+
+  # A revisão anual, por lote. A lista não mostra conta, conteúdo nem número de código.
+  codigos-para-rever)
+    psql <<'SQL'
+\pset border 2
+\pset title 'Lotes de códigos para rever (tipo e mês de criação)'
+select * from privado.lotes_para_rever();
+SQL
+    ;;
+
+  manter-codigos|apagar-codigos)
+    acao="${1%-codigos}" operador="${2:?operador}" tipo="${3:?foto ou texto}" mes="${4:?mês do lote, MM/AAAA}" motivo="${5:?motivo}"
+    if [ "$acao" = apagar ]; then
+      psql -q -v tipo="$tipo" -v mes="$mes" <<'SQL'
+\pset border 2
+select * from privado.lotes_para_rever() l where l.tipo = :'tipo' and l.mes = :'mes';
+SQL
+      printf 'Apagar não se desfaz: o conteúdo volta a poder ser publicado. Os códigos com caso guardado ficam. Para apagar, digite CONFIRMO: '
+      read -r resposta
+      [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    fi
+    psql -tA -v tipo="$tipo" -v mes="$mes" -v motivo="$motivo" -v operador="$operador" <<SQL
+select jsonb_pretty(privado.operacao_${acao}_codigos(:'tipo', :'mes', :'motivo', :'operador'::uuid));
+SQL
     ;;
 
   separar)
