@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.147
+  version: 0.2.148
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,10 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.148, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`MeusDados.revisoes_de_foto`, `motivo`:** a foto de estabelecimento recusada por não mostrar o que devia sai com frase própria:
+      `a foto não mostra o estabelecimento, o logotipo nem o serviço dele`.
 
     **Versão 0.2.147, de 25/12/2026.** Um campo novo no arquivo dos dados, e nenhum app antigo precisa mudar.
     - **`MeusDados.revisoes_de_foto`:** as revisões de foto de perfil que o titular pediu e que uma pessoa da equipe já concluiu.
@@ -11677,7 +11681,8 @@ components:
               motivo:
                 description: |
                   Só na recusa: `foto inadequada para o perfil`, `texto ou dado pessoal na foto` ou
-                  `a foto não mostra uma pessoa nem um serviço`. Nulo na aprovação.
+                  `a foto não mostra uma pessoa nem um serviço`. Na foto de estabelecimento, no lugar da última sai
+                  `a foto não mostra o estabelecimento, o logotipo nem o serviço dele`. Nulo na aprovação.
                 oneOf:
                   - type: string
                   - type: 'null'

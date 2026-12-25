@@ -6,7 +6,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1004';
-select plan(39);
+select plan(40);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10040000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em, true) $$;
@@ -98,7 +98,12 @@ select pg_temp.pede(7, 604);
 select pg_temp.decide(604, 'recusar', 'nao_e_pessoa_ou_servico');
 update privado.midia set estado = 'expurgada' where id = pg_temp.id(604);
 select is(pg_temp.quem(604), '-', 'C2 apagado o arquivo, também');
-select is(pg_temp.arquivo(7) -> 0 ->> 'motivo', 'a foto não mostra uma pessoa nem um serviço', 'C3 e o registro continua no arquivo de quem pediu');
+select is(pg_temp.arquivo(7) -> 0 ->> 'motivo', 'a foto não mostra o estabelecimento, o logotipo nem o serviço dele',
+  'C3 e o registro continua no arquivo de quem pediu, com a frase da foto de estabelecimento');
+select pg_temp.recusada(606, 12);
+select pg_temp.pede(12, 606);
+select pg_temp.decide(606, 'recusar', 'nao_e_pessoa_ou_servico');
+select is(pg_temp.arquivo(12) -> 0 ->> 'motivo', 'a foto não mostra uma pessoa nem um serviço', 'C4 na foto de perfil, a frase é a da pessoa');
 
 -- ── D. A conta de quem pediu é excluída com o pedido aberto ──────────────────
 select pg_temp.agora('2027-03-02 18:00:00+00');
