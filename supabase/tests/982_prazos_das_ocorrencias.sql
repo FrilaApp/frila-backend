@@ -155,6 +155,8 @@ select set_config('frila.teste_ordem', pg_temp.id(556)::text, true), set_config(
 
 -- ── B. A marca do suporte ──────────────────────────────────────────────────────
 select is((select string_agg(classe, ',' order by ocorrencia_id) from privado.ocorrencias_vencidas() where ocorrencia_id in (pg_temp.id(504), pg_temp.id(505))), 'suporte,suporte', 'B1 sem a marca, os dois já teriam vencido');
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1)) on conflict do nothing;
 select is(privado.operacao_marcar_suporte(pg_temp.id(504), 'pedido_de_dados', pg_temp.id(1)) and privado.operacao_marcar_suporte(pg_temp.id(505), 'denuncia', pg_temp.id(1))
   and privado.operacao_marcar_suporte(pg_temp.id(505), 'denuncia', pg_temp.id(1)), true, 'B2 a equipe marca os dois, e repetir não muda nada');
 select is(pg_temp.erro(format('select privado.operacao_marcar_suporte(%L, %L, %L)', pg_temp.id(502), 'outro', pg_temp.id(1))), 'campo_invalido motivo', 'B3 só há dois motivos');

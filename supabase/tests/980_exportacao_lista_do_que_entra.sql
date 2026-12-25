@@ -104,6 +104,8 @@ select is((select string_agg(distinct k, ',' order by k) from c, jsonb_object_ke
 select is(pg_temp.arquivo(2) -> 'decisoes', '[]'::jsonb, 'D0 sem decisão, a lista vem vazia');
 -- 02:30 em UTC é o dia anterior em Brasília.
 select set_config('frila.agora', '2027-01-12 02:30:00+00', true);
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1)) on conflict do nothing;
 create temp table oculta as select (privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Denúncia de termo ofensivo', pg_temp.id(1)) ->> 'ocorrencia_id')::uuid as oc;
 select is(pg_temp.arquivo(2) -> 'decisoes', '[]'::jsonb, 'D0b retirada sem classificação fica fora do arquivo');
 select privado.operacao_gravar_regra((select oc from oculta), 'termos', pg_temp.id(1));

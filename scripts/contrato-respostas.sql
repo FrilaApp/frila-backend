@@ -620,6 +620,10 @@ select pg_temp.guarda('erro:sem_suspensao_ativa',
   pg_temp.recusa('cc000000-0000-4000-8000-000000000002',
     $$ select public.contestar_suspensao('Tentativa de contestacao por conta que nao esta suspensa.') $$));
 
+-- Os dois que agem como equipe nestas amostras estão na lista dela (20261225230000).
+insert into privado.conta_equipe (usuario_id)
+values ('cc000000-0000-4000-8000-000000000001'), ('cc000000-0000-4000-8000-000000000008') on conflict do nothing;
+
 select privado.suspender(
   'cc000000-0000-4000-8000-000000000004'::uuid,
   'Suspensão para validação contratual',

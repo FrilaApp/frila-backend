@@ -36,6 +36,8 @@ export interface DadosDaOcorrencia {
   resposta_pronta?: string | null;
   // Por que a foto não saiu do ar sozinha: `limite` ou `ma_fe`. Só a equipe lê; quem denunciou, nunca.
   freio?: string;
+  // Só na denúncia de motivo `outro`: com foto, o prazo é de 24 horas, e sem foto, de 5 dias úteis. Só a equipe lê.
+  com_foto?: boolean;
 }
 
 export interface Mensagem {
@@ -114,10 +116,13 @@ function horasDoPrazoEmLei(d: DadosDaOcorrencia): number | null {
 const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurídico e o Cauê.";
 
 // Fora dos motivos com prazo em lei, o prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que
-// tem 5 dias úteis. O modelo não sabe se há foto; em `outro`, diz os dois. Motivo desconhecido vale 24 horas.
+// tem 5 dias úteis. O e-mail diz o mesmo prazo do alerta e da fila. Sem `com_foto` (banco anterior à coluna), diz os dois.
+// Motivo desconhecido vale 24 horas.
 export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
-  const dependeDaFoto = d.motivo === "outro" && !d.decidir_ate;
+  const outroSemDecisao = d.motivo === "outro" && !d.decidir_ate;
+  const dependeDaFoto = outroSemDecisao && d.com_foto === undefined;
+  const comum = outroSemDecisao && d.com_foto === false;
   const horas = horasDoPrazoEmLei(d) ?? 24;
   const limite = formatarInstante(d.criada_em, horas);
   const alvo = d.alvo_tipo === "estabelecimento"
@@ -129,6 +134,8 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   return {
     assunto: dependeDaFoto
       ? `[Frila] Denúncia ${curto} · até 24 horas com foto, 5 dias úteis sem foto`
+      : comum
+      ? `[Frila] Denúncia ${curto} · responder em até 5 dias úteis`
       : `[Frila] Denúncia ${curto} · responder em até ${horas} horas`,
     texto: [
       `Uma denúncia foi registrada contra ${alvo}.`,
@@ -141,6 +148,8 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
           `Prazo: com foto, até 24 horas da abertura (${limite}); sem foto, até 5 dias úteis`,
           "Abra a ocorrência hoje para ver se há foto.",
         ]
+        : comum
+        ? [`Prazo: até 5 dias úteis (até ${formatarData(d.prazo_resposta_ate)})`]
         : [`Prazo: até ${horas} horas da abertura (${limite})`]),
       ...(d.conteudo_oculto === undefined ? [] : [d.conteudo_oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho."]),
       ...(d.freio ? [d.freio === "limite" ? "A conta passou do limite de denúncias do dia. Veja a foto e decida." : "A conta tem denúncias de má-fé reconhecidas pela equipe. Veja a foto e decida."] : []),

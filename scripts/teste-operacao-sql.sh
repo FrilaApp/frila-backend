@@ -7,7 +7,8 @@
 #   - supabase/operacao/moderar-conteudo.sql
 #   - supabase/operacao/reativar-conta.sql
 #   - supabase/operacao/suspender-conta.sql
-#   - scripts/moderar.sh: ocultar, reexibir, ocultar-texto e reexibir-texto
+#   - scripts/moderar.sh: ocultar, reexibir, ocultar-texto, reexibir-texto, retiradas e classificar
+#   - supabase/operacao/equipe-frila.md: o SQL da lista da equipe, das revisões de foto e dos filtros da fila, e a tabela das regras
 #   - supabase/operacao/contas-de-teste/*.sql e a página semanal (em scripts/teste-contas-de-teste.sh)
 #
 # Cria fixtures controladas e isoladas, executa cada ferramenta via psql com as
@@ -191,7 +192,8 @@ limpar() {
       delete from public.membro_estabelecimento where estabelecimento_id = '$ESTAB_ID';
       delete from public.estabelecimento where id = '$ESTAB_ID';
       delete from public.notificacao where usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID');
-      delete from privado.conta_equipe where usuario_id = '$OPERADOR_ID';
+      delete from privado.conta_equipe where usuario_id in ('$OPERADOR_ID', '$ALVO_ID');
+      delete from privado.revisao_de_foto where usuario_id = '$ALVO_ID' or estabelecimento_id = '$ESTAB_ID';
       delete from public.profissional where id = '$PROF_ID';
       delete from public.usuario where id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID');
       commit;
@@ -484,6 +486,136 @@ SQL
   moderar_vaga reexibir       "select privado.vaga_oculta('$VAGA_ID'::uuid)"          f
   moderar_vaga ocultar-texto  "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)" t
   moderar_vaga reexibir-texto "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)" f
+
+  # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
+  MANUAL=supabase/operacao/equipe-frila.md
+  falhou() { echo "✗ $1" >&2; printf '%s\n' "${2:-}" | sed 's/^/      /' >&2; exit 1; }
+
+  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh retiradas 2>&1) || falhou "moderar.sh retiradas: o comando falhou" "$saida"
+  grep -qF "$MOTIVO_LIVRE" <<<"$saida" && grep -qF "texto da vaga" <<<"$saida" && grep -qF "vaga inteira" <<<"$saida" \
+    || falhou "moderar.sh retiradas: falta o motivo ou do que se trata" "$saida"
+  ! grep -qF "Relato teste denuncia operacao" <<<"$saida" || falhou "moderar.sh retiradas: mostrou o relato de quem denunciou" "$saida"
+  echo "  ✓ moderar.sh retiradas: diz do que se trata e o motivo, sem o relato"
+
+  retirada=$(psql_cmd -tAc "select retirada from privado.retiradas_para_a_equipe() where referencia = '$VAGA_ID' order by desde limit 1")
+  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh classificar "$retirada" "$OPERADOR_ID" ofensa 2>&1) || falhou "moderar.sh classificar: o comando falhou" "$saida"
+  grep -qF "Retirada $retirada" <<<"$saida" && grep -qF "classificação ofensa; entra no arquivo" <<<"$saida" \
+    || falhou "moderar.sh classificar: não respondeu o que gravou" "$saida"
+  echo "  ✓ moderar.sh classificar: responde o que gravou"
+
+  # O bloco de SQL do manual que tem o trecho pedido, com os '<campos>' trocados, na ordem, pelos valores.
+  do_manual() {
+    python3 -I - "$MANUAL" "$@" <<'PYTHON'
+import re, sys
+texto, trecho, valores = open(sys.argv[1], encoding='utf-8').read(), sys.argv[2], sys.argv[3:]
+blocos = [b for b in re.findall(r'^```sql\n(.*?)^```$', texto, re.M | re.S) if trecho in b]
+if len(blocos) != 1:
+    sys.exit(f'esperava um bloco de SQL com {trecho!r} no manual, achei {len(blocos)}')
+valores = iter(valores)
+print(re.sub(r"'<[^'>]*>'", lambda _: "'" + next(valores) + "'", blocos[0]))
+PYTHON
+  }
+  roda_do_manual() { do_manual "$@" | psql_cmd -tA; }
+  fora_da_lista() {
+    local saida
+    if saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" 2>&1); then
+      falhou "moderar.sh ocultar: quem está fora da lista conseguiu" "$saida"
+    fi
+    grep -qF sem_permissao <<<"$saida" || falhou "moderar.sh ocultar: a recusa de fora da lista não é sem_permissao" "$saida"
+  }
+
+  fora_da_lista
+  saida=$(roda_do_manual "from public.usuario where email" "alvo-$RAND_SFX@frila.test")
+  grep -qF "$ALVO_ID|ativa" <<<"$saida" || falhou "manual: a consulta do id de operador não achou a conta" "$saida"
+  saida=$(roda_do_manual "insert into privado.conta_equipe" "$ALVO_ID" "$ALVO_ID")
+  grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de entrar na lista não confirmou a entrada" "$saida"
+  DB_CONTAINER="$DB" ./scripts/moderar.sh ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+    || falhou "manual: depois de entrar na lista, a conta continuou sem agir"
+  DB_CONTAINER="$DB" ./scripts/moderar.sh reexibir "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+    || falhou "moderar.sh reexibir pela conta que entrou na lista"
+  saida=$(roda_do_manual "delete from privado.conta_equipe" "$ALVO_ID")
+  grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de sair da lista não disse quem saiu" "$saida"
+  fora_da_lista
+  echo "  ✓ manual: achar o id de operador, entrar na lista e sair dela fazem o que dizem"
+
+  psql_cmd -c "insert into privado.revisao_de_foto (usuario_id, origem, pedida_em, registrada_em, registrada_por, respondida_em, vale_ate)
+    values ('$ALVO_ID', 'suporte_sem_arquivo', '2027-01-10 14:00+00', '2027-01-10 15:00+00', '$OPERADOR_ID', '2027-01-11 02:30+00', '2027-01-18 02:30+00')" >/dev/null
+  saida=$(roda_do_manual "foto_reenviada" "$ALVO_ID")
+  [ "$saida" = "10/01/2027 12:00|10/01/2027 23:30|17/01/2027 23:30||||" ] \
+    || falhou "manual: a consulta do reenvio não saiu no horário de Brasília" "$saida"
+  echo "  ✓ manual: a consulta do reenvio sai no horário de Brasília"
+
+  saida=$(awk '/^select privado.operacao_marcar_suporte/ {d=1} /^SQL$/ {d=0} d' "$MANUAL" \
+    | psql_cmd -tA -v ocorrencia_id="$OC_SUPORTE_1" -v motivo="pedido_de_dados" -v operador_id="$OPERADOR_ID")
+  grep -qE "^$OC_SUPORTE_1\|pedido_de_dados\|[0-9]{2}/[0-9]{2}/[0-9]{4} [0-9]{2}:[0-9]{2}\$" <<<"$saida" \
+    || falhou "manual: marcar o suporte não mostrou o que gravou" "$saida"
+  echo "  ✓ manual: marcar o suporte mostra o que gravou"
+
+  # Do protocolo curto ao id inteiro, também quando dois casos têm os mesmos 8 caracteres.
+  saida=$(roda_do_manual "upper('<protocolo curto>')" "$PROTO_DENUNCIA")
+  grep -qF "$OC_DENUNCIA|denuncia|" <<<"$saida" || falhou "manual: o protocolo curto não levou ao id inteiro" "$saida"
+  irmao="${OC_DENUNCIA%-*}-$(uuid_gen | cut -c25-36)"
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem) values ('$irmao', 'suporte', '$ALVO_ID', '$ALVO_ID', 'outro', 'app')" >/dev/null
+  saida=$(roda_do_manual "upper('<protocolo curto>')" "$PROTO_DENUNCIA")
+  [ "$(wc -l <<<"$saida" | tr -d ' ')" = 2 ] || falhou "manual: dois casos com os mesmos 8 caracteres não apareceram os dois" "$saida"
+  saida=$(do_manual "o.origem = 'app'" | psql_cmd -tA)
+  grep -qF "$irmao|$PROTO_DENUNCIA|" <<<"$saida" && ! grep -qF "$OC_SUPORTE_1" <<<"$saida" && ! grep -qF "$OC_DENUNCIA" <<<"$saida" \
+    || falhou "manual: a fila de suporte do app não trouxe só o suporte aberto" "$saida"
+  echo "  ✓ manual: os filtros da fila rodam e o protocolo curto leva ao id inteiro"
+
+  # Duas revisões sem pessoa na mesma casa: a lista interna mostra as duas, e a entrega leva uma só, a do id comprovado.
+  um=$(uuid_gen) outro=$(uuid_gen) aberto=$(uuid_gen)
+  psql_cmd -c "insert into privado.revisao_de_foto (id, estabelecimento_id, origem, pedida_em, decisao, motivo, decidida_em, publicada_em) values
+    ('$um',    '$ESTAB_ID', 'nova_analise', '2027-01-04 12:10+00', 'recusada', 'foto_inadequada', '2027-01-05 12:00+00', null),
+    ('$outro', '$ESTAB_ID', 'nova_analise', '2027-01-04 21:45+00', 'aprovada', 'sem_problema',    '2027-01-05 12:00+00', '2027-01-06 02:30+00'),
+    ('$aberto','$ESTAB_ID', 'nova_analise', '2027-01-07 12:00+00', null, null, null, null)" >/dev/null
+  saida=$(roda_do_manual "as pode_entregar" "$ESTAB_ID")
+  [ "$saida" = "$um|04/01/2027 09:10|nova análise no app|sim
+$outro|04/01/2027 18:45|nova análise no app|sim
+$aberto|07/01/2027 09:00|nova análise no app|não" ] || falhou "manual: a lista interna dos pedidos sem pessoa não veio com id, data e hora" "$saida"
+  saida=$(roda_do_manual "r.id = '<uuid do pedido comprovado>'" "$um")
+  [ "$saida" = "04/01/2027|05/01/2027|nova análise no app|estabelecimento|recusada||foto inadequada para o perfil" ] \
+    || falhou "manual: a entrega não trouxe só o pedido comprovado" "$saida"
+  # A saída vai para uma variável antes: consulta que falha derruba o teste, e não passa por vazia.
+  saida=$(roda_do_manual "r.id = '<uuid do pedido comprovado>'" "$aberto")
+  [ -z "$saida" ] || falhou "manual: a entrega levou pedido não concluído" "$saida"
+  com_pessoa=$(psql_cmd -tAc "select id from privado.revisao_de_foto where usuario_id = '$ALVO_ID' limit 1")
+  psql_cmd -c "update privado.revisao_de_foto set decisao = 'recusada', motivo = 'foto_inadequada', decidida_em = '2027-01-12 12:00+00' where id = '$com_pessoa'" >/dev/null
+  saida=$(roda_do_manual "r.id = '<uuid do pedido comprovado>'" "$com_pessoa")
+  [ -z "$saida" ] || falhou "manual: a entrega pelo id levou o registro que é de uma pessoa" "$saida"
+  saida=$(roda_do_manual "where r.usuario_id = '<uuid de quem pediu>'" "$ALVO_ID")
+  grep -qF "pedido ao suporte|perfil profissional|recusada" <<<"$saida" || falhou "manual: a consulta do pedido com pessoa não rodou" "$saida"
+  # O terceiro motivo tem texto próprio para a foto do estabelecimento, nas duas consultas que se entregam.
+  psql_cmd -c "update privado.revisao_de_foto set motivo = 'nao_e_pessoa_ou_servico' where id in ('$um', '$com_pessoa')" >/dev/null
+  saida=$(roda_do_manual "r.id = '<uuid do pedido comprovado>'" "$um")
+  grep -qF "|a foto não mostra o estabelecimento, o logotipo nem o serviço dele" <<<"$saida" || falhou "manual: a entrega não usou o motivo da casa" "$saida"
+  saida=$(roda_do_manual "where r.usuario_id = '<uuid de quem pediu>'" "$ALVO_ID")
+  grep -qF "|a foto não mostra uma pessoa nem um serviço" <<<"$saida" || falhou "manual: o motivo da foto de perfil mudou" "$saida"
+  echo "  ✓ manual: de duas revisões sem pessoa na mesma casa, só a comprovada se entrega"
+
+  # Quem já saiu da casa: a vaga que a conta publicou nela serve de prova.
+  saida=$(roda_do_manual "as vaga_publicada_em" "$ESTAB_ID" "$PUB_ID")
+  grep -qE "^[0-9]{2}/[0-9]{2}/[0-9]{4} [0-9]{2}:[0-9]{2}$" <<<"$saida" || falhou "manual: a consulta da vaga publicada pela conta não rodou" "$saida"
+  saida=$(roda_do_manual "as vaga_publicada_em" "$ESTAB_ID" "$ALVO_ID")
+  [ -z "$saida" ] || falhou "manual: a consulta achou vaga de quem não publicou" "$saida"
+
+  # Quando responder a quem escreveu depois: a consulta pelo pedido_id não diz de quem é o pedido.
+  psql_cmd -c "update privado.revisao_de_foto set nota = 'não dá para ver bem a imagem' where id = '$um'" >/dev/null
+  [ "$(roda_do_manual "r.id = '<pedido_id>'" "$um")" = "recusada|nao_e_pessoa_ou_servico|não dá para ver bem a imagem||" ] || falhou "manual: a consulta do pedido recusado"
+  [ "$(roda_do_manual "r.id = '<pedido_id>'" "$outro")" = "aprovada|sem_problema||05/01/2027 23:30|" ] || falhou "manual: a consulta do pedido aprovado e publicado"
+  [ "$(roda_do_manual "r.id = '<pedido_id>'" "$aberto")" = "||||" ] || falhou "manual: a consulta do pedido em análise"
+  psql_cmd -c "update privado.revisao_de_foto set encerrada_em = '2027-01-08 15:00+00' where id = '$aberto'" >/dev/null
+  [ "$(roda_do_manual "r.id = '<pedido_id>'" "$aberto")" = "||||08/01/2027 12:00" ] || falhou "manual: a consulta do pedido encerrado sem decisão"
+  saida=$(roda_do_manual "from public.membro_estabelecimento where" "$ESTAB_ID" "$PUB_ID")
+  grep -qF "administrador|" <<<"$saida" || falhou "manual: a consulta da equipe da casa não achou quem está nela" "$saida"
+  saida=$(roda_do_manual "from public.membro_estabelecimento where" "$ESTAB_ID" "$ALVO_ID")
+  [ -z "$saida" ] || falhou "manual: a consulta da equipe achou quem não é da casa" "$saida"
+  echo "  ✓ manual: a equipe sabe quando responder a quem escreveu depois, e se a pessoa está na casa"
+
+  regras=$(awk -F'`' '/^\| `regra` \| As Regras/ {dentro=1; getline; next} dentro && !/^\|/ {exit} dentro {print $2}' "$MANUAL" | tr '\n' ' ')
+  [ "$regras" = "conteudo_intimo ofensa discriminacao violencia contato golpe dado_de_terceiro termos " ] \
+    || falhou "manual: a tabela das regras está quebrada" "$regras"
+  echo "  ✓ manual: a tabela das regras está inteira"
 
   DB_CONTAINER="$DB" ./scripts/teste-contas-de-teste.sh
 fi

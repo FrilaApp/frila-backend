@@ -48,13 +48,27 @@ Campos retornados na consulta:
 - `autor_nome`, `autor_perfil`: dados cadastrais do autor obtidos por join interno (`usuario`).
 - `relato`: texto livre da ocorrência (nulo para chamados de suporte, garantindo privacidade e LGPD).
 
-Filtros úteis no console:
-```bash
-# Localizar chamado pelo protocolo curto (8 caracteres do assunto):
-psql -c "select * from (...) where protocolo_curto = 'A1B2C3D4'"
+**Do protocolo curto ao `ocorrencia_id`.** O assunto do e-mail traz só os 8 primeiros caracteres, e os comandos pedem o `ocorrencia_id` inteiro (é o que eles chamam de `<protocolo>`). No e-mail de denúncia à equipe, o corpo já traz o id inteiro. Nos outros, ache por aqui:
 
-# Filtrar exclusivamente a fila de suporte aberta pelo app:
-psql -c "select * from (...) where tipo = 'suporte' and origem = 'app'"
+```sql
+select o.id as ocorrencia_id, o.tipo, o.motivo, to_char(o.criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as aberta,
+       u.nome as quem_abriu, o.turno_id, o.resolvido_em is not null as resolvida
+  from public.ocorrencia o
+  join public.usuario u on u.id = o.autor_id
+ where upper(left(replace(o.id::text, '-', ''), 8)) = upper('<protocolo curto>')
+ order by o.criada_em;
+```
+
+**Se vierem duas linhas** (dois casos com os mesmos 8 caracteres), não rode comando nenhum antes de saber qual é: compare o tipo, a data de abertura e quem abriu com o e-mail que chegou.
+
+**Só a fila de suporte aberta pelo app:**
+
+```sql
+select o.id as ocorrencia_id, upper(left(replace(o.id::text, '-', ''), 8)) as protocolo_curto, o.motivo, o.turno_id,
+       to_char(o.criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as aberta
+  from public.ocorrencia o
+ where o.tipo = 'suporte' and o.origem = 'app' and o.resolvido_em is null
+ order by o.criada_em;
 ```
 
 > 🔒 **Sigilo e LGPD (RN15):** Os relatos dos usuários contêm dados pessoais e confidenciais. É expressamente vedado compartilhar prints ou textos de relatos fora do ambiente operacional seguro.
@@ -149,7 +163,7 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 | Resposta | O que fazer |
 | --- | --- |
 | `na_fila_da_equipe` | O arquivo está guardado. Decida (abaixo) e responda ao e-mail. |
-| `pedido_ja_aberto` | Outra pessoa da casa já pediu a revisão desta foto. O pedido continua dela, e a foto está na fila: decida (abaixo). A quem escreveu, sem dizer quem pediu: "Recebemos a sua mensagem. Essa foto já está em análise, e uma pessoa da equipe vai decidir." |
+| `pedido_ja_aberto` | Outra pessoa da casa já pediu a revisão desta foto. O pedido continua dela, e a foto está na fila: decida (abaixo). A quem escreveu, sem dizer quem pediu: "Recebemos a sua mensagem. Essa foto já está em análise. Uma pessoa da equipe vai decidir e responder." Depois da decisão, responda também a ela (abaixo). |
 | `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam da primeira resposta, e registrar de novo devolve `false` sem mudar o prazo. Se o pedido for registrado outra vez depois da resposta, o texto impresso já traz a data e a hora do prazo: envie esse, sem registrar hora nova. |
 | `reenvio_ja_concedido` | Essa recusa já deu a foto de volta uma vez, ou a foto recusada entrou por essa concessão. O comando imprime a resposta: envie esse texto. Antes, leia a exceção abaixo. |
 | `sem_recusa_no_prazo` | Antes de responder, olhe o registro do reenvio (abaixo): se já houve um, use o texto da situação dele. Se não houve, não há recusa nas 24 horas antes da chegada do e-mail. |
@@ -158,10 +172,61 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 | `foto_trocada` | A conta já mandou outra foto: vale a nova. Se a outra é a reenviada, há texto pronto abaixo, um para cada situação. |
 | `barrada_sem_arquivo` | A foto barrada já tinha saído. O comando imprime a resposta: envie **exatamente** esse texto, nunca o convite para mandar de novo, e **guarde o e-mail e a resposta por 5 anos** (este pedido não cria registro). |
 
-**Textos do reenvio (Jurídico).** Olhe o registro antes, e use cada texto só na situação dele.
+**Quem escreveu depois (`pedido_ja_aberto`) também recebe a decisão.** Antes de responder, confira se a pessoa ainda está na equipe da casa.
 
 ```sql
-select r.registrada_em, r.respondida_em, r.vale_ate, r.encerrada_em, r.decisao, r.publicada_em, m.estado as foto_reenviada
+select papel, criado_em from public.membro_estabelecimento where estabelecimento_id = '<uuid da casa>' and usuario_id = '<uuid de quem escreveu>';
+```
+
+**Se a consulta não trouxer linha**, quem escreveu depois não recebe o resultado. Quando a análise terminar, mande:
+
+> A análise dessa foto terminou. A sua conta não está mais na equipe do estabelecimento, e por isso não informamos o resultado a você. Se você acha que isso é um engano, fale com quem administra o estabelecimento.
+
+Quem tem o pedido no próprio nome (não foi `pedido_ja_aberto`) recebe o resultado mesmo depois de sair da casa: o registro já vai no arquivo dessa pessoa.
+
+**Quando responder.** Anote o `pedido_id` que o `foto-pedido` devolveu e olhe o pedido ao menos uma vez por dia, até ele sair de "em análise". A consulta é interna e não diz de quem é o pedido:
+
+```sql
+select r.decisao, r.motivo, r.nota,
+       to_char(r.publicada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as publicada_em,
+       to_char(r.encerrada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as encerrada_em
+  from privado.revisao_de_foto r
+ where r.id = '<pedido_id>';
+```
+
+| O que a consulta mostra | O que fazer |
+| --- | --- |
+| `decisao` e `encerrada_em` vazios | Ainda em análise: não responda o resultado. |
+| `recusada` | Mande o texto de recusada. |
+| `aprovada` com `publicada_em` | Mande o texto de aprovada. |
+| `aprovada` sem `publicada_em` e sem `encerrada_em` | Ainda não foi publicada: espere. |
+| `encerrada_em` preenchida e sem `publicada_em` | Pedido encerrado sem valer: não diga que houve decisão. |
+
+- **Aprovada**, só depois de publicada: "Uma pessoa da equipe olhou a foto do estabelecimento e a aprovou. Ela já foi publicada."
+- **Recusada:** "Uma pessoa da equipe olhou a foto do estabelecimento e manteve a recusa. Motivo: [motivo]. Essa decisão é final para esta foto."
+- O [motivo] de foto de estabelecimento é este, e vale para qualquer pessoa da casa que receba o resultado por e-mail. A casa pode usar foto ou logotipo.
+
+| Motivo da recusa | [motivo] |
+| --- | --- |
+| `foto_inadequada` | a foto não é adequada para o perfil do estabelecimento, porque [complemento] |
+| `texto_ou_dado_pessoal` | a foto tem telefone, e-mail, link, Pix, QR code, documento ou outro texto que não é do logotipo nem da fachada |
+| `nao_e_pessoa_ou_servico` | a foto não mostra o estabelecimento, o logotipo nem o serviço dele |
+
+- O [complemento] é um destes, e só: "mostra nudez, conteúdo sexual ou violência"; "tem conteúdo ofensivo ou discriminatório"; "não dá para ver bem a imagem". Quem recusa a foto de uma casa por `foto_inadequada` escreve na nota o complemento que vale: é a nota da consulta acima.
+- Não cite denúncia, caso nem semelhança com outra foto. Suspeita de conteúdo sexual com criança ou adolescente não recebe este e-mail: segue o caminho do caso.
+
+- **Nunca diga quem pediu primeiro.** Pedido encerrado sem decisão (a foto foi trocada, por exemplo): não diga que houve decisão.
+
+**Textos do reenvio (Jurídico).** Olhe o registro antes, e use cada texto só na situação dele. As horas saem no horário de Brasília.
+
+```sql
+select to_char(r.registrada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as registrada_em,
+       to_char(r.respondida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as respondida_em,
+       to_char(r.vale_ate at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as vale_ate,
+       to_char(r.encerrada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as encerrada_em,
+       r.decisao,
+       to_char(r.publicada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as publicada_em,
+       m.estado as foto_reenviada
   from privado.revisao_de_foto r
   left join privado.midia m on m.id = r.midia_id
  where r.usuario_id = '<uuid de quem escreveu>' and r.origem = 'suporte_sem_arquivo'
@@ -199,7 +264,32 @@ O registro (quando, quem, origem, decisão, motivo e nota) fica 5 anos, sem a fo
 - Pelo pedido: "O seu pedido continua em análise. Uma pessoa da equipe vai decidir e responder."
 - Se houve denúncia: não confirme nem negue, e nunca diga que o arquivo exportado está completo.
 
-**Se a pessoa pedir o registro.** "Exportar meus dados" o traz (`revisoes_de_foto`), no arquivo de **quem pediu**: quem tocou em pedir a nova análise, ou quem escreveu ao suporte, e não quem enviou a foto. A quem pedir pelo suporte, a equipe entrega em até 15 dias corridos, com a consulta abaixo, que dá só o que sai: decisão concluída, e a aprovação só depois de a foto ser publicada. Pedido aberto ou encerrado sem decisão não aparece, nem quem decidiu ou abriu a foto. **Pedido sem pessoa** não vai em arquivo nenhum: é o de casa cujo autor excluiu a conta, ou feito pelo app antes de o servidor guardar quem pede. O suporte o entrega a quem provar que pediu; procure pela casa, trocando na consulta `r.usuario_id = …` por `r.estabelecimento_id = '<uuid da casa>' and r.usuario_id is null`.
+**Se a pessoa pedir o registro.** "Exportar meus dados" o traz (`revisoes_de_foto`), no arquivo de **quem pediu**: quem tocou em pedir a nova análise, ou quem escreveu ao suporte, e não quem enviou a foto. A quem pedir pelo suporte, a equipe entrega em até 15 dias corridos, com a consulta abaixo, que dá só o que sai: decisão concluída, e a aprovação só depois de a foto ser publicada. Pedido aberto ou encerrado sem decisão não aparece, nem quem decidiu ou abriu a foto. **Pedido sem pessoa** não vai em arquivo nenhum: é o de casa cujo autor excluiu a conta, ou feito pelo app antes de o servidor guardar quem pede.
+
+**Entregue o pedido sem pessoa só se as três valerem:** o contato vem do e-mail da própria conta; a pessoa estava na equipe da casa na data do pedido; e ela informa a data aproximada, com algo da época, como um print. A consulta da equipe (acima) só mostra quem está na casa **hoje**, e desde quando (`criado_em`). Quem foi removido sai dela sem deixar histórico: consulta vazia não prova que a pessoa não estava lá na data. Para quem já saiu, aceite outra prova: uma vaga publicada pela conta dela naquela casa perto da data (consulta abaixo), ou um print que mostre a casa na conta dela. **Não pergunte à casa:** isso revelaria o pedido. O prazo continua em até 15 dias corridos. Sem as três, ou em dúvida, não entregue, e responda:
+
+> O registro desse pedido não diz quem o fez. Para proteger as outras pessoas do estabelecimento, só o entregamos a quem mostrar que pediu. Se foi você, responda com a data aproximada e o que tiver do pedido, como um print da tela.
+
+```sql
+select to_char(v.publicado_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as vaga_publicada_em
+  from public.vaga v
+ where v.estabelecimento_id = '<uuid da casa>' and v.publicado_por = '<uuid de quem escreveu>'
+ order by v.publicado_em;
+```
+
+**1º passo, interno: achar o pedido.** Esta lista é da equipe e **nunca vai para a pessoa**: ela pode trazer pedidos de outras pessoas. Compare a data e a hora de cada linha com a prova. Se a prova não distinguir um só pedido (dois no mesmo dia, sem hora, por exemplo), é dúvida: não entregue.
+
+```sql
+select r.id,
+       to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as pedido,
+       case r.origem when 'nova_analise' then 'nova análise no app' else 'pedido ao suporte' end as origem,
+       case when r.decisao = 'recusada' or r.publicada_em is not null then 'sim' else 'não' end as pode_entregar
+  from privado.revisao_de_foto r
+ where r.estabelecimento_id = '<uuid da casa>' and r.usuario_id is null
+ order by r.pedida_em;
+```
+
+**2º passo: entregar um pedido só**, o comprovado, pelo `id` dele. Nunca pela casa. Sem linha na resposta, não há o que entregar (o pedido ainda não foi concluído).
 
 ```sql
 select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pedido,
@@ -210,7 +300,26 @@ select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pe
        to_char(r.publicada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as publicacao_da_aprovada,
        case r.motivo when 'foto_inadequada' then 'foto inadequada para o perfil'
                      when 'texto_ou_dado_pessoal' then 'texto ou dado pessoal na foto'
-                     when 'nao_e_pessoa_ou_servico' then 'a foto não mostra uma pessoa nem um serviço' end as motivo
+                     when 'nao_e_pessoa_ou_servico' then case when r.estabelecimento_id is null then 'a foto não mostra uma pessoa nem um serviço'
+                                                              else 'a foto não mostra o estabelecimento, o logotipo nem o serviço dele' end end as motivo
+  from privado.revisao_de_foto r
+ where r.id = '<uuid do pedido comprovado>' and r.usuario_id is null and r.decisao is not null
+   and (r.decisao = 'recusada' or r.publicada_em is not null);
+```
+
+**Pedido com pessoa** (o caso comum), pelo id de quem pediu:
+
+```sql
+select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pedido,
+       to_char(r.decidida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as decisao_em,
+       case r.origem when 'nova_analise' then 'nova análise no app' else 'pedido ao suporte' end as origem,
+       case when r.estabelecimento_id is null then 'perfil profissional' else 'estabelecimento' end as foto,
+       r.decisao,
+       to_char(r.publicada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as publicacao_da_aprovada,
+       case r.motivo when 'foto_inadequada' then 'foto inadequada para o perfil'
+                     when 'texto_ou_dado_pessoal' then 'texto ou dado pessoal na foto'
+                     when 'nao_e_pessoa_ou_servico' then case when r.estabelecimento_id is null then 'a foto não mostra uma pessoa nem um serviço'
+                                                              else 'a foto não mostra o estabelecimento, o logotipo nem o serviço dele' end end as motivo
   from privado.revisao_de_foto r
  where r.usuario_id = '<uuid de quem pediu>' and r.decisao is not null
    and (r.decisao = 'recusada' or r.publicada_em is not null)
@@ -318,7 +427,30 @@ Toda denúncia registrada deve ser avaliada sob três critérios objetivos:
 
 Todos os scripts operacionais utilizam transações atômicas e gravam ocorrências auditáveis em `public.ocorrencia`. **Nunca altere diretamente as tabelas por UPDATE sem registro de ocorrência.**
 
-Nos scripts de suspensão, reativação e moderação, exige-se `operador_id`: o id em `public.usuario` da conta do membro da Equipe Frila que executa. Ele é o autor da ocorrência, nunca o alvo. Assim o motivo de uma suspensão não some quando a conta suspensa é excluída (a retenção apaga o relato das ocorrências de autoria da conta excluída), e a exportação de dados do alvo não lhe atribui o texto interno da equipe. A conta do operador precisa estar ativa e não pode ser a do alvo.
+### 5.0. Quem é da equipe
+
+Todo comando que pede `<operador>` (`operador_id` nos `.sql`) quer o id em `public.usuario` da conta de quem executa. A conta precisa estar **ativa**, estar na **lista da equipe** (`privado.conta_equipe`) e não ser a do alvo. Fora da lista, o servidor recusa (`403 sem_permissao`, `operador_id`) e nada muda. Quem executa é o autor da ocorrência, nunca o alvo. Assim o motivo de uma suspensão não some quando a conta suspensa é excluída (a retenção apaga o relato das ocorrências de autoria da conta excluída), e a exportação de dados do alvo não lhe atribui o texto interno da equipe.
+
+**O seu id de operador**, pelo e-mail da sua conta no Frila:
+
+```sql
+select id, estado from public.usuario where email = '<o e-mail da sua conta>';
+```
+
+**Entrar na lista e sair dela só com a autorização de um sócio.** Quem está na lista também fica fora das métricas do produto.
+
+```sql
+-- entrar (só conta ativa); a segunda consulta confirma
+insert into privado.conta_equipe (usuario_id)
+select u.id from public.usuario u where u.id = '<uuid>' and u.estado = 'ativa'
+on conflict do nothing;
+select usuario_id, criado_em from privado.conta_equipe where usuario_id = '<uuid>';
+```
+
+```sql
+-- sair: devolve o id de quem saiu; o que a pessoa já fez continua registrado
+delete from privado.conta_equipe where usuario_id = '<uuid>' returning usuario_id;
+```
 
 ### 5.1. Suspender Conta
 ```bash
@@ -371,10 +503,9 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 | `contato` | proíbem inserir dados de contato direto em textos livres |
 | `golpe` | proíbem pedir adiantamentos, códigos, senhas ou dados bancários, ou divulgar vagas falsas |
 | `dado_de_terceiro` | proíbem divulgar fotos, documentos ou dados de terceiros sem autorização |
-
 | `termos` | (a frase da seção 8 dos Termos de Uso, quando nenhuma regra acima serve) |
 
-`./scripts/moderar.sh retiradas` mostra o que espera, com o número de cada retirada. O número é da equipe: não vai para a pessoa. Sem denúncia, ou quando há mais de uma retirada, classifique pelo número: `./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>`. A que retirada uma denúncia se liga fica gravado quando é certo (ao separar ou liberar, quando nasce a retirada de um caso separado, ou no primeiro comando sobre a denúncia) e não muda depois. Na denúncia de vaga que chega com mais de uma retirada no episódio, não se sabe qual é: `tirar-do-arquivo`, `regra` e `liberar` com regra recusam (`retirada_incerta`) e listam os números; `liberar` com `sem-retirada` vale e lista os que ficaram sem classificação.
+`./scripts/moderar.sh retiradas` mostra o que espera: o número de cada retirada, do que se trata (texto da vaga ou vaga inteira, com função e dia; foto de perfil ou da casa) e o motivo gravado pela equipe ou pela conferência. Nada ali vem de quem denunciou, e o número é da equipe: não vai para a pessoa. `regra`, `classificar`, `corrigir-classificacao` e `tirar-do-arquivo` respondem como ficou: a retirada, a classificação e se ela entra no arquivo dos dados. Sem denúncia, ou quando há mais de uma retirada, classifique pelo número: `./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>`. A que retirada uma denúncia se liga fica gravado quando é certo (ao separar ou liberar, quando nasce a retirada de um caso separado, ou no primeiro comando sobre a denúncia) e não muda depois. Na denúncia de vaga que chega com mais de uma retirada no episódio, não se sabe qual é: `tirar-do-arquivo`, `regra` e `liberar` com regra recusam (`retirada_incerta`) e listam os números; `liberar` com `sem-retirada` vale e lista os que ficaram sem classificação.
 
 **Nenhum comando fica calado.** Repetir o que já está feito responde e avisa que nada mudou. `tirar-do-arquivo` em ocorrência que não entra no arquivo é recusado (`sem_efeito`): confira o número.
 
@@ -389,6 +520,8 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 **Liberar** só vale para caso separado, ou para soltar o aviso segurado com `sem-retirada`. Nos outros, o servidor recusa (`caso_nao_separado`) e nada muda.
 
 `termos` é uma escolha, e não o padrão: a seção 8 não fala de nudez, de dado de contato nem de crianças. O alerta `retirada_sem_classificar`, uma vez por dia, diz quantas retiradas esperam. Retirada antiga se classifica uma a uma, depois de olhar o motivo guardado no registro, nunca em lote; se ele não disser, responda a quem perguntar que não há esse detalhe, sem deduzir.
+
+**O motivo não diz a regra?** Não deduza. Rode `./scripts/moderar.sh classificar <retirada> <operador> fora`. **`fora` não tem volta:** a retirada sai do arquivo dos dados de quem publicou, e nenhum comando a põe de volta, nem `corrigir-classificacao`.
 
 **Prazo para classificar.** As retiradas antigas se classificam antes de ligar a função. Se sobrar alguma, em até 5 dias úteis do primeiro alerta, e **nunca depois de 15 dias corridos do pedido da pessoa** (na dúvida, conte do clique em "Exportar meus dados"). Caso separado fica fora desse prazo até ser liberado. Linha que entra tarde pode sair sem "Você pode contestar": se a pessoa não foi avisada da retirada na época, aceite a contestação.
 
@@ -432,6 +565,8 @@ O pedido de suporte feito pelo app sai 12 meses depois da resposta. Ele fica 5 a
 ```bash
 psql -v ocorrencia_id="<uuid-da-ocorrencia>" -v motivo="pedido_de_dados" -v operador_id="<uuid-do-operador>" <<'SQL'
 select privado.operacao_marcar_suporte(:'ocorrencia_id'::uuid, :'motivo', :'operador_id'::uuid);
+select ocorrencia_id, motivo, to_char(marcada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as marcada_em
+  from privado.suporte_guarda_longa where ocorrencia_id = :'ocorrencia_id'::uuid;
 SQL
 ```
 O `motivo` é `denuncia` ou `pedido_de_dados`.

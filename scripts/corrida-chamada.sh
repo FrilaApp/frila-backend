@@ -142,6 +142,7 @@ delete from public.profissional_funcao where profissional_id in (select id from 
 delete from public.profissional where id in (select id from profs);
 -- O pedido de exclusão não tem FK para usuario (sobrevive à conta): sai pelo nome.
 delete from public.pedido_de_exclusao where usuario_id in (select id from contas);
+delete from privado.conta_equipe where usuario_id in (select id from contas);
 delete from public.usuario where id in (select id from contas);
 delete from auth.users where id in (select id from contas);
 set session_replication_role = 'origin';
@@ -229,6 +230,8 @@ insert into public.dispositivo (usuario_id, token_fcm, plataforma, versao_app) v
   ('$prof1', 'tok-corrida-$prof1', 'ios', '1.2.0'), ('$prof2', 'tok-corrida-$prof2', 'ios', '1.2.0');
 insert into public.disponibilidade (profissional_id, dia_semana, hora_inicio, hora_fim)
 select p.id, d, '00:00', '23:59' from public.profissional p, generate_series(0, 6) d where p.usuario_id = '$prof2';
+-- Quem assina as suspensões do cenário 9 em diante age pela equipe: precisa estar na lista dela.
+insert into privado.conta_equipe (usuario_id) values ('$prof2');
 SQL
 }
 
@@ -904,7 +907,7 @@ sql_suspender() { echo "select privado.operacao_suspender_conta('$1', 'Corrida d
 #      segura essa posição; a suspensão para nela com o usuario travado, e o aceite chega depois.
 #   c. a casa suspensa (mundos 181 a 190): X segura a posição; o aceite para nela com a vaga e a
 #      chamada, e a suspensão da casa (único membro) chega depois e recolhe a vaga.
-# Quem assina a suspensão é o 2º profissional (qualquer conta ativa que não seja a suspensa).
+# Quem assina a suspensão é o 2º profissional (conta ativa, na lista da equipe, que não é a suspensa).
 echo "▸ 9. suspensão x aceite com a ordem forçada (a: o aceite primeiro, b: a suspensão primeiro, c: a casa suspensa)"
 erros=0
 for i in $(seq 1 "$RODADAS"); do

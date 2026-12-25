@@ -267,6 +267,8 @@ select throws_ok(
 create temp table v_oculta as select pg_temp.publicar(
   (select id from casa), 'selecao', '2026-11-05 20:00+00', '2026-11-06 02:00+00', 1,
   'c6300000-0000-4000-8000-000000000004'::uuid) as id;
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) select outra_dona_user from ids on conflict do nothing;
 select privado.operacao_moderar_conteudo((select id from v_oculta), 'ocultar', 'Texto ofensivo', (select outra_dona_user from ids));
 select throws_ok(
   pg_temp.por((select dona_user from ids),

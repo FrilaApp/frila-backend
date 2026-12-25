@@ -122,6 +122,8 @@ select is(pg_temp.estado(31), 'encerrada: cancelada cancelada', 'C2 sem mais nin
 select is(pg_temp.avisos(1, 'cancelamento'), 1, 'C3 e a casa é avisada da saída');
 select is(pg_temp.parar(1, 34) || ', ' || pg_temp.parar(1, 35) || ', ' || pg_temp.parar(1, 36), 'ok preenchida, ok preenchida, ok preenchida', 'C4 dá para parar de procurar com a vaga já completa');
 select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(14)), 'C5 a da 34 exclui a conta');
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3)) on conflict do nothing;
 select lives_ok(format('select privado.operacao_suspender_conta(%L, %L, %L)', pg_temp.id(15), 'Motivo sintético', pg_temp.id(3)), 'C6 a da 35 é suspensa');
 select is(pg_temp.estado(34) || ', ' || pg_temp.estado(35), 'encerrada: cancelada, encerrada: cancelada', 'C7 nos dois casos o lugar não reabre e a vaga se encerra');
 select is(pg_temp.como(1, format('select public.cancelar_vaga(%L, %L)', pg_temp.id(42), 'Motivo sintético')) - 'message' - 'hint', '{"code": "posicao_nao_cancelavel", "details": "presenca_confirmada"}'::jsonb, 'C8 com alguém presente, a vaga 42 inteira não se cancela');

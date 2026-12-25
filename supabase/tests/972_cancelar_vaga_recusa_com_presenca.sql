@@ -74,6 +74,8 @@ select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(5)), 'C1 a
 select is(pg_temp.estado(35) || ' ' || pg_temp.avisos(15), 'cancelada: cancelada cancelada 1', 'C2 a vaga e o turno saem, com o aviso');
 select is((select concat_ws('|', local, responsavel_local, traje, observacoes) from public.vaga where id = pg_temp.id(35)), '[removido por exclusão de conta]|[removido por exclusão de conta]',
           'C3 o endereço, quem recebe, o traje e as observações saem na hora');
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(2)) on conflict do nothing;
 select lives_ok(format('select privado.operacao_suspender_conta(%L, %L, %L)', pg_temp.id(6), 'Motivo sintético', pg_temp.id(2)), 'C4 outra casa com alguém presente é suspensa');
 select is(pg_temp.estado(36) || ' ' || pg_temp.avisos(16), 'cancelada: cancelada cancelada 1', 'C5 a vaga e o turno saem, com o aviso');
 select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(17)), 'C6 quem está presente exclui a conta');

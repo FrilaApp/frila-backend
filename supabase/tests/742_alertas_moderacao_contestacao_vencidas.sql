@@ -56,6 +56,9 @@ values
   ((select casa_usr from ids), 'contratante', 'Casa 742', '+5561977770002', 'casa742@frila.test', '1990-01-01', 'ativa', '2026-09-22', now()),
   ((select equipe_usr from ids), 'contratante', 'Equipe 742', '+5561977770003', 'equipe742@frila.test', '1992-01-01', 'ativa', '2026-09-22', now());
 
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) select equipe_usr from ids on conflict do nothing;
+
 insert into public.profissional (id, usuario_id, ponto_base)
 values ((select prof_id from ids), (select prof_usr from ids), 'POINT(-47.88 -15.79)'::extensions.geography);
 
