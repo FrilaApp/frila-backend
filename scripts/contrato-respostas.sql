@@ -1830,6 +1830,17 @@ values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', '
 -- A segunda é retirada, como no produto: é a mudança que anota o dia, e a coleção decisoes vem com item (0.2.140).
 update privado.midia set estado = 'ocultada' where storage_path = 'perfil/cc02-antiga.jpg';
 update privado.midia set estado = 'recusada' where storage_path = 'perfil/cc02-antiga.jpg';
+-- Retirada sem classificação não entra em `decisoes` (0.2.144). Uma segunda foto retirada, e a equipe classifica as duas, para a
+-- coleção vir com as duas frases de retirada: a das Regras da Comunidade e a da regra de conduta.
+insert into privado.midia (dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02-outra.jpg', 'image/jpeg', 1024, 'em_analise');
+update privado.midia set estado = 'ocultada' where storage_path = 'perfil/cc02-outra.jpg';
+update privado.midia set estado = 'recusada' where storage_path = 'perfil/cc02-outra.jpg';
+select privado.operacao_classificar_retirada(f.retirada_id, case m.storage_path when 'perfil/cc02-antiga.jpg' then 'ofensa' else 'termos' end,
+                                             'cc000000-0000-4000-8000-000000000008')
+  from privado.decisao_da_foto f
+  join privado.midia m on m.id = f.midia_id
+ where m.storage_path in ('perfil/cc02-antiga.jpg', 'perfil/cc02-outra.jpg') and f.situacao = 'retirado' \g /dev/null
 
 -- `eventos_app` (LGPD nUpPFCpM) já consta em MeusDados desde o contrato 0.2.45 (frila-docs#96).
 select pg_temp.guarda('exportarMeusDados',

@@ -7,12 +7,16 @@
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
+#   ./scripts/moderar.sh tirar-do-arquivo <ocorrencia> <operador>
+#   ./scripts/moderar.sh retiradas
+#   ./scripts/moderar.sh classificar    <retirada> <operador> <regra|termos|fora>
+#   ./scripts/moderar.sh corrigir-classificacao <retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh fora           <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh separar        <protocolo da denúncia> <operador> <justificativa…>
-#   ./scripts/moderar.sh liberar        <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh liberar        <protocolo da denúncia> <operador> <regra|termos|sem-retirada> <justificativa…>
 #   ./scripts/moderar.sh ma-fe          <protocolo da denúncia> <operador> <motivo…>
 #   ./scripts/moderar.sh desfazer-ma-fe <protocolo da denúncia> <operador> <motivo…>
 #   ./scripts/moderar.sh volume
@@ -40,7 +44,7 @@
 # listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
 #
 # Ao retirar, o script mostra as Regras da Comunidade e pede qual delas o conteúdo descumpre. Quem publicou lê essa regra. A de crianças e
-# adolescentes pede que alguém tenha olhado: rode `separar` e depois `liberar`, mesmo que o caso não esteja separado. Sem isso, o servidor
+# adolescentes pede que alguém tenha olhado: rode `separar` e depois `liberar` com `sem-retirada`, mesmo que o caso não esteja separado. Sem isso, o servidor
 # recusa (`falta_liberar_o_caso`). Motivo: "aparece na foto uma criança ou um adolescente", sem falar em crime. Na dúvida, o caso fica
 # separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
 #
@@ -51,6 +55,14 @@
 #
 # `separar` tira do caminho comum o caso com criança ou adolescente: quem publicou não recebe nada, e a decisão segue o roteiro próprio.
 # `liberar` diz que alguém olhou e não é esse caso: a denúncia segue o caminho comum, e o aviso a quem publicou, se estava segurado, sai.
+# Pede a escolha: a classificação do que foi retirado, ou `sem-retirada`, aceito só quando nada saiu do ar. Caso que não está
+# separado é recusado, salvo para soltar o aviso segurado.
+#
+# `retiradas` lista o que espera classificação, com o número de cada retirada, e as marcas de "tirar do arquivo" que esperam a
+# próxima. Cada retirada tem a sua classificação: o número não vai para a pessoa.
+#
+# Classificação gravada não se troca por `regra`, `classificar` nem `retirar`: só por `corrigir-classificacao`, ou por `liberar`
+# um caso que está separado, menos quando a gravada é `crianca`.
 #
 # `ma-fe` registra que uma pessoa da equipe reconheceu a má-fé de uma denúncia já analisada. Denúncia que não se confirmou, ou que se
 # repetiu, não é má-fé por isso. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sair do ar sozinha; imagem
@@ -129,6 +141,35 @@ select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador':
 SQL
     ;;
 
+  # A decisão some do arquivo dos dados de quem publicou, sem volta por aqui. Quem perguntar é respondido por uma pessoa.
+  tirar-do-arquivo)
+    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" <<'SQL'
+select privado.operacao_tirar_do_arquivo(:'ocorrencia'::uuid, :'operador'::uuid);
+SQL
+    ;;
+
+  retiradas)
+    psql <<'SQL'
+\pset border 2
+\pset title 'Retiradas sem classificação e marcas que esperam a próxima'
+select retirada, situacao, conteudo, referencia, to_char(desde at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as desde
+  from privado.retiradas_para_a_equipe();
+SQL
+    ;;
+
+  # A classificação de uma retirada, pelo número dela. `fora` tira do arquivo dos dados.
+  classificar)
+    psql -tA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+select privado.operacao_classificar_retirada(:'retirada'::uuid, :'regra', :'operador'::uuid);
+SQL
+    ;;
+
+  corrigir-classificacao)
+    psql -tA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
+select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid);
+SQL
+    ;;
+
   encerrar)
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
 select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid));
@@ -147,7 +188,7 @@ SQL
       lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
       printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
       sed 's/^[a-z_]* //' <<<"$lista" | cat -n
-      printf 'A de crianças e adolescentes: rode separar e depois liberar, mesmo que o caso não esteja separado. Sem isso, o servidor recusa. Na dúvida, deixe separado.\n'
+      printf 'A de crianças e adolescentes: rode separar e depois liberar com sem-retirada, mesmo que o caso não esteja separado. Sem isso, o servidor recusa. Na dúvida, deixe separado.\n'
       printf 'Número: '
       read -r numero
       [[ "$numero" =~ ^[1-9]$ ]] && regra=$(sed -n "${numero}p" <<<"$lista" | cut -d' ' -f1)
@@ -168,9 +209,16 @@ SQL
     decidir "$2" "$3" "${*:4}" "$codigo"
     ;;
 
-  separar|liberar)
-    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" -v acao="$1" <<'SQL'
-select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'acao' = 'separar'));
+  separar)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
+select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, true));
+SQL
+    ;;
+
+  # A escolha vai na mesma transação da liberação: recusada, nada muda.
+  liberar)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v regra="${4:?regra ou sem-retirada}" -v justificativa="${*:5}" <<'SQL'
+select jsonb_pretty(privado.operacao_liberar_com_regra(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'regra'));
 SQL
     ;;
 

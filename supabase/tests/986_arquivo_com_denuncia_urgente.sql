@@ -234,6 +234,7 @@ select pg_temp.id(800 + n), 'denuncia', pg_temp.id(15), pg_temp.id(n - 40), pg_t
 insert into g select 'comum' || n, jsonb_build_object('ocorrencia_id', pg_temp.id(800 + n)) from unnest(array[53, 54]) n;
 select pg_temp.agora('2027-01-12 13:00:00');
 update privado.midia set estado = 'recusada' where id = pg_temp.id(53);
+select privado.operacao_classificar_retirada((select retirada_id from privado.decisao_da_foto where midia_id = pg_temp.id(53) and situacao = 'retirado'), 'termos', pg_temp.id(8));
 select is(pg_temp.dias(53) || jsonb_array_length(pg_temp.decisoes(13)), 'retirado false1', 'H24 partida: a retirada da foto aparece');
 select ok(pg_temp.marcar('comum53') and pg_temp.marcar('comum54'), 'H25 a equipe marca as duas denúncias');
 update privado.midia set estado = 'recusada' where id = pg_temp.id(54);
@@ -277,6 +278,8 @@ select is(jsonb_array_length(pg_temp.decisoes(14)), 0, 'D12 quem denunciou não 
 -- ── E. A volta de um conteúdo que não sai no arquivo ──────────────────────────
 create function pg_temp.moderar(qual text, vaga int, acao text) returns uuid language plpgsql as $$ declare r jsonb; begin
   execute format('select privado.operacao_moderar_%s(%L, %L, %L, %L)', qual, pg_temp.id(vaga), acao, 'Caso sintético', pg_temp.id(8)) into r;
+  -- Classificada como `termos`: sem classificação a retirada fica fora do arquivo (20261224321000).
+  if acao = 'ocultar' then perform privado.operacao_gravar_regra((r ->> 'ocorrencia_id')::uuid, 'termos', pg_temp.id(8)); end if;
   return (r ->> 'ocorrencia_id')::uuid;
 end $$;
 create temp table m as select pg_temp.moderar('conteudo', 32, 'ocultar') as a;

@@ -105,8 +105,14 @@ begin
 end $$;
 create function pg_temp.encerrar(k text) returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_encerrar_denuncia(%L, %L, %L)', pg_temp.oc(k), 'Analisada, caso sintético', pg_temp.id(8))) $$;
+-- Liberar um caso separado pede a escolha na mesma transação (20261224321000).
+create function pg_temp.liberar(oc uuid, just text, op uuid) returns jsonb language sql as $$
+  select privado.operacao_liberar_com_regra(oc, just, op, coalesce(
+    (select coalesce(nullif(t.classificacao, 'pendente'), 'termos') from privado.retiradas() t where t.retirada in (select privado.retiradas_ligadas(oc)) limit 1),
+    'sem-retirada')) $$;
 create function pg_temp.separar(k text, op int default 8, separar boolean default true, just text default 'Roteiro próprio, caso sintético') returns text language sql as
-  $$ select pg_temp.tenta(format('select privado.operacao_separar_denuncia(%L, %L, %L, %L)', pg_temp.oc(k), just, pg_temp.id(op), separar)) $$;
+  $$ select pg_temp.tenta(case when separar then format('select privado.operacao_separar_denuncia(%L, %L, %L, true)', pg_temp.oc(k), just, pg_temp.id(op))
+                               else format('select pg_temp.liberar(%L, %L, %L)', pg_temp.oc(k), just, pg_temp.id(op)) end) $$;
 create temp table carta (n serial, tipo text, para int, dados jsonb);
 -- O consumidor da fila, na ordem dela. Devolve o que saiu: `modelo>conta`.
 create function pg_temp.correio() returns text language plpgsql as $$
@@ -524,7 +530,7 @@ select is(row(privado.dados_do_email(pg_temp.oc('nsei')) ->> 'autor_pendente', p
 select is(pg_temp.correio(), 'nada', 'N4 quem publicou ainda não recebe');
 select ok(pg_temp.separar('nsei', separar => false)::jsonb @> '{"separada": false, "mudou": true, "conteudo_oculto": true, "quem_publicou_avisado_em": null}', 'N5 alguém olha e libera');
 select is(pg_temp.correio(), 'escondido>11', 'N6 e o aviso sai');
-select ok(pg_temp.separar('nsei', separar => false)::jsonb @> jsonb_build_object('mudou', false, 'quem_publicou_avisado_em', privado.agora()), 'N7 liberar de novo não muda nada, e a resposta traz a hora do aviso');
+select is(pg_temp.separar('nsei', separar => false), 'caso_nao_separado ocorrencia_id', 'N7 liberar de novo é recusado, e nada muda');
 select is(privado.dados_do_email(pg_temp.oc('nsei')) ->> 'aviso_segurado', null, 'N8 nada mais segurado');
 -- "Sim" depois do aviso: separa todas, e a hora do aviso fica.
 select pg_temp.denunciar('sim1', 12, pg_temp.pessoa(11, '{"conteudo": "foto_perfil", "parece_menor": "sim"}'));
