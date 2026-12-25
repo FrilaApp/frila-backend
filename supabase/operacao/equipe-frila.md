@@ -241,7 +241,8 @@ Ao aprovar qualquer outra foto, o servidor confere de novo: `foto_nao_conferida`
 | `reenvio_sem_codigo` | Um caso de foto ficou sem código por mais de 30 minutos, ou o arquivo não pôde ser lido. Confira o caso: sem código, a mesma foto entra de novo. |
 | `foto_barrada_sem_apagar` | O arquivo de uma foto barrada passou de 72 horas. Veja a rotina de expurgo e a fila `expurgo_midia`. |
 | `texto_retirado_em_outra_conta` | Um texto marcado é usado também por outra conta ou casa. Confira os outros usos (seção 3.7). |
-| `codigos_de_reenvio_para_rever` | Há código com 11 meses sem revisão. O comando de revisão anual tem de existir antes de a chave ligar. |
+| `codigos_de_reenvio_para_rever` | Há código com 11 meses sem revisão. Faça a revisão anual (seção 3.8). |
+| `codigos_de_reenvio_revisao_atrasada` | Há código com mais de 12 meses sem revisão: a revisão está **atrasada**. Nada é apagado; faça a revisão (seção 3.8). |
 
 ---
 
@@ -260,6 +261,26 @@ Com a chave da denúncia urgente ligada, o texto que a equipe marcar não é esc
 - Com o texto em mãos, `./scripts/moderar.sh revisar-texto <operador>` diz com que retirada ele casa; com `liberar` no fim, apaga o código. Cole o texto só na entrada do comando: não o ponha na linha de comando, em chamado, planilha ou mensagem, e não encaminhe o e-mail. Não há lista de contas liberadas.
 - Se chegar conteúdo sexual com criança ou adolescente, mesmo sendo só texto: não peça mais nada, não abra anexo, não encaminhe, e trate como caso separado.
 - Se a pessoa não mandar o texto, não escreva "recusa mantida": ninguém revisou. Se o texto não casar com nenhum código, não cite denúncia na explicação.
+
+### 3.8. Revisão anual dos códigos
+
+> Uma vez por ano, revise os códigos que impedem o reenvio, por lote: foto ou texto, e mês de criação. Não tente descobrir de que caso, conta ou pessoa era um código. Mantenha o lote se a função está em uso e os códigos ainda servem para a comparação. Se o caso ainda está guardado, mantenha e escolha "caso ainda guardado". Apague só se a função acabou de vez, se o modo de calcular mudou e os códigos não servem mais, se o lote nasceu de erro ou se houver ordem de autoridade, da Justiça ou mudança na lei. Em caso de ordem ou lei, fale antes com o Jurídico. Escolha o motivo na lista. Na dúvida, mantenha e pergunte ao Jurídico. Se a revisão atrasar, nada é apagado: o alerta continua todo dia até alguém revisar.
+
+1. `./scripts/moderar.sh codigos-para-rever` lista os lotes para rever: tipo, mês de criação, quantos códigos, a última revisão e quantos ainda têm caso guardado.
+2. Para manter: `./scripts/moderar.sh manter-codigos <operador> <foto|texto> <MM/AAAA> <motivo>`.
+3. Para apagar: `./scripts/moderar.sh apagar-codigos <operador> <foto|texto> <MM/AAAA> <motivo>`, e `CONFIRMO`. **Não se desfaz:** o conteúdo volta a poder ser publicado.
+
+| Motivo na lista | No comando | Serve para |
+| --- | --- | --- |
+| função em uso e código útil | `em_uso` | manter |
+| caso ainda guardado | `caso_guardado` | manter |
+| função encerrada | `funcao_encerrada` | apagar |
+| modo de calcular mudou | `calculo_mudou` | apagar |
+| lote criado por erro | `criado_por_erro` | apagar |
+| ordem ou mudança na lei | `ordem_ou_lei` | apagar |
+
+- O código com caso guardado **fica nos dois comandos** e é registrado como "caso ainda guardado": `apagar-codigos` não o toca. Num lote em que todos têm caso, mantenha com `caso_guardado`; num lote misto, com `em_uso`.
+- Fica registrado quem reviu, quando, o lote, o que fez, o motivo e quantos, sem os códigos. O registro sai 5 anos depois, na rotina diária.
 
 ## 4. Critérios de Classificação de Denúncias
 
