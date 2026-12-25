@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-996';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(117);
+select plan(118);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -508,6 +508,10 @@ select is(pg_temp.linhas(1), (select l from antes_t12c), 'T12c episódio incerto
 select is(array[pg_temp.liberar('t2', 'violencia'), (pg_temp.liberar('t2', 'sem-retirada') like '%"separada": false%')::text], array['sem_retirada regra', 'true'],
           'T12d e a liberação não classifica nenhuma: cada uma se classifica pelo número');
 select is((select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r3')), 'pendente', 'T12e a incerta segue pendente');
+create temp table antes_t12f as select pg_temp.linhas(1) as l;
+select privado.operacao_tirar_do_arquivo(pg_temp.oc('t2'), pg_temp.id(8));
+select is(array[array_to_string(pg_temp.linhas(1), '|'), (select count(*)::text from privado.marca_da_proxima_retirada where referencia = pg_temp.id(31))],
+          (select array[array_to_string(l, '|'), '0'] from antes_t12f), 'T12f episódio incerto: tirar do arquivo não marca retirada nenhuma, nem a próxima');
 -- T15 e T16: a vaga que voltou mantém a classificação da retirada, e ela se corrige como a da foto.
 select is(array[pg_temp.regra((select id from vagas where k = 'r1'), 'violencia'), (select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r1'))],
           array['so_por_correcao regra', 'termos'], 'T15 a vaga de volta: a classificação não troca');
