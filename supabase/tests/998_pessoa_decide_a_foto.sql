@@ -5,7 +5,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-998';
-select plan(101);
+select plan(110);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99800000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
@@ -445,6 +445,56 @@ select privado.expurgar_midias_recusadas() \g /dev/null
 select is(pg_temp.pedido(52, '2027-12-28 09:00:00')::jsonb ->> 'resultado', 'reenvio_ja_concedido', 'K12 a foto enviada por uma marca não gera outra');
 select is(array[pg_temp.grava(jsonb_build_object('recusa_de', pg_temp.id(999))), pg_temp.grava(jsonb_build_object('recusa_de', pg_temp.id(999), 'origem', 'nova_analise'))],
           array['entrou', '23505'], 'K13 uma recusa, uma marca');
+
+-- ── L. Todo apagamento passa duas vezes, e a marca não leva à fila automática ──
+-- Os pedidos de apagamento da foto: quantos já venceram e quantos esperam os dez minutos.
+create function pg_temp.apagamentos(alvo uuid) returns int[] language sql as $$
+  select array[(count(*) filter (where q.vt <= clock_timestamp()))::int,
+               (count(*) filter (where q.vt > clock_timestamp() + interval '9 minutes'))::int]
+    from pgmq.q_expurgo_midia q where q.message ->> 'verificacao_id' = alvo::text
+$$;
+select pg_temp.agora('2028-01-10 10:00:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(57), 'profissional', 'Conta sintética zq', 'c998-57@frila.test', '1990-01-01', '2026-11-13', '2027-01-01'),
+       (pg_temp.id(58), 'profissional', 'Conta sintética zq', 'c998-58@frila.test', '1990-01-01', '2026-11-13', '2027-01-01');
+select pg_temp.poe(557, 57);
+update privado.midia set estado = 'removida' where id = pg_temp.id(557);
+select is(pg_temp.apagamentos(pg_temp.id(557)), array[0, 1], 'L1 apagada em análise: um segundo pedido, para dez minutos depois');
+update privado.midia set estado = 'expurgada' where id = pg_temp.id(557);
+select is(pg_temp.apagamentos(pg_temp.id(557)), array[0, 1], 'L2 confirmar o apagamento não cria outro');
+-- Conta excluída com a foto esperando a pessoa: a rotina manda o pedido dela, e o segundo vem junto.
+select pg_temp.poe(558, 58); select pg_temp.recusar(558); select pg_temp.pedir_nova(558);
+select pg_temp.abrir(558) \g /dev/null
+select privado.excluir_conta(pg_temp.id(58)) \g /dev/null
+select pg_temp.agora('2028-01-10 11:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+select is(pg_temp.apagamentos(pg_temp.id(558)), array[1, 1], 'L3 excluída a conta, os dois pedidos: o de hoje e o atrasado');
+select is(privado.validar_expurgo_midia_perfil(pg_temp.id(558), 'midia-perfil'), true, 'L4 a segunda passada é aceita pelo mesmo validador');
+-- A foto que entrou pela marca, mesmo saindo como inválida, não tem caminho para a conferência automática.
+select is(array[privado.midia_pode_pedir_nova_analise(m)::text, (pg_temp.filas_de('marcada'))[1]::text], array['false', '0'],
+          'L5 a enviada pela marca nunca entra na fila automática')
+  from privado.midia m where m.id = (select id from nova where k = 'marcada');
+
+-- ── M. Os textos que a equipe envia, byte a byte como o Jurídico os escreveu ──
+select pg_temp.agora('2028-03-01 10:00:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(59), 'profissional', 'Conta sintética zq', 'c998-59@frila.test', '1990-01-01', '2026-11-13', '2027-01-01');
+select pg_temp.poe(559, 59); select pg_temp.recusar(559);
+select pg_temp.agora('2028-03-02 11:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+create temp table m1 as select pg_temp.pedido(59, '2028-03-02 09:00:00')::jsonb as j;
+select is((select j ->> 'responda_assim' from m1), 'Recebemos o seu pedido de revisão, mas o arquivo da foto já tinha sido apagado. Se quiser continuar, mande a foto de novo pelo app em até 7 dias. Esse reenvio vale uma vez. Uma pessoa da equipe vai olhar e decidir, sem a conferência automática. Não mande foto com nudez ou violência: nesse caso, a recusa fica mantida.', 'M1 o convite, com o reenvio de uma vez só');
+select privado.operacao_registrar_resposta_de_foto((select (j ->> 'pedido_id')::uuid from m1), '2028-03-02 10:00:00+00', pg_temp.id(20)) \g /dev/null
+select pg_temp.agora('2028-03-04 12:00:00');
+create temp table m2 as select pg_temp.pedido(59, '2028-03-02 09:00:00')::jsonb as j;
+-- O prazo é de 7 dias da resposta, no horário de Brasília (10:00 UTC é 07:00).
+select is((select j ->> 'responda_assim' from m2),
+          replace('Você ainda pode mandar a foto de novo pelo app até [data e hora]. Esse reenvio vale uma vez. Uma pessoa da equipe vai olhar e decidir, sem a conferência automática. Não mande foto com nudez ou violência: nesse caso, a recusa fica mantida.', '[data e hora]', '09/03/2028 às 07:00'),
+          'M2 já respondido e ainda aberto: a data e a hora do prazo, e não "em até 7 dias"');
+select is(array[(select j ->> 'resultado' from m2), (select (j ? 'prazo_ate')::text from m2), (select (j ->> 'pedido_id' = (select j ->> 'pedido_id' from m1))::text from m2)],
+          array['arquivo_ja_apagado', 'true', 'true'], 'M3 é o mesmo pedido');
+select pg_temp.agora('2028-03-20 10:00:00');
+select is(pg_temp.pedido(59, '2028-03-02 09:00:00')::jsonb ->> 'responda_assim', 'Recebemos a sua mensagem. Quando o arquivo da foto já foi apagado, o reenvio para uma pessoa da equipe vale uma vez para cada recusa, por até 7 dias. Para esta recusa, ele já foi usado ou o prazo acabou. Você pode mandar outra foto pelo app quando quiser. Se a conferência automática recusar, você pode pedir a revisão por uma pessoa em até 24 horas.', 'M4 usada ou vencida: o texto único');
 
 select * from finish();
 rollback;

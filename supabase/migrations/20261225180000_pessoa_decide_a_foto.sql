@@ -234,13 +234,19 @@ begin
     if v_id is null then
       -- A marca se dá uma vez: nem de novo pela mesma recusa, nem pela foto que entrou por uma marca.
       if exists (select 1 from privado.revisao_de_foto r where r.recusa_de = v_m.id or (r.midia_id = v_m.id and r.origem = 'suporte_sem_arquivo')) then
-        return jsonb_build_object('resultado', 'reenvio_ja_concedido', 'responda_assim', 'Recebemos o seu pedido. A revisão dessa recusa já foi dada, e ela vale uma vez só. Você pode mandar outra foto pelo app quando quiser.');
+        return jsonb_build_object('resultado', 'reenvio_ja_concedido', 'responda_assim', 'Recebemos a sua mensagem. Quando o arquivo da foto já foi apagado, o reenvio para uma pessoa da equipe vale uma vez para cada recusa, por até 7 dias. Para esta recusa, ele já foi usado ou o prazo acabou. Você pode mandar outra foto pelo app quando quiser. Se a conferência automática recusar, você pode pedir a revisão por uma pessoa em até 24 horas.');
       end if;
       insert into privado.revisao_de_foto (usuario_id, estabelecimento_id, origem, pedida_em, registrada_por, vale_ate, recusa_de)
       values (v_usuario, v_casa, 'suporte_sem_arquivo', v_chegou, operacao_registrar_pedido_de_foto.operador_id, privado.agora() + interval '7 days', v_m.id)
       returning id into v_id;
     end if;
-    return jsonb_build_object('resultado', 'arquivo_ja_apagado', 'pedido_id', v_id, 'responda_assim', 'Recebemos o seu pedido de revisão, mas o arquivo da foto já tinha sido apagado. Se quiser continuar, mande a foto de novo pelo app em até 7 dias. Uma pessoa da equipe vai olhar e decidir, sem a conferência automática. Não mande foto com nudez ou violência: nesse caso, a recusa fica mantida.');
+    -- A resposta já saiu e o prazo corre desde ela: o texto traz a data e a hora, e não "em até 7 dias" outra vez.
+    if exists (select 1 from privado.revisao_de_foto r where r.id = v_id and r.respondida_em is not null) then
+      return (select jsonb_build_object('resultado', 'arquivo_ja_apagado', 'pedido_id', r.id, 'prazo_ate', r.vale_ate,
+                       'responda_assim', replace('Você ainda pode mandar a foto de novo pelo app até [data e hora]. Esse reenvio vale uma vez. Uma pessoa da equipe vai olhar e decidir, sem a conferência automática. Não mande foto com nudez ou violência: nesse caso, a recusa fica mantida.', '[data e hora]', to_char(r.vale_ate at time zone 'America/Sao_Paulo', 'DD/MM/YYYY "às" HH24:MI')))
+                from privado.revisao_de_foto r where r.id = v_id);
+    end if;
+    return jsonb_build_object('resultado', 'arquivo_ja_apagado', 'pedido_id', v_id, 'responda_assim', 'Recebemos o seu pedido de revisão, mas o arquivo da foto já tinha sido apagado. Se quiser continuar, mande a foto de novo pelo app em até 7 dias. Esse reenvio vale uma vez. Uma pessoa da equipe vai olhar e decidir, sem a conferência automática. Não mande foto com nudez ou violência: nesse caso, a recusa fica mantida.');
   end if;
 
   select r.id into v_id from privado.revisao_de_foto r where r.midia_id = v_m.id and r.decisao is null and r.encerrada_em is null;
@@ -562,6 +568,20 @@ end $$;
 create trigger midia_encerra_revisao after update of estado on privado.midia
   for each row when (old.estado = 'em_analise' and new.estado <> 'em_analise') execute function privado.encerrar_revisao_da_foto();
 
+-- A gravação que o cliente deu por perdida pode terminar depois de o arquivo ser apagado. Todo apagamento de foto ganha um
+-- segundo pedido, dez minutos depois, pelo mesmo validador: a de caso segue guardada, e apagar o que já não existe não é erro.
+create function privado.apagar_a_foto_de_novo()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  perform pgmq.send('expurgo_midia', jsonb_build_object(
+    'verificacao_id', new.id::text, 'bucket', 'midia-perfil',
+    'caminhos', jsonb_build_array(new.storage_path, replace(new.storage_path, '.jpg', '_thumb.jpg')), 'origem', 'foto_perfil'), 600);
+  return null;
+end $$;
+create trigger midia_apaga_de_novo after update of estado on privado.midia
+  for each row when (old.estado not in ('removida', 'expurgada') and new.estado in ('removida', 'expurgada'))
+  execute function privado.apagar_a_foto_de_novo();
+
 -- Conta excluída, ou casa que ficou sem ninguém: o pedido que esperava se encerra sem decisão, a marca da próxima foto também, e o
 -- prazo da foto vence agora. A rotina de sempre apaga o arquivo; o de caso aberto ou separado continua guardado. Roda depois de
 -- usuario_devolve_prazo_da_foto, e na mesma ordem: a exclusão já tem a conta travada quando chega às fotos.
@@ -675,6 +695,6 @@ $b$'privado.apagar_decisoes_da_foto_vencidas(1000)'],
   end loop;
 end $troca$;
 
-revoke all on function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer), privado.travar_conta_da_foto(uuid, uuid), privado.exigir_conta_da_foto(uuid), privado.foto_e_da_pessoa(uuid), privado.foto_tem_conta(uuid), privado.deixar_foto_com_a_pessoa(), privado.recusar_foto_da_pessoa(uuid, text, text), privado.encerrar_pedidos_de_foto_sem_conta()
+revoke all on function privado.anotar_hora_da_foto(), privado.exigir_equipe_da_foto(uuid, uuid, uuid), privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.levar_foto_para_pessoa(uuid), privado.operacao_abrir_foto(uuid, uuid), privado.caminho_para_a_equipe(uuid, uuid), privado.conferir_nota_da_foto(text, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.publicar_foto_decidida(uuid), privado.encerrar_revisao_da_foto(), privado.apagar_revisoes_de_foto_vencidas(integer), privado.travar_conta_da_foto(uuid, uuid), privado.exigir_conta_da_foto(uuid), privado.foto_e_da_pessoa(uuid), privado.foto_tem_conta(uuid), privado.deixar_foto_com_a_pessoa(), privado.recusar_foto_da_pessoa(uuid, text, text), privado.apagar_a_foto_de_novo(), privado.encerrar_pedidos_de_foto_sem_conta()
   from public, anon, authenticated, service_role;
 grant execute on function privado.fotos_para_pessoa(), privado.operacao_registrar_pedido_de_foto(uuid, timestamptz, uuid, uuid), privado.operacao_registrar_resposta_de_foto(uuid, timestamptz, uuid), privado.operacao_abrir_foto(uuid, uuid), privado.operacao_decidir_foto(uuid, text, text, text, uuid), privado.recusar_foto_da_pessoa(uuid, text, text) to service_role;

@@ -91,7 +91,7 @@ create function pg_temp.estado(m uuid) returns text language sql as $$
   select coalesce((select estado from privado.midia where id = m), 'apagada')
 $$;
 create function pg_temp.na_fila(m uuid) returns int language sql as $$
-  select count(*)::int from pgmq.q_expurgo_midia q where q.message ->> 'verificacao_id' = m::text
+  select count(*)::int from pgmq.q_expurgo_midia q where q.message ->> 'verificacao_id' = m::text and q.vt <= clock_timestamp()  -- o de hoje; o de dez minutos depois está no 998
 $$;
 
 -- ── 1. A função e a rotina ────────────────────────────────────────────────────
@@ -115,7 +115,7 @@ select is(pg_temp.estado((select m_analise from ids)), 'removida', 'a foto em an
 select is(pg_temp.estado((select m_expurgada from ids)), 'expurgada', 'a linha já expurgada fica como marca');
 select is((select motivo_recusa from privado.midia where id = (select m_aprovada from ids)), null, 'o motivo de recusa sai');
 select is((select q.message from pgmq.q_expurgo_midia q, ids
-            where q.message ->> 'verificacao_id' = ids.m_aprovada::text),
+            where q.message ->> 'verificacao_id' = ids.m_aprovada::text and q.vt <= clock_timestamp()),
           (select jsonb_build_object('verificacao_id', m_aprovada::text, 'bucket', 'midia-perfil',
                     'caminhos', jsonb_build_array('perfil/' || m_aprovada || '.jpg', 'perfil/' || m_aprovada || '_thumb.jpg'),
                     'origem', 'foto_perfil') from ids),

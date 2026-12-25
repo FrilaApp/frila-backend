@@ -4,11 +4,13 @@
 //      é descartado, a foto segue esperando a pessoa e a anterior segue no ar, aprovando ou recusando.
 //   2. O mesmo quando alguém da equipe abre a foto.
 //   3. Apagar a foto durante uma gravação (preparo, publicação e conferência automática): nenhum arquivo volta.
-//   4. Gravação lenta, no limite, e exclusão da conta: a exclusão termina dentro do prazo dela, e nenhum arquivo volta.
+//   4. Gravação lenta, além do limite, e o dono apaga a foto ou a conta é excluída antes de ela terminar: as duas terminam dentro
+//      do prazo, o arquivo que volta depois do primeiro apagamento sai na segunda passada, dez minutos mais tarde (adiantados).
 // Uso: DB_URL=<a DB_URL do `supabase status -o env`> [RODADAS=10] deno run --allow-all --lock=deno.lock scripts/corrida-gravacao-de-foto.ts
 import postgres from "npm:postgres@3.4.4";
 import jpeg from "npm:jpeg-js@0.4.4";
 import { handler, type HandlerDeps } from "../supabase/functions/moderar-midia/index.ts";
+import { handler as expurgo } from "../supabase/functions/expurgar-midias/index.ts";
 
 const DB_URL = Deno.env.get("DB_URL");
 if (!DB_URL || !["127.0.0.1", "localhost"].includes(new URL(DB_URL).hostname)) {
@@ -82,6 +84,24 @@ async function rodarFuncao(analisar: () => Promise<boolean> = () => Promise.reso
   await resposta.body?.cancel();
 }
 
+/** A função que apaga o que está na fila de expurgo, com o mesmo Storage. */
+async function expurgar(): Promise<{ pendentes: Array<{ verificacao_id: string }>; alertas: unknown[] }> {
+  const req = new Request(`${BASE}/expurgar-midias`, {
+    method: "POST",
+    headers: { "x-agendador-secret": "segredo-sintetico" },
+    body: JSON.stringify({ lote: 100 }),
+  });
+  const resposta = await expurgo(req, {
+    dbUrl: DB_URL,
+    supabaseUrl: BASE,
+    serviceRoleKey: "chave-sintetica",
+    agendadorSecret: "segredo-sintetico",
+    fetchFn: storage as typeof fetch,
+  });
+  if (!resposta.ok) throw new Error(`o expurgo respondeu ${resposta.status}`);
+  return await resposta.json();
+}
+
 const equipe = novoId();
 async function conta(id: string, nome: string) {
   await outra`insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
@@ -97,6 +117,7 @@ async function cenario() {
   aoGravar = null;
   await outra`delete from pgmq.q_moderacao_midia where message ->> 'midia_id' like ${`${marca}-%`}`;
   await outra`delete from pgmq.q_foto_pessoa where message ->> 'midia_id' like ${`${marca}-%`}`;
+  await outra`delete from pgmq.q_expurgo_midia where message ->> 'verificacao_id' like ${`${marca}-%`}`;
   return dono;
 }
 async function foto(dono: string, estado: string) {
@@ -222,38 +243,56 @@ try {
     return await apagarDurante(id, `perfil/${id}_thumb.jpg`);
   });
 
-  await disputas("gravação lenta × excluir a conta", async () => {
-    const dono = await cenario();
-    const id = await aprovadaNaFila(dono);
-    let exclusao: Promise<number> | null = null;
-    // O Storage só termina depois do limite da função: ela desiste, e o arquivo aparece assim mesmo.
-    aoGravar = () => {
-      if (exclusao) return 0;
-      exclusao = (async () => {
-        const inicio = performance.now();
-        await outra.begin(async (tx) => {
-          await tx`set local statement_timeout = '8s'`;
-          await tx`select privado.excluir_conta(${dono})`;
-        });
-        return performance.now() - inicio;
-      })().catch(() => Infinity); // estourou o prazo dela
-      return 12_000;
-    };
-    await rodarFuncao();
-    if (!exclusao) return "a gravação esperada não aconteceu";
-    const levou = await (exclusao as Promise<number>);
-    await Promise.all(atrasadas);
-    // A rotina apaga a foto vencida, e a mensagem que ficou é lida de novo.
-    await outra`select privado.expurgar_midias_recusadas()`;
-    apagarArquivos(id);
-    await outra`update pgmq.q_foto_pessoa set vt = now() - interval '1 second' where message ->> 'midia_id' = ${id}`;
-    aoGravar = null;
-    await rodarFuncao();
-    const [resto] = await outra`select count(*)::int as n from pgmq.q_foto_pessoa where message ->> 'midia_id' = ${id}`;
-    if (levou >= 8_000) return "a exclusão não terminou dentro do prazo dela";
-    if (objetos.size) return `sobrou ${[...objetos.keys()].join(" ")}`;
-    return resto.n === 0 ? null : "a mensagem ficou na fila";
-  });
+  const tiradas: Array<[string, (tx: postgres.TransactionSql, dono: string, id: string) => Promise<unknown>]> = [
+    ["o dono apaga a foto", async (tx, dono, id) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: dono, role: "authenticated" })}, true)`;
+      await tx`set local role authenticated`;
+      await tx`select public.remover_midia(${id}::uuid)`;
+    }],
+    // Excluída a conta, quem manda apagar a foto que esperava é a rotina.
+    ["excluir a conta", async (tx, dono) => {
+      await tx`select privado.excluir_conta(${dono}::uuid)`;
+      await tx`select privado.expurgar_midias_recusadas()`;
+    }],
+  ];
+  for (const [nome, tirar] of tiradas) {
+    await disputas(`gravação lenta × ${nome}`, async () => {
+      const dono = await cenario();
+      const id = await aprovadaNaFila(dono);
+      let tirada: Promise<number> | null = null;
+      // O Storage só termina depois do limite da função: ela desiste, e o arquivo aparece assim mesmo.
+      aoGravar = () => {
+        if (tirada) return 0;
+        tirada = (async () => {
+          const inicio = performance.now();
+          await outra.begin(async (tx) => {
+            await tx`set local statement_timeout = '8s'`;
+            await tirar(tx, dono, id);
+          });
+          return performance.now() - inicio;
+        })().catch(() => Infinity); // estourou o prazo
+        return 12_000;
+      };
+      await rodarFuncao();
+      if (!tirada) return "a gravação esperada não aconteceu";
+      const levou = await (tirada as Promise<number>);
+      if (levou >= 8_000) return "não terminou dentro do prazo";
+      await expurgar(); // a primeira passada, antes de a gravação terminar
+      await Promise.all(atrasadas);
+      if (!objetos.size) return "a escrita tardia não aconteceu";
+      await outra`update pgmq.q_expurgo_midia set vt = now() where message ->> 'verificacao_id' = ${id}`;
+      const segunda = await expurgar(); // a segunda, dez minutos depois
+      if (segunda.pendentes.some((p) => p.verificacao_id === id) || segunda.alertas.length) return "a segunda passada contou como falha";
+      if (objetos.size) return `sobrou ${[...objetos.keys()].join(" ")}`;
+      // A mensagem da fila da pessoa também se resolve na leitura seguinte.
+      await outra`update pgmq.q_foto_pessoa set vt = now() - interval '1 second' where message ->> 'midia_id' = ${id}`;
+      aoGravar = null;
+      await rodarFuncao();
+      const [resto] = await outra`select (select count(*) from pgmq.q_foto_pessoa where message ->> 'midia_id' = ${id})::int
+        + (select count(*) from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = ${id})::int as n`;
+      return resto.n === 0 ? null : "ficou mensagem na fila";
+    });
+  }
 } finally {
   await outra.begin(async (tx) => {
     await tx`set local session_replication_role = 'replica'`;

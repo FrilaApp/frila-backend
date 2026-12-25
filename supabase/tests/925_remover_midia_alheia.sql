@@ -106,7 +106,7 @@ select is((pg_temp.como('92500000-0000-4000-8000-000000000003', $$ select public
 select is((pg_temp.como('92500000-0000-4000-8000-000000000004', $$ select public.remover_midia('92500000-0000-4000-8000-0000000000d3') $$))->>'estado',
   'removida', 'D3 o operador da casa A (membro) remove o outro logo');
 select is((select count(*)::int from pgmq.q_expurgo_midia where message->>'verificacao_id' in
-  ('92500000-0000-4000-8000-0000000000d1', '92500000-0000-4000-8000-0000000000d2', '92500000-0000-4000-8000-0000000000d3')), 3,
+  ('92500000-0000-4000-8000-0000000000d1', '92500000-0000-4000-8000-0000000000d2', '92500000-0000-4000-8000-0000000000d3') and vt <= clock_timestamp()), 3,
   'D4 e cada remoção enfileirou o seu expurgo (uma mensagem por mídia)');
 
 select * from finish();

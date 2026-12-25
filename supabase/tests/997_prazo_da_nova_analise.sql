@@ -59,7 +59,7 @@ select is(array[pg_temp.m(1), (select to_char(recusa_expurgo_ate at time zone 'U
 -- A conta 5 apaga a foto; a 6 (profissional) e a 7 (dona da casa) são excluídas, com a análise pendente.
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(5), 'role', 'authenticated')::text, true);
 select public.remover_midia(pg_temp.id(505));
-select is(array[split_part(pg_temp.m(5), ' ', 1), (select count(*)::text from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = pg_temp.id(505)::text)],
+select is(array[split_part(pg_temp.m(5), ' ', 1), (select count(*)::text from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = pg_temp.id(505)::text and vt <= clock_timestamp())],
           array['removida', '1'], 'B1 apagada pela própria pessoa: vai para o apagamento na hora');
 select 'preparo: ' || (privado.excluir_conta(pg_temp.id(n)) ->> 'turnos_cancelados') from unnest(array[6, 7]) n;
 select set_config('privado.retencao', 'off', true);
@@ -165,7 +165,7 @@ create function pg_temp.de(k text) returns uuid language sql as $$ select id fro
 create function pg_temp.estado(alvo uuid) returns text language sql as
   $$ select estado || case when guardada_pelo_caso then ' guardada' else '' end from privado.midia where id = alvo $$;
 create function pg_temp.expurgos(alvo uuid) returns int language sql as
-  $$ select count(*)::int from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = alvo::text $$;
+  $$ select count(*)::int from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = alvo::text and vt <= clock_timestamp() $$;  -- o de hoje; o de dez minutos depois está no 998
 create function pg_temp.fila(alvo uuid) returns int language sql as
   $$ select count(*)::int from pgmq.q_moderacao_midia where message ->> 'midia_id' = alvo::text $$;
 

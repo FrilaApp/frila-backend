@@ -147,12 +147,27 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 | Resposta | O que fazer |
 | --- | --- |
 | `na_fila_da_equipe` | O arquivo está guardado. Decida (abaixo) e responda ao e-mail. |
-| `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam da primeira resposta, e registrar de novo devolve `false` sem mudar o prazo. |
-| `reenvio_ja_concedido` | Essa recusa já deu a foto de volta uma vez, ou a foto recusada entrou por essa concessão. O comando imprime a resposta: envie esse texto. |
-| `sem_recusa_no_prazo` | Não há recusa nas 24 horas antes da chegada do e-mail. |
+| `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam da primeira resposta, e registrar de novo devolve `false` sem mudar o prazo. Se o pedido for registrado outra vez depois da resposta, o texto impresso já traz a data e a hora do prazo: envie esse, sem registrar hora nova. |
+| `reenvio_ja_concedido` | Essa recusa já deu a foto de volta uma vez, ou a foto recusada entrou por essa concessão. O comando imprime a resposta: envie esse texto. Antes, leia a exceção abaixo. |
+| `sem_recusa_no_prazo` | Antes de responder, olhe o registro do reenvio (abaixo): se já houve um, use o texto da situação dele. Se não houve, não há recusa nas 24 horas antes da chegada do e-mail. |
 | `decisao_de_denuncia` | A foto saiu por uma denúncia: a contestação é pelo app. |
-| `ja_decidida_por_pessoa` | Uma pessoa já decidiu essa foto. A decisão é final. |
-| `foto_trocada` | A conta já mandou outra foto: vale a nova. |
+| `ja_decidida_por_pessoa` | Uma pessoa já decidiu essa foto. A decisão é final. Se era a foto mandada de novo, use o texto da recusada, abaixo. |
+| `foto_trocada` | A conta já mandou outra foto: vale a nova. Se a outra é a reenviada, há texto pronto abaixo, um para cada situação. |
+
+**Textos do reenvio (Jurídico).** Olhe o registro antes, e use cada texto só na situação dele.
+
+```sql
+select r.registrada_em, r.respondida_em, r.vale_ate, r.encerrada_em, r.decisao, r.publicada_em, m.estado as foto_reenviada
+  from privado.revisao_de_foto r
+  left join privado.midia m on m.id = r.midia_id
+ where r.usuario_id = '<uuid de quem escreveu>' and r.origem = 'suporte_sem_arquivo'
+ order by r.registrada_em;
+```
+
+- **A foto reenviada está em análise** (`foto_reenviada` = `em_analise`, sem decisão): "Recebemos a sua mensagem. A foto que você mandou de novo está em análise. Uma pessoa da equipe vai decidir e responder. Não mande outra agora: ela troca a que está em análise e passa pela conferência automática."
+- **A foto reenviada foi recusada por uma pessoa** (`decisao` = `recusada`): "Recebemos a sua mensagem. Uma pessoa da equipe já olhou a foto que você mandou de novo e manteve a recusa. Essa revisão vale uma vez para cada recusa. Você pode mandar outra foto pelo app quando quiser."
+- **A foto reenviada foi aprovada e já publicada** (`publicada_em` preenchida): "Recebemos a sua mensagem. Uma pessoa da equipe aprovou a foto que você mandou de novo, e ela já foi publicada."
+- **Exceção: o convite não saiu por falha nossa** (há a concessão, sem `respondida_em`, e o e-mail com o convite não foi enviado). Não diga que o prazo acabou, mesmo que o comando imprima isso: explique a falha e oriente a mandar uma foto nova.
 
 **Decidir.**
 
@@ -188,6 +203,7 @@ select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pe
        case r.origem when 'nova_analise' then 'nova análise no app' else 'pedido ao suporte' end as origem,
        case when r.estabelecimento_id is null then 'perfil profissional' else 'estabelecimento' end as foto,
        r.decisao,
+       to_char(r.publicada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as publicacao_da_aprovada,
        case r.motivo when 'foto_inadequada' then 'foto inadequada para o perfil'
                      when 'texto_ou_dado_pessoal' then 'texto ou dado pessoal na foto'
                      when 'nao_e_pessoa_ou_servico' then 'a foto não mostra uma pessoa nem um serviço' end as motivo

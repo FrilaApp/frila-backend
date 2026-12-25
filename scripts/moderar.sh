@@ -278,8 +278,9 @@ with r as materialized (
 )
 select jsonb_pretty(j - 'responda_assim')
        || coalesce(E'\n\nResponda ao e-mail exatamente assim:\n\n' || (j ->> 'responda_assim'), '')
-       || coalesce(E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>',
-                   '')
+       -- Com `prazo_ate` a resposta já tinha sido registrada: não há hora nova a anotar.
+       || case when j ? 'prazo_ate' then '' else
+            coalesce(E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>', '') end
   from r;
 SQL
     ;;

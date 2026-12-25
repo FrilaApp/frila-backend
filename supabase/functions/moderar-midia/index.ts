@@ -123,6 +123,12 @@ export function dimensoesValidas(largura: number, altura: number): boolean {
  * Miniatura JPEG com o lado maior em 256 px (média por blocos). Decodifica a imagem inteira,
  * então a memória é proporcional aos megapixels: por isso o teto de 5000 px por lado antes.
  */
+/** O codificador põe um cabeçalho que o sanitizador tira: gravado já na forma limpa, o arquivo não é regravado na releitura. */
+function formaLimpa(codificada: Uint8Array): Uint8Array {
+  const r = sanitizarJpeg(codificada);
+  return r.ok ? r.sanitizado : codificada;
+}
+
 export function gerarMiniaturaJpeg(entrada: Uint8Array): Uint8Array {
   let img: { width: number; height: number; data: Uint8Array };
   try {
@@ -167,7 +173,7 @@ export function gerarMiniaturaJpeg(entrada: Uint8Array): Uint8Array {
     }
   }
   const codificada = jpeg.encode({ data: saida, width: largura, height: altura }, QUALIDADE_MINIATURA);
-  return new Uint8Array(codificada.data);
+  return formaLimpa(new Uint8Array(codificada.data));
 }
 
 export const QUALIDADE_ORIGINAL_RECODIFICADO = 90;
@@ -201,7 +207,7 @@ export function recodificarOriginalJpeg(entrada: Uint8Array): {
     { data: img.data, width: img.width, height: img.height },
     QUALIDADE_ORIGINAL_RECODIFICADO,
   );
-  const recodificado = new Uint8Array(codificada.data);
+  const recodificado = formaLimpa(new Uint8Array(codificada.data));
 
   const escala = Math.min(1, LADO_MINIATURA_PX / Math.max(img.width, img.height));
   const larguraThumb = Math.max(1, Math.round(img.width * escala));
@@ -236,7 +242,7 @@ export function recodificarOriginalJpeg(entrada: Uint8Array): {
     { data: saidaThumb, width: larguraThumb, height: alturaThumb },
     QUALIDADE_MINIATURA,
   );
-  const miniatura = new Uint8Array(codificadaThumb.data);
+  const miniatura = formaLimpa(new Uint8Array(codificadaThumb.data));
 
   return {
     largura: img.width,

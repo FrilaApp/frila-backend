@@ -68,7 +68,10 @@ function fazerJpeg(largura: number, altura: number): Uint8Array {
       dados[p + 3] = 255;
     }
   }
-  return new Uint8Array(jpeg.encode({ data: dados, width: largura, height: altura }, 85).data);
+  // Na forma limpa, como os arquivos que a função grava: o codificador põe um APP0 que o sanitizador tira.
+  const codificada = new Uint8Array(jpeg.encode({ data: dados, width: largura, height: altura }, 85).data);
+  const limpa = sanitizarJpeg(codificada);
+  return limpa.ok ? limpa.sanitizado : codificada;
 }
 
 function segmento(marcador: number, corpo: Uint8Array): Uint8Array {
@@ -200,14 +203,42 @@ Deno.test("sanitizar: remove APP1 (EXIF/GPS), APP13 e COM, e a imagem continua d
   assertEquals(lido.height, 200);
 });
 
-Deno.test("sanitizar: mantém APP0 (JFIF) e APP2 (perfil de cor)", () => {
-  const original = injetarDepoisDoSoi(fazerJpeg(200, 200), segmento(0xe2, texto("ICC_PROFILE\0marcador-de-cor")));
+Deno.test("sanitizar: só fica o que a imagem precisa, e a foto abre igual antes e depois", () => {
+  const miniatura = fazerJpeg(16, 16);
+  const icc = segmento(0xe2, texto("ICC_PROFILE\0\x01\x01perfil-sintetico"));
+  const adobe = segmento(0xee, juntar(texto("Adobe"), Uint8Array.of(0, 100, 0, 0, 0, 0, 1)));
+  const original = injetarDepoisDoSoi(
+    fazerJpeg(320, 240),
+    segmento(0xe0, juntar(texto("JFXX\0"), Uint8Array.of(0x10), miniatura)),
+    EXIF_COM_GPS,
+    segmento(0xe1, texto("http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>Fulano</x:xmpmeta>")),
+    icc,
+    segmento(0xe2, texto("MPF\0segunda-imagem")),
+    segmento(0xe4, texto("dado-do-aparelho")),
+    segmento(0xed, texto("Photoshop 3.0 IPTC Byline=Fulano")),
+    adobe,
+    segmento(0xfe, texto("comentario-com-nome-do-titular")),
+  );
   const r = sanitizarJpeg(original);
   assert(r.ok);
-  if (r.ok) {
-    assert(contem(r.sanitizado, "JFIF"));
-    assert(contem(r.sanitizado, "ICC_PROFILE"));
+  if (!r.ok) return;
+  for (const some of ["JFXX", "JFIF", "Exif", "GPSLatitude", "xmpmeta", "MPF", "dado-do-aparelho", "Photoshop", "comentario-com-nome"]) {
+    assertFalse(contem(r.sanitizado, some), some);
   }
+  assert(contem(r.sanitizado, "ICC_PROFILE") && contem(r.sanitizado, "Adobe"));
+  const antes = jpeg.decode(original, { useTArray: true }), depois = jpeg.decode(r.sanitizado, { useTArray: true });
+  assertEquals([depois.width, depois.height], [antes.width, antes.height]);
+  assertEquals(depois.data, antes.data);
+});
+
+Deno.test("sanitizar: quadro sem imagem é recusado", () => {
+  const sof = segmento(0xc0, Uint8Array.of(8, 0, 200, 0, 200, 1, 1, 0x11, 0));
+  const sos = segmento(0xda, Uint8Array.of(1, 1, 0, 0, 0x3f, 0));
+  const casos: Record<string, Uint8Array> = {
+    "sem SOS": juntar(Uint8Array.of(0xff, 0xd8), sof, Uint8Array.of(0xff, 0xd9)),
+    "SOS sem dados": juntar(Uint8Array.of(0xff, 0xd8), sof, sos, Uint8Array.of(0xff, 0xd9)),
+  };
+  for (const [nome, bytes] of Object.entries(casos)) assertEquals(sanitizarJpeg(bytes).ok, false, nome);
 });
 
 Deno.test("sanitizar: bytes depois do EOI são descartados", () => {
@@ -216,7 +247,9 @@ Deno.test("sanitizar: bytes depois do EOI são descartados", () => {
   assert(r.ok);
   if (r.ok) {
     assertFalse(contem(r.sanitizado, "PAYLOAD-ESCONDIDO"));
-    assertEquals(r.sanitizado, limpo);
+    const semPayload = sanitizarJpeg(limpo);
+    assert(semPayload.ok);
+    if (semPayload.ok) assertEquals(r.sanitizado, semPayload.sanitizado);
   }
 });
 

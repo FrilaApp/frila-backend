@@ -1,5 +1,5 @@
-// Lê um JPEG e devolve a cópia sem metadados. Usado pela moderar-midia, antes de guardar ou enviar, e pela ler-midia, antes de
-// mostrar o arquivo enviado a quem da equipe decide a foto.
+// Lê um JPEG e devolve a cópia só com o que a imagem precisa. Usado pela moderar-midia, antes de guardar ou enviar, e pela
+// ler-midia, antes de mostrar o arquivo enviado a quem da equipe decide a foto.
 
 export type ResultadoJpeg =
   | { ok: true; largura: number; altura: number; sanitizado: Uint8Array }
@@ -13,9 +13,16 @@ function ehMarcadorSof(m: number): boolean {
   return m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
 }
 
-/** APP1 (EXIF, GPS, XMP), APP13 (IPTC/Photoshop) e COM (comentário livre). */
-function ehMetadadoRemovivel(m: number): boolean {
-  return m === 0xe1 || m === 0xed || m === 0xfe;
+const comeca = (corpo: Uint8Array, texto: string) => corpo.length >= texto.length && [...texto].every((c, i) => corpo[i] === c.charCodeAt(0));
+
+/**
+ * O que a imagem precisa para abrir igual: os quadros, as tabelas (DHT, DQT, DRI), as varreduras, o perfil de cor (APP2 ICC) e o
+ * APP14 da Adobe, que diz como ler as cores. Todo o resto pode levar dado de quem tirou a foto, ou uma miniatura dela, e sai.
+ */
+function ehNecessario(m: number, corpo: Uint8Array): boolean {
+  if (SOF_ACEITOS.has(m) || m === 0xc4 || m === 0xdb || m === 0xdd || m === 0xda) return true;
+  if (m === 0xe2) return comeca(corpo, "ICC_PROFILE\0");
+  return m === 0xee && comeca(corpo, "Adobe");
 }
 
 export function temMagicBytesJpeg(b: Uint8Array): boolean {
@@ -23,8 +30,8 @@ export function temMagicBytesJpeg(b: Uint8Array): boolean {
 }
 
 /**
- * Percorre os segmentos do JPEG, devolve largura e altura do SOF e uma cópia sem metadados.
- * Estrutura quebrada, SOF ausente ou de outro tipo, e arquivo sem EOI são `formato_invalido`:
+ * Percorre os segmentos do JPEG, devolve largura e altura do SOF e uma cópia só com o que a imagem precisa.
+ * Estrutura quebrada, SOF ausente ou de outro tipo, quadro sem imagem e arquivo sem EOI são `formato_invalido`:
  * não há como afirmar que o que sobraria é uma imagem segura.
  */
 export function sanitizarJpeg(b: Uint8Array): ResultadoJpeg {
@@ -35,6 +42,7 @@ export function sanitizarJpeg(b: Uint8Array): ResultadoJpeg {
   const partes: Uint8Array[] = [b.subarray(0, 2)];
   let i = 2;
   let dimensoes: { largura: number; altura: number } | null = null;
+  let temImagem = false;
 
   while (true) {
     if (i >= n || b[i] !== 0xff) return invalido;
@@ -49,10 +57,8 @@ export function sanitizarJpeg(b: Uint8Array): ResultadoJpeg {
       partes.push(Uint8Array.of(0xff, 0xd9));
       break;
     }
-    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { // marcadores sem corpo
-      partes.push(Uint8Array.of(0xff, m));
-      continue;
-    }
+    // Marcadores sem corpo fora de uma varredura não fazem parte da imagem.
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) continue;
 
     if (i + 2 > n) return invalido;
     const tamanho = (b[i] << 8) | b[i + 1];
@@ -65,7 +71,7 @@ export function sanitizarJpeg(b: Uint8Array): ResultadoJpeg {
       dimensoes = { altura: (corpo[1] << 8) | corpo[2], largura: (corpo[3] << 8) | corpo[4] };
     }
 
-    if (!ehMetadadoRemovivel(m)) {
+    if (ehNecessario(m, corpo)) {
       partes.push(Uint8Array.of(0xff, m), b.subarray(i, fimSegmento));
     }
     i = fimSegmento;
@@ -82,11 +88,14 @@ export function sanitizarJpeg(b: Uint8Array): ResultadoJpeg {
         break;
       }
       if (i >= n) return invalido;
-      partes.push(b.subarray(inicio, i));
+      if (i > inicio) {
+        partes.push(b.subarray(inicio, i));
+        temImagem = true;
+      }
     }
   }
 
-  if (!dimensoes) return invalido;
+  if (!dimensoes || !temImagem) return invalido;
   const total = partes.reduce((soma, p) => soma + p.length, 0);
   const sanitizado = new Uint8Array(total);
   let pos = 0;
