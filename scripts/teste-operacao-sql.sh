@@ -7,6 +7,7 @@
 #   - supabase/operacao/moderar-conteudo.sql
 #   - supabase/operacao/reativar-conta.sql
 #   - supabase/operacao/suspender-conta.sql
+#   - scripts/moderar.sh: ocultar, reexibir, ocultar-texto e reexibir-texto
 #   - supabase/operacao/contas-de-teste/*.sql e a página semanal (em scripts/teste-contas-de-teste.sh)
 #
 # Cria fixtures controladas e isoladas, executa cada ferramenta via psql com as
@@ -457,5 +458,32 @@ echo "✓ Todos os 5 scripts de supabase/operacao/ foram testados com sucesso."
 # As contas de teste usam arquivos .sql que leem outros arquivos, e o psql delas roda na máquina.
 # Na mutação deste teste (--sem-mutar) não entram: ela mede só as ferramentas de cima.
 if [ "${1:-}" != "--sem-mutar" ]; then
+  # ── Teste 6: os comandos de vaga do moderar.sh ──────────────────────────────
+  # O motivo é texto livre de quem opera: vai com apóstrofo, aspas e espaço em dobro, e tem de chegar igual à ocorrência.
+  MOTIVO_LIVRE="Anúncio d'um \"bico\"  com espaço em dobro"
+  motivo_gravado() {
+    psql_cmd -X -tA -v estab="$ESTAB_ID" -v operador="$OPERADOR_ID" -v motivo="$MOTIVO_LIVRE" <<'SQL'
+select count(*) from public.ocorrencia
+ where estabelecimento_id = :'estab' and autor_id = :'operador' and right(motivo, length(:'motivo')) = :'motivo';
+SQL
+  }
+  moderar_vaga() {
+    local comando="$1" conferencia="$2" esperado="$3" antes saida obtido
+    antes=$(motivo_gravado)
+    if ! saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1); then
+      echo "✗ moderar.sh $comando: o comando falhou" >&2
+      printf '%s\n' "$saida" | sed 's/^/      /' >&2
+      exit 1
+    fi
+    obtido=$(psql_cmd -tAc "$conferencia")
+    [ "$obtido" = "$esperado" ] || { echo "✗ moderar.sh $comando: esperava '$esperado', obteve '$obtido'" >&2; exit 1; }
+    [ "$(motivo_gravado)" -eq "$((antes + 1))" ] || { echo "✗ moderar.sh $comando: o motivo não foi gravado como veio" >&2; exit 1; }
+    echo "  ✓ moderar.sh $comando: fez o que diz e gravou o motivo como veio"
+  }
+  moderar_vaga ocultar        "select privado.vaga_oculta('$VAGA_ID'::uuid)"          t
+  moderar_vaga reexibir       "select privado.vaga_oculta('$VAGA_ID'::uuid)"          f
+  moderar_vaga ocultar-texto  "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)" t
+  moderar_vaga reexibir-texto "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)" f
+
   DB_CONTAINER="$DB" ./scripts/teste-contas-de-teste.sh
 fi
