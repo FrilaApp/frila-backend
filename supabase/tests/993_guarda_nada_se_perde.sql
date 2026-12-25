@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-993';
-select plan(77);
+select plan(86);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -272,6 +272,60 @@ insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel
 insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(96), 'denuncia', pg_temp.id(96), pg_temp.id(11), 'assedio', 'Relato sintético 96', '2027-03-05 12:00+00');
 select privado.verificar_saude();
 select is((select count(*)::int from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia' and ultimo_em = privado.agora()), 0, 'H4 caso que virou antigo sem nenhuma conferência depois ainda não alerta (a janela espera a próxima)');
+
+-- ── I. O mesmo corte de "antigo" na lista e no vigia, e a conferência que parou de ser feita ──
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where resolvido_em is null;
+delete from privado.guarda_da_apuracao_conferencia;
+delete from privado.alerta_emitido where codigo in ('caso_guarda_sem_conferencia', 'conferencia_da_guarda_atrasada');
+select pg_temp.agora('2027-04-10 06:30:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em) values (pg_temp.id(97), 'contratante', 'Pessoa Sintética 97', 'c993-97@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values (pg_temp.id(97), 'Casa 993 97', '99300000197', 'evento', 'Rua Sintética 97', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(97), pg_temp.id(97), 'administrador');
+-- Caso entre 30 e 31 dias: às 2027-04-10 06:30, criado 2027-03-10 12:00 tem ~30,8 dias (floor = 30).
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(97), 'denuncia', pg_temp.id(97), pg_temp.id(11), 'assedio', 'Relato sintético 97', '2027-03-10 12:00+00');
+select is((select count(*)::int from privado.operacao_casos_da_guarda(pg_temp.id(9)) where caso_id = pg_temp.id(97) and dias > 30), 0, 'I1a a lista não chama de antigo o caso com menos de 31 dias completos');
+select privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(9))), pg_temp.id(9));
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'caso_guarda_sem_conferencia' and ultimo_em = privado.agora()), 0, 'I1b o vigia usa o mesmo corte da lista: não alerta o caso de 30 a 31 dias');
+delete from privado.guarda_da_apuracao_conferencia;
+delete from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada';
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora()), 1, 'I2 sem nenhuma conferência e com caso aberto, o vigia alerta a conferência atrasada');
+delete from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada';
+select privado.operacao_conferir_guarda((select coalesce(jsonb_object_agg(caso_id, 'Aguarda resposta'), '{}') from privado.operacao_casos_da_guarda(pg_temp.id(9))), pg_temp.id(9));
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora()), 0, 'I3 feita a conferência, o vigia não alerta mais a conferência atrasada');
+-- I4: nunca houve conferência, mas o caso é recém-aberto: conta os dias desde o caso aberto, não um número fixo, e não alerta.
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where resolvido_em is null;
+delete from privado.guarda_da_apuracao_conferencia;
+delete from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada';
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em) values (pg_temp.id(98), 'contratante', 'Pessoa Sintética 98', 'c993-98@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values (pg_temp.id(98), 'Casa 993 98', '99300000198', 'evento', 'Rua Sintética 98', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(98), pg_temp.id(98), 'administrador');
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(98), 'denuncia', pg_temp.id(98), pg_temp.id(11), 'assedio', 'Relato sintético 98', privado.agora());
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora()), 0, 'I4 sem conferência mas com caso recém-aberto, o vigia conta os dias do caso (zero) e ainda não alerta');
+
+-- ── I5 a I7: os cantos que faltam. Sem caso aberto não há alerta, e a conferência velha não pesa sobre o caso novo. ──
+create function pg_temp.atrasada() returns int language plpgsql as $$
+declare v int;
+begin
+  delete from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada';
+  perform privado.verificar_saude();
+  select count(*)::int into v from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora();
+  return v;
+end $$;
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where resolvido_em is null;
+delete from privado.guarda_da_apuracao_conferencia;
+select is(pg_temp.atrasada(), 0, 'I5 sem conferência e sem caso aberto, não alerta');
+-- Uma conferência feita e 30 dias parados.
+select privado.operacao_conferir_guarda('{}', pg_temp.id(9));
+select pg_temp.agora('2027-05-10 06:30:00');
+select is(pg_temp.atrasada(), 0, 'I6 conferência velha e nenhum caso aberto: não alerta');
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(99), 'denuncia', pg_temp.id(98), pg_temp.id(11), 'assedio', 'Relato sintético 99', privado.agora() - interval '1 day');
+select is(pg_temp.atrasada(), 0, 'I7a conferência velha e caso de ontem: conta do caso, não alerta');
+select pg_temp.agora('2027-05-20 06:30:00');
+select is(pg_temp.atrasada(), 1, 'I7b passados mais de 10 dias do caso sem nova conferência, alerta');
 
 select * from finish();
 rollback;

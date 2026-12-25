@@ -197,7 +197,18 @@ A Política 1.8 promete que nome e foto da Apple e do Google não ficam guardado
 | `nome_foto_guardado` | há ligação social ou conta com nome, foto ou campo fora da lista | rodar o `estado.sql`; ver `nome_e_foto_nao_removidos` no log do Postgres; corrigir e limpar por migração nova. É o esperado depois do `voltar-sem-drop.sql` |
 | `entrada_nao_terminada_antiga` | há linha em `auth.flow_state` com mais de 2 dias | ver o job `apagar_entradas_nao_terminadas` (ativo? falhou?) |
 | `guarda_pendente_antiga` | há pendência da guarda da apuração com mais de 3 dias, vista na conferência semanal | a cópia diária está falhando: ver `guarda_nao_gravada` em `privado.falha_execucao` (tipo da peça e SQLSTATE) e consertar a causa. Não apagar a pendência |
+| `conferencia_da_guarda_atrasada` | há caso aberto e passaram mais de 10 dias sem conferência da guarda. O aviso leva só a contagem de dias | no mesmo dia, as duas pessoas da conferência (`supabase/operacao/equipe-frila.md`, 6.1), cada uma com a sua conta de equipe: `select * from privado.operacao_casos_da_guarda('<uuid-do-operador>');` e depois `select privado.operacao_conferir_guarda('{}'::jsonb, '<uuid-do-operador>');`. Havendo caso com dias > 30 na lista (31 dias completos), no lugar de `{}` vai o motivo de cada um: `{"<id-do-caso>": "<motivo>"}`. Depois, volta o ritmo de uma conferência por semana |
+| `caso_guarda_sem_conferencia` | há caso aberto com dias > 30 na lista (31 dias completos) que não entrou em nenhuma conferência, embora tenha havido conferência depois disso: quem conferiu não o vê | quem lê o aviso não pode ser o único conferente (6.1). Pede a conferência à outra pessoa, sem relação com o caso, com os mesmos dois comandos, antes da próxima conferência semanal. Se as duas tiverem relação, outra conta de equipe faz. O aviso não diz qual é o caso, e ninguém o procura por fora da lista |
 | `nome_foto_monitor_indisponivel` | a própria conferência falhou (o Auth mudou uma tabela, uma função sumiu, ou uma tabela do Auth ficou travada por mais de 2 s) | se veio uma vez só, foi trava passageira; se repetir, rodar o `estado.sql`: até corrigir, ninguém está vigiando essa proteção |
+
+### Limite de tentativas ao informar o documento: os alertas próprios
+Os avisos levam só contagem. O que foi registrado, sem dado de pessoa: `select codigo, count(*), max(criada_em) from privado.falha_execucao where origem = 'limite_documento' group by 1;`
+
+| Aviso | O que quer dizer | O que olhar primeiro |
+|---|---|---|
+| `limite_documento_contagem_na_metade_web` | uma conexão da web (assinatura que não vale, ou saída pela rede de Workers da Cloudflare sem assinatura válida) chegou à metade do limite por hora | a assinatura do endereço na web (`docs/RotacaoDoSegredoIpVisitante.md`) |
+| `limite_documento_contagem_na_metade` | uma conexão sem assinatura, fora da rede de Workers, chegou à metade do limite por hora | se é muita gente na mesma rede |
+| `limite_documento_rede_nao_conhecida` | chegou tentativa sem o endereço da conexão | se a borda continua enviando `cf-connecting-ip` |
 
 ### Diagnóstico (Somente Leitura)
 1. **Identificar jobs desativados no catálogo do cron:**
