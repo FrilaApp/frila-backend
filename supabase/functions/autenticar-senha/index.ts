@@ -11,7 +11,7 @@
 
 import postgres from "npm:postgres@3.4.4";
 import { comCors } from "../_compartilhado/cors.ts";
-import { normalizarDocumentoFiscal } from "../_compartilhado/documento.ts";
+import { normalizarDocumentoDeTeste, normalizarDocumentoFiscal } from "../_compartilhado/documento.ts";
 import {
   ehPlataformaValida,
   extrairSessionIdDoJwt,
@@ -36,6 +36,8 @@ export interface AutenticarSenhaDb {
     details?: string;
     candidatas?: Array<{ usuario_id: string; email: string }>;
   }>;
+  /** Diz se um número reservado está na lista de teste do banco. */
+  documentoDeTesteAceito?(documento: string): Promise<boolean>;
   validarEMarcarDispositivo(usuarioId: string, sessionId: string | null, tokenHash: string): Promise<{
     valido: boolean;
     expira_em?: string;
@@ -89,6 +91,10 @@ function criarDbSql(dbUrl: string): AutenticarSenhaDb & { fechar(): Promise<void
         candidatas?: Array<{ usuario_id: string; email: string }>;
       };
     },
+    async documentoDeTesteAceito(documento) {
+      const [row] = await sql`select privado.documento_aceito(${documento}) as aceito`;
+      return Boolean(row?.aceito);
+    },
     async validarEMarcarDispositivo(usuarioId, sessionId, tokenHash) {
       const [row] = await sql`select privado.validar_e_marcar_dispositivo(${usuarioId}::uuid, ${sessionId}::uuid, ${tokenHash}) as res`;
       return (row?.res ?? { valido: false }) as { valido: boolean; expira_em?: string; precisa_definir_senha?: boolean };
@@ -105,6 +111,22 @@ function criarDbSql(dbUrl: string): AutenticarSenhaDb & { fechar(): Promise<void
       await sql.end({ timeout: 2 }).catch(() => {});
     },
   };
+}
+
+// O número reservado só segue se estiver na lista. Qualquer falha nesta pergunta vale como fora dela.
+async function documentoDeTesteNaLista(valor: unknown, deps: AutenticarSenhaDeps): Promise<string | null> {
+  const documento = normalizarDocumentoDeTeste(valor);
+  if (!documento) return null;
+  const dbUrl = deps.dbUrl ?? Deno.env.get("SUPABASE_DB_URL") ?? "";
+  if (!deps.db && !dbUrl) return null;
+  const sqlDb = deps.db ? null : criarDbSql(dbUrl);
+  try {
+    return await (deps.db ?? sqlDb!).documentoDeTesteAceito?.(documento) ? documento : null;
+  } catch {
+    return null;
+  } finally {
+    await sqlDb?.fechar();
+  }
 }
 
 export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaDeps = {}): Promise<Response> {
@@ -127,7 +149,7 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
   const documentoEmEntrada = temIdentificador && typeof valorIdentificador === "string"
     && valorIdentificador.trim().length > 0
     && !valorIdentificador.includes("@");
-  const documentoNormalizado = documentoEmEntrada ? normalizarDocumentoFiscal(valorIdentificador) : null;
+  let documentoNormalizado = documentoEmEntrada ? normalizarDocumentoFiscal(valorIdentificador) : null;
   const relogio = deps.agoraMonotonicaMs ?? (() => performance.now());
   const dormir = deps.esperar ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const inicioDocumento = documentoEmEntrada ? relogio() : 0;
@@ -147,6 +169,9 @@ export async function tratarAutenticarSenha(req: Request, deps: AutenticarSenhaD
     ));
   }
 
+  if (documentoEmEntrada && !documentoNormalizado) {
+    documentoNormalizado = await documentoDeTesteNaLista(valorIdentificador, deps);
+  }
   if (documentoEmEntrada && !documentoNormalizado) {
     return responder(recusa(422, "documento_invalido", "identificador"));
   }
