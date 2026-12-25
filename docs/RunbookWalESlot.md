@@ -162,9 +162,11 @@ pelo Actions do B-092.1 (decisão de 22/11/2026, cartão `bB0tV5R8`).
 **Actions: segundo olhar, NÃO é confiável.** O agendador do GitHub atrasa horas:
 **medido em 23/11/2026: 0 execuções agendadas em 5 h** (fonte: brief B-098,
 `orquestracao/briefs/B-098-vigia-cloudflare.md`). O `.github/workflows/vigia-saude.yml`
-permanece com `scripts/vigia_saude.py`, seus secrets e a variável de repositório
-`FRILA_PROD_URL_SAUDE`, como observação adicional. Não substitui o Worker nem é
-prova de pontualidade. `mantem-prod-vivo.yml` continua sendo apenas o GET diário.
+permanece com `scripts/vigia_saude.py` (aviso de atraso `"Vigia da saúde ficou sem rodar"`
+após **480 min / 8 h**, aceitando o custo de uma parada total do agendador do GitHub só
+aparecer depois de 8 h), seus secrets e a variável de repositório `FRILA_PROD_URL_SAUDE`,
+como observação adicional. Não substitui o Worker nem é prova de pontualidade.
+`mantem-prod-vivo.yml` continua sendo apenas o GET diário.
 
 **Limites conhecidos**
 - **Não detecta o próprio sumiço total.** O atraso só é percebido quando uma execução

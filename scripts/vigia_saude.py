@@ -16,7 +16,7 @@ O que faz, em ordem:
        - primeiro aviso: a saúde caiu agora (a execução anterior estava boa ou não existe);
        - lembrete: uma vez a cada ~1 h de queda contínua;
        - volta ao normal: uma vez, na primeira execução boa depois da queda;
-       - vigia atrasado: a última execução do vigia é mais velha que o limite (padrão 45 min).
+       - vigia atrasado: a última execução do vigia é mais velha que o limite (padrão 480 min).
 
 Saída: 0 se a saúde respondeu bem; 1 se está fora (a execução fica vermelha de propósito: é o registro
 do estado). Falha de Slack ou de leitura do histórico NUNCA muda a saída: só avisa no log.
@@ -207,7 +207,7 @@ def decidir(
     historico: list[Execucao] | None,
     agora: datetime,
     lembrete_s: float = 3600.0,
-    limite_atraso_s: float = 45 * 60.0,
+    limite_atraso_s: float = 480 * 60.0,
 ) -> list[tuple[str, float]]:
     """
     Devolve a lista de avisos a mandar: ("primeiro" | "lembrete" | "recuperado" | "atraso", segundos).
@@ -330,7 +330,7 @@ def main() -> int:
     p.add_argument("--timeout", type=float, default=20.0, help="timeout de cada GET, em s")
     p.add_argument("--espera-confirmacao", type=float, default=60.0, help="espera antes da 2ª tentativa, em s")
     p.add_argument("--lembrete-segundos", type=float, default=3600.0)
-    p.add_argument("--limite-atraso-min", type=float, default=45.0)
+    p.add_argument("--limite-atraso-min", type=float, default=480.0)
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     p.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID"))
     p.add_argument("--workflow", default=WORKFLOW_PADRAO)

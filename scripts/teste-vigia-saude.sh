@@ -189,17 +189,21 @@ limpar_slack
 HIST="$TMP/h7" rodar
 [ "$(n_slack)" -eq 1 ] && ok "cancelada é ignorada: vale a boa anterior, 1º aviso" || falha "esperava 1 aviso, veio $(n_slack)"
 
-echo "▸ 8. Vigia atrasado: última execução há 60 min (> 45 min) avisa"
+echo "▸ 8. Vigia atrasado: última execução há 500 min (> 480 min) avisa; 480 min não"
 roteiro "200 ok"
-historico "$TMP/h8" "60:success"
+historico "$TMP/h8" "500:success"
 limpar_slack
 HIST="$TMP/h8" rodar; cod=$?
 [ "$cod" -eq 0 ] && ok "saída 0 (a saúde está boa)" || falha "esperava 0, veio $cod"
 [ "$(n_slack)" -eq 1 ] && grep -q "ficou sem rodar" "$TMP/slack.log" && ok "aviso de vigia atrasado" || falha "aviso de atraso ausente"
-historico "$TMP/h8b" "10:success"
+historico "$TMP/h8b" "480:success"
 limpar_slack
 HIST="$TMP/h8b" rodar
-[ "$(n_slack)" -eq 0 ] && ok "10 min não é atraso" || falha "avisou atraso à toa"
+[ "$(n_slack)" -eq 0 ] && ok "480 min não é atraso" || falha "avisou atraso no limite de 480 min"
+historico "$TMP/h8c" "60:success"
+limpar_slack
+HIST="$TMP/h8c" rodar
+[ "$(n_slack)" -eq 0 ] && ok "60 min não é atraso" || falha "avisou atraso à toa com 60 min"
 
 echo "▸ 9. Sem histórico (primeira execução): saúde boa não avisa; fora avisa"
 historico "$TMP/h9"
