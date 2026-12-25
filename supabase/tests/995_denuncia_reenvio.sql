@@ -257,7 +257,7 @@ select is(pg_temp.perfil(12, 'apresentacao', (select ruim from t)), 'aceito', 'E
 update public.profissional set apresentacao = null where id = pg_temp.id(112);
 select is(pg_temp.decidir('e1', 'retirar'), 'retirar true false', 'E5 a equipe retira');
 select is(array[pg_temp.perfil(11, 'apresentacao', (select ruim from t)), pg_temp.perfil(12, 'onde_trabalhei', 'VOU  te esperar: na saida... moca bonita')], array['campo_invalido apresentacao', 'campo_invalido onde_trabalhei'], 'E6 não volta, nem em outra conta, nem com outra pontuação, acento ou maiúscula');
-select is(pg_temp.como(12, format('select public.atualizar_apresentacao_profissional(%L)', jsonb_build_object('apresentacao', (select ruim from t)))) ->> 'hint', 'Este texto não pode ser publicado. Se você acha que é um engano, escreva para suporte@frilabr.com, e uma pessoa da equipe confere.', 'E7 a recusa diz o caminho, sem falar em denúncia');
+select is(pg_temp.como(12, format('select public.atualizar_apresentacao_profissional(%L)', jsonb_build_object('apresentacao', (select ruim from t)))) ->> 'hint', null, 'E7 a recusa não traz dica nem fala em denúncia');
 select is(array[pg_temp.perfil(12, 'apresentacao', 'Vou te esperar na saída do metrô, moça'), pg_temp.perfil(12, 'onde_trabalhei', 'Bar Azul')], array['aceito', 'aceito'], 'E8 texto diferente, ou curto, entra');
 -- Todo caminho que publica texto, direto na tabela.
 create function pg_temp.grava(sql text) returns text language plpgsql as $$

@@ -209,14 +209,11 @@ $$;
 
 -- ── 5. O texto que chega ──────────────────────────────────────────────────────
 
--- O mesmo 422 de sempre, no mesmo campo. A dica diz o que fazer, e não diz por que o texto está na lista.
+-- O mesmo 422 de sempre, no mesmo campo, sem dica: a recusa não diz por que o texto está na lista.
 create function privado.recusar_texto_retirado(p_campo text)
 returns void language plpgsql set search_path to '' as $$
 begin
-  raise sqlstate 'PGRST' using
-    message = json_build_object('code', 'campo_invalido', 'message', 'campo_invalido', 'details', p_campo,
-                                'hint', 'Este texto não pode ser publicado. Se você acha que é um engano, escreva para suporte@frilabr.com, e uma pessoa da equipe confere.')::text,
-    detail  = json_build_object('status', 422, 'headers', json_build_object())::text;
+  perform public.erro(422, 'campo_invalido', p_campo);
 end $$;
 
 -- Na tabela, para alcançar todo caminho que publica, inclusive os que ainda não existem. Cada argumento é um campo; `a+b` são dois juntos.
