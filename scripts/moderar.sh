@@ -230,16 +230,20 @@ select jsonb_pretty(privado.operacao_marcar_texto(:'retirada'::uuid, coalesce(st
 SQL
     ;;
 
-  # O texto que a pessoa mandou por e-mail. Vai como parâmetro, fora do comando, para não entrar no registro do banco.
+  # O texto que a pessoa mandou por e-mail. Sai da entrada direto para o psql, por um cano: não vira argumento de processo,
+  # variável de ambiente nem arquivo, e vai ao banco como parâmetro, fora do comando que o registro guarda.
   revisar-texto)
     operador="${2:?operador}" liberar=false
     [ "${3:-}" != liberar ] || liberar=true
     [ ! -t 0 ] || echo 'Cole o texto como a pessoa mandou e termine com Ctrl-D.' >&2
-    texto=$(cat)
-    [ -n "$texto" ] || { echo "Nada foi feito: sem texto." >&2; exit 1; }
-    psql -tA -v texto="$texto" -v operador="$operador" -v liberar="$liberar" <<'SQL'
-select jsonb_pretty(privado.operacao_revisar_texto($1, $2::uuid, $3::boolean)) \bind :texto :operador :liberar \g
+    {
+      printf '\\set texto '\'
+      base64 | tr -d '\n'
+      printf \''\n'
+      cat <<'SQL'
+select jsonb_pretty(privado.operacao_revisar_texto(convert_from(decode($1, 'base64'), 'UTF8'), $2::uuid, $3::boolean)) \bind :texto :operador :liberar \g
 SQL
+    } | psql -tA -v operador="$operador" -v liberar="$liberar"
     ;;
 
   separar)

@@ -240,7 +240,7 @@ Ao aprovar qualquer outra foto, o servidor confere de novo: `foto_nao_conferida`
 | --- | --- |
 | `reenvio_sem_codigo` | Um caso de foto ficou sem código por mais de 30 minutos, ou o arquivo não pôde ser lido. Confira o caso: sem código, a mesma foto entra de novo. |
 | `foto_barrada_sem_apagar` | O arquivo de uma foto barrada passou de 72 horas. Veja a rotina de expurgo e a fila `expurgo_midia`. |
-| `texto_retirado_em_outra_conta` | Um texto marcado já era usado por outra conta ou casa. Confira o outro uso (seção 3.7). |
+| `texto_retirado_em_outra_conta` | Um texto marcado é usado também por outra conta ou casa. Confira os outros usos (seção 3.7). |
 | `codigos_de_reenvio_para_rever` | Há código com 11 meses sem revisão. O comando de revisão anual tem de existir antes de a chave ligar. |
 
 ---
@@ -251,7 +251,7 @@ Com a chave da denúncia urgente ligada, o texto que a equipe marcar não é esc
 
 - **Marque só o que descumpre a regra.** Ao rodar `retirar`, o comando pergunta os campos e mostra, antes do `CONFIRMO`, o que ganha código. Campo sem marca volta a poder ser escrito. Campo curto não gera código, mesmo marcado, e o comando avisa.
 - **Depois.** `./scripts/moderar.sh textos-para-marcar` lista as retiradas sem marcação (também as antigas e as feitas com a chave desligada). `./scripts/moderar.sh marcar-texto <retirada> <operador> [campo,campo]` marca; sem campos, registra que ninguém vai ser marcado e tira da lista. Caso separado se marca antes da decisão.
-- **Outra conta já usava o texto.** O código vale só para quem publicou e sai com o caso. A equipe recebe o alerta `texto_retirado_em_outra_conta`, e a resposta do comando diz onde o outro uso está. Confira: se também descumprir as Regras, trate pelo caminho de retirada, e o texto passa a ser recusado a todos.
+- **Outra conta ou casa usa o texto**, no ar ou escondido em análise. O código vale só para quem publicou e sai com o caso. A equipe recebe o alerta `texto_retirado_em_outra_conta`, e a resposta do comando diz onde estão os outros usos. Confira: se o outro também descumprir as Regras, retire e **marque**: com duas retiradas marcadas, de autores diferentes, o texto passa a ser recusado a todos, mesmo que um terceiro uso continue no ar. Retirada sem marca não muda o alcance. Conteúdo devolvido volta a poder ser escrito por quem o publicou.
 - **Revisão pedida por e-mail.** Responda com o texto abaixo, para todo texto recusado, inclusive pelo filtro comum:
 
 > Recebemos o seu pedido de revisão. O nosso servidor não guarda o texto recusado. Para uma pessoa da equipe conferir, responda a este e-mail com o texto, do jeito que você escreveu, e diga em que parte do app tentou usar: perfil, vaga, recado da chamada ou motivo do cancelamento. Mande só o texto, sem foto, print, vídeo, link ou arquivo. Se ele tiver conteúdo sexual com criança ou adolescente, não mande: diga só em que parte do app tentou usar. Depois de receber o texto, uma pessoa da equipe confere e responde em até 5 dias úteis.

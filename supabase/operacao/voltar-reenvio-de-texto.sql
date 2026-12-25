@@ -35,13 +35,13 @@ begin
   for v_alvo in
     select * from (values
       ('public.cancelar_vaga(uuid, text)'::regprocedure,
-$a$  if not privado.texto_sem_contato_ou_pix(v_motivo) or privado.texto_retirado(v_motivo, v.estabelecimento_id) then
+$a$  if not privado.motivo_sem_contato(v_motivo) or privado.texto_retirado(v_motivo, v.estabelecimento_id) then
     perform public.erro(422, 'campo_invalido', 'motivo');
   end if;
   perform 1 from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;$a$,
 $b$  perform 1 from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;$b$),
       ('public.cancelar_posicao(uuid, text)'::regprocedure,
-$a$  if not privado.texto_sem_contato_ou_pix(v_motivo) or privado.texto_retirado(v_motivo, case when not v_eh_prof then v_estab end) then
+$a$  if not privado.motivo_sem_contato(v_motivo) or privado.texto_retirado(v_motivo, case when not v_eh_prof then v_estab end) then
     perform public.erro(422, 'campo_invalido', 'motivo');
   end if;
   return privado.cancelar_uma_posicao(cancelar_posicao.posicao_id, v_uid, v_motivo, true);$a$,
@@ -190,7 +190,7 @@ begin
   return v_avisos;
 end $$;
 
-drop function privado.codigo_do_texto(text), privado.autor_do_escondido(uuid), privado.texto_retirado(text, uuid), privado.campos_do_texto(text), privado.textos_retirados(uuid, text), privado.outros_usos_do_texto(text, uuid, uuid), privado.marcar_codigo_de_texto(uuid, text[]), privado.exigir_equipe_do_texto(uuid, uuid), privado.operacao_marcar_texto(uuid, text[], uuid), privado.textos_para_marcar(), privado.operacao_revisar_texto(text, uuid, boolean), privado.acompanhar_codigo_de_texto();
+drop function privado.codigo_do_texto(text), privado.autor_do_escondido(uuid), privado.texto_retirado(text, uuid), privado.campos_do_texto(text), privado.textos_retirados(uuid, text), privado.mesmo_autor(uuid, uuid, uuid, uuid), privado.textos_no_ar(text, uuid), privado.usos_do_texto(text), privado.outros_usos_do_texto(text, text, uuid, uuid), privado.travar_codigos(text[]), privado.ajustar_alcance(text, text), privado.ajustar_codigos_do_caso(uuid), privado.ajustar_codigos_do_devolvido(text, uuid), privado.marcar_codigo_de_texto(uuid, text[]), privado.exigir_equipe_do_texto(uuid, uuid), privado.operacao_marcar_texto(uuid, text[], uuid), privado.textos_para_marcar(), privado.operacao_revisar_texto(text, uuid, boolean), privado.acompanhar_codigo_de_texto(), privado.motivo_sem_contato(text);
 drop table privado.chave_do_texto, privado.codigo_de_texto, privado.liberacao_de_texto;
 alter table privado.conteudo_escondido drop column texto_marcado_em;
 alter table privado.reenvio_limite drop column texto_minimo;

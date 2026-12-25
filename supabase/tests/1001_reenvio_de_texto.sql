@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1001';
-select plan(84);
+select plan(87);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10010000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
@@ -100,8 +100,8 @@ select pg_temp.id(v), pg_temp.id(c), (select id from public.funcao where nome = 
   from (values (31, 21, 1, pg_temp.t('traje'), pg_temp.t('obs')), (32, 21, 1, null, null), (33, 22, 2, null, null), (34, 21, 1, null, null), (35, 21, 1, null, null)) x (v, c, dono, traje, obs);
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 select pg_temp.id(300 + n), pg_temp.id(v), '2027-01-20 21:00+00', '2027-01-21 02:00+00', 'confirmada', pg_temp.id(100 + n), '2027-01-10 13:00+00'
-  from (values (13, 32), (14, 32), (15, 34)) x (n, v);
-insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) select pg_temp.id(400 + n), pg_temp.id(300 + n), 15000, 'pendente' from unnest(array[13, 14, 15]) n;
+  from (values (12, 32), (13, 32), (14, 32), (15, 34)) x (n, v);
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) select pg_temp.id(400 + n), pg_temp.id(300 + n), 15000, 'pendente' from unnest(array[12, 13, 14, 15]) n;
 insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, estado, recado, expira_em, criada_em, chave)
 values (pg_temp.id(41), pg_temp.id(31), pg_temp.id(112), pg_temp.id(21), pg_temp.id(1), 'aberta', pg_temp.t('recado'), '2027-01-19 12:00+00', '2027-01-11 11:00+00', gen_random_uuid());
 
@@ -248,6 +248,18 @@ select is(array[pg_temp.desistir(14, 'me chama no 61 99999-8888'), pg_temp.desis
 select is(pg_temp.cancelar_vaga(34, 'mande e-mail para zq@exemplo.com'), 'campo_invalido motivo', 'B25 nem no motivo da vaga');
 select is(pg_temp.desistir(14, 'Imprevisto de saúde na família'), 'ok', 'B26 com outro texto, cancela');
 select is(pg_temp.cancelar_vaga(34, 'O evento foi adiado'), 'ok', 'B27 a vaga também');
+-- O motivo diz quando, onde e quanto: data, hora, período, CEP e valor entram, juntos na mesma frase. Contato continua fora.
+select is((select array_agg(f) from unnest(array[
+    'Turno de 26/12/2026 14:00 às 22:00 cancelado por falta de luz', 'Endereço errado, CEP 70000-000', 'Não consigo das 18:00 às 23:00 do dia 26/12/2026',
+    'O evento de 26.12.2026 foi adiado para 02.01.2027', 'A casa pediu para pagar por Pix antes do turno', 'Combinei R$ 180,00 e mudaram para R$ 120,00',
+    'Consulta no dia 26-12-2026 às 08:30 e retorno 28-12-2026 às 09:15', 'Só das 9h às 17h de 2026-12-26, na CEP: 70000-000, por R$ 1.200,00 ou 150 reais']) f
+  where not privado.motivo_sem_contato(f)), null::text[], 'B30 quando, onde e quanto entram no motivo');
+select is((select array_agg(f) from unnest(array[
+    'Me chama no 61 99999-9999', 'Fala comigo no @fulano', 'Escreva para zq@exemplo.com', 'Veja em www.exemplo.com', 'Chave 3f2a1b4c-9d8e-4f6a-b1c2-d3e4f5a6b7c8',
+    '26/12/2026 61 99999-9999', 'Liga 61 99999 9999 das 18:00 às 23:00', 'R$ 61999999999', '61999999999 reais', 'CEP 61 99999-9999', '61 9999 10:00 9999',
+    'Pix 999.999.999-99', 'meu zap seis um nove nove nove nove nove nove nove nove nove']) f
+  where privado.motivo_sem_contato(f)), null::text[], 'B31 telefone, @, e-mail, link e chave Pix não, nem disfarçados de data, hora, CEP ou valor');
+select is(pg_temp.desistir(12, 'Turno de 26/12/2026 14:00 às 22:00 cancelado por falta de luz'), 'ok', 'B32 e o app cancela com a data e a hora');
 select is(pg_temp.desistir(13, pg_temp.t('motivo')), 'ok', 'B28 o reenvio do cancelamento que já aconteceu segue respondendo');
 select is(pg_temp.cancelar_vaga(34, pg_temp.t('motivo')), 'ok', 'B29 o da vaga também');
 
@@ -325,7 +337,7 @@ select ok(not bool_or(has_table_privilege(r, x, 'select')), 'H1 nenhum papel lê
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'H2 o app não compara nem marca por chamada própria')
   from unnest(array['anon', 'authenticated']) r,
        unnest(array['privado.texto_retirado(text, uuid)', 'privado.codigo_do_texto(text)', 'privado.operacao_marcar_texto(uuid, text[], uuid)',
-                    'privado.operacao_revisar_texto(text, uuid, boolean)', 'privado.textos_para_marcar()', 'privado.exigir_texto_aceitavel(jsonb, uuid, text[])']) f;
+                    'privado.operacao_revisar_texto(text, uuid, boolean)', 'privado.textos_para_marcar()', 'privado.motivo_sem_contato(text)', 'privado.exigir_texto_aceitavel(jsonb, uuid, text[])']) f;
 select throws_ok($$insert into privado.codigo_de_texto (codigo) values ('abc')$$, '23514', null, 'H3 o código tem o formato dele');
 select throws_ok($$insert into privado.codigo_de_texto (codigo, so_do_autor) values (repeat('a', 64), true)$$, '23514',
   'new row for relation "codigo_de_texto" violates check constraint "codigo_de_texto_do_autor_com_caso"', 'H4 o que vale só para quem publicou precisa do caso');

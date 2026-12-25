@@ -3,10 +3,12 @@
 --   * O código nasce só dos campos que a equipe marca, ao retirar ou depois. Campo sem marca e campo curto não geram código.
 --   * É calculado com uma chave do servidor e não guarda conta nenhuma. O texto não é guardado aqui, nem o recusado.
 --   * Vale enquanto a retirada vale, ou enquanto o caso segue separado. Apagado o caso, sobra o código com o mês.
---   * Texto que outra conta ou casa já usava na retirada: o código vale só para quem publicou, lido pelo caso, e sai com ele.
+--   * Texto que outra conta ou casa usa, no ar ou escondido: o código vale só para quem publicou, lido pelo caso, e sai com ele.
+--     Duas retiradas confirmadas e marcadas, de autores diferentes, o fazem valer para todos. O que é devolvido não fica impedido.
 --   * A recusa é a mesma do filtro comum, no mesmo ponto e com o mesmo campo: nada na resposta nem no registro diz qual foi.
 --   * Só o que se escreve agora é comparado: no perfil e nos serviços, o que já estava gravado passa. Publicar e republicar comparam.
---   * O motivo de cancelamento passa a recusar contato, link e chave Pix, como os outros textos. Recusar não prende o turno.
+--   * O motivo de cancelamento passa a recusar contato, link e chave Pix. Data, hora, CEP e valor continuam entrando. Recusar não
+--     prende o turno.
 --   * Desligada a chave, nada se calcula nem se compara.
 --   * O tamanho mínimo de um texto para ganhar código não está aqui: é preenchido à mão em cada servidor, como o limite da foto.
 --
@@ -37,7 +39,7 @@ create index codigo_de_texto_por_codigo on privado.codigo_de_texto (codigo);
 comment on table privado.codigo_de_texto is
   'O código que impede escrever de novo um texto retirado. Dado pessoal: sem nome, conta, motivo nem o texto. Nenhum papel lê.';
 comment on column privado.codigo_de_texto.so_do_autor is
-  'Outra conta ou casa já usava o texto na retirada: o código vale só para quem publicou, lido pelo caso, e sai com ele.';
+  'Outra conta ou casa usa o texto: o código vale só para quem publicou, lido pelo caso, e sai com ele. Ajustado por privado.ajustar_alcance.';
 
 create table privado.liberacao_de_texto (
   id           uuid primary key default gen_random_uuid(),
@@ -100,7 +102,7 @@ begin
     return false;
   end if;
   -- Numa chamada do app, cada texto diferente é comparado uma vez: a escala repete o mesmo em muitas vagas.
-  v_lido := md5(concat_ws('|', statement_timestamp()::text, p_casa::text, p_texto));
+  v_lido := md5(concat_ws('|', statement_timestamp()::text, (select auth.uid())::text, p_casa::text, p_texto));
   v_ja := coalesce(current_setting('frila.textos_comparados', true), '');
   if position(v_lido in v_ja) > 0 then
     return false;
@@ -156,32 +158,141 @@ returns setof text language sql stable security definer set search_path to '' as
    where e.id = p_escondido and x.t is not null
 $$;
 
--- Onde o mesmo texto está no ar, escrito por outra conta ou casa. Só para a equipe.
-create function privado.outros_usos_do_texto(p_normalizado text, p_usuario uuid, p_casa uuid)
-returns table (conteudo text, referencia uuid) language sql stable security definer set search_path to '' as $$
-  select 'texto_perfil', p.id from public.profissional p
-   where p.usuario_id is distinct from p_usuario
-     and (p_normalizado in (privado.normalizar(p.apresentacao), privado.normalizar(p.onde_trabalhei))
-          or exists (select 1 from unnest(p.cursos) c where privado.normalizar(c) = p_normalizado))
-  union
-  select 'texto_perfil', p.id from public.profissional_servico s join public.profissional p on p.id = s.profissional_id
-   where p.usuario_id is distinct from p_usuario
-     and p_normalizado in (privado.normalizar(s.descricao_pacote), privado.normalizar(s.inclui))
-  union
-  select 'texto_vaga', v.id from public.vaga v left join public.evento e on e.id = v.evento_id
-   where v.estabelecimento_id is distinct from p_casa
-     and p_normalizado in (privado.normalizar(v.responsavel_local), privado.normalizar(v.traje), privado.normalizar(v.observacoes), privado.normalizar(e.nome))
-  union
-  select 'recado_chamada', c.id from public.chamada c
-   where c.estabelecimento_id is distinct from p_casa and privado.normalizar(c.recado) = p_normalizado
-  union
-  select 'motivo_cancelamento', o.id from public.ocorrencia o
-    left join public.posicao p on p.id = o.posicao_id
-    left join public.vaga v on v.id = p.vaga_id
-   where o.tipo = 'cancelamento' and o.autor_id is distinct from p_usuario
-     and (p_casa is null or v.estabelecimento_id is distinct from p_casa)
-     and privado.normalizar(o.motivo) = p_normalizado
+-- ── O alcance ────────────────────────────────────────────────────────────────
+-- Uma regra: o código barra todos só se nenhuma outra conta ou casa usa o texto, no ar ou escondido, ou quando duas retiradas
+-- confirmadas e marcadas, de autores diferentes, têm o mesmo texto. Fora disso, barra só quem publicou.
+
+create function privado.mesmo_autor(p_usuario uuid, p_casa uuid, p_outro_usuario uuid, p_outra_casa uuid)
+returns boolean language sql immutable set search_path to '' as $$
+  select coalesce(p_usuario = p_outro_usuario, false) or coalesce(p_casa = p_outra_casa, false)
 $$;
+
+-- Os textos que um conteúdo tem no ar.
+create function privado.textos_no_ar(p_conteudo text, p_referencia uuid)
+returns setof text language sql stable security definer set search_path to '' as $$
+  select x.t from (
+    select unnest(array[p.apresentacao, p.onde_trabalhei] || coalesce(p.cursos, '{}')) as t
+      from public.profissional p where p_conteudo = 'texto_perfil' and p.id = p_referencia
+    union all
+    select unnest(array[s.descricao_pacote, s.inclui]) from public.profissional_servico s where p_conteudo = 'texto_perfil' and s.profissional_id = p_referencia
+    union all
+    select unnest(array[v.responsavel_local, v.traje, v.observacoes, e.nome])
+      from public.vaga v left join public.evento e on e.id = v.evento_id where p_conteudo = 'texto_vaga' and v.id = p_referencia
+    union all
+    select c.recado from public.chamada c where p_conteudo = 'recado_chamada' and c.id = p_referencia
+    union all
+    select o.motivo from public.ocorrencia o where p_conteudo = 'motivo_cancelamento' and o.id = p_referencia
+  ) x where x.t is not null
+$$;
+
+-- Todo uso de um texto: o que está no ar e o que está escondido sem ter voltado. O autor é identificado como em
+-- autor_do_escondido: o motivo escrito pelo profissional não é da casa do turno.
+create function privado.usos_do_texto(p_normalizado text)
+returns table (usuario uuid, casa uuid, conteudo text, referencia uuid, escondido_id uuid) language sql stable security definer set search_path to '' as $$
+  select p.usuario_id, null::uuid, 'texto_perfil', p.id, null::uuid from public.profissional p
+   where p_normalizado in (privado.normalizar(p.apresentacao), privado.normalizar(p.onde_trabalhei))
+      or exists (select 1 from unnest(p.cursos) c where privado.normalizar(c) = p_normalizado)
+  union all
+  select p.usuario_id, null, 'texto_perfil', p.id, null from public.profissional_servico s join public.profissional p on p.id = s.profissional_id
+   where p_normalizado in (privado.normalizar(s.descricao_pacote), privado.normalizar(s.inclui))
+  union all
+  select null, v.estabelecimento_id, 'texto_vaga', v.id, null from public.vaga v left join public.evento e on e.id = v.evento_id
+   where p_normalizado in (privado.normalizar(v.responsavel_local), privado.normalizar(v.traje), privado.normalizar(v.observacoes), privado.normalizar(e.nome))
+  union all
+  select null, c.estabelecimento_id, 'recado_chamada', c.id, null from public.chamada c where privado.normalizar(c.recado) = p_normalizado
+  union all
+  select o.autor_id,
+         (select v.estabelecimento_id from public.posicao p join public.vaga v on v.id = p.vaga_id
+           where p.id = o.posicao_id and exists (select 1 from public.membro_estabelecimento m where m.estabelecimento_id = v.estabelecimento_id and m.usuario_id = o.autor_id)),
+         'motivo_cancelamento', o.id, null
+    from public.ocorrencia o where o.tipo = 'cancelamento' and privado.normalizar(o.motivo) = p_normalizado
+  union all
+  select a.usuario, a.casa, e.conteudo, e.referencia, e.id
+    from privado.conteudo_escondido e
+    cross join lateral privado.autor_do_escondido(e.id) a
+   where e.devolvido_em is null and privado.campos_do_texto(e.conteudo) is not null
+     and exists (select 1 from unnest(privado.campos_do_texto(e.conteudo)) f, privado.textos_retirados(e.id, f) t where privado.normalizar(t) = p_normalizado)
+$$;
+
+-- Os usos que a equipe ainda precisa olhar: de outra conta ou casa, e que não são uma retirada confirmada deste texto.
+create function privado.outros_usos_do_texto(p_codigo text, p_normalizado text, p_usuario uuid, p_casa uuid)
+returns table (conteudo text, referencia uuid) language sql stable security definer set search_path to '' as $$
+  select distinct u.conteudo, u.referencia
+    from privado.usos_do_texto(p_normalizado) u
+   where not privado.mesmo_autor(u.usuario, u.casa, p_usuario, p_casa)
+     and not exists (select 1 from privado.codigo_de_texto k join privado.conteudo_escondido e on e.id = k.escondido_id
+                      where k.codigo = p_codigo and k.escondido_id = u.escondido_id and e.decisao = 'retirar')
+$$;
+
+-- Quem mexe nos códigos de um texto espera a vez, sempre na mesma ordem.
+create function privado.travar_codigos(p_codigos text[])
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v text;
+begin
+  for v in select distinct c from unnest(p_codigos) c where c is not null order by 1 loop
+    perform pg_advisory_xact_lock(hashtextextended('codigo de texto ' || v, 0));
+  end loop;
+end $$;
+
+-- A regra, aplicada aos códigos de um texto. Chamada com a trava do código.
+create function privado.ajustar_alcance(p_codigo text, p_normalizado text)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_k record;
+begin
+  if exists (
+    with confirmadas as (
+      select a.usuario, a.casa from privado.codigo_de_texto k
+        join privado.conteudo_escondido e on e.id = k.escondido_id
+        cross join lateral privado.autor_do_escondido(e.id) a
+       where k.codigo = p_codigo and e.devolvido_em is null and e.decisao = 'retirar'
+    )
+    select 1 from confirmadas x, confirmadas y where not privado.mesmo_autor(x.usuario, x.casa, y.usuario, y.casa)
+  ) then
+    update privado.codigo_de_texto k set so_do_autor = false where k.codigo = p_codigo and k.so_do_autor;
+    return;
+  end if;
+  for v_k in select k.id, a.usuario, a.casa from privado.codigo_de_texto k
+               cross join lateral privado.autor_do_escondido(k.escondido_id) a
+              where k.codigo = p_codigo and k.escondido_id is not null loop
+    update privado.codigo_de_texto k
+       set so_do_autor = exists (select 1 from privado.usos_do_texto(p_normalizado) u where not privado.mesmo_autor(u.usuario, u.casa, v_k.usuario, v_k.casa))
+     where k.id = v_k.id;
+  end loop;
+end $$;
+
+-- A retirada de um caso que já tinha código foi confirmada: a regra se aplica de novo.
+create function privado.ajustar_codigos_do_caso(p_escondido uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_t record;
+begin
+  perform privado.travar_codigos(array(select k.codigo from privado.codigo_de_texto k where k.escondido_id = p_escondido));
+  for v_t in select distinct privado.codigo_do_texto(t) as codigo, privado.normalizar(t) as norm
+               from privado.conteudo_escondido e, unnest(privado.campos_do_texto(e.conteudo)) f, privado.textos_retirados(e.id, f) t
+              where e.id = p_escondido loop
+    if exists (select 1 from privado.codigo_de_texto k where k.codigo = v_t.codigo) then
+      perform privado.ajustar_alcance(v_t.codigo, v_t.norm);
+    end if;
+  end loop;
+end $$;
+
+-- O conteúdo voltou: o que voltou não fica impedido pela retirada de outro. O código que já não tem caso sai, porque não há como
+-- dizer de quem era; o de caso guardado passa a valer só para quem publicou, pela regra.
+create function privado.ajustar_codigos_do_devolvido(p_conteudo text, p_referencia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_t record;
+begin
+  perform privado.travar_codigos(array(select privado.codigo_do_texto(t) from privado.textos_no_ar(p_conteudo, p_referencia) t));
+  for v_t in select distinct privado.codigo_do_texto(t) as codigo, privado.normalizar(t) as norm from privado.textos_no_ar(p_conteudo, p_referencia) t loop
+    if exists (select 1 from privado.codigo_de_texto k where k.codigo = v_t.codigo) then
+      delete from privado.codigo_de_texto k where k.codigo = v_t.codigo and k.escondido_id is null;
+      perform privado.ajustar_alcance(v_t.codigo, v_t.norm);
+    end if;
+  end loop;
+end $$;
 
 create function privado.marcar_codigo_de_texto(p_escondido uuid, p_campos text[])
 returns jsonb language plpgsql security definer set search_path to '' as $$
@@ -189,8 +300,7 @@ declare
   v_e        privado.conteudo_escondido%rowtype;
   v_validos  text[];
   v_campo    text;
-  v_texto    text;
-  v_norm     text;
+  v_item     record;
   v_a        record;
   v_min      smallint;
   v_usos     jsonb;
@@ -215,20 +325,21 @@ begin
   end if;
   select l.texto_minimo into v_min from privado.reenvio_limite l;
   select * into v_a from privado.autor_do_escondido(v_e.id);
+  -- Primeiro as travas de todos os textos, depois a escrita: duas marcações do mesmo texto não se ignoram.
+  perform privado.travar_codigos(array(select privado.codigo_do_texto(t) from unnest(p_campos) c, privado.textos_retirados(v_e.id, c) t));
   for v_campo in select distinct c from unnest(p_campos) c order by 1 loop
     if not exists (select 1 from privado.textos_retirados(v_e.id, v_campo)) then
       v_vazios := v_vazios || v_campo;
     end if;
-    for v_texto in select t from privado.textos_retirados(v_e.id, v_campo) t loop
-      v_norm := privado.normalizar(v_texto);
-      if v_min is null or length(v_norm) < v_min then
+    for v_item in select privado.normalizar(t) as norm, privado.codigo_do_texto(t) as codigo from privado.textos_retirados(v_e.id, v_campo) t loop
+      if v_min is null or length(v_item.norm) < v_min then
         v_curtos := v_curtos || v_campo;
       else
-        select coalesce(jsonb_agg(jsonb_build_object('conteudo', u.conteudo, 'referencia', u.referencia)), '[]')
-          into v_usos from privado.outros_usos_do_texto(v_norm, v_a.usuario, v_a.casa) u;
-        insert into privado.codigo_de_texto (codigo, escondido_id, so_do_autor)
-        values (privado.codigo_do_texto(v_texto), v_e.id, v_usos <> '[]')
+        insert into privado.codigo_de_texto (codigo, escondido_id) values (v_item.codigo, v_e.id)
         on conflict (escondido_id, codigo) do nothing;
+        perform privado.ajustar_alcance(v_item.codigo, v_item.norm);
+        select coalesce(jsonb_agg(jsonb_build_object('conteudo', u.conteudo, 'referencia', u.referencia)), '[]')
+          into v_usos from privado.outros_usos_do_texto(v_item.codigo, v_item.norm, v_a.usuario, v_a.casa) u;
         v_outros := v_outros || v_usos;
         v_marcados := v_marcados || v_campo;
       end if;
@@ -302,6 +413,7 @@ create function privado.operacao_revisar_texto(texto text, operador_id uuid, lib
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_codigo text := privado.codigo_do_texto(operacao_revisar_texto.texto);
+  v_ids    uuid[];
   v_casos  jsonb;
   v_k      record;
 begin
@@ -309,18 +421,24 @@ begin
   if not exists (select 1 from privado.conta_equipe c where c.usuario_id = operacao_revisar_texto.operador_id) then
     perform public.erro(403, 'sem_permissao', 'operador_id');
   end if;
-  for v_k in select distinct k.escondido_id from privado.codigo_de_texto k where k.codigo = v_codigo and k.escondido_id is not null loop
+  if v_codigo is null then
+    perform public.erro(422, 'campo_obrigatorio', 'texto');
+  end if;
+  -- O conjunto é travado antes de conferido: libera-se o que foi conferido, e o código marcado depois fica.
+  perform privado.travar_codigos(array[v_codigo]);
+  v_ids := array(select k.id from privado.codigo_de_texto k where k.codigo = v_codigo for update);
+  for v_k in select distinct k.escondido_id from privado.codigo_de_texto k where k.id = any (v_ids) and k.escondido_id is not null loop
     perform privado.exigir_equipe_do_texto(v_k.escondido_id, operacao_revisar_texto.operador_id);
   end loop;
   select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('retirada', k.escondido_id, 'conteudo', e.conteudo, 'so_de_quem_publicou', k.so_do_autor,
            'criado_em', k.criado_em)) order by k.criado_em), '[]')
     into v_casos
     from privado.codigo_de_texto k left join privado.conteudo_escondido e on e.id = k.escondido_id
-   where k.codigo = v_codigo;
+   where k.id = any (v_ids);
   if operacao_revisar_texto.liberar then
     insert into privado.liberacao_de_texto (escondido_id, liberado_por)
-    select k.escondido_id, operacao_revisar_texto.operador_id from privado.codigo_de_texto k where k.codigo = v_codigo;
-    delete from privado.codigo_de_texto k where k.codigo = v_codigo;
+    select k.escondido_id, operacao_revisar_texto.operador_id from privado.codigo_de_texto k where k.id = any (v_ids);
+    delete from privado.codigo_de_texto k where k.id = any (v_ids);
   end if;
   return jsonb_build_object('casou', v_casos <> '[]', 'codigos', v_casos, 'liberado', coalesce(operacao_revisar_texto.liberar, false) and v_casos <> '[]');
 end $$;
@@ -343,6 +461,12 @@ begin
   end if;
   if new.devolvido_em is not null or old.decisao = 'retirar' and new.decisao is distinct from 'retirar' then
     delete from privado.codigo_de_texto k where k.escondido_id = new.id;
+  end if;
+  -- A regra do alcance se aplica de novo quando outro uso é decidido: devolvido, ou retirado depois de já ter código.
+  if new.devolvido_em is not null and old.devolvido_em is null then
+    perform privado.ajustar_codigos_do_devolvido(new.conteudo, new.referencia);
+  elsif new.decisao = 'retirar' and old.decisao is distinct from 'retirar' then
+    perform privado.ajustar_codigos_do_caso(new.id);
   end if;
   return null;
 end $$;
@@ -405,6 +529,21 @@ begin
 end $$;
 
 -- ── 6. O filtro comum passa a comparar ────────────────────────────────────────
+
+-- O motivo de cancelamento diz quando, onde e quanto. Data, hora, CEP e valor saem antes do filtro de contato, cada um só na forma
+-- que tem de verdade, para um telefone não passar por eles. A chave Pix aleatória não se mascara.
+create function privado.motivo_sem_contato(p_motivo text)
+returns boolean language sql immutable security definer set search_path to '' as $$
+  select privado.texto_sem_contato_ou_pix(
+    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(p_motivo,
+      '\y(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])/((19|20)\d{2}|\d{2})\y', ' ', 'g'),
+      '\y(0?[1-9]|[12]\d|3[01])[-.](0?[1-9]|1[0-2])[-.](19|20)\d{2}\y', ' ', 'g'),
+      '\y(19|20)\d{2}[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])\y', ' ', 'g'),
+      '(CEP\s*:?\s*\d{5}-?\d{3}|\y\d{5}-\d{3})\y', ' ', 'gi'),
+      'R\$\s*(\d{1,3}(\.\d{3})+|\d{1,4})(,\d{1,2})?(?!\d)', ' ', 'gi'),
+      '\y(\d{1,3}(\.\d{3})+|\d{1,4})(,\d{1,2})?\s*reais\y', ' ', 'gi'),
+      '\y([01]?\d|2[0-3])(:[0-5]\d|h([0-5]\d)?)\y', ' ', 'gi'))
+$$;
 
 drop function privado.exigir_texto_aceitavel(jsonb);
 -- Os três motivos saem do mesmo ponto: a recusa não distingue qual foi.
@@ -470,13 +609,13 @@ $b$where not (privado.texto_aceitavel(c) and privado.texto_sem_contato_ou_pix(c)
       -- Depois do reenvio do mesmo cancelamento, que continua respondendo: recusar o motivo nunca prende o turno.
       ('public.cancelar_posicao(uuid, text)'::regprocedure,
 $a$  return privado.cancelar_uma_posicao(cancelar_posicao.posicao_id, v_uid, v_motivo, true);$a$,
-$b$  if not privado.texto_sem_contato_ou_pix(v_motivo) or privado.texto_retirado(v_motivo, case when not v_eh_prof then v_estab end) then
+$b$  if not privado.motivo_sem_contato(v_motivo) or privado.texto_retirado(v_motivo, case when not v_eh_prof then v_estab end) then
     perform public.erro(422, 'campo_invalido', 'motivo');
   end if;
   return privado.cancelar_uma_posicao(cancelar_posicao.posicao_id, v_uid, v_motivo, true);$b$),
       ('public.cancelar_vaga(uuid, text)'::regprocedure,
 $a$  perform 1 from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;$a$,
-$b$  if not privado.texto_sem_contato_ou_pix(v_motivo) or privado.texto_retirado(v_motivo, v.estabelecimento_id) then
+$b$  if not privado.motivo_sem_contato(v_motivo) or privado.texto_retirado(v_motivo, v.estabelecimento_id) then
     perform public.erro(422, 'campo_invalido', 'motivo');
   end if;
   perform 1 from public.vaga g where g.id = cancelar_vaga.vaga_id for no key update;$b$)
@@ -527,8 +666,10 @@ revoke all on function privado.operacao_decidir_denuncia(uuid, text, text, uuid,
 grant execute on function privado.operacao_decidir_denuncia(uuid, text, text, uuid, uuid[], text, boolean, text, text[]) to service_role;
 
 revoke all on function privado.codigo_do_texto(text), privado.autor_do_escondido(uuid), privado.texto_retirado(text, uuid), privado.campos_do_texto(text),
-  privado.textos_retirados(uuid, text), privado.outros_usos_do_texto(text, uuid, uuid), privado.marcar_codigo_de_texto(uuid, text[]),
-  privado.exigir_equipe_do_texto(uuid, uuid), privado.operacao_marcar_texto(uuid, text[], uuid), privado.textos_para_marcar(),
+  privado.textos_retirados(uuid, text), privado.outros_usos_do_texto(text, text, uuid, uuid), privado.marcar_codigo_de_texto(uuid, text[]),
+  privado.mesmo_autor(uuid, uuid, uuid, uuid), privado.textos_no_ar(text, uuid), privado.usos_do_texto(text), privado.travar_codigos(text[]),
+  privado.ajustar_alcance(text, text), privado.ajustar_codigos_do_caso(uuid), privado.ajustar_codigos_do_devolvido(text, uuid),
+  privado.exigir_equipe_do_texto(uuid, uuid), privado.operacao_marcar_texto(uuid, text[], uuid), privado.textos_para_marcar(), privado.motivo_sem_contato(text),
   privado.operacao_revisar_texto(text, uuid, boolean), privado.acompanhar_codigo_de_texto()
   from public, anon, authenticated, service_role;
 
