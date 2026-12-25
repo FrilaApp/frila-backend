@@ -78,12 +78,12 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 - **O motivo pode ser reaproveitado?** Ao manter, o comando pergunta se ele cita alguém, ou algo que só aquela denúncia contou. Na dúvida, responda `s`: quem repetir recebe só o recebimento.
 - **Quem publicou apagou ou trocou antes:** `manter` vale do mesmo jeito. Cada lado recebe o texto próprio para esse caso, sem dizer quem apagou.
 - **Não está no Frila:** `./scripts/moderar.sh fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder, e na foto denunciada por motivo comum: se ela já saiu do perfil, use `encerrar`.
-- **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> "<justificativa>"`.
+- **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh liberar <protocolo> <operador> sem-retirada "<justificativa>"`.
 - **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
-- **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar` e `moderar.sh liberar`, com protocolo, operador e justificativa. Se a resposta trouxer `ATENCAO`, nada foi escondido: tire à mão com `ocultar` ou `ocultar-texto`. A denúncia separada continua aberta e na fila (coluna `separada`) até alguém rodar `liberar`; antes disso, `encerrar` é recusado (`caso_separado`).
+- **Alerta `caso_separado_<protocolo>`:** o caso segue o roteiro próprio, em `frila-docs`, `operacao/`. Os comandos são `moderar.sh separar`, com protocolo, operador e justificativa, e `moderar.sh liberar`, que pede também a escolha antes da justificativa: a classificação do que foi retirado, ou `sem-retirada`. Se a resposta trouxer `ATENCAO`, nada foi escondido: tire à mão com `ocultar` ou `ocultar-texto`. A denúncia separada continua aberta e na fila (coluna `separada`) até alguém rodar `liberar`; antes disso, `encerrar` é recusado (`caso_separado`). Enquanto uma denúncia está separada, a retirada ligada a ela fica fora do arquivo dos dados e não se classifica.
 - **A foto que ficou no ar.** Cada conta esconde até 5 conteúdos por dia, no horário de Brasília. Passou disso, a foto denunciada por motivo comum não some sozinha, o e-mail da denúncia diz por quê, e o alerta `denuncias_de_foto_em_volume` sai no máximo uma vez por hora. Veja a foto e decida. Imagem íntima e violência contra a mulher continuam sumindo, com o alerta `denuncias_urgentes_em_volume`. `./scripts/moderar.sh volume` mostra de que contas vem. O alerta `denuncias_em_massa` diz que muitos conteúdos saíram do ar no mesmo dia, mesmo sem nenhuma conta passar do limite.
-- **Má-fé.** Só uma pessoa da equipe a reconhece, depois de analisar, e com o motivo: `./scripts/moderar.sh ma-fe <protocolo> <operador> "<motivo>"`. Denúncia que não se confirmou, ou que se repetiu, não é má-fé por isso. O motivo vai por e-mail a quem denunciou, que pode contestar em até 5 dias úteis: escreva para essa pessoa, sem citar quem foi denunciado. O comando mostra o e-mail e só registra depois de `CONFIRMO`. O servidor recusa a denúncia que levou a equipe a agir: retirar, ocultar a vaga ou o texto, ou anular a falta. Também recusa com o esconder desligado. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sumir sozinha, até 90 dias depois da mais antiga das duas; nos dois motivos com prazo em lei, nada muda. Contestação aceita: `desfazer-ma-fe`, que também avisa a pessoa. Suspender é outra decisão, com `suspender-conta.sql`: a pessoa é avisada e pode contestar.
-- **Publicação.** A condição `decisao` se cumpre quando a função `enviar-email` desta versão roda. Se for preciso voltar a uma versão anterior dela, desligue antes a chave da denúncia urgente.
+- **Má-fé.** Só uma pessoa da equipe a reconhece, depois de analisar, e com o motivo: `./scripts/moderar.sh ma-fe <protocolo> <operador> "<motivo>"`. Denúncia que não se confirmou, ou que se repetiu, não é má-fé por isso. O motivo vai por e-mail a quem denunciou, que pode contestar em até 5 dias úteis: escreva para essa pessoa, sem citar quem foi denunciado. O comando mostra o e-mail e só registra depois de `CONFIRMO`. O servidor recusa a denúncia que levou a equipe a agir: retirar, ocultar a vaga ou o texto, ou anular a falta. Também recusa com o esconder desligado. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sumir sozinha, até 90 dias depois da mais antiga das duas; nos dois motivos com prazo em lei, nada muda. Contestação aceita: `desfazer-ma-fe`, que também avisa a pessoa e, com a chave ligada, diz se as fotos que ela denuncia voltam a sair do ar na hora. Suspender é outra decisão, com `suspender-conta.sql`: a pessoa é avisada e pode contestar.
+- **Publicação.** A migração `20261224290000` não entra no servidor sem a `20261224321000`, na mesma publicação. A condição `decisao` se cumpre quando a função `enviar-email` desta versão roda. Se for preciso voltar a uma versão anterior dela, desligue antes a chave da denúncia urgente.
 
 ---
 
@@ -208,7 +208,7 @@ psql -v vaga_id="<uuid-da-vaga>" \
 
 As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
 
-**Grave a regra ao retirar.** Quem publicou lê a regra que a equipe aplicou, e nunca o motivo marcado por quem denunciou:
+**Classifique toda retirada, na própria decisão.** Toda retirada nasce `pendente` e só entra no arquivo de quem publicou depois de classificada: com a regra aplicada, ou tirada do arquivo. A classificação é **de cada retirada**, e não da denúncia nem da foto: duas retiradas da mesma foto têm cada uma a sua. Retirada é o que estava no ar e saiu: foto recusada na conferência do envio não é. A decisão de `retirar` já grava a regra. Quem publicou lê a regra, e nunca o motivo marcado por quem denunciou:
 ```bash
 ./scripts/moderar.sh regra <ocorrencia devolvida pelo comando> <operador> <regra>
 ```
@@ -222,9 +222,38 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 | `golpe` | proíbem pedir adiantamentos, códigos, senhas ou dados bancários, ou divulgar vagas falsas |
 | `dado_de_terceiro` | proíbem divulgar fotos, documentos ou dados de terceiros sem autorização |
 
-A de crianças e adolescentes não se grava por aqui: ela só entra por `retirar`, depois de `liberar`.
+| `termos` | (a frase da seção 8 dos Termos de Uso, quando nenhuma regra acima serve) |
 
-Sem regra gravada, o arquivo cita a seção 8 dos Termos de Uso, que não fala de nudez nem de dado de contato: nesses casos, gravar é obrigatório. Se a pessoa perguntar a regra de uma retirada antiga, leia o motivo guardado no registro; se ele não disser, responda que não há esse detalhe, sem deduzir.
+`./scripts/moderar.sh retiradas` mostra o que espera, com o número de cada retirada. O número é da equipe: não vai para a pessoa. Sem denúncia, ou quando há mais de uma retirada, classifique pelo número: `./scripts/moderar.sh classificar <retirada> <operador> <regra|termos|fora>`. A que retirada uma denúncia se liga fica gravado quando é certo (ao separar ou liberar, quando nasce a retirada de um caso separado, ou no primeiro comando sobre a denúncia) e não muda depois. Na denúncia de vaga que chega com mais de uma retirada no episódio, não se sabe qual é: `tirar-do-arquivo`, `regra` e `liberar` com regra recusam (`retirada_incerta`) e listam os números; `liberar` com `sem-retirada` vale e lista os que ficaram sem classificação.
+
+**Nenhum comando fica calado.** Repetir o que já está feito responde e avisa que nada mudou. `tirar-do-arquivo` em ocorrência que não entra no arquivo é recusado (`sem_efeito`): confira o número.
+
+**Classificação gravada não se troca** por `regra`, `classificar` nem `retirar`: o servidor recusa (`so_por_correcao`). `liberar` um caso que está separado é a exceção: a escolha vale para a retirada ligada àquela denúncia, e a anterior fica registrada, menos `crianca`. Se estiver errada: `./scripts/moderar.sh corrigir-classificacao <retirada> <operador> <regra> "<motivo>"`, que fica registrado.
+
+**`crianca` e `termos` na mesma foto:** com `crianca` numa retirada, `termos` é recusado nas outras (`foto_com_crianca`), e o que já estava gravado como `termos` volta a `pendente`, com registro. Classifique de novo com a regra que serve.
+
+**Denúncia e retirada** se ligam pela decisão dela ou, sem decisão, pelo episódio: a retirada entre a volta anterior e a seguinte. Na vaga, a retirada que a equipe fez entre a devolução anterior e a seguinte; se houver duas no mesmo episódio, não se sabe qual é: nenhuma se liga, e cada uma se classifica pelo número.
+
+**"Tirar do arquivo" antes de haver retirada** deixa uma marca, que aparece em `retiradas` e vale só para a próxima retirada daquele conteúdo.
+
+**Liberar** só vale para caso separado, ou para soltar o aviso segurado com `sem-retirada`. Nos outros, o servidor recusa (`caso_nao_separado`) e nada muda.
+
+`termos` é uma escolha, e não o padrão: a seção 8 não fala de nudez, de dado de contato nem de crianças. O alerta `retirada_sem_classificar`, uma vez por dia, diz quantas retiradas esperam. Retirada antiga se classifica uma a uma, depois de olhar o motivo guardado no registro, nunca em lote; se ele não disser, responda a quem perguntar que não há esse detalhe, sem deduzir.
+
+**Prazo para classificar.** As retiradas antigas se classificam antes de ligar a função. Se sobrar alguma, em até 5 dias úteis do primeiro alerta, e **nunca depois de 15 dias corridos do pedido da pessoa** (na dúvida, conte do clique em "Exportar meus dados"). Caso separado fica fora desse prazo até ser liberado. Linha que entra tarde pode sair sem "Você pode contestar": se a pessoa não foi avisada da retirada na época, aceite a contestação.
+
+**Quem escreve perguntando** recebe resposta em até 15 dias, com o texto geral do aviso do arquivo. O suporte não confirma denúncia nem retirada e não diz que o arquivo está completo: repete o aviso e passa o pedido à equipe.
+
+**A regra de crianças e adolescentes** (`crianca`: "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes") tem caminho próprio. Nesse caso o arquivo nunca pode citar a seção 8.
+- **Foto denunciada, com a chave ligada:** a regra entra por `retirar`, depois de `separar` e `liberar`.
+- **Foto denunciada que já saiu do ar sem essa decisão:**
+  1. Olhe a foto. Se há qualquer sinal de crime, ou se você ficou na dúvida, rode `separar` e pare: enquanto o caso está separado, nada vai ao arquivo. Nesse caso, quem libera depois é outra pessoa.
+  2. É foto comum? Rode `./scripts/moderar.sh separar <denúncia> <operador> "<o que você viu>"` e, em seguida, `./scripts/moderar.sh liberar <denúncia> <operador> crianca "Olhei: é foto comum, sem sinal de crime"`. Liberar sem escolher é recusado (`falta_a_regra`).
+  3. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
+- **Vaga ou texto, sem denúncia:** o servidor recusa `crianca`.
+  1. Oculte com `ocultar` ou `ocultar-texto` e anote a `ocorrencia_id` da resposta. Enquanto não for classificada, a retirada não aparece no arquivo.
+  2. Tire a decisão do arquivo de uma vez: `./scripts/moderar.sh tirar-do-arquivo <ocorrencia_id> <operador>`. Não há volta por aqui.
+  3. Se a pessoa perguntar, quem responde é uma pessoa da equipe.
 
 Há decisão que só uma pessoa responde. O roteiro está no documento interno.
 
