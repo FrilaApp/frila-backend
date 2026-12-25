@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-996';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(135);
+select plan(145);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -602,6 +602,75 @@ select is(array[(select classificacao from privado.decisao_da_foto where midia_i
           array['pendente', 'true'], 'G1 partida: uma retirada sem classificação e um caso separado');
 select is(privado.meus_dados(pg_temp.id(n)) ->> 'aviso', 'Este arquivo não traz tudo o que o Frila guarda. Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. Para proteger outras pessoas, ele não diz se houve denúncia sobre você, quem denunciou nem se um conteúdo seu ficou escondido durante uma análise. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.', 'G2 o mesmo aviso, letra por letra: ' || o)
   from (values (60, 'conta sem nada'), (32, 'retirada não classificada'), (31, 'caso separado')) x (n, o);
+
+-- ── M. As regras que sustentam a classificação, uma a uma ─────────────────────
+-- O bloco T desliga a chave; decidir a foto denunciada por motivo comum pede ela ligada.
+select privado.mudar_denuncia_urgente(true, 'Teste sintético') \g /dev/null
+-- M1. "Tirar do arquivo" pedido antes de haver retirada: a vaga que a equipe tirar depois já nasce fora.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao, inclui_transporte,
+                         exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(32), v.estabelecimento_id, v.funcao_id, '2027-04-01 21:00+00', '2027-04-02 02:00+00', v.local, v.ponto, v.regiao_administrativa, v.valor_centavos, 1, true, false, false,
+       v.responsavel_local, v.modo, gen_random_uuid(), v.publicado_por, '2027-03-20 12:00+00', 'publicada' from public.vaga v where v.id = pg_temp.id(31);
+select pg_temp.agora('2027-03-25 12:00:00');
+select pg_temp.denunciar('m_vaga', 12, pg_temp.casa(jsonb_build_object('vaga_id', pg_temp.id(32), 'conteudo', 'texto_vaga'))) \g /dev/null
+create temp table m1 as select pg_temp.arquivo(1) as antes;
+select privado.operacao_tirar_do_arquivo(pg_temp.oc('m_vaga'), pg_temp.id(8)) \g /dev/null
+insert into g select 'm_tirada', privado.operacao_moderar_conteudo(pg_temp.id(32), 'ocultar', 'Teste sintético', pg_temp.id(8));
+select is(array[(select count(*)::text from privado.marca_da_proxima_retirada where conteudo = 'texto_vaga' and referencia = pg_temp.id(32)),
+                (select count(*)::text from privado.ocorrencia_fora_do_arquivo where ocorrencia_id = pg_temp.oc('m_tirada'))],
+          array['0', '1'], 'M1 a marca pedida antes passa para a retirada da vaga, uma vez');
+select pg_temp.classificar(pg_temp.oc('m_tirada'), 'termos') \g /dev/null
+select is(pg_temp.arquivo(1), (select antes from m1), 'M1b e a retirada, mesmo classificada, não entra no arquivo');
+
+-- M2. `crianca` gravada depois na retirada da decisão urgente, na liberação: o `termos` de outra retirada da foto volta a pendente.
+select pg_temp.retirar(546, '2027-04-01 12:00:00');
+select pg_temp.classificar(pg_temp.ret(546), 'termos') \g /dev/null
+select pg_temp.muda(546, 'aprovada');
+select pg_temp.agora('2027-04-03 12:00:00');
+select pg_temp.denuncia_de_foto('m_corrige', 546);
+select pg_temp.separar('m_corrige', true) \g /dev/null
+select pg_temp.liberar('m_corrige', 'sem-retirada') \g /dev/null
+select pg_temp.decidir('m_corrige', 'retirar', 'ofensa') \g /dev/null
+select is(pg_temp.classe(546), 'termos,ofensa', 'M2 preparo: duas retiradas, cada uma com a sua');
+select pg_temp.separar('m_corrige', true) \g /dev/null
+select pg_temp.liberar('m_corrige', 'crianca') \g /dev/null
+select is(pg_temp.classe(546), 'pendente,crianca', 'M2b gravada crianca na liberação, o termos da outra volta a pendente');
+
+-- M3. Escrito por fora dos gatilhos, `termos` na foto que tem `crianca` na decisão urgente: a tabela recusa.
+create function pg_temp.escrever_por_fora(m int) returns void language plpgsql as $$
+begin
+  -- Uma segunda retirada da mesma foto, gravada já classificada: os gatilhos de correção só olham a troca, e esta nasce assim.
+  insert into privado.conteudo_escondido (conteudo, referencia, original, decisao, decisao_motivo, decidido_em, regra_aplicada, classificacao)
+  values ('foto_perfil', pg_temp.id(m), '{}', 'retirar', 'Escrito por fora, caso sintético', privado.agora(), 'ofensa', 'termos');
+  set constraints privado.termos_nao_convive_com_crianca immediate;
+end $$;
+select throws_ok('select pg_temp.escrever_por_fora(546)', '23P01', null, 'M3 a tabela não deixa as duas na mesma foto, também quando a crianca vem da decisão urgente');
+set constraints privado.termos_nao_convive_com_crianca deferred;
+
+-- M4. A decisão urgente que já nasce `crianca` revê o `termos` das outras.
+select pg_temp.retirar(545, '2027-04-04 12:00:00');
+select pg_temp.classificar(pg_temp.ret(545), 'termos') \g /dev/null
+select pg_temp.muda(545, 'aprovada');
+select pg_temp.agora('2027-04-06 12:00:00');
+select pg_temp.denuncia_de_foto('m_decide', 545);
+select pg_temp.separar('m_decide', true) \g /dev/null
+select pg_temp.liberar('m_decide', 'sem-retirada') \g /dev/null
+select is(array[pg_temp.classe(545), split_part(pg_temp.decidir('m_decide', 'retirar', 'crianca'), ' ', 1)], array['termos', 'retirar'], 'M4 preparo: decide com a regra de crianças');
+select is(pg_temp.classe(545), 'pendente,crianca', 'M4b e o termos da retirada anterior volta a pendente');
+
+-- M5. O registro do caso separado que sai do banco deixa a retirada fora do arquivo.
+select pg_temp.denuncia_de_foto('m_separada', 547);
+select pg_temp.separar('m_separada', true) \g /dev/null
+create temp table m5 as select (pg_temp.det('m_separada')).escondido_id as id;
+delete from privado.denuncia_detalhe where ocorrencia_id = pg_temp.oc('m_separada');
+select is((select fora_do_arquivo from privado.conteudo_escondido where id = (select id from m5)), true, 'M5 apagado o registro do caso, o conteúdo continua fora do arquivo');
+
+-- M6. Cada retirada tem o seu número, e só ela: é por ele que a equipe classifica.
+select throws_ok(format('update privado.decisao_da_foto set retirada_id = %L where midia_id = %L and situacao = ''retirado''', pg_temp.ret(546), pg_temp.id(545)),
+  '23505', null, 'M6 duas retiradas não ficam com o mesmo número');
+-- M7. A cópia que sustenta a regra acima só guarda as duas classes que não convivem.
+select throws_ok(format('insert into privado.retirada_de_foto_sensivel (retirada, midia_id, classe) values (gen_random_uuid(), %L, %L)', pg_temp.id(548), 'ofensa'),
+  '23514', null, 'M7 uma terceira classe é recusada');
 
 -- ── F. Restrições e permissões ────────────────────────────────────────────────
 select throws_ok(sql, '23514', 'new row for relation "denuncia_detalhe" violates check constraint "' || nome || '"', 'F1 ' || nome)
