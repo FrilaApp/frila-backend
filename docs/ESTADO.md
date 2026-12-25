@@ -485,7 +485,8 @@ loja, de pessoa ou de decisão fora do repositório **não foi remedido em 23/11
 5. **Segredos do Vault no `frila-prod` (08/11):** `storage_url` e `storage_jwt_secret` não se criam
    (`docs/VerificacaoDeIdentidade.md`, seção 6). Eram pré-requisito de ligar `foto_de_perfil` e de adotar a RN14 no app.
    **A RN14 saiu do produto em 19/11/2026** (decisão do Cauê, `produto/AGORA.md`; função receptora do #578 revertida no #580),
-   então "adotar a RN14 no app" deixou de ser motivo para este item; o `documento_pepper` só importa se a decisão mudar.
+   então "adotar a RN14 no app" deixou de ser motivo para este item. O `documento_pepper` passou a ser só da entrada com CPF ou
+   CNPJ (regra no `frila-docs`, `arquitetura/ADR-004-login-por-documento.md`, seção "A chave secreta").
    O Vault do Prod **não foi remedido em 23/11/2026**: o `produto/AGORA.md` descreve a chave `foto_de_perfil` ligada no Prod
    em 14/11/2026, o que muda o pré-requisito restante; confira o Vault do Prod antes de agir sobre este item.
 
