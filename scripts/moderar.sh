@@ -92,12 +92,13 @@ if ! psql -tAc 'select 1' </dev/null >/dev/null 2>&1; then
 fi
 
 # O motivo é texto de quem opera e vai para a `ocorrencia`. Entra por variável de ligação,
-# e nunca interpolado no SQL: um apóstrofo no motivo não pode virar sintaxe.
+# e nunca interpolado no SQL: um apóstrofo no motivo não pode virar sintaxe. O SQL vai pela
+# entrada padrão: com `-c`, o psql não troca a variável.
 acao_na_vaga() {
   local funcao="$1" vaga="$2" operador="$3" acao="$4" motivo="$5"
-  psql -tA \
-    -v vaga="$vaga" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" \
-    -c "select jsonb_pretty(privado.$funcao(:'vaga'::uuid, :'acao', :'motivo', :'operador'::uuid))"
+  psql -tA -v vaga="$vaga" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" <<SQL
+select jsonb_pretty(privado.$funcao(:'vaga'::uuid, :'acao', :'motivo', :'operador'::uuid));
+SQL
 }
 
 case "${1:?uso: moderar.sh <comando> …}" in

@@ -52,7 +52,7 @@ Inventário. "Onde mora" é onde o valor é guardado; "quem usa" é o que quebra
 | `BACKUP_DB_URL`, `BACKUP_PUBLIC_KEY`, `BACKUP_S3_*` | Secrets do Environment `frila-backup` | `backup-prod.yml` | backup diário falha (ver `docs/BackupDoProd.md`) |
 | `DEMONSTRACAO_CODIGO`, `DEMONSTRACAO_EMAILS` | Variáveis das Edge Functions | `entrar-demonstracao` | conta de demonstração (revisão da Apple) deixa de entrar |
 | `APPLE_PRIVATE_KEY` (com `APPLE_KEY_ID`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APPLE_SERVICES_ID`, `APPLE_WEB_REDIRECT_URI`) | Variáveis das Edge Functions; a chave .p8 vem do portal Apple Developer | `excluir-conta` (revoga o "Entrar com a Apple") | a exclusão segue funcionando, mas o log traz `apple_nao_revogada` e a falha vai para `privado.falha_execucao` (origem `excluir_conta`), que dispara o alerta à equipe |
-| `documento_pepper` | Vault | RN14 (`docs/VerificacaoDeIdentidade.md`, seção 1) | **Não gire.** Girar invalida toda a deduplicação de documento, sem recálculo (`docs/ESTADO.md`, pendência 5). Decisão de um sócio, nunca de agente, avisando os outros antes |
+| `documento_pepper` | Vault | Entrada com CPF ou CNPJ (regra no `frila-docs`, `arquitetura/ADR-004-login-por-documento.md`, seção "A chave secreta"; a verificação de identidade segue dormente) | **Não gire.** Girar faz o servidor deixar de reconhecer os documentos informados pelas contas, sem recálculo; o das casas se refaz com `privado.reindexar_documentos_estabelecimento()`. Decisão de um sócio, nunca de agente, avisando os outros antes |
 
 Os SQL abaixo só leem. Rode em sessão com `default_transaction_read_only = on` (é o que `scripts/checagem-diaria.sh` faz).
 

@@ -3,6 +3,11 @@
 Guia operacional do que a migração `20261104110000_verificacao_identidade.sql` criou.
 Cartão `aEqry9vB` · RN14, RN13.
 
+> **Dormente desde 19/11/2026: não crie segredo por este guia.** A verificação de identidade não será feita. A chave
+> `documento_pepper` só existe para a entrada com CPF ou CNPJ, e a regra dela mora num lugar só:
+> `frila-docs`, `arquitetura/ADR-004-login-por-documento.md`, seção "A chave secreta". `storage_url` e
+> `storage_jwt_secret` não podem ser criadas: sem elas ninguém consegue enviar documento.
+
 > **O que existe e o que não existe.** Existem a tabela, o enum, o selo, a função de HMAC,
 > a fila e as duas funções do expurgo. **Não existem** RPC de upload, política de `INSERT`
 > no bucket, Edge Function de remoção, telas nem fluxo. Nenhuma conta tem exigência aberta:

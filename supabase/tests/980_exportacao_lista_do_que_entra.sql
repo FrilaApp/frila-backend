@@ -271,10 +271,10 @@ select ok(pg_temp.igual(3), 'J8 devolvida a foto e encerradas as denúncias, con
 update privado.midia set estado = 'removida' where id = pg_temp.id(716);
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em)
 select pg_temp.id(720 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'sintetico/980-nova-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada', '2027-02-08 12:00:00+00' from unnest(array[15, 16]) n;
-select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), 'aprovada,removida', 'J9 a foto nova está no ar, e a antiga já deu lugar a ela');
+select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), 'aprovada', 'J9 a foto nova está no ar, e a antiga saiu da lista na troca');
 select is((select jsonb_agg(m - 'id') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), (select jsonb_agg(m - 'id') from jsonb_array_elements(pg_temp.arquivo(16) -> 'midias') m), 'J10 igual a quem trocou de foto sem denúncia nenhuma');
 update privado.midia set estado = 'ocultada' where id = pg_temp.id(735);
-select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), 'aprovada,removida', 'J11 com as duas escondidas, também');
+select is((select string_agg(m ->> 'estado', ',') from jsonb_array_elements(pg_temp.arquivo(15) -> 'midias') m), 'aprovada', 'J11 com as duas escondidas, também');
 insert into public.ocorrencia (tipo, usuario_id, estabelecimento_id, autor_id, motivo, criada_em, resolvido_em, resultado) values
   ('suporte', pg_temp.id(3), pg_temp.id(22), pg_temp.id(1), 'Moderação Diretriz 1.2: sintético', '2027-02-08 12:00:00+00', '2027-02-08 12:00:00+00', 'Vaga ocultada em até 24h pela Equipe Frila, sem cancelar os turnos confirmados.'),
   ('suporte', pg_temp.id(3), pg_temp.id(22), pg_temp.id(1), 'Moderação Reexibir (texto): sintético', '2027-02-08 13:00:00+00', '2027-02-08 13:00:00+00', 'Texto livre da vaga reexibido pela Equipe Frila após análise.');
