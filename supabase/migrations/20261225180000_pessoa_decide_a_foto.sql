@@ -583,8 +583,8 @@ create trigger midia_apaga_de_novo after update of estado on privado.midia
   execute function privado.apagar_a_foto_de_novo();
 
 -- Conta excluída, ou casa que ficou sem ninguém: o pedido que esperava se encerra sem decisão, a marca da próxima foto também, e o
--- prazo da foto vence agora. A rotina de sempre apaga o arquivo; o de caso aberto ou separado continua guardado. Roda depois de
--- usuario_devolve_prazo_da_foto, e na mesma ordem: a exclusão já tem a conta travada quando chega às fotos.
+-- prazo da foto vence agora. A rotina de sempre apaga o arquivo; o de caso aberto ou separado continua guardado. Substitui o
+-- usuario_devolve_prazo_da_foto, que devolvia o prazo da recusa: ele só valia para as mesmas fotos, e o prazo daqui vence antes.
 create function privado.encerrar_pedidos_de_foto_sem_conta()
 returns trigger language plpgsql security definer set search_path to '' as $$
 declare
@@ -612,6 +612,11 @@ begin
 end $$;
 create trigger usuario_encerra_pedidos_de_foto after update of estado on public.usuario
   for each row when (old.estado <> 'anonimizada' and new.estado = 'anonimizada') execute function privado.encerrar_pedidos_de_foto_sem_conta();
+
+drop trigger usuario_devolve_prazo_da_foto on public.usuario;
+drop function privado.devolver_prazo_na_exclusao(), privado.devolver_prazo_das_fotos_sem_conta();
+comment on column privado.midia.recusa_expurgo_ate is
+  'Só com nova análise pedida: o prazo que a recusa tinha. Na conta excluída o prazo vence na hora; este volta a valer se a migração que o criou for desfeita.';
 
 create function privado.apagar_revisoes_de_foto_vencidas(p_limite integer default 1000)
 returns integer language plpgsql security definer set search_path to '' as $$
