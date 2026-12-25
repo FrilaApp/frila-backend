@@ -244,7 +244,7 @@ select is(
 );
 
 select is(
-  (select count(*) from pgmq.q_expurgo_midia q where q.message ->> 'verificacao_id' = 'f3000000-0000-4000-8000-000000000942'),
+  (select count(*) from pgmq.q_expurgo_midia q where q.message ->> 'verificacao_id' = 'f3000000-0000-4000-8000-000000000942' and q.vt <= clock_timestamp()),
   1::bigint,
   '21. segunda execução não duplica mensagem na fila expurgo_midia'
 );

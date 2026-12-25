@@ -132,6 +132,89 @@ Se um usuário acionar "Ajuda no turno" no aplicativo (abrindo o chamado na fila
 - A Equipe Frila fecha o chamado manualmente executando o script dedicado `fechar-chamado-sem-email.sql` (seção 5.4).
 - O encerramento grava formalmente `resultado = 'sem_email_recebido'` e `resolvido_em = now()`.
 
+### 3.5. Pedido de revisão de foto e decisão por uma pessoa
+
+Vão para uma pessoa da equipe: a nova análise que falhou ou passou de 7 dias; a revisão pedida ao suporte até 24 horas depois da recusa; e, quando o arquivo já tinha sido apagado no registro, a próxima foto da conta, por até 7 dias da resposta, sem a conferência automática.
+
+Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o dono nem membro da casa. **A foto vem sempre pelo app, nunca por e-mail. A equipe nunca pede foto com nudez.** Não baixe, não copie e não encaminhe a foto, o link ou o id.
+
+**O pedido chegou por e-mail.** Ache a conta pelo remetente (`select id from public.usuario where email = '<remetente>';`) e registre com a hora em que o e-mail **chegou**, no horário de Brasília. Se for a foto de uma casa, informe também o id dela.
+
+```bash
+./scripts/moderar.sh foto-pedido <usuario_id> "AAAA-MM-DD HH:MM" <operador> [casa]
+```
+
+| Resposta | O que fazer |
+| --- | --- |
+| `na_fila_da_equipe` | O arquivo está guardado. Decida (abaixo) e responda ao e-mail. |
+| `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam da primeira resposta, e registrar de novo devolve `false` sem mudar o prazo. Se o pedido for registrado outra vez depois da resposta, o texto impresso já traz a data e a hora do prazo: envie esse, sem registrar hora nova. |
+| `reenvio_ja_concedido` | Essa recusa já deu a foto de volta uma vez, ou a foto recusada entrou por essa concessão. O comando imprime a resposta: envie esse texto. Antes, leia a exceção abaixo. |
+| `sem_recusa_no_prazo` | Antes de responder, olhe o registro do reenvio (abaixo): se já houve um, use o texto da situação dele. Se não houve, não há recusa nas 24 horas antes da chegada do e-mail. |
+| `decisao_de_denuncia` | A foto saiu por uma denúncia: a contestação é pelo app. |
+| `ja_decidida_por_pessoa` | Uma pessoa já decidiu essa foto. A decisão é final. Se era a foto mandada de novo, use o texto da recusada, abaixo. |
+| `foto_trocada` | A conta já mandou outra foto: vale a nova. Se a outra é a reenviada, há texto pronto abaixo, um para cada situação. |
+
+**Textos do reenvio (Jurídico).** Olhe o registro antes, e use cada texto só na situação dele.
+
+```sql
+select r.registrada_em, r.respondida_em, r.vale_ate, r.encerrada_em, r.decisao, r.publicada_em, m.estado as foto_reenviada
+  from privado.revisao_de_foto r
+  left join privado.midia m on m.id = r.midia_id
+ where r.usuario_id = '<uuid de quem escreveu>' and r.origem = 'suporte_sem_arquivo'
+ order by r.registrada_em;
+```
+
+- **A foto reenviada está em análise** (`foto_reenviada` = `em_analise`, sem decisão): "Recebemos a sua mensagem. A foto que você mandou de novo está em análise. Uma pessoa da equipe vai decidir e responder. Não mande outra agora: ela troca a que está em análise e passa pela conferência automática."
+- **A foto reenviada foi recusada por uma pessoa** (`decisao` = `recusada`): "Recebemos a sua mensagem. Uma pessoa da equipe já olhou a foto que você mandou de novo e manteve a recusa. Essa revisão vale uma vez para cada recusa. Você pode mandar outra foto pelo app quando quiser."
+- **A foto reenviada foi aprovada e já publicada** (`publicada_em` preenchida): "Recebemos a sua mensagem. Uma pessoa da equipe aprovou a foto que você mandou de novo, e ela já foi publicada."
+- **Exceção: o convite não saiu por falha nossa** (há a concessão, sem `respondida_em`, e o e-mail com o convite não foi enviado). Não diga que o prazo acabou, mesmo que o comando imprima isso: explique a falha e oriente a mandar uma foto nova.
+
+**Decidir.**
+
+```bash
+./scripts/moderar.sh fotos                                  # o que espera
+./scripts/moderar.sh foto-ver <midia> <operador>            # assume por 30 minutos; o link vale 10
+./scripts/moderar.sh foto-aprovar <midia> <operador> [nota]
+./scripts/moderar.sh foto-recusar <midia> <operador> <motivo> [nota]
+```
+
+- Só abra a foto se for decidir. Cada abertura fica registrada.
+- Motivos da recusa: `foto_inadequada`, `texto_ou_dado_pessoal` e `nao_e_pessoa_ou_servico`. A recusa é final, e o arquivo é apagado 24 horas depois.
+- A nota é curta (até 200 caracteres), não cita pessoa, caso nem protocolo e não traz motivo diferente do escolhido.
+- `conta_excluida`: a conta foi excluída (ou a casa ficou sem membros). O pedido já se encerrou e a foto sai; não há o que decidir nem responder.
+- `resolva_o_caso`: há denúncia aberta ou caso separado sobre a foto. Resolva o caso primeiro. Não diga nada disso a quem pediu.
+- `O arquivo já tinha sido apagado quando a denúncia chegou.`: não há o que ver; siga o caso.
+- Aprovada, a foto entra no perfil quando a fila roda, em alguns minutos.
+- Aberta ou pedida ao suporte, a foto é de uma pessoa: a conferência automática não a aprova, não a recusa e não a encerra mais.
+- O link mostra o arquivo sem localização e outros metadados. Se o arquivo não dá para ler, ele não abre, e a fila da pessoa o encerra como formato inválido: não conta como decisão, e quem tinha a concessão de reenvio pode mandar outra foto no prazo que resta.
+
+O registro (quando, quem, origem, decisão, motivo e nota) fica 5 anos, sem a foto, também depois de a conta ser excluída.
+
+**Se a pessoa perguntar.**
+
+- Pelo pedido: "O seu pedido continua em análise. Uma pessoa da equipe vai decidir e responder."
+- Se houve denúncia: não confirme nem negue, e nunca diga que o arquivo exportado está completo.
+
+**Se a pessoa pedir o registro.** Enquanto "Exportar meus dados" não o trouxer, o suporte o entrega a quem pedir, em até 15 dias corridos. A consulta abaixo dá só o que sai: decisão concluída, e a aprovação só depois de a foto ser publicada. Pedido aberto ou encerrado sem decisão não aparece, nem quem decidiu ou abriu a foto.
+
+```sql
+select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pedido,
+       to_char(r.decidida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as decisao_em,
+       case r.origem when 'nova_analise' then 'nova análise no app' else 'pedido ao suporte' end as origem,
+       case when r.estabelecimento_id is null then 'perfil profissional' else 'estabelecimento' end as foto,
+       r.decisao,
+       to_char(r.publicada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as publicacao_da_aprovada,
+       case r.motivo when 'foto_inadequada' then 'foto inadequada para o perfil'
+                     when 'texto_ou_dado_pessoal' then 'texto ou dado pessoal na foto'
+                     when 'nao_e_pessoa_ou_servico' then 'a foto não mostra uma pessoa nem um serviço' end as motivo
+  from privado.revisao_de_foto r
+ where r.usuario_id = '<uuid de quem pediu>' and r.decisao is not null
+   and (r.decisao = 'recusada' or r.publicada_em is not null)
+ order by r.decidida_em;
+```
+
+**A nota** fica fora dessa resposta, mas não se nega que ela existe. Se a pessoa a pedir ao suporte, a equipe confere se a nota não expõe terceiro e entrega. A nota não pode trazer motivo diferente do informado.
+
 ---
 
 ## 4. Critérios de Classificação de Denúncias

@@ -59,12 +59,13 @@ select is(array[pg_temp.m(1), (select to_char(recusa_expurgo_ate at time zone 'U
 -- A conta 5 apaga a foto; a 6 (profissional) e a 7 (dona da casa) são excluídas, com a análise pendente.
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(5), 'role', 'authenticated')::text, true);
 select public.remover_midia(pg_temp.id(505));
-select is(array[split_part(pg_temp.m(5), ' ', 1), (select count(*)::text from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = pg_temp.id(505)::text)],
+select is(array[split_part(pg_temp.m(5), ' ', 1), (select count(*)::text from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = pg_temp.id(505)::text and vt <= clock_timestamp())],
           array['removida', '1'], 'B1 apagada pela própria pessoa: vai para o apagamento na hora');
 select 'preparo: ' || (privado.excluir_conta(pg_temp.id(n)) ->> 'turnos_cancelados') from unnest(array[6, 7]) n;
 select set_config('privado.retencao', 'off', true);
-select is(pg_temp.m(6), 'em_analise 02 11:00', 'B2 conta excluída: o prazo da recusa volta a valer');
-select is(pg_temp.m(7), 'em_analise 02 11:00', 'B3 foto da casa que ficou sem membros: também');
+-- Excluída a conta, o pedido se encerra e o prazo vence na hora (20261225180000).
+select is(pg_temp.m(6), 'em_analise 01 12:00', 'B2 conta excluída: o prazo vence na hora');
+select is(pg_temp.m(7), 'em_analise 01 12:00', 'B3 foto da casa que ficou sem membros: também');
 
 -- 25 horas depois da recusa a rotina roda: só as duas saem.
 select pg_temp.agora('2027-03-02 11:30:00');
@@ -122,7 +123,7 @@ select is(pg_temp.vigia(), 'nova_analise_espera_pessoa=2', 'H4 as decididas saem
 select is(privado.teto_da_nova_analise(), interval '7 days', 'I1 o teto num lugar só');
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'I2 o app não executa as funções novas')
   from unnest(array['anon', 'authenticated']) r,
-       unnest(array['privado.teto_da_nova_analise()', 'privado.devolver_prazo_das_fotos_sem_conta()', 'privado.devolver_prazo_na_exclusao()']) f;
+       unnest(array['privado.teto_da_nova_analise()']) f;
 select ok(not has_table_privilege('authenticated', 'privado.midia', 'select'), 'I3 e não lê o prazo guardado');
 
 -- ── J. Outra foto troca a que espera uma nova análise ─────────────────────────
@@ -164,7 +165,7 @@ create function pg_temp.de(k text) returns uuid language sql as $$ select id fro
 create function pg_temp.estado(alvo uuid) returns text language sql as
   $$ select estado || case when guardada_pelo_caso then ' guardada' else '' end from privado.midia where id = alvo $$;
 create function pg_temp.expurgos(alvo uuid) returns int language sql as
-  $$ select count(*)::int from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = alvo::text $$;
+  $$ select count(*)::int from pgmq.q_expurgo_midia where message ->> 'verificacao_id' = alvo::text and vt <= clock_timestamp() $$;  -- o de hoje; o de dez minutos depois está no 998
 create function pg_temp.fila(alvo uuid) returns int language sql as
   $$ select count(*)::int from pgmq.q_moderacao_midia where message ->> 'midia_id' = alvo::text $$;
 

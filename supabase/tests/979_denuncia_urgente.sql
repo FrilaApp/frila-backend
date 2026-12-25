@@ -324,7 +324,7 @@ values (pg_temp.id(54), pg_temp.id(12), 'profissional', 'foto_perfil', 'perfil/9
 delete from pgmq.q_expurgo_midia;
 select ok(privado.devolver_conteudo(pg_temp.escondido('pessoal')), 'I10 a decisão se registra');
 select is((select array_agg(estado order by id) from privado.midia where id in (pg_temp.id(53), pg_temp.id(54))), array['removida', 'aprovada'], 'I11 a foto nova fica no ar, a antiga não volta');
-select is((select array_agg(message -> 'caminhos') from pgmq.q_expurgo_midia), array['["perfil/979-53.jpg", "perfil/979-53_thumb.jpg"]'::jsonb], 'I12 e o arquivo antigo vai para o expurgo');
+select is((select array_agg(message -> 'caminhos') from pgmq.q_expurgo_midia where vt <= clock_timestamp()), array['["perfil/979-53.jpg", "perfil/979-53_thumb.jpg"]'::jsonb], 'I12 e o arquivo antigo vai para o expurgo');
 
 -- O texto que a equipe ocultou continua oculto.
 create temp table texto as select pg_temp.texto(32) as t;

@@ -25,6 +25,9 @@
 // Antes de qualquer gravação, a foto é relida: se já não está em análise, ou passou a esperar uma nova, nada é gravado.
 // Publicação: a migração 20261225170000 vai antes desta função.
 //
+// FILA DA PESSOA (`pgmq.foto_pessoa`, 20261225180000): a foto que alguém da equipe vai decidir, ou já aprovou. Sai antes da chave de
+// parada e sem provedor. `preparar` só tira os metadados; `publicar` cria a miniatura e o banco publica numa transação.
+//
 // FALHA FECHADA. Qualquer dúvida mantém `em_analise`: nada é publicado e a mensagem NÃO sai
 // da fila, voltando quando a visibilidade expira. Vale para erro de rede, de Storage, de
 // banco, timeout, provedor fora do ar e teto mensal estourado. Só é "recusada" o que é
@@ -38,6 +41,8 @@
 // Nada de dado pessoal em log (RN15): o que sai daqui é id da mídia, contagem e status HTTP.
 
 import postgres from "npm:postgres@3.4.4";
+import { sanitizarJpeg } from "../_shared/jpeg.ts";
+export { type ResultadoJpeg, sanitizarJpeg, temMagicBytesJpeg } from "../_shared/jpeg.ts";
 import jpeg from "npm:jpeg-js@0.4.4";
 import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
 
@@ -48,6 +53,8 @@ const VISIBILIDADE_SEGUNDOS = 120;
 /** Leituras repetidas da mesma mensagem viram sinal: algo não sai do estado `em_analise`. */
 const LEITURAS_PARA_ALERTA = 5;
 const TIMEOUT_REDE_MS = 15_000;
+/** A gravação acontece com a linha da foto travada, e a exclusão da conta espera por ela. Estourou, solta e volta pela fila. */
+export const TIMEOUT_GRAVACAO_TRAVADA_MS = 4_000;
 const TAMANHO_MAXIMO_BYTES = 5_242_880;
 
 const LADO_MINIMO_PX = 200;
@@ -105,102 +112,6 @@ export class ErroMiniaturaExcedeMemoria extends Error {
   }
 }
 
-export type ResultadoJpeg =
-  | { ok: true; largura: number; altura: number; sanitizado: Uint8Array }
-  | { ok: false; motivo: "formato_invalido" };
-
-/** SOF0 (baseline) e SOF2 (progressivo): os únicos formatos que aceitamos e decodificamos. */
-const SOF_ACEITOS = new Set([0xc0, 0xc2]);
-
-function ehMarcadorSof(m: number): boolean {
-  // C4 = DHT, C8 = JPG reservado, CC = DAC: ocupam a faixa mas não são quadros.
-  return m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
-}
-
-/** APP1 (EXIF, GPS, XMP), APP13 (IPTC/Photoshop) e COM (comentário livre). */
-function ehMetadadoRemovivel(m: number): boolean {
-  return m === 0xe1 || m === 0xed || m === 0xfe;
-}
-
-export function temMagicBytesJpeg(b: Uint8Array): boolean {
-  return b.length >= 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
-}
-
-/**
- * Percorre os segmentos do JPEG, devolve largura e altura do SOF e uma cópia sem metadados.
- * Estrutura quebrada, SOF ausente ou de outro tipo, e arquivo sem EOI são `formato_invalido`:
- * não há como afirmar que o que sobraria é uma imagem segura.
- */
-export function sanitizarJpeg(b: Uint8Array): ResultadoJpeg {
-  const invalido: ResultadoJpeg = { ok: false, motivo: "formato_invalido" };
-  if (!temMagicBytesJpeg(b)) return invalido;
-
-  const n = b.length;
-  const partes: Uint8Array[] = [b.subarray(0, 2)];
-  let i = 2;
-  let dimensoes: { largura: number; altura: number } | null = null;
-
-  while (true) {
-    if (i >= n || b[i] !== 0xff) return invalido;
-    while (i < n && b[i] === 0xff) i++; // bytes de preenchimento antes do marcador
-    if (i >= n) return invalido;
-    const m = b[i];
-    i++;
-
-    if (m === 0x00 || m === 0xd8) return invalido;
-    if (m === 0xd9) { // EOI: o que vier depois é descartado
-      if (!dimensoes) return invalido;
-      partes.push(Uint8Array.of(0xff, 0xd9));
-      break;
-    }
-    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { // marcadores sem corpo
-      partes.push(Uint8Array.of(0xff, m));
-      continue;
-    }
-
-    if (i + 2 > n) return invalido;
-    const tamanho = (b[i] << 8) | b[i + 1];
-    if (tamanho < 2 || i + tamanho > n) return invalido;
-    const corpo = b.subarray(i + 2, i + tamanho);
-    const fimSegmento = i + tamanho;
-
-    if (ehMarcadorSof(m)) {
-      if (!SOF_ACEITOS.has(m) || dimensoes || corpo.length < 6) return invalido;
-      dimensoes = { altura: (corpo[1] << 8) | corpo[2], largura: (corpo[3] << 8) | corpo[4] };
-    }
-
-    if (!ehMetadadoRemovivel(m)) {
-      partes.push(Uint8Array.of(0xff, m), b.subarray(i, fimSegmento));
-    }
-    i = fimSegmento;
-
-    if (m === 0xda) { // SOS: segue o dado entropy-coded até o próximo marcador de verdade
-      if (!dimensoes) return invalido;
-      const inicio = i;
-      while (i < n) {
-        if (b[i] !== 0xff) { i++; continue; }
-        const proximo = i + 1 < n ? b[i + 1] : -1;
-        if (proximo === -1) return invalido;
-        if (proximo === 0x00 || (proximo >= 0xd0 && proximo <= 0xd7)) { i += 2; continue; }
-        if (proximo === 0xff) { i++; continue; }
-        break;
-      }
-      if (i >= n) return invalido;
-      partes.push(b.subarray(inicio, i));
-    }
-  }
-
-  if (!dimensoes) return invalido;
-  const total = partes.reduce((soma, p) => soma + p.length, 0);
-  const sanitizado = new Uint8Array(total);
-  let pos = 0;
-  for (const p of partes) {
-    sanitizado.set(p, pos);
-    pos += p.length;
-  }
-  return { ok: true, largura: dimensoes.largura, altura: dimensoes.altura, sanitizado };
-}
-
 export function dimensoesValidas(largura: number, altura: number): boolean {
   if (largura < LADO_MINIMO_PX || largura > LADO_MAXIMO_PX) return false;
   if (altura < LADO_MINIMO_PX || altura > LADO_MAXIMO_PX) return false;
@@ -212,6 +123,12 @@ export function dimensoesValidas(largura: number, altura: number): boolean {
  * Miniatura JPEG com o lado maior em 256 px (média por blocos). Decodifica a imagem inteira,
  * então a memória é proporcional aos megapixels: por isso o teto de 5000 px por lado antes.
  */
+/** O codificador põe um cabeçalho que o sanitizador tira: gravado já na forma limpa, o arquivo não é regravado na releitura. */
+function formaLimpa(codificada: Uint8Array): Uint8Array {
+  const r = sanitizarJpeg(codificada);
+  return r.ok ? r.sanitizado : codificada;
+}
+
 export function gerarMiniaturaJpeg(entrada: Uint8Array): Uint8Array {
   let img: { width: number; height: number; data: Uint8Array };
   try {
@@ -256,7 +173,7 @@ export function gerarMiniaturaJpeg(entrada: Uint8Array): Uint8Array {
     }
   }
   const codificada = jpeg.encode({ data: saida, width: largura, height: altura }, QUALIDADE_MINIATURA);
-  return new Uint8Array(codificada.data);
+  return formaLimpa(new Uint8Array(codificada.data));
 }
 
 export const QUALIDADE_ORIGINAL_RECODIFICADO = 90;
@@ -290,7 +207,7 @@ export function recodificarOriginalJpeg(entrada: Uint8Array): {
     { data: img.data, width: img.width, height: img.height },
     QUALIDADE_ORIGINAL_RECODIFICADO,
   );
-  const recodificado = new Uint8Array(codificada.data);
+  const recodificado = formaLimpa(new Uint8Array(codificada.data));
 
   const escala = Math.min(1, LADO_MINIATURA_PX / Math.max(img.width, img.height));
   const larguraThumb = Math.max(1, Math.round(img.width * escala));
@@ -325,7 +242,7 @@ export function recodificarOriginalJpeg(entrada: Uint8Array): {
     { data: saidaThumb, width: larguraThumb, height: alturaThumb },
     QUALIDADE_MINIATURA,
   );
-  const miniatura = new Uint8Array(codificadaThumb.data);
+  const miniatura = formaLimpa(new Uint8Array(codificadaThumb.data));
 
   return {
     largura: img.width,
@@ -608,6 +525,10 @@ export interface MidiaModeracao {
   novaAnalise?: boolean;
   /** Há denúncia aberta ou caso separado sobre a foto. */
   presaACaso?: boolean;
+  /** Há pedido de revisão aberto, ou aprovação ainda não publicada: só o caminho da pessoa muda o estado dela. */
+  daPessoa?: boolean;
+  /** A conta foi excluída, ou a casa ficou sem ninguém: a foto espera o apagamento, e nada se grava sobre ela. */
+  semConta?: boolean;
 }
 
 export type ReservaChamada = "ok" | "teto_mensal" | "limite_foto" | "parada" | "em_andamento" | "esgotada";
@@ -726,7 +647,24 @@ export async function registrarFalhaNoBanco(
   return { parada: linha.parada !== false, avisar: linha.avisar === true, encerrada: linha.encerrada === true };
 }
 
+export interface MensagemDaPessoa {
+  msg_id: number;
+  midia_id: string;
+  acao: "preparar" | "publicar";
+}
+
 export interface SqlClient {
+  lerFotosDaPessoa: (quantidade: number, visibilidade: number) => Promise<MensagemDaPessoa[]>;
+  removerDaFilaDaPessoa: (msgId: number) => Promise<void>;
+  /** `publicada`, `caso` (há um caso aberto: a decisão se desfez) ou `mudou` (a foto já não é a que esperava). */
+  publicarFotoDecidida: (midiaId: string) => Promise<"publicada" | "caso" | "mudou">;
+  /** O arquivo da foto que espera a pessoa não serve: ela sai, sem decisão registrada. */
+  recusarFotoDaPessoa: (midiaId: string, codigo: MotivoCodigo, motivo: string) => Promise<"recusada" | "caso" | "mudou">;
+  /**
+   * Grava com a linha da foto travada, e a foto relida sob a trava: quem a tira ou exclui a conta muda o estado dela antes de
+   * apagar o arquivo, e espera a gravação. Nulo: a foto já não passa em `vale`, e nada foi gravado. Uma gravação por transação.
+   */
+  gravarComAFoto: <T>(midiaId: string, vale: (foto: MidiaModeracao) => boolean, gravar: (foto: MidiaModeracao) => Promise<T>) => Promise<{ valor: T } | null>;
   /** A chave da moderação. Lança quando não dá para ler. */
   lerParada: () => Promise<boolean>;
   /** Para por configuração inválida; devolve se esta execução deve avisar. */
@@ -799,11 +737,60 @@ function obterVariavel(nome: string, injetada?: string): string {
   return valor;
 }
 
-function criarSqlClient(deps?: HandlerDeps): SqlClient {
+/** A foto mudou entre a leitura e a gravação: desfaz a transação inteira. */
+class FotoMudou extends Error {}
+
+// deno-lint-ignore no-explicit-any
+async function lerMidia(sql: any, id: string): Promise<MidiaModeracao | null> {
+  const res = await sql`
+    select m.id::text as id, m.storage_path, m.estado, m.guardada_pelo_caso, v.aprovada, v.hash_entrada, v.hash_saida,
+           m.nova_analise_pedida_em is not null as nova_analise, privado.foto_presa_a_caso(m.id) as presa,
+           privado.foto_e_da_pessoa(m.id) as da_pessoa, privado.foto_tem_conta(m.id) as tem_conta
+      from privado.midia m
+      left join privado.moderacao_veredito v on v.midia_id = m.id
+     where m.id = ${id}::uuid
+  `;
+  if (res.length === 0) return null;
+  return {
+    id: String(res[0].id),
+    storage_path: String(res[0].storage_path),
+    estado: String(res[0].estado),
+    guardada: res[0].guardada_pelo_caso === true,
+    novaAnalise: res[0].nova_analise === true,
+    presaACaso: res[0].presa === true,
+    daPessoa: res[0].da_pessoa === true,
+    semConta: res[0].tem_conta !== true,
+    veredito: res[0].hash_entrada === null ? null : {
+      aprovada: res[0].aprovada === true,
+      hashEntrada: String(res[0].hash_entrada),
+      hashSaida: String(res[0].hash_saida),
+    },
+  };
+}
+
+export function criarSqlClient(deps?: HandlerDeps): SqlClient {
   if (deps?.sqlClient) return deps.sqlClient;
   const dbUrl = obterVariavel("SUPABASE_DB_URL", deps?.dbUrl);
   const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
   return {
+    async lerFotosDaPessoa(quantidade, visibilidade) {
+      const res = await sql`
+        select msg_id, message->>'midia_id' as midia_id, message->>'acao' as acao
+          from pgmq.read('foto_pessoa', ${visibilidade}::integer, ${quantidade}::integer)
+      `;
+      return res.map((r) => ({
+        msg_id: Number(r.msg_id),
+        midia_id: String(r.midia_id ?? ""),
+        acao: r.acao === "publicar" ? "publicar" : "preparar",
+      }));
+    },
+    async removerDaFilaDaPessoa(msgId) {
+      await sql`select pgmq.delete('foto_pessoa', ${msgId}::bigint)`;
+    },
+    async publicarFotoDecidida(midiaId) {
+      const [linha] = await sql`select privado.publicar_foto_decidida(${midiaId}::uuid) as r`;
+      return linha?.r === "publicada" || linha?.r === "caso" ? linha.r : "mudou";
+    },
     lerParada: () => lerParadaDoBanco(sql as unknown as SqlTag),
     async pararPorConfiguracao() {
       const [linha] = await sql`select privado.parar_moderacao('configuracao_invalida') as avisar`;
@@ -854,31 +841,23 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
         reanalise: r.reanalise === true,
       }));
     },
-    async obterMidia(id) {
-      const res = await sql`
-        select m.id::text as id, m.storage_path, m.estado, m.guardada_pelo_caso, v.aprovada, v.hash_entrada, v.hash_saida,
-               m.nova_analise_pedida_em is not null as nova_analise, privado.foto_presa_a_caso(m.id) as presa
-          from privado.midia m
-          left join privado.moderacao_veredito v on v.midia_id = m.id
-         where m.id = ${id}::uuid
-      `;
-      if (res.length === 0) return null;
-      return {
-        id: String(res[0].id),
-        storage_path: String(res[0].storage_path),
-        estado: String(res[0].estado),
-        guardada: res[0].guardada_pelo_caso === true,
-        novaAnalise: res[0].nova_analise === true,
-        presaACaso: res[0].presa === true,
-        veredito: res[0].hash_entrada === null ? null : {
-          aprovada: res[0].aprovada === true,
-          hashEntrada: String(res[0].hash_entrada),
-          hashSaida: String(res[0].hash_saida),
-        },
-      };
+    obterMidia: (id) => lerMidia(sql, id),
+    async gravarComAFoto(midiaId, vale, gravar) {
+      return await sql.begin(async (tx) => {
+        await tx`set local lock_timeout = '3s'`;
+        await tx`select 1 from privado.midia where id = ${midiaId}::uuid for share`;
+        // Instrução à parte: lê o que vale depois de a trava ser concedida.
+        const foto = await lerMidia(tx, midiaId);
+        if (!foto || !vale(foto)) return null;
+        return { valor: await gravar(foto) };
+      }) as { valor: Awaited<ReturnType<typeof gravar>> } | null;
+    },
+    async recusarFotoDaPessoa(midiaId, codigo, motivo) {
+      const [linha] = await sql`select privado.recusar_foto_da_pessoa(${midiaId}::uuid, ${codigo}::text, ${motivo}::text) as r`;
+      return linha?.r === "recusada" || linha?.r === "caso" ? linha.r : "mudou";
     },
     async marcarAprovada(id) {
-      return await sql.begin(async (tx) => {
+      const aprovar = async () => await sql.begin(async (tx) => {
         const [alvo] = await tx`
           select id, dono_tipo, dono_usuario_id, estabelecimento_id
             from privado.midia
@@ -887,6 +866,9 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
            for update
         `;
         if (!alvo) return false;
+        // Com a linha travada: a foto que passou para a pessoa não é aprovada aqui, e a anterior não sai.
+        const [dono] = await tx`select privado.foto_e_da_pessoa(${id}::uuid) as da_pessoa`;
+        if (dono?.da_pessoa === true) return false;
 
         const antigas = await tx`
           select id, storage_path
@@ -932,8 +914,16 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
              and estado = 'em_analise'
           returning id
         `;
-        return res.length > 0;
+        // Nenhuma linha: o banco não deixou. A anterior não pode ter saído.
+        if (res.length === 0) throw new FotoMudou();
+        return true;
       });
+      try {
+        return await aprovar() as boolean;
+      } catch (err) {
+        if (err instanceof FotoMudou) return false;
+        throw err;
+      }
     },
     async marcarRecusada(id, codigo, motivo) {
       const res = await sql`
@@ -1034,14 +1024,20 @@ async function baixarObjeto(ctx: ContextoStorage, caminho: string): Promise<Uint
  * Grava o objeto. Sem `sobrescrever`, o que já existe fica como está e a resposta é `false`: quem recusa é o Storage,
  * na própria gravação.
  */
-async function gravarObjeto(ctx: ContextoStorage, caminho: string, bytes: Uint8Array, sobrescrever = true): Promise<boolean> {
+async function gravarObjeto(
+  ctx: ContextoStorage,
+  caminho: string,
+  bytes: Uint8Array,
+  sobrescrever = true,
+  prazoMs = TIMEOUT_GRAVACAO_TRAVADA_MS,
+): Promise<boolean> {
   let resp: Response;
   try {
     resp = await ctx.fetchFn(urlObjeto(ctx, caminho), {
       method: "POST",
       headers: { ...cabecalhosStorage(ctx), "Content-Type": "image/jpeg", "x-upsert": String(sobrescrever) },
       body: bytes as unknown as BodyInit,
-      signal: AbortSignal.timeout(TIMEOUT_REDE_MS),
+      signal: AbortSignal.timeout(prazoMs),
     });
   } catch (_err) {
     throw new FalhaTransitoria("storage_indisponivel", 0, "storage");
@@ -1074,6 +1070,117 @@ async function removerObjetoMelhorEsforco(ctx: ContextoStorage, caminho: string)
   } catch (_err) {
     // Melhor esforço: o expurgo de 24 h varre `storage_path` e a miniatura de qualquer forma.
   }
+}
+
+/** Apaga o objeto. O que já não existe está apagado; qualquer outra falha mantém a mensagem na fila. */
+async function removerObjeto(ctx: ContextoStorage, caminho: string): Promise<void> {
+  let resp: Response;
+  try {
+    resp = await ctx.fetchFn(urlObjeto(ctx, caminho), {
+      method: "DELETE",
+      headers: cabecalhosStorage(ctx),
+      signal: AbortSignal.timeout(TIMEOUT_REDE_MS),
+    });
+  } catch (_err) {
+    throw new FalhaTransitoria("storage_indisponivel", 0, "storage");
+  }
+  const corpo = await resp.text().catch(() => "");
+  // A API do Storage responde 400 com `not_found` no corpo para o que não existe; aceita 404 também.
+  if (!resp.ok && resp.status !== 404 && !(resp.status === 400 && corpo.includes("not_found"))) {
+    throw new FalhaTransitoria("storage_delete", resp.status, "storage");
+  }
+}
+
+/** A foto saiu sem ficar guardada: o que uma gravação atrasada tenha deixado sai antes de a mensagem sair da fila. */
+async function apagarOQueSobrou(ctx: ContextoStorage, midia: MidiaModeracao): Promise<void> {
+  if (!apagaOQueFoiGravado(midia)) return;
+  await removerObjeto(ctx, midia.storage_path);
+  await removerObjeto(ctx, caminhoMiniatura(midia.id));
+}
+
+// ---------------------------------------------------------------------------------------
+// A fila da pessoa
+// ---------------------------------------------------------------------------------------
+
+/** Prepara e publica o que a equipe decide. Nulo com a fila vazia; o que falha fica na fila e volta. */
+async function fotosDaPessoa(
+  ctx: ContextoStorage,
+  sqlClient: SqlClient,
+  alerta: (evento: Record<string, unknown>) => void,
+): Promise<{ preparadas: number; publicadas: number; recusadas: number; pendentes: number } | null> {
+  let mensagens: MensagemDaPessoa[];
+  try {
+    mensagens = await sqlClient.lerFotosDaPessoa(LOTE_PADRAO, VISIBILIDADE_SEGUNDOS);
+  } catch (_err) {
+    alerta({ evento: "moderacao_fila_da_pessoa_ilegivel" });
+    return null;
+  }
+  if (mensagens.length === 0) return null;
+  const contagem = { preparadas: 0, publicadas: 0, recusadas: 0, pendentes: 0 };
+  /** Vale gravar enquanto a foto espera e há quem esperar. */
+  const espera = (foto: MidiaModeracao) => foto.estado === "em_analise" && !foto.semConta;
+  for (const msg of mensagens) {
+    try {
+      const midia = await sqlClient.obterMidia(msg.midia_id);
+      if (midia?.estado !== "em_analise") {
+        if (midia) await apagarOQueSobrou(ctx, midia);
+        await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+        continue;
+      }
+      if (midia.semConta) {
+        // A de um caso fica guardada, e nada mais se faz com ela. A outra espera o apagamento, e a mensagem com ela.
+        if (midia.presaACaso) await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+        continue;
+      }
+      const original = await baixarObjeto(ctx, midia.storage_path);
+      const analise = sanitizarJpeg(original);
+      const recusar = async (codigo: MotivoCodigo): Promise<void> => {
+        const resultado = await sqlClient.recusarFotoDaPessoa(midia.id, codigo, MOTIVOS_RECUSA[codigo]);
+        if (resultado === "mudou") return; // a próxima leitura trata, pelo estado em que ela ficou
+        if (resultado === "recusada") contagem.recusadas += 1;
+        await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+      };
+      if (original.length > TAMANHO_MAXIMO_BYTES || !analise.ok) {
+        await recusar("formato_invalido");
+        continue;
+      }
+      if (!dimensoesValidas(analise.largura, analise.altura)) {
+        await recusar("dimensoes_invalidas");
+        continue;
+      }
+      // RN15: metadado não fica guardado enquanto a foto espera. A de um caso não se regrava.
+      if (!midia.presaACaso && await sha256(analise.sanitizado) !== await sha256(original)) {
+        const gravada = await sqlClient.gravarComAFoto(midia.id, espera, async (foto) => {
+          if (!foto.presaACaso) await gravarObjeto(ctx, foto.storage_path, analise.sanitizado);
+        });
+        if (!gravada) continue; // mudou: a próxima leitura trata
+      }
+      if (msg.acao === "preparar") {
+        await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+        contagem.preparadas += 1;
+        continue;
+      }
+      let miniatura: Uint8Array;
+      try {
+        miniatura = recodificarOriginalJpeg(analise.sanitizado).miniatura;
+      } catch (err) {
+        if (err instanceof ErroMiniaturaExcedeMemoria) throw err;
+        await recusar("formato_invalido");
+        continue;
+      }
+      const caminhoThumb = caminhoMiniatura(midia.id);
+      const criada = await sqlClient.gravarComAFoto(midia.id, espera, () => gravarObjeto(ctx, caminhoThumb, miniatura, false));
+      if (!criada) continue;
+      const resultado = await sqlClient.publicarFotoDecidida(midia.id);
+      if (resultado === "publicada") contagem.publicadas += 1;
+      else if (criada.valor && apagaOQueFoiGravado(await sqlClient.obterMidia(midia.id))) await removerObjetoMelhorEsforco(ctx, caminhoThumb);
+      await sqlClient.removerDaFilaDaPessoa(msg.msg_id);
+    } catch (_err) {
+      contagem.pendentes += 1;
+      alerta({ evento: "moderacao_foto_da_pessoa_pendente", midia_id: msg.midia_id, acao: msg.acao });
+    }
+  }
+  return contagem;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1194,6 +1301,10 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   }
 
   try {
+    // A fila da pessoa não usa provedor: sai antes da chave de parada e de qualquer configuração.
+    const daPessoa = testar ? null : await fotosDaPessoa(ctx, sqlClient, alerta);
+    const comPessoa = daPessoa ? { da_pessoa: daPessoa } : {};
+
     if (!testar) {
       let parada: boolean;
       try {
@@ -1204,6 +1315,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       }
       if (parada) {
         return resposta(200, {
+          ...comPessoa,
           ok: true,
           parada: true,
           em_espera: false,
@@ -1398,6 +1510,13 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
 
       const midia = await sqlClient.obterMidia(msg.midia_id);
       if (!midia || midia.estado !== "em_analise") {
+        // Só uma entrega anterior pode ter gravado algo depois de a foto sair.
+        if (midia && msg.read_ct > 1) await apagarOQueSobrou(ctx, midia);
+        await sairDaFila(msg.msg_id);
+        return "ignorada";
+      }
+      // Passou para uma pessoa, ou já não há quem esperar: nada vai ao provedor e nada se grava.
+      if (midia.daPessoa || midia.semConta) {
         await sairDaFila(msg.msg_id);
         return "ignorada";
       }
@@ -1434,10 +1553,16 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
 
       const caminhoThumb = caminhoMiniatura(midia.id);
       const gravados: string[] = jaGravada && !midia.novaAnalise ? [caminhoThumb, midia.storage_path] : [];
-      const gravar = async (caminho: string, bytes: Uint8Array): Promise<void> => {
-        gravados.push(caminho); // antes: gravação com resposta perdida também precisa de limpeza
-        await gravarObjeto(ctx, caminho, bytes);
-      };
+      /** A foto ainda é a que esta execução leu: em análise, na mesma análise, e não passou para uma pessoa. */
+      const eAMesma = (atual: MidiaModeracao) =>
+        atual.estado === "em_analise" && !atual.daPessoa && !atual.semConta && !atual.novaAnalise === !midia.novaAnalise;
+      /** Grava com a foto travada. Falso: ela mudou, e nada foi gravado. */
+      const gravar = async (caminho: string, bytes: Uint8Array, daCasoFica = false): Promise<boolean> =>
+        await sqlClient.gravarComAFoto(midia.id, eAMesma, async (atual) => {
+          if (daCasoFica && atual.presaACaso) return;
+          gravados.push(caminho); // antes: gravação com resposta perdida também precisa de limpeza
+          await gravarObjeto(ctx, caminho, bytes);
+        }) !== null;
       /** A foto mudou no meio: limpa o que esta execução gravou, se ela saiu sem ficar guardada, e tira da fila. */
       const abandonar = async (): Promise<Desfecho> => {
         // Se a foto já estiver aprovada por worker concorrente, não apaga os objetos válidos (achado 4 do Lince Codex)
@@ -1448,17 +1573,10 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         await sairDaFila(msg.msg_id);
         return "ignorada";
       };
-      /** A foto ainda é a que esta execução leu: em análise, e na mesma análise. */
-      const aindaEAMesma = async (): Promise<boolean> => {
-        const atual = await sqlClient.obterMidia(midia.id);
-        return atual?.estado === "em_analise" && !atual.novaAnalise === !midia.novaAnalise;
-      };
-
       // RN15: metadado não fica guardado enquanto a foto espera. Tirar não perde qualidade, e na próxima
       // rodada o arquivo já está igual. A de um caso não se regrava (a que já foi publicada já está sem metadados).
       if (!jaGravada && !midia.presaACaso && hashEntrada !== await sha256(original)) {
-        if (!await aindaEAMesma()) return await abandonar();
-        await gravar(midia.storage_path, analise.sanitizado);
+        if (!await gravar(midia.storage_path, analise.sanitizado, true)) return await abandonar();
       }
 
       let originalRecodificado: Uint8Array;
@@ -1481,6 +1599,9 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       if (veredito) {
         aprovada = veredito.aprovada;
       } else if (provedor.externo) {
+        // De novo antes do provedor: a equipe pode ter assumido a foto durante o preparo.
+        const atual = await sqlClient.obterMidia(midia.id);
+        if (!atual || !eAMesma(atual)) return await abandonar();
         const mes = mesDe(agora());
         const fim = await impedimento(msg, mes, await sqlClient.reservarChamada(msg, provedor.nome, mes, tetoMensal));
         if (fim) return fim;
@@ -1504,12 +1625,13 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       // Só com aprovação, e antes de marcar. A miniatura vai primeiro: se algo falhar no meio, o original
       // continua sendo o que foi analisado.
       if (!jaGravada) {
-        if (!await aindaEAMesma()) return await abandonar();
         if (!midia.novaAnalise) {
-          await gravar(caminhoThumb, miniatura);
-          await gravar(midia.storage_path, originalRecodificado);
-        } else if (await gravarObjeto(ctx, caminhoThumb, miniatura, false)) {
-          gravados.push(caminhoThumb); // só o que esta execução criou pode ser limpo depois
+          if (!await gravar(caminhoThumb, miniatura)) return await abandonar();
+          if (!await gravar(midia.storage_path, originalRecodificado)) return await abandonar();
+        } else {
+          const criada = await sqlClient.gravarComAFoto(midia.id, eAMesma, () => gravarObjeto(ctx, caminhoThumb, miniatura, false));
+          if (!criada) return await abandonar();
+          if (criada.valor) gravados.push(caminhoThumb); // só o que esta execução criou pode ser limpo depois
         }
       }
 
@@ -1571,6 +1693,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
     }
 
     return resposta(200, {
+      ...comPessoa,
       ok: true,
       parada,
       em_espera: emEspera,

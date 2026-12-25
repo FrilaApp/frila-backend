@@ -16,6 +16,7 @@ import {
   confirmarAvisoViaFuncao,
   criarProvedor,
   dimensoesValidas,
+  TIMEOUT_GRAVACAO_TRAVADA_MS,
   ErroConfiguracao,
   ErroMiniaturaExcedeMemoria,
   ErroProvedor,
@@ -31,6 +32,7 @@ import {
   lerTetoMensal,
   PERCENTUAL_AVISO_COTA,
   reservarViaFuncao,
+  MensagemDaPessoa,
   MensagemModeracao,
   MOTIVOS_RECUSA,
   provedorAzure,
@@ -66,7 +68,10 @@ function fazerJpeg(largura: number, altura: number): Uint8Array {
       dados[p + 3] = 255;
     }
   }
-  return new Uint8Array(jpeg.encode({ data: dados, width: largura, height: altura }, 85).data);
+  // Na forma limpa, como os arquivos que a função grava: o codificador põe um APP0 que o sanitizador tira.
+  const codificada = new Uint8Array(jpeg.encode({ data: dados, width: largura, height: altura }, 85).data);
+  const limpa = sanitizarJpeg(codificada);
+  return limpa.ok ? limpa.sanitizado : codificada;
 }
 
 function segmento(marcador: number, corpo: Uint8Array): Uint8Array {
@@ -198,14 +203,42 @@ Deno.test("sanitizar: remove APP1 (EXIF/GPS), APP13 e COM, e a imagem continua d
   assertEquals(lido.height, 200);
 });
 
-Deno.test("sanitizar: mantém APP0 (JFIF) e APP2 (perfil de cor)", () => {
-  const original = injetarDepoisDoSoi(fazerJpeg(200, 200), segmento(0xe2, texto("ICC_PROFILE\0marcador-de-cor")));
+Deno.test("sanitizar: só fica o que a imagem precisa, e a foto abre igual antes e depois", () => {
+  const miniatura = fazerJpeg(16, 16);
+  const icc = segmento(0xe2, texto("ICC_PROFILE\0\x01\x01perfil-sintetico"));
+  const adobe = segmento(0xee, juntar(texto("Adobe"), Uint8Array.of(0, 100, 0, 0, 0, 0, 1)));
+  const original = injetarDepoisDoSoi(
+    fazerJpeg(320, 240),
+    segmento(0xe0, juntar(texto("JFXX\0"), Uint8Array.of(0x10), miniatura)),
+    EXIF_COM_GPS,
+    segmento(0xe1, texto("http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>Fulano</x:xmpmeta>")),
+    icc,
+    segmento(0xe2, texto("MPF\0segunda-imagem")),
+    segmento(0xe4, texto("dado-do-aparelho")),
+    segmento(0xed, texto("Photoshop 3.0 IPTC Byline=Fulano")),
+    adobe,
+    segmento(0xfe, texto("comentario-com-nome-do-titular")),
+  );
   const r = sanitizarJpeg(original);
   assert(r.ok);
-  if (r.ok) {
-    assert(contem(r.sanitizado, "JFIF"));
-    assert(contem(r.sanitizado, "ICC_PROFILE"));
+  if (!r.ok) return;
+  for (const some of ["JFXX", "JFIF", "Exif", "GPSLatitude", "xmpmeta", "MPF", "dado-do-aparelho", "Photoshop", "comentario-com-nome"]) {
+    assertFalse(contem(r.sanitizado, some), some);
   }
+  assert(contem(r.sanitizado, "ICC_PROFILE") && contem(r.sanitizado, "Adobe"));
+  const antes = jpeg.decode(original, { useTArray: true }), depois = jpeg.decode(r.sanitizado, { useTArray: true });
+  assertEquals([depois.width, depois.height], [antes.width, antes.height]);
+  assertEquals(depois.data, antes.data);
+});
+
+Deno.test("sanitizar: quadro sem imagem é recusado", () => {
+  const sof = segmento(0xc0, Uint8Array.of(8, 0, 200, 0, 200, 1, 1, 0x11, 0));
+  const sos = segmento(0xda, Uint8Array.of(1, 1, 0, 0, 0x3f, 0));
+  const casos: Record<string, Uint8Array> = {
+    "sem SOS": juntar(Uint8Array.of(0xff, 0xd8), sof, Uint8Array.of(0xff, 0xd9)),
+    "SOS sem dados": juntar(Uint8Array.of(0xff, 0xd8), sof, sos, Uint8Array.of(0xff, 0xd9)),
+  };
+  for (const [nome, bytes] of Object.entries(casos)) assertEquals(sanitizarJpeg(bytes).ok, false, nome);
 });
 
 Deno.test("sanitizar: bytes depois do EOI são descartados", () => {
@@ -214,7 +247,9 @@ Deno.test("sanitizar: bytes depois do EOI são descartados", () => {
   assert(r.ok);
   if (r.ok) {
     assertFalse(contem(r.sanitizado, "PAYLOAD-ESCONDIDO"));
-    assertEquals(r.sanitizado, limpo);
+    const semPayload = sanitizarJpeg(limpo);
+    assert(semPayload.ok);
+    if (semPayload.ok) assertEquals(r.sanitizado, semPayload.sanitizado);
   }
 });
 
@@ -507,6 +542,10 @@ interface MidiaFake {
   novaAnalise?: boolean;
   /** Há denúncia aberta ou caso separado sobre a foto. */
   presaACaso?: boolean;
+  /** Passou para uma pessoa da equipe. */
+  daPessoa?: boolean;
+  /** Conta excluída, ou casa sem ninguém. */
+  semConta?: boolean;
 }
 
 type FalhaStorage = number | "rede" | undefined;
@@ -516,6 +555,10 @@ interface Mundo {
   midias: Map<string, MidiaFake>;
   fila: MensagemModeracao[];
   removidosDaFila: number[];
+  /** Espelho de pgmq.foto_pessoa e da resposta de privado.publicar_foto_decidida. */
+  filaPessoa: MensagemDaPessoa[];
+  removidosDaPessoa: number[];
+  publicar?: (midiaId: string) => "publicada" | "caso" | "mudou";
   /** Espelho de privado.moderacao_chamada. `antiga` é envio anterior às tentativas; `aberta` é envio em voo. */
   reservas: Array<{ midia_id: string; provedor: string; mes: string; desfecho?: "falha" | "veredito" | "descartado"; antiga?: boolean; aberta?: boolean; reanalise?: boolean }>;
   /** Mensagens fora de vista e por quantos segundos: a espera entre envios. */
@@ -551,6 +594,8 @@ function novoMundo(): Mundo {
     midias: new Map(),
     fila: [],
     removidosDaFila: [],
+    filaPessoa: [],
+    removidosDaPessoa: [],
     reservas: [],
     marcasAviso: new Set(),
     confirmacoesAviso: [],
@@ -687,7 +732,8 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
       return Promise.resolve(new Response("{}", { status: 200 }));
     }
     if (metodo === "DELETE") {
-      mundo.objetos.delete(caminho);
+      // O Storage de verdade responde 400 com `not_found` para o que não existe.
+      if (!mundo.objetos.delete(caminho)) return Promise.resolve(new Response('{"statusCode":"404","error":"not_found"}', { status: 400 }));
       return Promise.resolve(new Response("{}", { status: 200 }));
     }
     return Promise.resolve(new Response("{}", { status: 405 }));
@@ -797,6 +843,16 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
         if (sucesso) mundo.controle.testeProvedor = provedor;
         return Promise.resolve();
       },
+      lerFotosDaPessoa: () => Promise.resolve(mundo.filaPessoa.filter((x) => !mundo.removidosDaPessoa.includes(x.msg_id))),
+      removerDaFilaDaPessoa: (msgId) => {
+        mundo.removidosDaPessoa.push(msgId);
+        return Promise.resolve();
+      },
+      publicarFotoDecidida: (midiaId) => {
+        const r = mundo.publicar?.(midiaId) ?? "publicada";
+        if (r === "publicada") mundo.midias.get(midiaId)!.estado = "aprovada";
+        return Promise.resolve(r);
+      },
       lerLote: (q, v) => {
         mundo.lerLoteArgs.push([q, v]);
         if (quebrar(mundo, "lerLote")) return Promise.reject(new Error("fila ilegivel"));
@@ -814,6 +870,8 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
               guardada: m.guardada,
               novaAnalise: m.novaAnalise,
               presaACaso: m.presaACaso,
+              daPessoa: m.daPessoa,
+              semConta: m.semConta,
               veredito: mundo.vereditos.get(id) ?? null,
             }
             : null,
@@ -822,7 +880,7 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
       marcarAprovada: (id) => {
         if (quebrar(mundo, "marcarAprovada")) return Promise.reject(new Error("banco fora"));
         const m = mundo.midias.get(id);
-        if (!m || m.estado !== "em_analise") return Promise.resolve(false);
+        if (!m || m.estado !== "em_analise" || m.daPessoa) return Promise.resolve(false);
         m.estado = "aprovada";
         mundo.vereditos.delete(id);
         return Promise.resolve(true);
@@ -830,12 +888,25 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
       marcarRecusada: (id, codigo, motivo) => {
         if (quebrar(mundo, "marcarRecusada")) return Promise.reject(new Error("banco fora"));
         const m = mundo.midias.get(id);
-        if (!m || m.estado !== "em_analise") return Promise.resolve(false);
+        if (!m || m.estado !== "em_analise" || m.daPessoa) return Promise.resolve(false);
         m.estado = "recusada";
         mundo.vereditos.delete(id);
         m.motivo_codigo = codigo;
         m.motivo_recusa = motivo;
         return Promise.resolve(true);
+      },
+      // A trava da linha se prova com o banco em scripts/corrida-gravacao-de-foto.ts; aqui, a foto é relida antes de gravar.
+      gravarComAFoto: async (midiaId, vale, gravar) => {
+        const m = mundo.midias.get(midiaId);
+        if (!m || !vale({ ...m, veredito: null })) return null;
+        return { valor: await gravar({ ...m, veredito: null }) };
+      },
+      recusarFotoDaPessoa: (midiaId, codigo, motivo) => {
+        const m = mundo.midias.get(midiaId);
+        if (!m || m.estado !== "em_analise") return Promise.resolve("mudou" as const);
+        if (m.presaACaso) return Promise.resolve("caso" as const);
+        Object.assign(m, { estado: "recusada", motivo_codigo: codigo, motivo_recusa: motivo });
+        return Promise.resolve("recusada" as const);
       },
       removerDaFila: (msgId) => {
         mundo.removidosDaFila.push(msgId);
@@ -1286,6 +1357,55 @@ Deno.test("handler: a primeira análise que responde depois de a foto já espera
   assertEquals(mundo.objetos.get(`perfil/${MIDIA_1}.jpg`), original);
   assertFalse(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`));
   assertEquals(mundo.removidosDaFila, [msg.msg_id]);
+});
+
+Deno.test("handler: a fila da pessoa sai com a moderação parada, sem provedor: prepara e publica", async () => {
+  const mundo = novoMundo();
+  mundo.controle.parada = true;
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  semear(mundo, MIDIA_2, fazerJpeg(400, 300), { reanalise: true });
+  Object.assign(mundo.midias.get(MIDIA_2)!, { novaAnalise: true });
+  const original2 = mundo.objetos.get(`perfil/${MIDIA_2}.jpg`);
+  mundo.filaPessoa.push({ msg_id: 9001, midia_id: MIDIA_1, acao: "preparar" }, { msg_id: 9002, midia_id: MIDIA_2, acao: "publicar" });
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+
+  assertEquals(corpo.parada, true);
+  assertEquals(corpo.da_pessoa, { preparadas: 1, publicadas: 1, recusadas: 0, pendentes: 0 });
+  assertEquals(mundo.chamadasProvedor, 0);
+  assertFalse(contem(mundo.objetos.get(`perfil/${MIDIA_1}.jpg`)!, "Exif"), "o preparo tira os metadados");
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise", "preparar não decide nada");
+  assertEquals(mundo.midias.get(MIDIA_2)?.estado, "aprovada");
+  assertEquals(mundo.objetos.get(`perfil/${MIDIA_2}.jpg`), original2);
+  assert(mundo.objetos.has(`perfil/${MIDIA_2}_thumb.jpg`));
+  assertEquals(mundo.removidosDaPessoa, [9001, 9002]);
+});
+
+Deno.test("handler: a aprovação que o banco não publica não deixa miniatura nem repete", async () => {
+  for (const resultado of ["caso", "mudou"] as const) {
+    const mundo = novoMundo();
+    semear(mundo, MIDIA_1, fazerJpeg(400, 300));
+    mundo.publicar = () => {
+      Object.assign(mundo.midias.get(MIDIA_1)!, resultado === "mudou" ? { estado: "removida" } : { presaACaso: true });
+      return resultado;
+    };
+    mundo.filaPessoa.push({ msg_id: 9003, midia_id: MIDIA_1, acao: "publicar" });
+    await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    // Com caso aberto nada é apagado; a trocada sem caso não fica com a miniatura que esta criou.
+    assertEquals(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`), resultado === "caso", resultado);
+    assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`));
+    assertEquals(mundo.removidosDaPessoa, [9003]);
+  }
+});
+
+Deno.test("handler: o que falha na fila da pessoa fica na fila e avisa", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, fazerJpeg(400, 300));
+  mundo.falhaStorage = (metodo) => metodo === "POST" ? 500 : undefined;
+  mundo.filaPessoa.push({ msg_id: 9004, midia_id: MIDIA_1, acao: "publicar" });
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals((corpo.da_pessoa as { pendentes: number }).pendentes, 1);
+  assertEquals(mundo.removidosDaPessoa, []);
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise");
 });
 
 Deno.test("handler: processa várias mensagens do lote de forma independente", async () => {
@@ -3032,4 +3152,170 @@ Deno.test("veredito guardado: foto já gravada e removida antes de aprovar tem o
   };
   assertEquals((await rodar(deps)).corpo.ignoradas, 1);
   assertEquals([mundo.objetos.has(ORIGINAL_1), mundo.objetos.has(MINIATURA_1)], [false, false]);
+});
+
+// ── A foto que passou para uma pessoa ────────────────────────────────────────
+
+/** A foto nova em análise e a anterior no ar. */
+function comAnterior(mundo: Mundo) {
+  semear(mundo, MIDIA_2, fazerJpeg(400, 300), { estado: "aprovada" });
+  mundo.fila = [];
+  return semear(mundo, MIDIA_1, IMAGEM_BOA);
+}
+const escritasNoStorage = (mundo: Mundo) => mundo.chamadasStorage.filter((c) => !c.startsWith("GET "));
+
+Deno.test("handler: a foto que é da pessoa sai da fila automática sem provedor e sem gravar", async () => {
+  const mundo = novoMundo();
+  const msg = comAnterior(mundo);
+  mundo.midias.get(MIDIA_1)!.daPessoa = true;
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(corpo.ignoradas, 1);
+  assertEquals(mundo.chamadasProvedor, 0);
+  assertEquals(escritasNoStorage(mundo), []);
+  assertEquals(mundo.removidosDaFila, [msg.msg_id]);
+});
+
+Deno.test("handler: assumida durante o preparo, nada vai ao provedor", async () => {
+  const mundo = novoMundo();
+  comAnterior(mundo);
+  mundo.falhaStorage = (metodo) => {
+    if (metodo === "GET") mundo.midias.get(MIDIA_1)!.daPessoa = true;
+    return undefined;
+  };
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.chamadasProvedor, 0);
+  assertEquals(escritasNoStorage(mundo), []);
+});
+
+Deno.test("handler: assumida com a chamada em voo, o resultado é descartado e a anterior fica no ar", async () => {
+  for (const aprovada of [true, false]) {
+    const mundo = novoMundo();
+    const msg = comAnterior(mundo);
+    let ate: string[] = [];
+    const provedor = provedorMock(mundo, () => {
+      mundo.midias.get(MIDIA_1)!.daPessoa = true;
+      ate = escritasNoStorage(mundo);
+      return aprovada;
+    });
+    await rodar(criarDeps(mundo, { provedor }));
+    assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise", String(aprovada));
+    assertEquals(mundo.midias.get(MIDIA_2)?.estado, "aprovada", String(aprovada));
+    assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`) && !mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`), String(aprovada));
+    assertEquals(escritasNoStorage(mundo), ate, "nada é gravado depois");
+    assertEquals(mundo.removidosDaFila, [msg.msg_id], "não repete");
+  }
+});
+
+Deno.test("handler: a gravação com a foto travada desiste em 4 segundos e volta pela fila", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, fazerJpeg(400, 300));
+  mundo.filaPessoa.push({ msg_id: 9101, midia_id: MIDIA_1, acao: "publicar" });
+  mundo.fila = [];
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  const falso = deps.fetchFn!;
+  deps.fetchFn = ((entrada: string | URL | Request, init?: RequestInit) =>
+    init?.method === "POST" && String(entrada).includes("/storage/")
+      ? new Promise<Response>((_ok, falha) => init.signal!.addEventListener("abort", () => falha(init.signal!.reason)))
+      : falso(entrada, init)) as typeof fetch;
+  const inicio = performance.now();
+  const { corpo } = await rodar(deps);
+  const levou = performance.now() - inicio;
+  assert(levou >= TIMEOUT_GRAVACAO_TRAVADA_MS - 100 && levou < TIMEOUT_GRAVACAO_TRAVADA_MS + 2_000, `levou ${levou} ms`);
+  assertEquals((corpo.da_pessoa as { pendentes: number }).pendentes, 1);
+  assertEquals(mundo.removidosDaPessoa, []);
+});
+
+Deno.test("handler: trocada entre ler e gravar, nada é gravado", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  mundo.fila = [];
+  mundo.filaPessoa.push({ msg_id: 9102, midia_id: MIDIA_1, acao: "preparar" });
+  mundo.falhaStorage = (metodo) => {
+    if (metodo === "GET") mundo.midias.get(MIDIA_1)!.estado = "removida";
+    return undefined;
+  };
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(escritasNoStorage(mundo), []);
+  assertEquals(mundo.removidosDaPessoa, [], "a próxima leitura apaga o que sobrou e tira da fila");
+});
+
+Deno.test("handler: a mensagem só sai depois de apagado o que sobrou da foto que saiu", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA, { estado: "expurgada" });
+  mundo.fila = [];
+  mundo.filaPessoa.push({ msg_id: 9103, midia_id: MIDIA_1, acao: "publicar" });
+  mundo.falhaStorage = (metodo) => metodo === "DELETE" ? 500 : undefined;
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.removidosDaPessoa, [], "sem apagar, a mensagem fica");
+  mundo.falhaStorage = undefined;
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals(mundo.objetos.size, 0);
+  assertEquals(mundo.removidosDaPessoa, [9103]);
+});
+
+Deno.test("handler: o que um caso guarda não é apagado ao sair da fila", async () => {
+  for (const guarda of [{ estado: "removida", guardada: true }, { estado: "expurgada", presaACaso: true }]) {
+    const mundo = novoMundo();
+    semear(mundo, MIDIA_1, IMAGEM_BOA);
+    Object.assign(mundo.midias.get(MIDIA_1)!, guarda);
+    mundo.filaPessoa.push({ msg_id: 9104, midia_id: MIDIA_1, acao: "preparar" });
+    await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    assertEquals(escritasNoStorage(mundo), [], guarda.estado);
+    assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`), guarda.estado);
+    assertEquals(mundo.removidosDaPessoa, [9104], guarda.estado);
+  }
+});
+
+Deno.test("handler: excluída a conta, nada se grava e a mensagem espera o apagamento sem falhar", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  semear(mundo, MIDIA_2, IMAGEM_BOA);
+  mundo.fila = [];
+  Object.assign(mundo.midias.get(MIDIA_1)!, { semConta: true });
+  Object.assign(mundo.midias.get(MIDIA_2)!, { semConta: true, presaACaso: true });
+  mundo.filaPessoa.push({ msg_id: 9105, midia_id: MIDIA_1, acao: "publicar" }, { msg_id: 9106, midia_id: MIDIA_2, acao: "preparar" });
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+  assertEquals((corpo.da_pessoa as { pendentes: number }).pendentes, 0);
+  assertEquals(escritasNoStorage(mundo), []);
+  assertEquals(mundo.removidosDaPessoa, [9106], "a de caso sai da fila; a outra espera");
+});
+
+Deno.test("handler: o arquivo que não serve encerra a foto e tira a mensagem", async () => {
+  const casos = [
+    { bytes: new TextEncoder().encode("não é imagem"), codigo: "formato_invalido", acao: "preparar" as const },
+    { bytes: fazerJpeg(16, 16), codigo: "dimensoes_invalidas", acao: "publicar" as const },
+  ];
+  for (const { bytes, codigo, acao } of casos) {
+    const mundo = novoMundo();
+    semear(mundo, MIDIA_1, bytes);
+    mundo.fila = [];
+    mundo.filaPessoa.push({ msg_id: 9107, midia_id: MIDIA_1, acao });
+    const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    assertEquals(corpo.da_pessoa, { preparadas: 0, publicadas: 0, recusadas: 1, pendentes: 0 }, codigo);
+    assertEquals(mundo.midias.get(MIDIA_1)?.motivo_codigo, codigo);
+    assertEquals(mundo.removidosDaPessoa, [9107], codigo);
+    assertEquals(escritasNoStorage(mundo), [], codigo);
+  }
+});
+
+Deno.test("handler: na reentrega, a fila automática apaga o que sobrou da foto que saiu, e guarda o de caso", async () => {
+  for (const [guarda, sobra] of [[{}, 0], [{ presaACaso: true }, 1]] as const) {
+    const mundo = novoMundo();
+    const msg = semear(mundo, MIDIA_1, IMAGEM_BOA, { estado: "removida", read_ct: 2 });
+    Object.assign(mundo.midias.get(MIDIA_1)!, guarda);
+    await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
+    assertEquals(mundo.objetos.size, sobra);
+    assertEquals(mundo.removidosDaFila, [msg.msg_id]);
+  }
+});
+
+Deno.test("handler: se a foto mudou na hora de recusar o arquivo, a mensagem fica para a próxima leitura", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, new TextEncoder().encode("não é imagem"));
+  mundo.fila = [];
+  mundo.filaPessoa.push({ msg_id: 9108, midia_id: MIDIA_1, acao: "preparar" });
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  deps.sqlClient!.recusarFotoDaPessoa = () => Promise.resolve("mudou");
+  await rodar(deps);
+  assertEquals(mundo.removidosDaPessoa, []);
 });

@@ -264,7 +264,7 @@ select is(
 );
 
 select is(
-  (select count(*) from pgmq.q_expurgo_midia where message->>'verificacao_id' in ('80500000-0000-4000-8000-000000000202', '80500000-0000-4000-8000-000000000203', '80500000-0000-4000-8000-000000000205', '80500000-0000-4000-8000-000000000206')),
+  (select count(*) from pgmq.q_expurgo_midia where message->>'verificacao_id' in ('80500000-0000-4000-8000-000000000202', '80500000-0000-4000-8000-000000000203', '80500000-0000-4000-8000-000000000205', '80500000-0000-4000-8000-000000000206') and vt <= clock_timestamp()),
   4::bigint,
   '4 mensagens enfileiradas em expurgo_midia com bucket midia-perfil'
 );
@@ -283,7 +283,7 @@ select is(
 );
 
 select is(
-  (select count(*) from pgmq.q_expurgo_midia where message->>'verificacao_id' = '80500000-0000-4000-8000-000000000300'),
+  (select count(*) from pgmq.q_expurgo_midia where message->>'verificacao_id' = '80500000-0000-4000-8000-000000000300' and vt <= clock_timestamp()),
   1::bigint,
   'remover_midia enfileira expurgo fisico no storage'
 );

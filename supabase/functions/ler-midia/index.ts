@@ -19,6 +19,7 @@
 // token. Nada de token ou caminho em log: só o evento, o status e o midia_id.
 
 import postgres from "npm:postgres@3.4.4";
+import { sanitizarJpeg } from "../_shared/jpeg.ts";
 
 export const BUCKET = "midia-perfil";
 /** A miniatura tem 320 px (moderar-midia); acima disto algo está errado e nada é servido. */
@@ -27,6 +28,11 @@ const TIMEOUT_REDE_MS = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOKEN = /^[0-9a-f]{64}$/;
 const CAMINHO = /^perfil\/[0-9a-f-]{36}_thumb\.jpg$/;
+/** O link de quem da equipe está decidindo a foto (20261225180000): o banco marca o caminho, e só assim o arquivo enviado sai. */
+const PREFIXO_EQUIPE = "equipe:";
+const CAMINHO_ENVIADO = /^perfil\/[0-9a-f-]{36}\.jpg$/;
+/** O teto do envio (privado.midia.bytes). */
+export const LIMITE_ENVIADO_BYTES = 5_242_880;
 
 export interface HandlerDeps {
   /** Resolve o link (e conta o uso); devolve o caminho da miniatura, ou null. Padrão: SQL em SUPABASE_DB_URL. */
@@ -66,7 +72,7 @@ function caminhoCodificado(caminho: string): string {
 }
 
 /** Lê o corpo até LIMITE_BYTES; acima disso para de ler e devolve null. */
-async function lerCorpoLimitado(r: Response): Promise<Uint8Array | null> {
+async function lerCorpoLimitado(r: Response, limite: number): Promise<Uint8Array | null> {
   if (!r.body) return new Uint8Array(0);
   const leitor = r.body.getReader();
   const partes: Uint8Array[] = [];
@@ -75,7 +81,7 @@ async function lerCorpoLimitado(r: Response): Promise<Uint8Array | null> {
     const { done, value } = await leitor.read();
     if (done) break;
     total += value.byteLength;
-    if (total > LIMITE_BYTES) {
+    if (total > limite) {
       await leitor.cancel().catch(() => {});
       return null;
     }
@@ -160,8 +166,11 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
     registrar({ evento: "ler_midia_banco_indisponivel" });
     return resposta(503, "indisponivel");
   }
-  // O caminho vem do banco; mesmo assim, só a miniatura da pasta `perfil/` sai daqui (RN15).
-  if (!caminho || !CAMINHO.test(caminho)) {
+  // O caminho vem do banco; mesmo assim, só a miniatura da pasta `perfil/` sai daqui (RN15). A exceção é o link marcado da equipe.
+  const daEquipe = caminho?.startsWith(PREFIXO_EQUIPE) === true;
+  if (daEquipe) caminho = caminho!.slice(PREFIXO_EQUIPE.length);
+  const limite = daEquipe ? LIMITE_ENVIADO_BYTES : LIMITE_BYTES;
+  if (!caminho || !(daEquipe ? CAMINHO_ENVIADO : CAMINHO).test(caminho)) {
     registrar({ evento: "ler_midia_recusado", motivo: "link_invalido", midia_id: midiaId });
     return resposta(404, "nao_encontrado");
   }
@@ -191,12 +200,12 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return r.status === 400 || r.status === 404 ? resposta(404, "nao_encontrado") : resposta(502, "storage_indisponivel");
     }
     const declarado = Number(r.headers.get("content-length") ?? "");
-    if (Number.isFinite(declarado) && declarado > LIMITE_BYTES) {
+    if (Number.isFinite(declarado) && declarado > limite) {
       await r.body?.cancel().catch(() => {});
       registrar({ evento: "ler_midia_storage_falhou", status: r.status, motivo: "tamanho", midia_id: midiaId });
       return resposta(502, "storage_indisponivel");
     }
-    corpo = await lerCorpoLimitado(r);
+    corpo = await lerCorpoLimitado(r, limite);
   } catch (_err) {
     registrar({ evento: "ler_midia_storage_falhou", status: 0, midia_id: midiaId });
     return resposta(502, "storage_indisponivel");
@@ -204,6 +213,17 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   if (corpo === null || !ehJpeg(corpo)) {
     registrar({ evento: "ler_midia_storage_falhou", motivo: corpo === null ? "tamanho" : "formato", midia_id: midiaId });
     return resposta(502, "storage_indisponivel");
+  }
+
+  // O arquivo enviado pode trazer localização e outros metadados: a equipe só recebe a cópia sem eles, feita aqui, sem mexer no
+  // que está guardado. Se não dá para limpar, nada sai.
+  if (daEquipe) {
+    const limpo = sanitizarJpeg(corpo);
+    if (!limpo.ok) {
+      registrar({ evento: "ler_midia_recusado", motivo: "formato", midia_id: midiaId });
+      return resposta(404, "nao_encontrado");
+    }
+    corpo = limpo.sanitizado;
   }
 
   registrar({ evento: "ler_midia_servida", midia_id: midiaId, bytes: corpo.byteLength });
