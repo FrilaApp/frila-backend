@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2032-01-15 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-985';
-select plan(36);
+select plan(42);
 select set_config('privado.retencao', 'on', true);
 delete from public.ocorrencia;
 select set_config('privado.retencao', 'off', true);
@@ -100,6 +100,9 @@ select is(pg_temp.vence(106), 'revisao_despacho 2037-01-10', 'D4 a revisão cont
 -- ── E. A ordem acaba ───────────────────────────────────────────────────────────
 select set_config('frila.teste_ordem', '', true);
 select pg_temp.agora('2032-06-01 12:00:00');
+-- O texto saiu em B, sem a guarda no banco: a cópia ficou pendente e entrou na guarda na rotina de D, com a ordem em vigor. Ela
+-- sai pelo passo da guarda, que na rotina roda depois do encerramento do suporte.
+select is(privado.limpar_guarda_da_apuracao(), 1, 'E0 acabada a ordem, a cópia que ela prendia sai da guarda');
 select is(privado.encerrar_suporte_de_conta_excluida() ->> 'encerrados', '1', 'E1 sem a ordem, o pedido se encerra');
 select is(pg_temp.vence(103), 'suporte_sem_resposta 2033-01-26', 'E2 e conta do último dia em que a rotina o viu preso');
 
@@ -125,6 +128,39 @@ select is((select count(*)::int from pg_views v where v.schemaname in ('public',
 select is(privado.resultado_sem_resposta(), 'Encerrado sem resposta: conta excluída', 'G4 a frase é a do Jurídico');
 select ok(not has_function_privilege('service_role', 'privado.encerrar_suporte_de_conta_excluida()', 'execute') and has_function_privilege('service_role', 'privado.suporte_de_conta_excluida()', 'execute')
   and not has_table_privilege('service_role', 'privado.texto_do_suporte_saiu', 'select'), 'G5 a equipe lê a lista, e só a rotina encerra');
+
+-- ── H. A cópia pendente de um texto cuja ordem já acabou não fica para trás ────
+-- Com as funções da guarda de verdade, ordem marcada de verdade e a rotina inteira. A 1 é a equipe.
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1));
+select pg_temp.agora('2033-02-01 12:00:00');
+insert into public.ocorrencia (id, tipo, origem, autor_id, motivo, criada_em)
+select pg_temp.id(n), 'suporte', 'app', pg_temp.id(11), 'outro', '2033-01-01' from unnest(array[114, 115]) n;
+create temp table h as select n, privado.operacao_marcar_ordem('ocorrencia', pg_temp.id(n), 'Ofício sintético 985', null, pg_temp.id(1)) as ordem from unnest(array[114, 115]) n;
+-- A cópia falha quando o texto sai: as funções da guarda não respondem.
+drop function privado.casos_que_prendem(text, uuid);
+drop function privado.ordens_que_prendem(text, uuid);
+select set_config('privado.retencao', 'on', true);
+update public.ocorrencia set motivo = '[removido por exclusão de conta]' where id in (pg_temp.id(114), pg_temp.id(115));
+select set_config('privado.retencao', 'off', true);
+alter function privado.casos_que_prendem_de_verdade(text, uuid) rename to casos_que_prendem;
+alter function privado.ordens_que_prendem_de_verdade(text, uuid) rename to ordens_que_prendem;
+create function pg_temp.guardado(n int) returns text language sql as $$
+  select 'pendentes ' || (select count(*) from privado.guarda_pendente) || ', cópias ' || (select count(*) from privado.guarda_da_apuracao where origem_id = pg_temp.id(n)) $$;
+select is(pg_temp.guardado(114) || ' e ' || (select count(*) from privado.guarda_da_apuracao where origem_id = pg_temp.id(115)), 'pendentes 2, cópias 0 e 0', 'H1 os dois textos saem, e as duas cópias ficam pendentes');
+-- A ordem sobre o 114 acaba antes da tentativa seguinte; a do 115 continua.
+select privado.operacao_encerrar_ordem((select ordem from h where n = 114), pg_temp.id(1));
+select pg_temp.agora('2033-02-02 12:00:00');
+create temp table h1 as select privado.executar_retencao_diaria() as j;
+select is(pg_temp.guardado(114) || ', ' || pg_temp.estado(114), 'pendentes 0, cópias 0, Encerrado sem resposta: conta excluída em 2033-02-02',
+  'H2 a rodada seguinte esvazia a pendência sem guardar o texto cuja ordem acabou');
+select is(pg_temp.guardado(115) || ', ' || pg_temp.estado(115), 'pendentes 0, cópias 1, aberto', 'H3 o que a ordem ainda prende vai para a guarda');
+select privado.operacao_encerrar_ordem((select ordem from h where n = 115), pg_temp.id(1));
+select pg_temp.agora('2033-02-03 12:00:00');
+create temp table h2 as select privado.executar_retencao_diaria() as j;
+select is(pg_temp.guardado(115), 'pendentes 0, cópias 0', 'H4 acabada a ordem, a cópia sai da guarda na rodada seguinte');
+select pg_temp.agora('2033-02-04 12:00:00');
+create temp table h3 as select privado.executar_retencao_diaria() as j;
+select is(pg_temp.estado(115), 'Encerrado sem resposta: conta excluída em 2033-02-04', 'H5 e na outra o pedido se encerra');
 
 select * from finish();
 rollback;

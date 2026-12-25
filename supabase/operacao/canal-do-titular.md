@@ -60,6 +60,8 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
   ```
   O retorno de `excluir_conta` traz `perfil_removido_em` e `dados_apagados_ate`. Use a data de `perfil_removido_em` em `[DATA]` no bloco "Exclusão" do Modelo D.
 
+- **Chegou o aviso "Exclusão de conta não concluída":** siga [`concluir-exclusao-que-nao-se-concluiu.md`](concluir-exclusao-que-nao-se-concluiu.md).
+
 ## 5. Conferir a anonimização (só leitura)
 
 ```bash
