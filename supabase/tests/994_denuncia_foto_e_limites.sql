@@ -429,7 +429,7 @@ select is(array(select left(pg_temp.tenta(format('select privado.operacao_decidi
 select is(privado.regra_da_comunidade('crianca'), 'proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes', 'H9 o arquivo dos dados diz a mesma frase');
 select ok(privado.decisoes_sobre_conteudo(pg_temp.id(58))::text like '%porque as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes.%', 'H9b e ela chega a quem publicou');
 select is(pg_temp.tenta(format('select to_jsonb(privado.operacao_gravar_regra(%L, %L, %L))', pg_temp.oc('h1'), r, pg_temp.id(8))), quer, 'H9c gravada à parte, a regra ' || r || ': ' || quer)
-  from (values ('crianca', 'campo_invalido regra'), ('ofensa', 'true')) x (r, quer);
+  from (values ('crianca', 'true'), ('ofensa', 'true')) x (r, quer);
 
 select pg_temp.agora('2027-05-10 12:00:00');
 select is((select array_agg(x order by n) from jsonb_array_elements_text(privado.decisoes_sobre_conteudo(pg_temp.id(1))) with ordinality e (x, n) where x like '%má-fé%' or x like 'Até %'),

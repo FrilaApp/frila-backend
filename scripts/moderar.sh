@@ -7,6 +7,8 @@
 #   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
+#   ./scripts/moderar.sh tirar-do-arquivo <ocorrencia> <operador>
+#   ./scripts/moderar.sh liberar-com-regra <protocolo da denúncia> <operador> <regra> <justificativa…>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -113,6 +115,20 @@ SQL
   regra)
     psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
 select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid);
+SQL
+    ;;
+
+  # A decisão some do arquivo dos dados de quem publicou, sem volta por aqui. Quem perguntar é respondido por uma pessoa.
+  tirar-do-arquivo)
+    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" <<'SQL'
+select privado.operacao_tirar_do_arquivo(:'ocorrencia'::uuid, :'operador'::uuid);
+SQL
+    ;;
+
+  # Libera o caso cujo conteúdo já saiu e grava a regra na mesma transação: sem regra, o servidor não libera.
+  liberar-com-regra)
+    psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v justificativa="${*:5}" <<'SQL'
+select jsonb_pretty(privado.operacao_liberar_com_regra(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'regra'));
 SQL
     ;;
 
