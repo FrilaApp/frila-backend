@@ -8,6 +8,8 @@
 #      publicada, ou a troca vem antes e a decisão lê `foto_trocada`.
 #   E a H. Exclusão da conta × aprovar, publicar, abrir e registrar o pedido, nas duas ordens. Quem chega depois da exclusão lê
 #      `conta_excluida` (a publicação, `mudou`), nada é publicado para conta excluída, o pedido não fica aberto e nada trava.
+#   I. Pedido pelo app × exclusão de quem pede, numa casa que continua: a foto nunca fica apontando para a conta excluída.
+#   J. Registro pelo suporte × exclusão da pessoa do e-mail, e × a saída dela da casa: quem sai primeiro não ganha registro.
 # Uso: [DB_CONTAINER=…] [RODADAS=10] ./scripts/corrida-foto-pela-pessoa.sh
 set -uo pipefail
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
@@ -35,7 +37,10 @@ delete from storage.objects where bucket_id = 'midia-perfil' and name in (select
 delete from privado.midia_link_leitura where midia_id in (select id from fotos);
 delete from privado.revisao_de_foto_abertura where revisao_id in (select id from privado.revisao_de_foto where usuario_id in (select id from gente));
 delete from privado.revisao_de_foto where usuario_id in (select id from gente);
+delete from privado.revisao_de_foto where estabelecimento_id::text like 'f0$(printf %06d "$RUN")-%';
 delete from privado.midia where id in (select id from fotos);
+delete from public.membro_estabelecimento where estabelecimento_id::text like 'f0$(printf %06d "$RUN")-%';
+delete from public.estabelecimento where id::text like 'f0$(printf %06d "$RUN")-%';
 delete from privado.conta_equipe where usuario_id in ('$UMA', '$OUTRA');
 delete from public.notificacao where usuario_id in (select id from gente);
 delete from public.profissional where usuario_id in (select id from gente);
@@ -235,4 +240,82 @@ com_exclusao "aprovação" aberta aprovar ok=aprovada conta_excluida
 com_exclusao "publicação" aprovada_na_fila publicar ok=publicada ok=mudou
 com_exclusao "abertura pela equipe" na_fila abrindo ok=abriu conta_excluida
 com_exclusao "registro do pedido" recusada pedindo ok=na_fila_da_equipe conta_excluida
+# I. Uma casa com quem administra, que enviou a foto, e a cada rodada um membro novo que pede.
+CASA="f0$(printf %06d "$RUN")-0000-4000-8000-000000000030"
+ADM="f0$(printf %06d "$RUN")-0000-4000-8000-000000000031"
+psql >/dev/null <<SQL || { falhou "não montei a casa"; exit 1; }
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values ('$ADM', 'contratante', 'Casa Sintética', 'corrida-pessoa-$RUN-adm@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values ('$CASA', 'Casa Sintética', '99999999999902', 'food_service', 'Rua Sintética', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values ('$ADM', '$CASA', 'administrador');
+SQL
+antes=$falhas
+for rodada in $(seq 1 "$RODADAS"); do
+  SEQ=$((SEQ + 1))
+  quem="f0$(printf %06d "$RUN")-0000-4000-8000-2$(printf %011d "$SEQ")"
+  foto=$(um "select gen_random_uuid()")
+  psql >/dev/null <<SQL
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values ('$quem', 'contratante', 'Conta Sintética', 'corrida-pessoa-$RUN-$SEQ@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values ('$quem', '$CASA', 'operador');
+update privado.midia set estado = 'removida' where estabelecimento_id = '$CASA' and estado <> 'removida';
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values ('$foto', '$ADM', '$CASA', 'estabelecimento', 'foto_perfil', 'perfil/$foto.jpg', 'image/jpeg', 1000, 'em_analise');
+update privado.midia set estado = 'recusada', motivo_recusa = 'foto_inadequada', atualizado_em = now() where id = '$foto';
+SQL
+  pedir="begin; select set_config('request.jwt.claims', '{\"sub\":\"$quem\",\"role\":\"authenticated\"}', true); set local role authenticated; select 'ok=' || (public.pedir_nova_analise_midia('$foto') ->> 'estado'); reset role;"
+  if (( rodada % 2 )); then
+    echo "$pedir select pg_sleep(0.5); commit;" | psql > "$TMP/um" 2>&1 & sleep 0.2; excluir "$quem" 0 | psql > "$TMP/dois" 2>&1 &
+  else
+    excluir "$quem" 0.5 | psql > "$TMP/dois" 2>&1 & sleep 0.2; echo "$pedir commit;" | psql > "$TMP/um" 2>&1 &
+  fi
+  wait
+  if grep -q 'deadlock' "$TMP/um" "$TMP/dois" || ! grep -q '^excluiu' "$TMP/dois"; then falhou "exclusão × pedido pelo app, rodada $rodada: travou ou não excluiu"; cat "$TMP/um" "$TMP/dois" >&2; continue; fi
+  fim=$(um "select estado || ' ' || (nova_analise_pedida_por is null) from privado.midia where id = '$foto'")
+  if (( rodada % 2 )); then quer="em_analise true"; else quer="recusada true"; fi
+  [ "$fim" = "$quer" ] || falhou "exclusão × pedido pelo app, rodada $rodada: $fim (queria $quer)"
+done
+[ "$falhas" = "$antes" ] && echo "✓ exclusão × pedido pelo app: $RODADAS disputas, a foto nunca aponta para a conta excluída"
+
+# J. O mesmo membro novo por rodada, agora quem escreve ao suporte sobre a recusa, com quem administra continuando na casa.
+remover() { echo "begin; select set_config('request.jwt.claims', '{\"sub\":\"$ADM\",\"role\":\"authenticated\"}', true); set local role authenticated; select 'saiu' || ((public.remover_membro('$CASA', '$1') ->> 'removido')); reset role; select pg_sleep($2); commit;"; }
+suporte_contra() { # <nome> <saida: excluir|remover> <resposta quando a saída chega antes>
+  local nome="$1" saida="$2" recusa="$3" antes=$falhas rodada quem foto quer registros
+  for rodada in $(seq 1 "$RODADAS"); do
+    SEQ=$((SEQ + 1))
+    quem="f0$(printf %06d "$RUN")-0000-4000-8000-3$(printf %011d "$SEQ")"
+    foto=$(um "select gen_random_uuid()")
+    psql >/dev/null <<SQL
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values ('$quem', 'contratante', 'Conta Sintética', 'corrida-pessoa-$RUN-$SEQ@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values ('$quem', '$CASA', 'operador');
+update privado.midia set estado = 'removida' where estabelecimento_id = '$CASA' and estado <> 'removida';
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values ('$foto', '$ADM', '$CASA', 'estabelecimento', 'foto_perfil', 'perfil/$foto.jpg', 'image/jpeg', 1000, 'em_analise');
+update privado.midia set estado = 'recusada', motivo_recusa = 'foto_inadequada', atualizado_em = now() where id = '$foto';
+update privado.midia set recusada_em = now() - interval '1 hour' where id = '$foto';
+SQL
+    registro="begin; select 'ok=' || (privado.operacao_registrar_pedido_de_foto('$quem', now() - interval '1 minute', '$UMA', '$CASA') ->> 'resultado');"
+    if (( rodada % 2 )); then
+      echo "$registro select pg_sleep(0.5); commit;" | psql > "$TMP/um" 2>&1 & sleep 0.2; "$saida" "$quem" 0 | psql > "$TMP/dois" 2>&1 &
+    else
+      "$saida" "$quem" 0.5 | psql > "$TMP/dois" 2>&1 & sleep 0.2; echo "$registro commit;" | psql > "$TMP/um" 2>&1 &
+    fi
+    wait
+    if grep -q 'deadlock' "$TMP/um" "$TMP/dois" || ! grep -qE '^(excluiu|saiu)' "$TMP/dois"; then falhou "$nome, rodada $rodada: travou ou não saiu"; cat "$TMP/um" "$TMP/dois" >&2; continue; fi
+    registros=$(um "select count(*) from privado.revisao_de_foto where midia_id = '$foto' and usuario_id = '$quem'")
+    if (( rodada % 2 )); then
+      grep -q 'ok=na_fila_da_equipe' "$TMP/um" || falhou "$nome, rodada $rodada: o registro que chegou antes não entrou"
+      quer=1
+    else
+      grep -qE "$recusa" "$TMP/um" || { falhou "$nome, rodada $rodada: não recusou como quem saiu"; cat "$TMP/um" >&2; }
+      quer=0
+    fi
+    [ "$registros" = "$quer" ] || falhou "$nome, rodada $rodada: $registros registro(s) no nome de quem saiu (queria $quer)"
+  done
+  [ "$falhas" = "$antes" ] && echo "✓ suporte × $nome: $RODADAS disputas, quem sai primeiro não ganha registro"
+}
+suporte_contra "exclusão da conta" excluir 'conta_excluida|nao_encontrado'
+suporte_contra "saída da casa" remover 'nao_encontrado'
 exit $((falhas > 0))
