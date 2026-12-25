@@ -15,7 +15,8 @@
 //    EOI, sem recodificar. Só se algo mudou, grava o resultado em `storage_path` (RN15): uma vez por foto.
 // 5. Recodifica o original e gera a miniatura, em memória, e chama o provedor. Se ele FALHA, a foto volta
 //    à fila com espera crescente e nada é regravado; esgotados os envios
-//    (`privado.foto_tem_envio_disponivel`), vira `nao_publicada` com motivo `nao_analisada`.
+//    (`privado.foto_tem_envio_disponivel`), vira `nao_publicada` com motivo `nao_analisada`. Com nova análise
+//    pedida, ela não é encerrada: sai da fila e espera uma pessoa.
 // 6. Com o veredito guardado no banco, grava a miniatura (`perfil/<midia_id>_thumb.jpg`), depois o original,
 //    e só então marca `aprovada`. Se o Storage falhar aqui, a próxima rodada refaz só a gravação.
 //
@@ -596,6 +597,8 @@ export interface MidiaModeracao {
   storage_path: string;
   estado: string;
   veredito: VereditoGuardado | null;
+  /** Trocada com denúncia aberta: está `removida` para a pessoa, e os arquivos ficam até o caso fechar. */
+  guardada?: boolean;
 }
 
 export type ReservaChamada = "ok" | "teto_mensal" | "limite_foto" | "parada" | "em_andamento" | "esgotada";
@@ -623,7 +626,7 @@ export type SqlTag = (
 
 /**
  * Chama `privado.reservar_envio_da_foto`: confere a chave, o teto do mês e os envios da foto, grava o
- * consumo e marca o aviso, tudo na mesma transação. Em `esgotada`, o banco já encerrou a foto.
+ * consumo e marca o aviso, tudo na mesma transação. Em `esgotada`, o banco já tirou a foto da fila.
  */
 export async function reservarViaFuncao(
   sql: SqlTag,
@@ -689,7 +692,7 @@ export async function confirmarAvisoViaFuncao(
 export interface ResultadoFalha {
   parada: boolean;
   avisar: boolean;
-  /** Os envios da foto se esgotaram: ela virou `nao_publicada` e saiu da fila. */
+  /** Os envios da foto se esgotaram e ela saiu da fila: virou `nao_publicada` ou, com nova análise, espera uma pessoa. */
   encerrada: boolean;
 }
 
@@ -844,7 +847,7 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
     },
     async obterMidia(id) {
       const res = await sql`
-        select m.id::text as id, m.storage_path, m.estado, v.aprovada, v.hash_entrada, v.hash_saida
+        select m.id::text as id, m.storage_path, m.estado, m.guardada_pelo_caso, v.aprovada, v.hash_entrada, v.hash_saida
           from privado.midia m
           left join privado.moderacao_veredito v on v.midia_id = m.id
          where m.id = ${id}::uuid
@@ -854,6 +857,7 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
         id: String(res[0].id),
         storage_path: String(res[0].storage_path),
         estado: String(res[0].estado),
+        guardada: res[0].guardada_pelo_caso === true,
         veredito: res[0].hash_entrada === null ? null : {
           aprovada: res[0].aprovada === true,
           hashEntrada: String(res[0].hash_entrada),
@@ -1031,6 +1035,11 @@ async function gravarObjeto(ctx: ContextoStorage, caminho: string, bytes: Uint8A
     throw new FalhaTransitoria("storage_upload", resp.status, "storage");
   }
   await resp.body?.cancel().catch(() => {});
+}
+
+/** A foto que saiu não fica com arquivo; a guardada por um caso fica. */
+function apagaOQueFoiGravado(atual: MidiaModeracao | null): boolean {
+  return !atual || (atual.estado === "removida" && !atual.guardada) || atual.estado === "expurgada";
 }
 
 async function removerObjetoMelhorEsforco(ctx: ContextoStorage, caminho: string): Promise<void> {
@@ -1250,7 +1259,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       if (!mudou) {
         // Se a foto foi removida pelo titular ou expurgada, limpa o que foi gravado
         const atual = await sqlClient.obterMidia(msg.midia_id);
-        if (!atual || atual.estado === "removida" || atual.estado === "expurgada") {
+        if (apagaOQueFoiGravado(atual)) {
           for (const caminho of objetosParaLimpar) await removerObjetoMelhorEsforco(ctx, caminho);
         }
         await sairDaFila(msg.msg_id);
@@ -1260,9 +1269,11 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return "recusada";
     };
 
-    const avisarEsgotada = (midiaId: string): Desfecho => {
-      alerta({ evento: "moderacao_esgotada_nao_publicada", provedor: provedor.nome, midia_id: midiaId });
-      return "nao_publicada";
+    const avisarEsgotada = (msg: MensagemModeracao): Desfecho => {
+      // Com nova análise pedida, o banco não encerra a foto.
+      const evento = msg.reanalise ? "moderacao_esgotada_espera_pessoa" : "moderacao_esgotada_nao_publicada";
+      alerta({ evento, provedor: provedor.nome, midia_id: msg.midia_id });
+      return msg.reanalise ? "ignorada" : "nao_publicada";
     };
 
     const avisarParada = (configuracao: boolean, status: number): void =>
@@ -1323,7 +1334,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         }
       }
       if (reserva === "em_espera") throw new LoteInterrompido(false);
-      if (reserva === "esgotada") return avisarEsgotada(msg.midia_id);
+      if (reserva === "esgotada") return avisarEsgotada(msg);
       // Outra execução espera a resposta do provedor para esta mesma foto.
       if (reserva === "em_andamento") throw new FalhaTransitoria("envio_em_andamento", 0);
       if (reserva === "teto_mensal") {
@@ -1439,7 +1450,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         } catch (err) {
           // O envio ao provedor foi iniciado e consome a saída/teto de forma irreversível (achado 1 do Lince Codex).
           const status = err instanceof ErroProvedor ? err.status : 0;
-          if (await registrarFalha(msg, status)) return avisarEsgotada(midia.id);
+          if (await registrarFalha(msg, status)) return avisarEsgotada(msg);
           throw new FalhaTransitoria("provedor_indisponivel", status);
         }
         // Se não registrar, o veredito vale nesta rodada; só se perde se o Storage também falhar agora.
@@ -1462,7 +1473,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       if (!mudou) {
         // Se a foto já estiver aprovada por worker concorrente, não apaga os objetos válidos (achado 4 do Lince Codex)
         const atual = await sqlClient.obterMidia(midia.id);
-        if (!atual || atual.estado === "removida" || atual.estado === "expurgada") {
+        if (apagaOQueFoiGravado(atual)) {
           for (const caminho of gravados) await removerObjetoMelhorEsforco(ctx, caminho);
         }
         await sairDaFila(msg.msg_id);

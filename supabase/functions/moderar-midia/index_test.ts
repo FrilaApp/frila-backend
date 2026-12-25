@@ -502,6 +502,7 @@ interface MidiaFake {
   estado: string;
   motivo_codigo: string | null;
   motivo_recusa: string | null;
+  guardada?: boolean;
 }
 
 type FalhaStorage = number | "rede" | undefined;
@@ -634,10 +635,12 @@ function separarSonda(mundo: Mundo, p: ProvedorModeracao): ProvedorModeracao {
   };
 }
 
-/** Mesma regra de privado.encerrar_foto_sem_analise. */
+/** Mesma regra de privado.encerrar_foto_sem_analise. Aqui `reanalise` faz o papel de `nova_analise_pedida_em`. */
 function encerrarFake(mundo: Mundo, msg: MensagemModeracao): void {
   const m = mundo.midias.get(msg.midia_id);
-  if (m?.estado === "em_analise") Object.assign(m, { estado: "nao_publicada", motivo_recusa: "nao_analisada", motivo_codigo: "envios_esgotados" });
+  if (m?.estado === "em_analise" && !msg.reanalise) {
+    Object.assign(m, { estado: "nao_publicada", motivo_recusa: "nao_analisada", motivo_codigo: "envios_esgotados" });
+  }
   mundo.removidosDaFila.push(msg.msg_id);
 }
 
@@ -795,7 +798,9 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
       obterMidia: (id) => {
         if (quebrar(mundo, "obterMidia")) return Promise.reject(new Error("banco fora"));
         const m = mundo.midias.get(id);
-        return Promise.resolve(m ? { id: m.id, storage_path: m.storage_path, estado: m.estado, veredito: mundo.vereditos.get(id) ?? null } : null);
+        return Promise.resolve(
+          m ? { id: m.id, storage_path: m.storage_path, estado: m.estado, guardada: m.guardada, veredito: mundo.vereditos.get(id) ?? null } : null,
+        );
       },
       marcarAprovada: (id) => {
         if (quebrar(mundo, "marcarAprovada")) return Promise.reject(new Error("banco fora"));
@@ -1169,6 +1174,22 @@ Deno.test("handler: remoção durante a análise também limpa o que a recusa po
   await rodar(criarDeps(mundo, { provedor }));
   assertEquals(mundo.midias.get(MIDIA_1)?.estado, "removida");
   assertFalse(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`));
+});
+
+Deno.test("handler: a foto trocada com denúncia aberta não perde o arquivo quando a análise antiga responde depois", async () => {
+  for (const aprovada of [true, false]) {
+    const mundo = novoMundo();
+    semear(mundo, MIDIA_1, IMAGEM_BOA);
+    // A troca acontece enquanto o provedor pensa: para a pessoa a foto saiu, e o arquivo fica por causa do caso.
+    const provedor = provedorMock(mundo, () => {
+      Object.assign(mundo.midias.get(MIDIA_1)!, { estado: "removida", guardada: true });
+      return aprovada;
+    });
+    const { corpo } = await rodar(criarDeps(mundo, { provedor }));
+    assertEquals([corpo.aprovadas, corpo.recusadas, corpo.ignoradas], [0, 0, 1]);
+    assertEquals(mundo.midias.get(MIDIA_1)?.estado, "removida");
+    assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`), "o original ficou");
+  }
 });
 
 Deno.test("handler: processa várias mensagens do lote de forma independente", async () => {
@@ -1726,7 +1747,8 @@ Deno.test("limite por foto: pedido de reanálise libera exatamente 1 chamada ext
   mundo.removidosDaFila = [];
   const { corpo: terceira } = await rodar(criarDeps(mundo, { provedor }));
   assertEquals(mundo.chamadasProvedor, 2);
-  assertEquals(terceira.nao_publicadas, 1);
+  // Com a nova análise pedida, a foto sai da fila e espera uma pessoa.
+  assertEquals([terceira.nao_publicadas, mundo.midias.get(MIDIA_1)?.estado, mundo.removidosDaFila.length], [0, "em_analise", 1]);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -2104,7 +2126,7 @@ Deno.test("#433: reanalise=true nunca dá uma terceira consulta, e a segunda rec
   semear(mundo, MIDIA_1, IMAGEM_BOA, { reanalise: true });
   await rodar(criarDeps(mundo, { provedor }));
   assertEquals(mundo.chamadasProvedor, 2, "a nova análise dá um envio só");
-  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "nao_publicada");
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise");
 });
 
 // ---------------------------------------------------------------------------------------
@@ -2554,24 +2576,29 @@ Deno.test("nova análise: um envio extra depois dos três que falharam, e nunca 
     pedir();
     const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo, falha ? "falha" : () => false) }));
     assertEquals(mundo.chamadasProvedor, 4);
-    assertEquals(mundo.midias.get(MIDIA_1)?.estado, falha ? "nao_publicada" : "recusada");
-    assertEquals(corpo.nao_publicadas, falha ? 1 : 0);
+    assertEquals(mundo.midias.get(MIDIA_1)?.estado, falha ? "em_analise" : "recusada");
+    assertEquals(corpo.nao_publicadas, 0);
     assertEquals(mundo.esperas.size, 0, "o envio extra não ganha nova tentativa");
 
     pedir();
     await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }));
     assertEquals(mundo.chamadasProvedor, 4);
-    assertEquals(mundo.midias.get(MIDIA_1)?.estado, "nao_publicada");
+    assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise");
   }
 });
 
-Deno.test("nova análise: foto anterior a esta versão ganha o envio extra e, se ele falha, é encerrada", async () => {
+Deno.test("nova análise: foto anterior a esta versão ganha o envio extra e, se ele falha, espera uma pessoa", async () => {
   const mundo = novoMundo();
   semear(mundo, MIDIA_1, IMAGEM_BOA, { reanalise: true });
   mundo.reservas.push({ midia_id: MIDIA_1, provedor: "mock", mes: "2026-10", antiga: true });
-  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo, "falha") }));
+  const { corpo } = await rodar(criarDeps(mundo, { provedor: provedorMock(mundo, "falha") }));
   assertEquals(mundo.chamadasProvedor, 1);
-  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "nao_publicada");
+  // Sai da fila sem ser encerrada, e o registro não diz que ela virou nao_publicada.
+  assertEquals(mundo.midias.get(MIDIA_1)?.estado, "em_analise");
+  assertEquals([corpo.nao_publicadas, mundo.removidosDaFila.length], [0, 1]);
+  assertEquals(mundo.alertas.filter((a) => String(a.evento).startsWith("moderacao_esgotada")).map((a) => a.evento), [
+    "moderacao_esgotada_espera_pessoa",
+  ]);
 });
 
 // ---------------------------------------------------------------------------------------

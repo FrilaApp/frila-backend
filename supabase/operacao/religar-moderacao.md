@@ -1,6 +1,6 @@
 # Parar e religar a moderação de fotos
 
-A moderação nasce **parada** e só religa por decisão de uma pessoa. Parada, as fotos ficam em análise e na fila, e nada é publicado. Uma foto em segunda análise pedida pelo titular continua com o prazo de 24 h e pode ser apagada durante a parada.
+A moderação nasce **parada** e só religa por decisão de uma pessoa. Parada, as fotos ficam em análise e na fila, e nada é publicado. Uma foto em segunda análise pedida pelo titular não é apagada durante a parada: ela espera a resposta.
 
 **Ver o estado**
 
@@ -57,9 +57,22 @@ No Prod, só com o **OK do JP na hora**. Faça no dia de religar, e não antes: 
    select privado.encerrar_fotos_presas(array['<id>', '<id>']::uuid[]);
    ```
 
-As fotos viram `nao_publicada`, com motivo `nao_analisada`. A função exige a moderação parada e recusa foto que não esteja em análise, que ainda possa ser enviada, que tenha envio em andamento ou que já tenha veredito.
+As fotos viram `nao_publicada`, com motivo `nao_analisada`. A função exige a moderação parada e recusa foto que não esteja em análise, que ainda possa ser enviada, que tenha envio em andamento, que já tenha veredito ou que espere uma pessoa (abaixo).
 
 O teste segue a mesma trava da moderação: o provedor `local` serve na pilha local e no DEV com `MODERACAO_PERMITE_LOCAL=1`, e **nunca no Prod**.
+
+**Fotos que esperam uma pessoa**
+
+Com nova análise pedida, a foto não é apagada nem encerrada enquanto não houver resposta. A equipe recebe um alerta com 24 horas de espera, contadas do pedido (`nova_analise_24h`), e outro no 5º dia (`nova_analise_5_dias`). Aos 7 dias corridos, ou antes, se a nova análise automática falhar, a foto não vai mais ao provedor e quem decide é uma pessoa; passados os 7 dias, o alerta `nova_analise_espera_pessoa` se repete uma vez por dia. Ela segue escondida.
+
+Quais são, só leitura, sem copiar ID para fora:
+
+```sql
+select id, nova_analise_pedida_em from privado.midia
+ where estado = 'em_analise' and nova_analise_pedida_em is not null order by 2;
+```
+
+Sem decisão, o arquivo só é apagado se a própria pessoa apagar a foto ou mandar outra no lugar, se a conta for excluída ou se a casa ficar sem membros. A de denúncia aberta ou caso separado que foi trocada fica guardada até o caso fechar. Recusada de novo, ele sai 24 horas depois da segunda decisão.
 
 **Parar à mão:** `select privado.parar_moderacao();`
 
