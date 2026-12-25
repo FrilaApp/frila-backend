@@ -50,16 +50,16 @@ begin
   if md5(pg_get_functiondef('privado.ma_fe_no_arquivo(uuid)'::regprocedure)) <> '0c38e04f3ba042e363187d81c76f3481' then
     raise exception 'voltar_ma_fe_desfeita: privado.ma_fe_no_arquivo não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.decisoes_sobre_conteudo(uuid)'::regprocedure)) <> 'e853dedab9b087174df3647695426c98' then
+  if md5(pg_get_functiondef('privado.decisoes_sobre_conteudo(uuid)'::regprocedure)) <> 'ee51c03516283eed5ebc97fc7c7df7eb' then
     raise exception 'voltar_ma_fe_desfeita: privado.decisoes_sobre_conteudo não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.decisoes_da_denuncia(uuid)'::regprocedure)) <> '5592de1141b96c3ae65b9dd51ef920cf' then
+  if md5(pg_get_functiondef('privado.decisoes_da_denuncia(uuid)'::regprocedure)) <> '8c618f123a2c4700b9fd0558d0b7e138' then
     raise exception 'voltar_ma_fe_desfeita: privado.decisoes_da_denuncia não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.marcar_fora_do_arquivo(uuid)'::regprocedure)) <> 'b798ebd68bdd44f77e1950375d77b176' then
     raise exception 'voltar_ma_fe_desfeita: privado.marcar_fora_do_arquivo não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure)) <> '370d342f27350b1892265d4ac1be77f3' then
+  if md5(pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure)) <> 'e6d4eaccf704ba6ac4c72bd2e3e2b765' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_gravar_regra não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.aplicar_ma_fe(uuid,text,uuid,boolean)'::regprocedure)) <> '9da5101082cc2549085cd98dcf89cdfb' then
@@ -68,17 +68,14 @@ begin
   if md5(pg_get_functiondef('privado.operacao_separar_denuncia(uuid,text,uuid,boolean)'::regprocedure)) <> 'd3477239a05aad773aee0889ea11d5a3' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_separar_denuncia não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> '1f719b14e640fc6a927a4783b6715cca' then
+  if md5(pg_get_functiondef('privado.operacao_liberar_com_regra(uuid,text,uuid,text)'::regprocedure)) <> '3d8d6011ba75b22d26ac4416260f91b7' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_liberar_com_regra não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)'::regprocedure)) <> '1c2aedffac6be0725ae69a55919592af' then
+  if md5(pg_get_functiondef('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)'::regprocedure)) <> 'e03525210f6a9356cdff3b091631e620' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_corrigir_classificacao não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.operacao_classificar_foto(uuid,text,uuid)'::regprocedure)) <> 'f9fb844f8de69a564063d334c234c5f5' then
+  if md5(pg_get_functiondef('privado.operacao_classificar_foto(uuid,text,uuid)'::regprocedure)) <> '8fbbec780938cb5ed5248d1728491bfe' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_classificar_foto não está como a 20261224321000 deixou';
-  end if;
-  if md5(pg_get_functiondef('privado.recusar_troca_de_crianca(text,text)'::regprocedure)) <> '2b1bd2b1330dc882e2682026d3d2d1c6' then
-    raise exception 'voltar_ma_fe_desfeita: privado.recusar_troca_de_crianca não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.recusar_regra_sem_denuncia()'::regprocedure)) <> 'c676bcea4d9b4bd801623eebdffe75e2' then
     raise exception 'voltar_ma_fe_desfeita: privado.recusar_regra_sem_denuncia não está como a 20261224321000 deixou';
@@ -98,10 +95,10 @@ begin
   if md5(pg_get_functiondef('privado.anotar_retirada_da_equipe()'::regprocedure)) <> 'aefc16fd624e7662de5ca0c5077b277b' then
     raise exception 'voltar_ma_fe_desfeita: privado.anotar_retirada_da_equipe não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.anotar_classificacao_da_decisao()'::regprocedure)) <> '2cce0c7c64688ca5e699b0d9b9045932' then
+  if md5(pg_get_functiondef('privado.anotar_classificacao_da_decisao()'::regprocedure)) <> 'bf646eccf3bfb9eb388318d034b09756' then
     raise exception 'voltar_ma_fe_desfeita: privado.anotar_classificacao_da_decisao não está como a 20261224321000 deixou';
   end if;
-  if md5(pg_get_functiondef('privado.anotar_classificacao_da_foto()'::regprocedure)) <> 'eeb8cfcb671e3a16afa2e33f43e53848' then
+  if md5(pg_get_functiondef('privado.anotar_classificacao_da_foto()'::regprocedure)) <> '31aa30e84015671fbf239bb3fa7ffebd' then
     raise exception 'voltar_ma_fe_desfeita: privado.anotar_classificacao_da_foto não está como a 20261224321000 deixou';
   end if;
   if md5(pg_get_functiondef('privado.marcar_conteudo_fora(text,uuid)'::regprocedure)) <> 'f9c14e5be2dffb7cd765cb87433912a8' then
@@ -124,6 +121,9 @@ begin
   end if;
   if md5(pg_get_functiondef('privado.conteudo_da_denuncia(uuid)'::regprocedure)) <> '5a6ab555fb4455363a67653199f3eb65' then
     raise exception 'voltar_ma_fe_desfeita: privado.conteudo_da_denuncia não está como a 20261224321000 deixou';
+  end if;
+  if md5(pg_get_functiondef('privado.recusar_troca_de_classificacao()'::regprocedure)) <> '8da12eb57c9f7f0473c541eb738d094b' then
+    raise exception 'voltar_ma_fe_desfeita: privado.recusar_troca_de_classificacao não está como a 20261224321000 deixou';
   end if;
   -- O aviso fixo e o vigia: só o pedaço desta migração, porque outra pode ter mexido noutra parte.
   v_def := pg_get_functiondef('privado.meus_dados(uuid)'::regprocedure);
@@ -200,6 +200,8 @@ begin
 $x$, $x$  v_o      public.ocorrencia%rowtype;
 begin
 $x$);
+  drop trigger classificacao_da_retirada_fixa on privado.classificacao_da_retirada;
+  drop trigger regra_da_decisao_fixa on privado.regra_da_decisao;
   drop trigger decisao_da_foto_classificacao on privado.decisao_da_foto;
   drop trigger decisao_da_foto_classificacao_sai on privado.decisao_da_foto;
   drop trigger conteudo_escondido_classificacao on privado.conteudo_escondido;
@@ -287,6 +289,7 @@ AS $function$
   )
   select coalesce(jsonb_agg(l.texto order by l.em, l.texto), '[]'::jsonb) from (select x.em, x.texto from linha x union all select m.em, m.texto from privado.ma_fe_no_arquivo(p_usuario) m) l
 $function$$antiga$;
+  drop function privado.decisoes_da_denuncia(uuid);
   execute $antiga$CREATE OR REPLACE FUNCTION privado.decisoes_da_denuncia(p_usuario uuid)
  RETURNS TABLE(referencia uuid, situacao text, em timestamp with time zone, regra text)
  LANGUAGE sql
@@ -303,6 +306,8 @@ AS $function$
      and not privado.conteudo_separado(e.id)
      and not e.fora_do_arquivo and e.decidido_em > privado.agora() - interval '5 years'
 $function$$antiga$;
+  comment on function privado.decisoes_da_denuncia(uuid) is $x$Encaixe de privado.decisoes_sobre_conteudo: os fatos da denúncia urgente que atingiram o conteúdo do titular, com a regra que a equipe gravou. Vazia até a decisão da denúncia chegar ao banco.$x$;
+  revoke all on function privado.decisoes_da_denuncia(uuid) from public, anon, authenticated, service_role;
   execute $antiga$CREATE OR REPLACE FUNCTION privado.marcar_fora_do_arquivo(p_ocorrencia uuid)
  RETURNS void
  LANGUAGE sql
@@ -347,7 +352,6 @@ end $function$$antiga$;
   drop function privado.operacao_liberar_com_regra(uuid,text,uuid,text);
   drop function privado.operacao_corrigir_classificacao(uuid,text,text,uuid);
   drop function privado.operacao_classificar_foto(uuid,text,uuid);
-  drop function privado.recusar_troca_de_crianca(text,text);
   drop function privado.recusar_regra_sem_denuncia();
   drop function privado.retiradas_sem_classificar();
   drop function privado.classificar_o_que_ja_existe();
@@ -363,6 +367,7 @@ end $function$$antiga$;
   drop function privado.conteudo_com_caso_separado(text,uuid);
   drop function privado.vaga_da_retirada(uuid);
   drop function privado.conteudo_da_denuncia(uuid);
+  drop function privado.recusar_troca_de_classificacao();
   drop table privado.classificacao_da_retirada;
   delete from privado.regra_da_decisao where regra in ('pendente', 'termos');
   alter table privado.regra_da_decisao alter column gravada_por set not null;

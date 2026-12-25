@@ -9,7 +9,7 @@
 #   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
 #   ./scripts/moderar.sh tirar-do-arquivo <ocorrencia> <operador>
 #   ./scripts/moderar.sh classificar-foto <foto> <operador> <regra|termos|fora>
-#   ./scripts/moderar.sh corrigir-classificacao <foto ou conteúdo> <operador> <regra> <motivo…>
+#   ./scripts/moderar.sh corrigir-classificacao <foto, conteúdo ou ocorrência da retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -48,7 +48,10 @@
 #
 # `separar` tira do caminho comum o caso com criança ou adolescente: quem publicou não recebe nada, e a decisão segue o roteiro próprio.
 # `liberar` diz que alguém olhou e não é esse caso: a denúncia segue o caminho comum, e o aviso a quem publicou, se estava segurado, sai.
-# Pede a escolha: a classificação do que foi retirado, ou `sem-retirada`, aceito só quando nada saiu do ar.
+# Pede a escolha: a classificação do que foi retirado, ou `sem-retirada`, aceito só quando nada saiu do ar. Caso que não está
+# separado é recusado, salvo para soltar o aviso segurado.
+#
+# Classificação gravada não se troca por `regra`, `classificar-foto`, `liberar` nem `retirar`: só por `corrigir-classificacao`.
 #
 # `ma-fe` registra que uma pessoa da equipe reconheceu a má-fé de uma denúncia já analisada. Denúncia que não se confirmou, ou que se
 # repetiu, não é má-fé por isso. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sair do ar sozinha; imagem

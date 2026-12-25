@@ -224,7 +224,11 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 | `termos` | (a frase da seção 8 dos Termos de Uso, quando nenhuma regra acima serve) |
 
-Foto retirada sem denúncia se classifica pela própria foto: `./scripts/moderar.sh classificar-foto <foto> <operador> <regra|termos|fora>`. Foto retirada de novo, depois de ter voltado, volta a `pendente`. `crianca` é a exceção: uma vez gravada, só `corrigir-classificacao <foto> <operador> <regra> "<motivo>"` a troca, e fica registrado.
+Foto retirada sem denúncia se classifica pela própria foto: `./scripts/moderar.sh classificar-foto <foto> <operador> <regra|termos|fora>`. Foto retirada de novo, depois de ter voltado, volta a `pendente`, menos a que é `crianca`.
+
+**Classificação gravada não se troca** por `regra`, `classificar-foto`, `liberar` nem `retirar`: o servidor recusa (`so_por_correcao`). Se estiver errada: `./scripts/moderar.sh corrigir-classificacao <foto, conteúdo ou ocorrência da retirada> <operador> <regra> "<motivo>"`, que fica registrado. Caso separado primeiro se libera, repetindo a classificação que já tem, e depois se corrige.
+
+**Liberar** só vale para caso separado, ou para soltar o aviso segurado com `sem-retirada`. Nos outros, o servidor recusa (`caso_nao_separado`) e nada muda.
 
 `termos` é uma escolha, e não o padrão: a seção 8 não fala de nudez, de dado de contato nem de crianças. O alerta `retirada_sem_classificar`, uma vez por dia, diz quantas retiradas esperam. Retirada antiga se classifica uma a uma, depois de olhar o motivo guardado no registro, nunca em lote; se ele não disser, responda a quem perguntar que não há esse detalhe, sem deduzir.
 

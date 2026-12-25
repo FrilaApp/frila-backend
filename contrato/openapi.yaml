@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.143
+  version: 0.2.144
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,11 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.144, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`pedir_nova_analise_midia`:** com o pedido feito, a foto espera a resposta, e nada é apagado por demora.
+    - **`confirmar_upload_midia`:** outra foto troca a que espera uma nova análise pedida pela pessoa, em vez de ser recusada.
+    - **`MeusDados.decisoes`:** a retirada só aparece depois que a equipe a classifica.
 
     **Versão 0.2.143, de 24/12/2026.** Só texto: nenhum campo, código ou resposta muda, e nenhum app antigo precisa mudar.
     - **`parece_menor` também na denúncia de foto de perfil, por qualquer motivo.** O app faz a mesma pergunta, com a mesma ajuda, sempre
@@ -3403,7 +3408,12 @@ paths:
         0.2.54. Confere que o arquivo chegou ao bucket (`422 evidencia_incompleta`, como na RN14), o
         tipo pelo cabeçalho do arquivo e a ausência de EXIF (`422 midia_invalida`, `formato` ou
         `metadados`). Passou, a mídia vai a `em_analise` e a análise automática é **enfileirada**; a
-        resposta não espera a análise e nada é publicado antes da decisão. As verificações do servidor
+        resposta não espera a análise e nada é publicado antes da decisão.
+        Cada titular tem uma foto em análise por vez: enquanto a primeira conferência não termina,
+        confirmar outra é `422 midia_invalida` (`limite_atingido`). Se a que está em análise espera uma
+        nova análise pedida pela pessoa, confirmar outra troca a pendente: o pedido antigo se encerra, a
+        foto antiga sai como qualquer foto trocada e a nova entra na conferência (0.2.144).
+        As verificações do servidor
         (tipo real pelos bytes, tamanho, dimensões, recodificação sem EXIF) valem para o original, e a
         miniatura é gerada pelo servidor a partir dele; nunca vem do cliente.
         Idempotente: confirmar de novo devolve o estado atual.
@@ -3523,10 +3533,12 @@ paths:
         0.2.54. Uma vez por foto, para mídia `recusada` ou `nao_publicada`: volta a `em_analise` e a
         análise automática é refeita uma vez. Repetir o pedido da mesma foto não gera outra
         análise e devolve o estado atual. Mídia em outro estado é `409 midia_indisponivel`
-        (`estado_invalido`). Só enquanto o arquivo ainda existe: depois do expurgo da recusada (até
-        24 h, RN14) é `409 midia_indisponivel` (`expurgada`), e o app orienta enviar outra foto. O
-        pedido **não** estende a retenção do arquivo. Depois disso, o caminho é o e-mail do suporte,
-        sem prazo prometido; o app não promete revisão por pessoa.
+        (`estado_invalido`). Só enquanto o arquivo ainda existe: depois do expurgo da recusada (24 h
+        depois da recusa, na rotina horária) é `409 midia_indisponivel` (`expurgada`), e o app orienta
+        enviar outra foto. Com o pedido feito, o arquivo é guardado até a resposta: recusa mantida, ele
+        é apagado 24 h depois da segunda decisão; aprovada, segue o prazo das outras fotos. Se a nova
+        análise automática não sair em até 7 dias, uma pessoa da equipe decide; nada é apagado por
+        demora (0.2.144). Depois do expurgo, o caminho é o e-mail do suporte, sem prazo prometido.
       x-requisitos: [RN37, RN46]
       requestBody:
         required: true
@@ -11598,7 +11610,7 @@ components:
             - "Conteúdo retirado em DD/MM/AAAA, porque as Regras da Comunidade [regra]. Você pode contestar." A regra é a que a
               equipe gravou ao decidir.
             - "Conteúdo retirado em DD/MM/AAAA, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."
-              Quando não há regra gravada.
+              Quando a equipe classifica a retirada como regra de conduta. Retirada que ninguém classificou não aparece no arquivo (0.2.144).
             - "Conteúdo voltou a aparecer em DD/MM/AAAA." Só depois de uma retirada desfeita.
             - "Em DD/MM/AAAA, a equipe concluiu que a sua denúncia de protocolo [número] foi feita de má-fé. Motivo: [motivo]."
               0.2.143. A decisão desfeita não aparece.

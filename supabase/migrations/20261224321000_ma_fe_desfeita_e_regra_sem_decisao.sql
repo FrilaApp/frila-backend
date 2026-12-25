@@ -13,7 +13,9 @@
 --     a equipe. A seção 8 nunca é o padrão.
 --   * Enquanto houver denúncia separada daquele conteúdo, ele fica fora do arquivo e não se classifica avulso. Liberar o caso
 --     pede, na mesma transação, a classificação ou `sem-retirada`, aceito só quando não há retirada.
---   * `crianca` só se troca por privado.operacao_corrigir_classificacao, com motivo e registro.
+--   * Classificação gravada não se troca, por comando nenhum: a tabela recusa. Só privado.operacao_corrigir_classificacao, com
+--     motivo e registro, e a retirada nova, que volta a `pendente` (menos `crianca`).
+--   * Liberar só classifica quando o caso estava mesmo separado, conferido sob trava.
 --   * A separação e o "tirar do arquivo" também ficam guardados na retirada.
 --   * O que já existe nasce com a classificação que tinha ou `pendente`: nada é decidido em lote.
 --   * O aviso fixo do arquivo passa a dizer que pode faltar decisão da equipe. É o mesmo para todas as contas, haja ou não
@@ -98,6 +100,24 @@ comment on table privado.classificacao_da_retirada is
   'A classificação de um conteúdo retirado, lida no arquivo dos dados de quem publicou: pendente, termos (seção 8) ou a regra. fora: não sai no arquivo. Não depende de a denúncia existir. A vaga que a equipe tirou é classificada em privado.regra_da_decisao, na ocorrência da retirada.';
 alter table privado.classificacao_da_retirada enable row level security;
 revoke all on privado.classificacao_da_retirada from public, anon, authenticated, service_role;
+
+-- Classificação gravada não se troca, venha o comando de onde vier. Passam só a correção e a retirada nova, e quem faz uma das
+-- duas diz isso numa variável da transação. `crianca` nem na retirada nova.
+create function privado.recusar_troca_de_classificacao()
+returns trigger language plpgsql set search_path to '' as $$
+declare
+  v_troca text := coalesce(current_setting('frila.troca_de_classificacao', true), '');
+begin
+  if old.regra <> 'pendente' and new.regra <> old.regra
+     and v_troca <> 'correcao' and not (v_troca = 'retirada_nova' and old.regra <> 'crianca') then
+    perform public.erro(409, 'so_por_correcao', 'regra');
+  end if;
+  return new;
+end $$;
+create trigger classificacao_da_retirada_fixa before update of regra on privado.classificacao_da_retirada
+  for each row execute function privado.recusar_troca_de_classificacao();
+create trigger regra_da_decisao_fixa before update of regra on privado.regra_da_decisao
+  for each row execute function privado.recusar_troca_de_classificacao();
 
 -- O conteúdo de uma denúncia: o que ela escondeu; senão, a foto ou a vaga que ela aponta.
 create function privado.conteudo_da_denuncia(p_ocorrencia uuid)
@@ -192,11 +212,13 @@ begin
     on conflict on constraint classificacao_da_retirada_pkey do nothing;
     return null;
   end if;
+  perform set_config('frila.troca_de_classificacao', 'retirada_nova', true);
   insert into privado.classificacao_da_retirada as c (conteudo, referencia) values ('foto_perfil', new.midia_id)
   on conflict on constraint classificacao_da_retirada_pkey do update
     set regra = 'pendente', gravada_por = null, gravada_em = privado.agora()
     where c.regra <> 'crianca'
       and (select f.situacao from privado.decisao_da_foto f where f.midia_id = new.midia_id and f.id < new.id order by f.id desc limit 1) = 'voltou';
+  perform set_config('frila.troca_de_classificacao', '', true);
   return null;
 end $$;
 create trigger decisao_da_foto_classificacao after insert on privado.decisao_da_foto
@@ -205,11 +227,14 @@ create trigger decisao_da_foto_classificacao after insert on privado.decisao_da_
 create function privado.anotar_classificacao_da_decisao()
 returns trigger language plpgsql security definer set search_path to '' as $$
 begin
+  -- A decisão é uma retirada nova.
+  perform set_config('frila.troca_de_classificacao', 'retirada_nova', true);
   insert into privado.classificacao_da_retirada as c (conteudo, referencia, regra, gravada_por)
   values (new.conteudo, new.referencia, new.regra_aplicada, new.decidido_por)
   on conflict on constraint classificacao_da_retirada_pkey do update
     set regra = excluded.regra, gravada_por = excluded.gravada_por, gravada_em = privado.agora()
     where c.regra <> 'crianca';
+  perform set_config('frila.troca_de_classificacao', '', true);
   return null;
 end $$;
 create trigger conteudo_escondido_classificacao after insert or update of decisao on privado.conteudo_escondido
@@ -286,10 +311,12 @@ select privado.classificar_o_que_ja_existe();
 
 -- ── 3c. O arquivo ─────────────────────────────────────────────────────────────
 
-create or replace function privado.decisoes_da_denuncia(p_usuario uuid)
-returns table (referencia uuid, situacao text, em timestamptz, regra text)
+-- Passa a dizer também o tipo do conteúdo, para a junção com a classificação.
+drop function privado.decisoes_da_denuncia(uuid);
+create function privado.decisoes_da_denuncia(p_usuario uuid)
+returns table (referencia uuid, situacao text, em timestamptz, regra text, conteudo text)
 language sql stable security definer set search_path to '' as $$
-  select e.referencia, 'retirado', e.decidido_em, e.regra_aplicada
+  select e.referencia, 'retirado', e.decidido_em, e.regra_aplicada, e.conteudo
     from privado.conteudo_escondido e
    where e.decisao = 'retirar'
      and (privado.quem_publicou(e.conteudo, e.referencia) = p_usuario
@@ -299,6 +326,9 @@ language sql stable security definer set search_path to '' as $$
      and not privado.conteudo_com_caso_separado(e.conteudo, e.referencia)
      and not e.fora_do_arquivo and e.decidido_em > privado.agora() - interval '5 years'
 $$;
+comment on function privado.decisoes_da_denuncia(uuid) is
+  'As retiradas por denúncia do conteúdo do titular, que privado.decisoes_sobre_conteudo põe em frases.';
+revoke all on function privado.decisoes_da_denuncia(uuid) from public, anon, authenticated, service_role;
 
 -- Quantas retiradas esperam classificação.
 create function privado.retiradas_sem_classificar()
@@ -338,7 +368,7 @@ returns jsonb language sql stable security definer set search_path to '' as $$
     select d.em, d.situacao, c.regra
       from (select x.*, lag(x.situacao) over (partition by x.referencia order by x.em) as anterior
               from privado.decisoes_da_denuncia(p_usuario) x where x.situacao in ('retirado', 'voltou')) d
-      join privado.classificacao_da_retirada c on c.referencia = d.referencia and c.regra <> 'pendente' and not c.fora
+      join privado.classificacao_da_retirada c on c.conteudo = d.conteudo and c.referencia = d.referencia and c.regra <> 'pendente' and not c.fora
      where d.situacao = 'retirado' or d.anterior = 'retirado'
     union all
     select f.em, f.situacao, c.regra
@@ -378,15 +408,6 @@ begin
     detail  = json_build_object('status', 422, 'headers', json_build_object())::text;
 end $$;
 
--- `crianca` gravada só sai por correção.
-create function privado.recusar_troca_de_crianca(p_atual text, p_nova text)
-returns void language plpgsql set search_path to '' as $$
-begin
-  if p_atual = 'crianca' and p_nova <> 'crianca' then
-    perform public.erro(409, 'so_por_correcao', 'regra');
-  end if;
-end $$;
-
 create or replace function privado.operacao_gravar_regra(ocorrencia_id uuid, regra text, operador_id uuid)
 returns boolean language plpgsql security definer set search_path to '' as $$
 declare
@@ -412,7 +433,6 @@ begin
     if privado.conteudo_com_caso_separado('texto_vaga', privado.vaga_da_retirada(v_o.id)) then
       perform public.erro(409, 'falta_liberar_o_caso', 'regra');
     end if;
-    perform privado.recusar_troca_de_crianca((select r.regra from privado.regra_da_decisao r where r.ocorrencia_id = v_o.id), operacao_gravar_regra.regra);
     insert into privado.regra_da_decisao as r (ocorrencia_id, regra, gravada_por)
     values (v_o.id, operacao_gravar_regra.regra, operacao_gravar_regra.operador_id)
     on conflict on constraint regra_da_decisao_pkey do update
@@ -435,13 +455,11 @@ begin
      and not exists (select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.id and d.vista_em is not null) then
     perform public.erro(409, 'falta_liberar_o_caso', 'regra');
   end if;
-  perform privado.recusar_troca_de_crianca((select c.regra from privado.classificacao_da_retirada c
-                                             where c.conteudo = v_c.conteudo and c.referencia = v_c.referencia), operacao_gravar_regra.regra);
   perform privado.classificar_retirada(v_c.conteudo, v_c.referencia, operacao_gravar_regra.regra, operacao_gravar_regra.operador_id);
   return true;
 end $$;
 comment on function privado.operacao_gravar_regra(uuid, text, uuid) is
-  'Classifica uma retirada, pela denúncia ou pela ocorrência da equipe: uma chave de privado.regra_da_comunidade, ou termos (a seção 8 dos Termos). Recusa sem retirada, com caso separado e para trocar crianca. Só o service_role executa.';
+  'Classifica uma retirada pendente, pela denúncia ou pela ocorrência da equipe: uma chave de privado.regra_da_comunidade, ou termos (a seção 8 dos Termos). Recusa sem retirada, com caso separado e sobre classificação já gravada. Só o service_role executa.';
 
 -- A foto retirada sem denúncia não tem ocorrência: classifica-se pela foto. `fora` tira do arquivo.
 create function privado.operacao_classificar_foto(midia_id uuid, regra text, operador_id uuid)
@@ -474,8 +492,6 @@ begin
                       where o.midia_id = v_id and d.vista_em is not null) then
     perform privado.recusar_regra_sem_denuncia();
   end if;
-  perform privado.recusar_troca_de_crianca((select c.regra from privado.classificacao_da_retirada c
-                                             where c.conteudo = 'foto_perfil' and c.referencia = v_id), operacao_classificar_foto.regra);
   perform privado.classificar_retirada('foto_perfil', v_id, operacao_classificar_foto.regra, operacao_classificar_foto.operador_id);
   return true;
 end $$;
@@ -488,12 +504,23 @@ declare
   v_ref    uuid := operacao_corrigir_classificacao.referencia;
   v_motivo text := btrim(operacao_corrigir_classificacao.motivo);
   v_c      privado.classificacao_da_retirada%rowtype;
+  v_o      public.ocorrencia%rowtype;
+  v_atual  text;
 begin
+  -- A foto ou o conteúdo; senão, a ocorrência da retirada que a equipe fez.
   select * into v_c from privado.classificacao_da_retirada c where c.referencia = v_ref for update;
-  if not found then
-    perform public.erro(404, 'nao_encontrado', 'referencia');
+  if found then
+    v_atual := v_c.regra;
+    perform privado.operacao_exigir_operador(operacao_corrigir_classificacao.operador_id, privado.quem_publicou(v_c.conteudo, v_c.referencia));
+  else
+    select o.* into v_o from public.ocorrencia o
+     where o.id = v_ref and o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado';
+    if not found then
+      perform public.erro(404, 'nao_encontrado', 'referencia');
+    end if;
+    select r.regra into v_atual from privado.regra_da_decisao r where r.ocorrencia_id = v_ref for update;
+    perform privado.operacao_exigir_operador(operacao_corrigir_classificacao.operador_id, v_o.usuario_id);
   end if;
-  perform privado.operacao_exigir_operador(operacao_corrigir_classificacao.operador_id, privado.quem_publicou(v_c.conteudo, v_c.referencia));
   if v_motivo is null or length(v_motivo) < 10 then
     perform public.erro(422, 'justificativa_insuficiente');
   end if;
@@ -501,18 +528,35 @@ begin
       and privado.regra_da_comunidade(operacao_corrigir_classificacao.regra) is null) then
     perform public.erro(422, 'campo_invalido', 'regra');
   end if;
-  if privado.conteudo_com_caso_separado(v_c.conteudo, v_c.referencia) then
+  if v_o.id is not null and privado.conteudo_com_caso_separado('texto_vaga', privado.vaga_da_retirada(v_o.id))
+     or v_c.referencia is not null and privado.conteudo_com_caso_separado(v_c.conteudo, v_c.referencia) then
     perform public.erro(409, 'falta_liberar_o_caso', 'regra');
   end if;
-  perform privado.classificar_retirada(v_c.conteudo, v_c.referencia, operacao_corrigir_classificacao.regra, operacao_corrigir_classificacao.operador_id);
+  -- `crianca` só em denúncia que uma pessoa liberou.
+  if operacao_corrigir_classificacao.regra = 'crianca'
+     and not exists (select 1 from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+                      cross join lateral privado.conteudo_da_denuncia(o.id) x
+                      where x.conteudo = v_c.conteudo and x.referencia = v_c.referencia and d.vista_em is not null) then
+    perform privado.recusar_regra_sem_denuncia();
+  end if;
+
+  perform set_config('frila.troca_de_classificacao', 'correcao', true);
+  if v_c.referencia is not null then
+    perform privado.classificar_retirada(v_c.conteudo, v_c.referencia, operacao_corrigir_classificacao.regra, operacao_corrigir_classificacao.operador_id);
+  else
+    update privado.regra_da_decisao r
+       set regra = operacao_corrigir_classificacao.regra, gravada_por = operacao_corrigir_classificacao.operador_id, gravada_em = privado.agora()
+     where r.ocorrencia_id = v_ref;
+  end if;
+  perform set_config('frila.troca_de_classificacao', '', true);
   insert into public.ocorrencia (tipo, autor_id, motivo, criada_em, resolvido_em, resultado)
   values ('suporte', operacao_corrigir_classificacao.operador_id,
-          'Classificação corrigida de ' || v_c.regra || ' para ' || operacao_corrigir_classificacao.regra || ', conteúdo ' || v_c.referencia || ': ' || v_motivo,
+          'Classificação corrigida de ' || v_atual || ' para ' || operacao_corrigir_classificacao.regra || ', conteúdo ' || v_ref || ': ' || v_motivo,
           privado.agora(), privado.agora(), 'Registro interno da Equipe Frila.');
   return true;
 end $$;
 comment on function privado.operacao_corrigir_classificacao(uuid, text, text, uuid) is
-  'O único caminho que troca uma classificação crianca: pede motivo e deixa registro. referencia é a foto ou o conteúdo. Só o service_role executa.';
+  'O único caminho que troca uma classificação gravada: pede motivo e deixa registro. referencia é a foto, o conteúdo ou a ocorrência da retirada. Só o service_role executa.';
 
 create function privado.operacao_liberar_com_regra(ocorrencia_id uuid, justificativa text, operador_id uuid, regra text)
 returns jsonb language plpgsql security definer set search_path to '' as $$
@@ -520,8 +564,9 @@ declare
   v_id    uuid := operacao_liberar_com_regra.ocorrencia_id;
   v_regra text := nullif(btrim(operacao_liberar_com_regra.regra), '');
   v_c     record;
-  v_tem   boolean;
-  v_r     jsonb;
+  v_tem      boolean;
+  v_separado boolean;
+  v_r        jsonb;
 begin
   if v_regra is null then
     perform public.erro(422, 'campo_obrigatorio', 'regra');
@@ -529,15 +574,32 @@ begin
   if v_regra not in ('sem-retirada', 'termos') and privado.regra_da_comunidade(v_regra) is null then
     perform public.erro(422, 'campo_invalido', 'regra');
   end if;
-  perform set_config('frila.regra_na_liberacao', v_id::text, true);
-  v_r := privado.operacao_separar_denuncia(v_id, operacao_liberar_com_regra.justificativa, operacao_liberar_com_regra.operador_id, false);
-  perform set_config('frila.regra_na_liberacao', '', true);
+  if not exists (select 1 from public.ocorrencia o where o.id = v_id and o.tipo = 'denuncia') then
+    perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
+  end if;
+  perform privado.exigir_equipe_sem_relacao(operacao_liberar_com_regra.operador_id, v_id);
 
-  -- Daqui em diante, qualquer recusa desfaz a liberação junto.
+  -- Só há o que classificar se o caso está separado agora. A trava vem antes da pergunta, na ordem de quem separa e decide:
+  -- o conteúdo, depois a denúncia.
   select * into v_c from privado.conteudo_da_denuncia(v_id);
   if v_c.referencia is not null then
     perform privado.travar_conteudo(v_c.conteudo, v_c.referencia);
   end if;
+  perform 1 from public.ocorrencia o where o.id = v_id for no key update;
+  v_separado := privado.denuncia_separada(v_id);
+  -- Sem separação, o que se libera é só o aviso segurado a quem publicou, e nada se classifica.
+  if not v_separado and (v_regra <> 'sem-retirada' or not privado.aviso_segurado((select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = v_id))) then
+    perform public.erro(409, 'caso_nao_separado', 'ocorrencia_id');
+  end if;
+
+  perform set_config('frila.regra_na_liberacao', v_id::text, true);
+  v_r := privado.operacao_separar_denuncia(v_id, operacao_liberar_com_regra.justificativa, operacao_liberar_com_regra.operador_id, false);
+  perform set_config('frila.regra_na_liberacao', '', true);
+  if not v_separado then
+    return v_r || jsonb_build_object('regra', v_regra);
+  end if;
+
+  -- Daqui em diante, qualquer recusa desfaz a liberação junto, também a da classificação que já estava gravada.
   v_tem := v_c.referencia is not null and privado.ha_retirada(v_c.conteudo, v_c.referencia);
   if v_regra = 'sem-retirada' then
     if v_tem then
@@ -547,19 +609,18 @@ begin
     if not v_tem then
       perform public.erro(409, 'sem_retirada', 'regra');
     end if;
-    -- A desta liberação vale, mesmo que já houvesse outra.
     perform privado.classificar_retirada(v_c.conteudo, v_c.referencia, v_regra, operacao_liberar_com_regra.operador_id);
     if v_c.conteudo = 'texto_vaga' then
       update privado.regra_da_decisao r set regra = v_regra, gravada_por = operacao_liberar_com_regra.operador_id, gravada_em = privado.agora()
         from public.ocorrencia o
-       where o.id = r.ocorrencia_id and o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'
-         and privado.vaga_da_retirada(o.id) = v_c.referencia;
+       where r.regra = 'pendente' and o.id = r.ocorrencia_id and o.tipo = 'suporte'
+         and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado' and privado.vaga_da_retirada(o.id) = v_c.referencia;
     end if;
   end if;
   return v_r || jsonb_build_object('regra', v_regra);
 end $$;
 comment on function privado.operacao_liberar_com_regra(uuid, text, uuid, text) is
-  'Libera o caso separado com uma escolha explícita na mesma transação: a classificação da retirada, ou sem-retirada, aceita só quando não há retirada. Recusada a escolha, nada muda. Só o service_role executa.';
+  'Libera o caso separado com uma escolha explícita na mesma transação: a classificação da retirada, ou sem-retirada, aceita só quando não há retirada. Recusada a escolha, nada muda. Caso não separado é recusado, salvo para soltar o aviso segurado. Só o service_role executa.';
 
 do $troca$
 declare
@@ -633,7 +694,7 @@ revoke execute on function privado.conteudo_da_denuncia(uuid), privado.vaga_da_r
   privado.ha_retirada(text, uuid), privado.vaga_fora_do_arquivo(uuid), privado.classificar_retirada(text, uuid, text, uuid),
   privado.marcar_conteudo_fora(text, uuid), privado.classificar_o_que_ja_existe(), privado.anotar_classificacao_da_foto(), privado.anotar_classificacao_da_decisao(),
   privado.anotar_retirada_da_equipe(), privado.guardar_caso_separado_que_sai(), privado.apagar_classificacao_sem_retirada(),
-  privado.retiradas_sem_classificar(), privado.recusar_regra_sem_denuncia(), privado.recusar_troca_de_crianca(text, text),
+  privado.retiradas_sem_classificar(), privado.recusar_regra_sem_denuncia(), privado.recusar_troca_de_classificacao(),
   privado.operacao_classificar_foto(uuid, text, uuid), privado.operacao_corrigir_classificacao(uuid, text, text, uuid),
   privado.operacao_liberar_com_regra(uuid, text, uuid, text) from public, anon, authenticated, service_role;
 grant execute on function privado.operacao_classificar_foto(uuid, text, uuid), privado.operacao_corrigir_classificacao(uuid, text, text, uuid),
