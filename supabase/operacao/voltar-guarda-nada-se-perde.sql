@@ -19,8 +19,8 @@
 -- A volta inteira é um único bloco: ou tudo se aplica, ou nada. Ela não usa BEGIN nem COMMIT, para poder ser ensaiada dentro de uma
 -- transação desfeita (scripts/ensaio-voltar-guarda-nada-se-perde.sh).
 -- Antes da primeira mudança, com ou sem pendência, confere tudo: as seis funções que a 20261224255000 reescreve inteiras (pelo
--- resumo do texto que ela deixou) e os trechos que ela trocou nas outras. Se não baterem, PARA sem mudar nada e diz o que fazer:
--- quando veio de migração conhecida, qual volta rodar antes e em que ordem; senão, que não se deve seguir.
+-- resumo do texto que ela deixou) e os trechos que ela trocou nas outras. Se alguma não bater, PARA sem mudar nada, com o nome
+-- dela. Quem diz se veio de migração posterior é a lista de migrações do banco; as voltas delas, nesta ordem, são:
 --   20261225130000 (corte e conferência atrasada): voltar-guarda-corte-e-conferencia-atrasada.sql, a primeira a voltar.
 --   20261225120000 (a ordem sobre a vaga prende a ocorrência): voltar-ordem-sobre-a-vaga-prende-a-ocorrencia.sql, depois dela.
 
@@ -28,7 +28,7 @@ do $volta$
 declare
   v_trava record;
   v_def   text;
-  v_antes text[] := '{}';
+  v_fora  text;
   -- Os trechos que a ida pôs (ou trocou) nas funções que ela muda por substituição.
   c_passo    constant text := E'    [\'guarda_da_apuracao_pendente\',     \'privado.concluir_guarda_pendente()\'],\n';
   c_triag3   constant text := E'where g.origem in (\'vaga\', \'chamada\', \'evento\')';
@@ -47,18 +47,7 @@ begin
   end if;
 
   -- ── As conferências: TODAS antes da primeira mudança, com ou sem pendência ──
-  -- 1. O que se sabe que veio depois tem volta própria, e ela roda antes, da mais nova para a mais velha.
-  if position('conferencia_da_guarda_atrasada' in pg_get_functiondef('privado.verificar_saude()'::regprocedure)) > 0 then
-    v_antes := v_antes || 'supabase/operacao/voltar-guarda-corte-e-conferencia-atrasada.sql (desfaz a 20261225130000)'::text;
-  end if;
-  if position('public.posicao pz' in pg_get_functiondef('privado.ordens_que_prendem(text,uuid)'::regprocedure)) > 0 then
-    v_antes := v_antes || 'supabase/operacao/voltar-ordem-sobre-a-vaga-prende-a-ocorrencia.sql (desfaz a 20261225120000)'::text;
-  end if;
-  if cardinality(v_antes) > 0 then
-    raise exception 'voltar_guarda_36: há migração posterior sobre a guarda. Antes desta volta, rode nesta ordem: %. Depois rode esta de novo. Nada foi mudado', array_to_string(v_antes, ', depois ');
-  end if;
-
-  -- 2. As seis reescritas inteiras, como a ida deixou. O gatilho também vale como esta volta o deixa (segunda rodada, depois
+  -- 1. As seis reescritas inteiras, como a ida deixou. O gatilho também vale como esta volta o deixa (segunda rodada, depois
   -- que as pendências acabam).
   for v_trava in
     select * from (values
@@ -71,11 +60,11 @@ begin
     ) x(funcao, resumos)
   loop
     if not md5(pg_get_functiondef(v_trava.funcao::regprocedure)) = any (v_trava.resumos) then
-      raise exception 'voltar_guarda_36: % não está como a 20261224255000 deixou, e não é mudança que esta volta conheça. Não siga: veja que outra migração mexeu ali antes de voltar. Nada foi mudado', split_part(split_part(v_trava.funcao, '.', 2), '(', 1);
+      v_fora := coalesce(v_fora, split_part(split_part(v_trava.funcao, '.', 2), '(', 1));
     end if;
   end loop;
 
-  -- 3. Os trechos das outras, cada um o número certo de vezes.
+  -- 2. Os trechos das outras, cada um o número certo de vezes.
   for v_trava in
     select * from (values
       ('privado.executar_retencao_diaria()',                c_passo,   1),
@@ -91,9 +80,14 @@ begin
   loop
     v_def := pg_get_functiondef(v_trava.funcao::regprocedure);
     if length(v_def) - length(replace(v_def, v_trava.trecho, '')) <> v_trava.vezes * length(v_trava.trecho) then
-      raise exception 'voltar_guarda_36: % não está como a 20261224255000 deixou, e não é mudança que esta volta conheça. Não siga: veja que outra migração mexeu ali antes de voltar. Nada foi mudado', split_part(split_part(v_trava.funcao, '.', 2), '(', 1);
+      v_fora := coalesce(v_fora, split_part(split_part(v_trava.funcao, '.', 2), '(', 1));
     end if;
   end loop;
+
+  -- Uma mensagem só, qualquer que seja a causa: quem decide o que voltar antes é a lista de migrações, e não este arquivo.
+  if v_fora is not null then
+    raise exception 'voltar_guarda_36: % não está como a 20261224255000 deixou: outra mudança mexeu nela. Se a 20261225130000 ou a 20261225120000 estiver na lista de migrações deste banco, rode antes a volta dela, nesta ordem: 130000, depois 120000. Se nenhuma das duas estiver, não siga.', v_fora;
+  end if;
 
   drop trigger if exists evento_guarda_da_apuracao on public.evento;
   drop trigger if exists convite_guarda_da_apuracao on privado.convite_membro;
