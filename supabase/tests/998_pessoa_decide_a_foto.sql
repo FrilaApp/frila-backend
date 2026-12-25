@@ -5,7 +5,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-998';
-select plan(72);
+select plan(79);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99800000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
@@ -319,5 +319,31 @@ select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'F5 o app não e
                     'privado.caminho_para_a_equipe(uuid,uuid)']) f;
 select ok(not bool_or(has_table_privilege(r, t, 'select')), 'F6 nem lê o registro')
   from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['privado.revisao_de_foto', 'privado.revisao_de_foto_abertura']) t;
+-- ── I. O que a tabela recusa sozinha, mesmo para quem escreve por fora das funções ──
+select pg_temp.agora('2027-10-01 10:00:00');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(46), 'profissional', 'Conta sintética zq', 'c998-46@frila.test', '1990-01-01', '2026-11-13', '2027-01-01');
+select pg_temp.poe(560, 46, 'aprovada');
+-- Uma linha válida com as colunas do caso trocadas; devolve o código do erro, ou "entrou".
+create function pg_temp.grava(troca jsonb) returns text language plpgsql as $$
+begin
+  insert into privado.revisao_de_foto
+  select * from jsonb_populate_record(null::privado.revisao_de_foto,
+    jsonb_build_object('id', gen_random_uuid(), 'usuario_id', pg_temp.id(46), 'origem', 'suporte', 'pedida_em', privado.agora(), 'registrada_em', privado.agora()) || troca);
+  return 'entrou';
+exception when others then
+  return sqlstate;
+end $$;
+select is(pg_temp.grava('{"origem": "outra"}'), '23514', 'I1 origem fora da lista');
+select is(pg_temp.grava(jsonb_build_object('decisao', 'talvez', 'decidida_em', privado.agora())), '23514', 'I2 decisão fora da lista');
+select is(pg_temp.grava(jsonb_build_object('motivo', 'porque_sim')), '23514', 'I3 motivo fora da lista');
+select is(pg_temp.grava(jsonb_build_object('nota', repeat('a', 201))), '23514', 'I4 nota com mais de 200 caracteres');
+select is(array[pg_temp.grava('{"decisao": "aprovada"}'), pg_temp.grava(jsonb_build_object('decidida_em', privado.agora()))],
+          array['23514', '23514'], 'I5 decisão e hora da decisão andam juntas');
+select is(array[pg_temp.grava(jsonb_build_object('midia_id', pg_temp.id(560))), pg_temp.grava(jsonb_build_object('midia_id', pg_temp.id(560)))],
+          array['entrou', '23505'], 'I6 um pedido aberto por foto');
+select is(array[pg_temp.grava('{"origem": "suporte_sem_arquivo"}'), pg_temp.grava('{"origem": "suporte_sem_arquivo"}')],
+          array['entrou', '23505'], 'I7 uma marca da próxima foto por conta');
+
 select * from finish();
 rollback;
