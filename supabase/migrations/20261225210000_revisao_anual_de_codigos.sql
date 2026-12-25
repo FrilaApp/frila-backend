@@ -330,7 +330,7 @@ begin
   if operacao_revisar_texto.liberar then
     -- Um só de caso separado e nada é liberado, nem o resto.
     if exists (select 1 from privado.codigo_de_texto k where k.id = any (v_ids) and privado.conteudo_separado(k.escondido_id)) then
-      perform public.erro(409, 'caso_separado', 'decida o caso antes de liberar');
+      perform public.erro(409, 'caso_separado', 'decida o caso e tire a separação antes de liberar');
     end if;
     insert into privado.liberacao_de_texto (escondido_id, liberado_por)
     select k.escondido_id, operacao_revisar_texto.operador_id from privado.codigo_de_texto k where k.id = any (v_ids);

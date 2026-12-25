@@ -259,7 +259,7 @@ Com a chave da denúncia urgente ligada, o texto que a equipe marcar não é esc
 
 - Se o primeiro e-mail já trouxer o texto e o lugar, não peça de novo.
 - Com o texto em mãos, `./scripts/moderar.sh revisar-texto <operador>` diz com que retirada ele casa; com `liberar` no fim, apaga o código. Cole o texto só na entrada do comando: não o ponha na linha de comando, em chamado, planilha ou mensagem, e não encaminhe o e-mail. Não há lista de contas liberadas.
-- Se algum código que casa for de **caso separado**, `liberar` recusa (`caso_separado`) e não apaga nenhum, nem os outros: decida o caso primeiro. Sem `liberar`, a consulta continua mostrando.
+- Se algum código que casa for de **caso separado**, `liberar` recusa (`caso_separado`) e não apaga nenhum, nem os outros: decida o caso e tire a separação antes de liberar. Sem `liberar`, a consulta continua mostrando.
 - Se chegar conteúdo sexual com criança ou adolescente, mesmo sendo só texto: não peça mais nada, não abra anexo, não encaminhe, e trate como caso separado.
 - Se a pessoa não mandar o texto, não escreva "recusa mantida": ninguém revisou. Se o texto não casar com nenhum código, não cite denúncia na explicação.
 

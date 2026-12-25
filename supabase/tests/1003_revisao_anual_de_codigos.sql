@@ -186,7 +186,7 @@ create function pg_temp.restam() returns text language sql as $$
   select count(*) || ' ' || (select count(*) from privado.liberacao_de_texto) from privado.codigo_de_texto
    where codigo = privado.codigo_do_texto('Frase sintética de três retiradas')
 $$;
-select is(pg_temp.revisar(true), 'caso_separado decida o caso antes de liberar', 'G1 com um código de caso separado, liberar recusa');
+select is(pg_temp.revisar(true), 'caso_separado decida o caso e tire a separação antes de liberar', 'G1 com um código de caso separado, liberar recusa');
 select is(pg_temp.restam(), '3 0', 'G2 e nada sai nem é registrado, nem os outros');
 select is(array[pg_temp.revisar(false)::jsonb ->> 'casou', jsonb_array_length(pg_temp.revisar(false)::jsonb -> 'codigos')::text, pg_temp.restam()],
   array['true', '3', '3 0'], 'G3 sem liberar, a consulta continua mostrando');
