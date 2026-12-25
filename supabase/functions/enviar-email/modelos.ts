@@ -24,7 +24,8 @@ export interface DadosDaOcorrencia {
   criada_em: string;
   prazo_resposta_ate: string;
   alvo_tipo?: string | null;
-  // Só na denúncia de motivo com prazo em lei (0.2.139): até quando decidir, e se o conteúdo já saiu do ar.
+  // Só na denúncia de motivo com prazo em lei (0.2.139), ou de foto de perfil com o esconder ligado: até quando decidir, e se o conteúdo já
+  // saiu do ar.
   decidir_ate?: string;
   conteudo_oculto?: boolean;
   // O caso segue um roteiro próprio: quem denunciou recebe só um recibo. Ou o aviso a quem publicou espera a leitura da equipe.
@@ -33,6 +34,8 @@ export interface DadosDaOcorrencia {
   // A equipe já tinha mantido este conteúdo. Com o motivo, quem denunciou o lê na hora; sem ele, recebe só o recebimento.
   mantido_antes?: boolean;
   resposta_pronta?: string | null;
+  // Por que a foto não saiu do ar sozinha: `limite` ou `ma_fe`. Só a equipe lê; quem denunciou, nunca.
+  freio?: string;
 }
 
 export interface Mensagem {
@@ -101,7 +104,7 @@ const ABERTURA_DE_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e tra
 
 // ── Denúncia (RF26, RN13) ─────────────────────────────────────────────────────
 
-// O prazo de `privado.denuncia_decidir_ate`, em horas desde a abertura: 2, 6 ou 24. Nulo nos motivos sem prazo em lei.
+// O prazo de `privado.denuncia_decidir_ate`, em horas desde a abertura: 2, 6 ou 24. Nulo quando a denúncia não passa pela decisão da equipe.
 function horasDoPrazoEmLei(d: DadosDaOcorrencia): number | null {
   if (!d.decidir_ate) return null;
   const horas = Math.round((Date.parse(d.decidir_ate) - Date.parse(d.criada_em)) / 3_600_000);
@@ -114,7 +117,7 @@ const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurí
 // tem 5 dias úteis. O modelo não sabe se há foto; em `outro`, diz os dois. Motivo desconhecido vale 24 horas.
 export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
-  const dependeDaFoto = d.motivo === "outro";
+  const dependeDaFoto = d.motivo === "outro" && !d.decidir_ate;
   const horas = horasDoPrazoEmLei(d) ?? 24;
   const limite = formatarInstante(d.criada_em, horas);
   const alvo = d.alvo_tipo === "estabelecimento"
@@ -140,6 +143,7 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
         ]
         : [`Prazo: até ${horas} horas da abertura (${limite})`]),
       ...(d.conteudo_oculto === undefined ? [] : [d.conteudo_oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho."]),
+      ...(d.freio ? [d.freio === "limite" ? "A conta passou do limite de denúncias do dia. Veja a foto e decida." : "A conta tem denúncias de má-fé reconhecidas pela equipe. Veja a foto e decida."] : []),
       ...(d.separada ? [ROTEIRO_PROPRIO] : []),
       ...(d.aviso_segurado ? ["Quem publicou ainda não foi avisado: olhe o conteúdo e decida, ou libere o aviso."] : []),
       ...(d.mantido_antes
@@ -235,6 +239,9 @@ export interface DadosDaDecisao {
   // Só a quem denunciou.
   protocolo?: string;
   motivo?: string;
+  // Só na má-fé que tirou o efeito automático: quantas em 90 dias, e até quando.
+  vezes?: number;
+  ate?: string;
 }
 
 // O que vai em [regra] quando a equipe retira: o item da seção 1 das Regras da Comunidade que ela escolheu, e nunca o motivo marcado na
@@ -248,12 +255,21 @@ export const REGRAS_DA_COMUNIDADE: Record<string, string> = {
   contato: "proíbem inserir dados de contato direto em textos livres",
   golpe: "proíbem pedir adiantamentos financeiros, códigos de verificação, senhas de acesso, dados bancários ou divulgar vagas falsas",
   dado_de_terceiro: "proíbem divulgar fotos, documentos ou dados de terceiros sem a expressa e comprovada autorização do titular",
+  // Só depois que uma pessoa olhou e liberou o caso: na dúvida, ele é separado e não passa por aqui.
+  crianca: "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes",
 };
-// O primeiro aviso é automático: ninguém leu o caso ainda, e a regra em análise sai do motivo dele.
+// O primeiro aviso é automático: ninguém leu o caso ainda. Nos dois motivos com prazo em lei, a regra em análise sai do motivo do caso (J8).
 const REGRAS_EM_ANALISE: Record<string, string> = {
   conteudo_intimo: REGRAS_DA_COMUNIDADE.conteudo_intimo,
   violencia_mulher: REGRAS_DA_COMUNIDADE.ofensa,
 };
+// Nos outros, que só chegam aqui pela foto de perfil, um texto só, sem regra: citar uma poderia ser falso, e revelaria o motivo marcado (J31).
+const MOTIVOS_SEM_REGRA = new Set(["assedio", "discriminacao", "risco_seguranca", "outro"]);
+const FOTO_EM_ANALISE =
+  "Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se ela está de acordo com as Regras da Comunidade. " +
+  "Ainda não há decisão. Em foto, as Regras proíbem, por exemplo, ofensa, discriminação, nudez, conteúdo sexual, violência e imagem de outra pessoa sem autorização: https://frilabr.com/comunidade. " +
+  "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
+  `Até lá, uma foto nova também não aparece. Se você discorda, conteste aqui: ${ONDE_CONTESTAR}.`;
 
 // Recado e motivo de cancelamento quase só uma pessoa leu: dizer o lugar apontaria quem avisou.
 function conteudoPublicado(d: DadosDaDecisao): string | null {
@@ -286,7 +302,33 @@ const FORA_DO_FRILA = [
 
 // Nulo quando falta um dado: melhor não enviar do que enviar uma frase quebrada.
 export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
+  if (d.modelo.startsWith("ma_fe")) return decisaoSobreMaFe(d);
   return d.modelo.startsWith("denuncia_") ? decisaoParaQuemDenunciou(d) : avisoParaQuemPublicou(d);
+}
+
+const ORDINAIS: Record<number, string> = { 2: "segunda", 3: "terceira", 4: "quarta", 5: "quinta" };
+
+// A decisão da equipe sobre a má-fé de uma denúncia, a quem a enviou (J33): reconhecida, reconhecida e sem o efeito automático, ou desfeita.
+function decisaoSobreMaFe(d: DadosDaDecisao): Mensagem | null {
+  if (!d.protocolo || !d.motivo) return null;
+  const curto = protocoloCurto(d.protocolo);
+  const reconhecida = `Uma pessoa da equipe analisou a denúncia que você enviou, de protocolo ${curto}, e concluiu que ela foi feita de má-fé. Motivo: ${d.motivo}. `;
+  const contestacao = `Se você discorda, ${CONTESTE} Uma pessoa da equipe responde em até 5 dias úteis.`;
+  let corpo: string;
+  if (d.modelo === "ma_fe") {
+    corpo = reconhecida + "Você pode continuar denunciando, e nada muda agora. " +
+      `Se isso acontecer de novo em 90 dias, as fotos que você denunciar deixam de sair do ar na hora e esperam a análise da equipe. ${contestacao}`;
+  } else if (d.modelo === "ma_fe_sem_automatico" && d.vezes && d.vezes >= 2 && d.ate && !Number.isNaN(Date.parse(d.ate))) {
+    corpo = reconhecida + `Foi a ${ORDINAIS[d.vezes] ?? `${d.vezes}ª`} vez em 90 dias. ` +
+      `Por isso, até ${formatarInstante(d.ate).slice(0, 10)}, as fotos que você denunciar esperam a análise da equipe antes de sair do ar. ` +
+      "Isso não vale para imagem íntima nem para violência contra a mulher, que continuam com efeito imediato. " +
+      `Você pode continuar denunciando. ${contestacao}`;
+  } else if (d.modelo === "ma_fe_desfeita") {
+    corpo = `Revimos a decisão sobre a denúncia de protocolo ${curto}. Resultado: ela não é mais considerada de má-fé. Motivo: ${d.motivo}.`;
+  } else {
+    return null;
+  }
+  return { assunto: `Decisão da equipe sobre o protocolo ${curto}`, texto: [aberturaDoProtocolo(d.protocolo), "", corpo, "", ASSINATURA].join("\n") };
 }
 
 function decisaoParaQuemDenunciou(d: DadosDaDecisao): Mensagem | null {
@@ -325,6 +367,7 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
 
   switch (d.modelo) {
     case "escondido":
+      if (d.conteudo === "foto_perfil" && MOTIVOS_SEM_REGRA.has(d.regra ?? "")) return mensagem("Um conteúdo seu está em análise no Frila", FOTO_EM_ANALISE);
       if (!regra) return null;
       return mensagem(
         "Um conteúdo seu está em análise no Frila",

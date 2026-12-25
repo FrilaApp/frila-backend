@@ -2328,6 +2328,56 @@ Deno.test("caso separado: quem denunciou recebe só o recibo, em qualquer motivo
   assert(!alertaParaEquipe("moderacao_vencida", 1).texto.includes("Jurídico"));
 });
 
+Deno.test("foto por motivo comum: os mesmos e-mails, e o primeiro aviso é um texto só, sem regra (J31)", () => {
+  const base = { criada_em: "2026-09-29T14:00:00+00:00", decidir_ate: "2026-09-30T14:00:00+00:00" };
+  for (const motivo of ["assedio", "discriminacao", "risco_seguranca", "outro"]) {
+    const saiu = dados({ ...base, motivo, conteudo_oculto: true });
+    assertEquals(denunciaParaEquipe(saiu).assunto, "[Frila] Denúncia 3F2A1B9C · responder em até 24 horas");
+    assertStringIncludes(denunciaParaEquipe(saiu).texto, "Prazo: até 24 horas da abertura (30/09/2026 às 11:00)");
+    assertStringIncludes(denunciaParaAutor(saiu).texto, "O conteúdo já saiu do ar, e uma pessoa da equipe decide em até 24 horas.");
+    const m = decisaoSobreConteudo({ modelo: "escondido", para: "x@frila.test", conteudo: "foto_perfil", regra: motivo })!;
+    assertEquals(m, {
+      assunto: "Um conteúdo seu está em análise no Frila",
+      texto: `${ABERTURA_PUBLICOU}
+
+Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se ela está de acordo com as Regras da Comunidade. Ainda não há decisão. Em foto, as Regras proíbem, por exemplo, ofensa, discriminação, nudez, conteúdo sexual, violência e imagem de outra pessoa sem autorização: https://frilabr.com/comunidade. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Até lá, uma foto nova também não aparece. Se você discorda, conteste aqui: suporte@frilabr.com.${FIM}`,
+    }, motivo);
+    assertEquals(decisaoSobreConteudo({ modelo: "escondido", para: "x@frila.test", conteudo: "texto_vaga", regra: motivo }), null, "o texto é só da foto");
+  }
+  // Não saiu do ar sozinha: a equipe lê por quê, e quem denunciou lê só que a equipe foi avisada.
+  for (const [freio, frase] of [["limite", "passou do limite de denúncias do dia"], ["ma_fe", "má-fé reconhecidas"]]) {
+    const ficou = dados({ ...base, motivo: "outro", conteudo_oculto: false, freio });
+    assertStringIncludes(denunciaParaEquipe(ficou).texto, "Nada saiu do ar sozinho.");
+    assertStringIncludes(denunciaParaEquipe(ficou).texto, frase);
+    assertEquals(denunciaParaAutor(ficou), denunciaParaAutor({ ...ficou, freio: undefined }));
+    assertStringIncludes(denunciaParaAutor(ficou).texto, "A equipe já foi avisada e responde em até 24 horas.");
+  }
+  // Com a chave desligada nada disto vem do banco, e os textos são os de sempre.
+  assertStringIncludes(denunciaParaEquipe(dados({ motivo: "outro" })).assunto, "até 24 horas com foto, 5 dias úteis sem foto");
+});
+
+Deno.test("má-fé: os textos do J33, palavra por palavra, e nada de quem foi denunciado", () => {
+  const base = { para: "x@frila.test", protocolo: OCORRENCIA, motivo: "O relato descreve um fato que não aconteceu" };
+  const inicio = "Uma pessoa da equipe analisou a denúncia que você enviou, de protocolo 3F2A1B9C, e concluiu que ela foi feita de má-fé. Motivo: O relato descreve um fato que não aconteceu. ";
+  const fim = "Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com. Uma pessoa da equipe responde em até 5 dias úteis.";
+  const segunda = (vez: string) =>
+    `${inicio}Foi a ${vez} vez em 90 dias. Por isso, até 01/05/2027, as fotos que você denunciar esperam a análise da equipe antes de sair do ar. Isso não vale para imagem íntima nem para violência contra a mulher, que continuam com efeito imediato. Você pode continuar denunciando. ${fim}`;
+  // 2h de 02/05 em UTC ainda é dia 1º em Brasília.
+  const ate = "2027-05-02T02:00:00+00:00";
+  for (const [d, corpo] of [
+    [{ ...base, modelo: "ma_fe" }, `${inicio}Você pode continuar denunciando, e nada muda agora. Se isso acontecer de novo em 90 dias, as fotos que você denunciar deixam de sair do ar na hora e esperam a análise da equipe. ${fim}`],
+    [{ ...base, modelo: "ma_fe_sem_automatico", vezes: 2, ate }, segunda("segunda")],
+    [{ ...base, modelo: "ma_fe_sem_automatico", vezes: 3, ate }, segunda("terceira")],
+    [{ ...base, modelo: "ma_fe_sem_automatico", vezes: 7, ate }, segunda("7ª")],
+    [{ ...base, modelo: "ma_fe_desfeita" }, "Revimos a decisão sobre a denúncia de protocolo 3F2A1B9C. Resultado: ela não é mais considerada de má-fé. Motivo: O relato descreve um fato que não aconteceu."],
+  ] as Array<[DadosDaDecisao, string]>) {
+    assertEquals(decisaoSobreConteudo(d), { assunto: "Decisão da equipe sobre o protocolo 3F2A1B9C", texto: `${ABERTURA_PROTOCOLO}\n\n${corpo}${FIM}` }, d.modelo);
+  }
+  for (const d of [{ modelo: "ma_fe", motivo: undefined }, { modelo: "ma_fe", protocolo: undefined }, { modelo: "ma_fe_sem_automatico" }, { modelo: "ma_fe_sem_automatico", vezes: 1, ate }, { modelo: "ma_fe_sem_automatico", vezes: 2, ate: "x" }, { modelo: "ma_fe_outra" }]) {
+    assertEquals(decisaoSobreConteudo({ ...base, ...d }), null, JSON.stringify(d));
+  }
+});
+
 Deno.test("denúncia repetida: com o motivo liberado, a decisão anterior vai no lugar do recebimento, sem falar da outra denúncia", () => {
   const base = { motivo: "violencia_mulher", decidir_ate: "2026-09-30T14:00:00+00:00", conteudo_oculto: false, mantido_antes: true };
   const com = dados({ ...base, resposta_pronta: "A foto mostra o salão vazio" });
@@ -2407,15 +2457,18 @@ Deno.test("retirada: a regra é um item das Regras da Comunidade, e o banco acei
     const m = decisaoSobreConteudo({ modelo: "retirado", para: "x@frila.test", conteudo: "foto_perfil", regra, motivo: "A foto mostra o salão" })!;
     assertStringIncludes(m.texto, `Motivo: A foto mostra o salão. Regra: ${frase}. Se você discorda`);
   }
-  const migracao = Deno.readTextFileSync(new URL("../../migrations/20261224300000_denuncia_decisao.sql", import.meta.url));
-  const listas = [...migracao.matchAll(/(?:regra_aplicada|v_regra) (?:not )?in \(([^)]*)\)/g)].map((l) => l[1].split(",").map((x) => x.trim().replaceAll("'", "")));
-  assertEquals(listas, [Object.keys(REGRAS_DA_COMUNIDADE), Object.keys(REGRAS_DA_COMUNIDADE)]);
+  // O item das Regras publicadas em frilabr.com/comunidade, seção 1: "Publicar [...] qualquer conteúdo envolvendo crianças e adolescentes".
+  assertEquals(REGRAS_DA_COMUNIDADE.crianca, "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes");
+  // A lista da operação é a mesma; quem a confere é o pgTAP 994, que tenta retirar com cada chave.
+  const migracao = Deno.readTextFileSync(new URL("../../migrations/20261224310000_denuncia_foto_e_limites.sql", import.meta.url));
+  const listas = [...migracao.matchAll(/regra_aplicada in \(([^)]*)\)/g)].map((l) => l[1].split(",").map((x) => x.trim().replaceAll("'", "")));
+  assertEquals(listas, [Object.keys(REGRAS_DA_COMUNIDADE)]);
 });
 
 Deno.test("decisão: faltou um dado, não sai frase quebrada", () => {
   const base = { para: "x@frila.test", conteudo: "foto_perfil", regra: "conteudo_intimo", motivo: "A foto mostra nudez", protocolo: OCORRENCIA };
   for (const d of [
-    { ...base, modelo: "escondido", regra: "assedio" },
+    { ...base, modelo: "escondido", regra: "crianca" },
     { ...base, modelo: "escondido", regra: "ofensa" },
     { ...base, modelo: "retirado", regra: null },
     { ...base, modelo: "retirado", regra: "violencia_mulher" },
@@ -2432,6 +2485,7 @@ const PEDIDOS_DE_DECISAO = [
   ["conteudo_escondido", { escondido_id: ESCONDIDO }, ESCONDIDO],
   ["decisao_conteudo", { escondido_id: ESCONDIDO }, ESCONDIDO],
   ["decisao_denuncia", { ocorrencia_id: OCORRENCIA }, OCORRENCIA],
+  ["ma_fe", { ocorrencia_id: OCORRENCIA }, OCORRENCIA],
 ] as const;
 
 Deno.test("decisão: cada pedido manda um e-mail a uma pessoa, registra e arquiva; repetido, não manda de novo", async () => {

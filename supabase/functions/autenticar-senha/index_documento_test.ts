@@ -1,6 +1,7 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.19";
 import { hashSha256Hex } from "../_compartilhado/dispositivo_auth.ts";
 import {
+  OPCOES_DO_BANCO,
   ORCAMENTO_GOTRUE_DOCUMENTO_MS,
   PISO_LOGIN_DOCUMENTO_MS,
   TIMEOUT_GOTRUE_CHAMADA_DOCUMENTO_MS,
@@ -357,4 +358,8 @@ Deno.test("autenticar-senha: GoTrue indisponível após match revoga sessão e r
   assertEquals(res.status, 503);
   assertEquals(env.chamadasLogout.length, 1);
   assertEquals(env.agora, PISO_LOGIN_DOCUMENTO_MS);
+});
+
+Deno.test("autenticar-senha: cada comando ao banco tem prazo menor que o do registro de comando lento (10 s)", () => {
+  assertEquals(OPCOES_DO_BANCO.connection.statement_timeout, 8_000);
 });

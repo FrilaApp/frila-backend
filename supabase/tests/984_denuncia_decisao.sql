@@ -260,9 +260,11 @@ select is(pg_temp.correio(), 'denuncia_mantido>12', 'F11 quem publicou não rece
 select is(privado.dados_do_email_da_decisao('decisao_conteudo', (pg_temp.esc('recado')).id), null, 'F12 e o pedido se arquiva');
 
 -- ── G. O que já foi analisado e mantido ───────────────────────────────────────
--- Foto da casa (52): uma denúncia comum antes, uma urgente mantida, e depois a mesma de novo.
+-- Foto da casa (52): uma denúncia comum antes, de quando a chave estava desligada, uma urgente mantida, e depois a mesma de novo.
 select pg_temp.agora('2027-01-11 14:00:00');
+select privado.mudar_denuncia_urgente(false, 'Teste sintético');
 select pg_temp.denunciar('comum', 13, pg_temp.casa(jsonb_build_object('motivo', 'assedio', 'midia_id', pg_temp.id(52))));
+select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select is(pg_temp.denunciar('casa1', 14, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52)))), 'true', 'G1 a foto da casa sai do ar');
 select ok(pg_temp.decidir('casa1', 'manter', motivo => 'A foto mostra o salão vazio') like '%"conteudo_no_ar": true%', 'G2 e é mantida');
 select is(pg_temp.correio(), 'denuncia_mantido>14', 'G3 decidida antes do primeiro aviso, só quem denunciou recebe');
@@ -341,13 +343,15 @@ select ok(pg_temp.separar('vaga2') like '%"conteudo_oculto": true%', 'G24d a rep
 select pg_temp.separar('vaga2', separar => false);
 select ok(pg_temp.decidir('vaga2', 'retirar', motivo => 'O texto ameaça uma pessoa') like '%"decisao": "retirar"%', 'G24e desfeito, a equipe retira');
 select is(pg_temp.correio(), 'denuncia_retirado>15 retirado>1', 'G24f e os dois lados recebem a decisão nova');
--- As comuns, depois da decisão: duas pessoas novas ainda ocultam a foto, e a repetição urgente não soma.
+-- As comuns, depois da decisão e com a chave desligada: duas pessoas novas ainda ocultam a foto, e a repetição urgente não soma.
+select privado.mudar_denuncia_urgente(false, 'Teste sintético');
 select pg_temp.agora('2027-01-11 16:00:00');
 select pg_temp.denunciar('comum2', 11, pg_temp.casa(jsonb_build_object('motivo', 'assedio', 'midia_id', pg_temp.id(52))));
 select pg_temp.denunciar('casa3', 2, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52))));
 select is(pg_temp.foto(52), 'aprovada', 'G25 uma comum e uma repetida depois da decisão: a foto fica');
 select pg_temp.denunciar('comum3', 14, pg_temp.casa(jsonb_build_object('motivo', 'discriminacao', 'midia_id', pg_temp.id(52))));
 select is(pg_temp.foto(52), 'ocultada', 'G26 duas comuns depois da decisão ocultam, como sempre');
+select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select is(pg_temp.denunciar('casa4', 13, pg_temp.casa(jsonb_build_object('conteudo', 'foto_perfil', 'midia_id', pg_temp.id(52)))), 'true', 'G27 com a foto já fora do ar, ninguém responde que ela ficou no ar');
 select is((pg_temp.esc('casa4')).decisao, null, 'G28 e a equipe decide');
 
@@ -413,7 +417,8 @@ select pg_temp.denunciar('nenhum2', 14, pg_temp.casa('{"conteudo": "nenhum"}'));
 select ok(pg_temp.encerrar('nenhum2') like '%"ja_estava_encerrada": false%', 'I5j encerrar sem responder continua possível');
 select is(pg_temp.decidir('nenhum2', 'manter'), 'denuncia_encerrada -', 'I6 encerrada sem decisão não ganha uma depois');
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analisada' where id in (pg_temp.oc('nome'), pg_temp.oc('existe'));
-select is(pg_temp.decidir('comum', 'retirar'), 'campo_invalido ocorrencia_id', 'I7 motivo comum não passa por aqui');
+select pg_temp.denunciar('semfoto', 13, pg_temp.casa('{"motivo": "assedio"}'));
+select is(pg_temp.decidir('semfoto', 'retirar'), 'campo_invalido ocorrencia_id', 'I7 motivo comum sem foto não passa por aqui');
 select privado.operacao_moderar_texto(pg_temp.id(33), 'ocultar', 'Teste sintético', pg_temp.id(8));
 select pg_temp.denunciar('equipe', 14, pg_temp.casa(jsonb_build_object('conteudo', 'texto_vaga', 'vaga_id', pg_temp.id(33))));
 select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' = 'conteudo_escondido'), 0, 'I8 texto que a equipe já tinha ocultado: sem aviso de "escondemos"');
