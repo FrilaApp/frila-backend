@@ -363,3 +363,71 @@ Deno.test("autenticar-senha: GoTrue indisponível após match revoga sessão e r
 Deno.test("autenticar-senha: cada comando ao banco tem prazo menor que o do registro de comando lento (10 s)", () => {
   assertEquals(OPCOES_DO_BANCO.connection.statement_timeout, 8_000);
 });
+
+// Número reservado de teste (família de noves, dígito que não confere): não é de ninguém.
+const DE_TESTE = "99999999900";
+
+/** Uma entrada com o relógio próprio, em que a pergunta sobre a lista custa 300 ms. */
+async function entradaMedida(identificador: string, naLista: () => Promise<boolean>, extra: Record<string, unknown> = {}) {
+  const env = ambiente(candidatas(1), () => new Response("{}", { status: 400 }));
+  let agora = 0;
+  const perguntas: string[] = [];
+  env.deps.db.documentoDeTesteAceito = (documento) => {
+    perguntas.push(documento);
+    agora += 300;
+    return naLista();
+  };
+  env.deps.agoraMonotonicaMs = () => agora;
+  env.deps.esperar = (ms) => {
+    agora += ms;
+    return Promise.resolve();
+  };
+  const res = await tratarAutenticarSenha(req(identificador, extra), env.deps);
+  return {
+    resposta: [res.status, await res.text(), res.headers.get("content-type"), res.headers.get("cache-control")],
+    duracao: agora,
+    efeitos: [env.limites.length, env.chamadasResolucao.length, env.chamadasGoTrue.length],
+    perguntas,
+  };
+}
+
+Deno.test("autenticar-senha: número de teste fora da lista responde como qualquer número inválido", async () => {
+  for (const extra of [{}, { senha: "" }, { plataforma: "outra" }]) {
+    const invalido = await entradaMedida("00000000000", () => Promise.resolve(false), extra);
+    assertEquals(invalido.resposta[0], 422);
+    assertStringIncludes(String(invalido.resposta[1]), "documento_invalido");
+    assertEquals([invalido.duracao, invalido.efeitos, invalido.perguntas], [PISO_LOGIN_DOCUMENTO_MS, [0, 0, 0], []]);
+
+    for (const deTeste of [DE_TESTE, "999.999.999-00", "99999999999900"]) {
+      const fora = await entradaMedida(deTeste, () => Promise.resolve(false), extra);
+      assertEquals(fora.resposta, invalido.resposta, deTeste);
+      assertEquals([fora.duracao, fora.efeitos], [invalido.duracao, invalido.efeitos], deTeste);
+      assertEquals(fora.perguntas, [deTeste.replace(/[.\-/]/g, "")]);
+    }
+    // Banco sem a função, ou fora do ar: vale como fora da lista.
+    const semBanco = await entradaMedida(DE_TESTE, () => Promise.reject(new Error("function does not exist")), extra);
+    assertEquals([semBanco.resposta, semBanco.duracao, semBanco.efeitos], [invalido.resposta, invalido.duracao, [0, 0, 0]]);
+  }
+});
+
+Deno.test("autenticar-senha: número de teste na lista gasta os mesmos limites de um documento", async () => {
+  const limitesDe = async (identificador: string) => {
+    const env = ambiente(candidatas(1), (email) => Response.json(sessao({ ...candidatas(1)[0], email }, "sess-provisoria")));
+    env.deps.db.documentoDeTesteAceito = () => Promise.resolve(true);
+    const res = await tratarAutenticarSenha(req(identificador), env.deps);
+    return { status: res.status, limites: env.limites, resolvido: env.chamadasResolucao.map((c) => c.documento) };
+  };
+  const comum = await limitesDe(DOCUMENTO);
+  const deTeste = await limitesDe("999.999.999-00");
+  assertEquals([comum.status, deTeste.status], [200, 200]);
+  assertEquals(deTeste.limites, comum.limites);
+  assertEquals(deTeste.resolvido, [DE_TESTE]);
+});
+
+Deno.test("autenticar-senha: número de teste na lista para no teto por endereço", async () => {
+  const env = ambiente(candidatas(1), () => new Response("{}", { status: 400 }));
+  env.deps.db.documentoDeTesteAceito = () => Promise.resolve(true);
+  env.deps.db.consumirRateLimit = () => Promise.resolve(false);
+  const res = await tratarAutenticarSenha(req(DE_TESTE), env.deps);
+  assertEquals([res.status, env.chamadasResolucao.length, env.chamadasGoTrue.length], [429, 0, 0]);
+});
