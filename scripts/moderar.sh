@@ -64,8 +64,11 @@
 # Pede a escolha: a classificação do que foi retirado, ou `sem-retirada`, aceito só quando nada saiu do ar. Caso que não está
 # separado é recusado, salvo para soltar o aviso segurado.
 #
-# `retiradas` lista o que espera classificação, com o número de cada retirada, e as marcas de "tirar do arquivo" que esperam a
-# próxima. Cada retirada tem a sua classificação: o número não vai para a pessoa.
+# `retiradas` lista o que espera classificação: o número de cada retirada, do que se trata e o motivo gravado, e as marcas de
+# "tirar do arquivo" que esperam a próxima. Cada retirada tem a sua classificação: o número não vai para a pessoa.
+# `regra`, `tirar-do-arquivo`, `classificar` e `corrigir-classificacao` respondem como ficou.
+#
+# Todo comando que pede `<operador>` só aceita conta ativa que esteja na lista da equipe (supabase/operacao/equipe-frila.md, 5).
 #
 # Classificação gravada não se troca por `regra`, `classificar` nem `retirar`: só por `corrigir-classificacao`, ou por `liberar`
 # um caso que está separado, menos quando a gravada é `crianca`.
@@ -150,15 +153,17 @@ SQL
 
   # A regra que a equipe aplicou, lida por quem publicou no arquivo dos dados. As chaves estão em supabase/operacao/equipe-frila.md.
   regra)
-    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
-select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid);
+    psql -qtA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid) as gravou \gset
+select privado.como_ficou_no_arquivo(:'ocorrencia'::uuid);
 SQL
     ;;
 
   # A decisão some do arquivo dos dados de quem publicou, sem volta por aqui. Quem perguntar é respondido por uma pessoa.
   tirar-do-arquivo)
-    psql -tA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" <<'SQL'
-select privado.operacao_tirar_do_arquivo(:'ocorrencia'::uuid, :'operador'::uuid);
+    psql -qtA -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" <<'SQL'
+select privado.operacao_tirar_do_arquivo(:'ocorrencia'::uuid, :'operador'::uuid) as gravou \gset
+select privado.como_ficou_no_arquivo(:'ocorrencia'::uuid);
 SQL
     ;;
 
@@ -166,21 +171,23 @@ SQL
     psql <<'SQL'
 \pset border 2
 \pset title 'Retiradas sem classificação e marcas que esperam a próxima'
-select retirada, situacao, conteudo, referencia, to_char(desde at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as desde
-  from privado.retiradas_para_a_equipe();
+select retirada, situacao, sobre, motivo, referencia, to_char(desde at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as desde
+  from privado.retiradas_com_motivo();
 SQL
     ;;
 
   # A classificação de uma retirada, pelo número dela. `fora` tira do arquivo dos dados.
   classificar)
-    psql -tA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
-select privado.operacao_classificar_retirada(:'retirada'::uuid, :'regra', :'operador'::uuid);
+    psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+select privado.operacao_classificar_retirada(:'retirada'::uuid, :'regra', :'operador'::uuid) as gravou \gset
+select privado.como_ficou_no_arquivo(:'retirada'::uuid);
 SQL
     ;;
 
   corrigir-classificacao)
-    psql -tA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
-select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid);
+    psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
+select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid) as gravou \gset
+select privado.como_ficou_no_arquivo(:'retirada'::uuid);
 SQL
     ;;
 

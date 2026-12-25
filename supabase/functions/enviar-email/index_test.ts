@@ -823,6 +823,24 @@ Deno.test("denúncia, para a equipe: o prazo do tipo no assunto e no corpo, sem 
   }
 });
 
+// Em `outro`, o banco diz se há foto (`com_foto`): o e-mail da equipe cobra o mesmo prazo do alerta e da fila.
+Deno.test("denúncia de motivo outro, para a equipe: com foto é a grave e diz só 24 horas; sem foto, só 5 dias úteis", () => {
+  const grave = denunciaParaEquipe(dados({ motivo: "outro", com_foto: true }));
+  assertEquals(grave.assunto, "[Frila] Denúncia 3F2A1B9C · responder em até 24 horas");
+  assertStringIncludes(grave.texto, "Prazo: até 24 horas da abertura (30/09/2026 às 11:00)");
+  assert(!grave.texto.includes("dias úteis") && !grave.texto.includes("ver se há foto"), "a grave não fala em dias úteis");
+
+  const comum = denunciaParaEquipe(dados({ motivo: "outro", com_foto: false }));
+  assertEquals(comum.assunto, "[Frila] Denúncia 3F2A1B9C · responder em até 5 dias úteis");
+  assertStringIncludes(comum.texto, "Prazo: até 5 dias úteis (até 06/10/2026)");
+  assert(!comum.texto.includes("24 horas") && !comum.texto.includes("ver se há foto"), "a comum não fala em 24 horas");
+
+  // Quem denunciou lê o mesmo de antes, com ou sem o campo.
+  for (const com_foto of [true, false]) {
+    assertEquals(denunciaParaAutor(dados({ motivo: "outro", com_foto })), denunciaParaAutor(dados({ motivo: "outro" })));
+  }
+});
+
 // Motivo com prazo em lei (0.2.139): o banco manda decidir_ate e conteudo_oculto (`privado.dados_do_email`).
 Deno.test("denúncia com prazo em lei: categoria, horas certas e o que saiu do ar, para os dois lados", async () => {
   const casos = [

@@ -328,6 +328,8 @@ select is((select array_agg(message -> 'caminhos') from pgmq.q_expurgo_midia whe
 
 -- O texto que a equipe ocultou continua oculto.
 create temp table texto as select pg_temp.texto(32) as t;
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(15)) on conflict do nothing;
 select privado.operacao_moderar_texto(pg_temp.id(32), 'ocultar', 'Teste sintético', pg_temp.id(15));
 insert into g select 'equipe', pg_temp.denunciar(14, pg_temp.casa22(32));
 select is((select v ->> 'conteudo_oculto' from g where k = 'equipe'), 'true', 'I13 texto que a equipe já ocultou: a resposta diz que está fora do ar');

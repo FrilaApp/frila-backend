@@ -11,11 +11,7 @@
 -- Uso no psql:
 --   psql -f supabase/operacao/consultar-ocorrencias.sql
 --
--- Filtrar chamado por protocolo curto (8 hexadecimais do assunto do e-mail):
---   psql -c "select * from (...) where protocolo_curto = 'A1B2C3D4'"
---
--- Filtrar apenas fila de suporte aberta pelo app:
---   psql -c "select * from (...) where tipo = 'suporte' and origem = 'app'"
+-- Para achar um chamado pelo protocolo curto, ou ver só o suporte aberto pelo app: supabase/operacao/equipe-frila.md, seção 2.
 --
 -- Ou no Supabase Studio SQL Editor (com perfil service_role).
 

@@ -62,6 +62,8 @@ select is((select count(*)::int from a, jsonb_array_elements(j -> 'falhas') f wh
 select is((select (j -> 'suporte_de_conta_excluida') - 'presos' from a), '{"a_ler": 5, "encerrados": 0}'::jsonb, 'A3 nada se encerra, e há cinco por ler');
 select is((select count(*)::int from pgmq.q_email where message ->> 'codigo' = 'suporte_de_conta_excluida' and (message ->> 'valor')::numeric = 5), 1, 'A4 a equipe recebe um alerta, só com a contagem');
 select is(pg_temp.estado(101) || ', ' || (select motivo from public.ocorrencia where id = pg_temp.id(101)), 'aberto, outro', 'A5 o pedido continua aberto e com texto');
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1)) on conflict do nothing;
 select ok(privado.operacao_marcar_suporte(pg_temp.id(102), 'pedido_de_dados', pg_temp.id(1)), 'A6 a equipe marca um deles');
 
 -- ── B. O texto sai, mas a guarda ainda não está no banco ───────────────────────
@@ -131,7 +133,6 @@ select ok(not has_function_privilege('service_role', 'privado.encerrar_suporte_d
 
 -- ── H. A cópia pendente de um texto cuja ordem já acabou não fica para trás ────
 -- Com as funções da guarda de verdade, ordem marcada de verdade e a rotina inteira. A 1 é a equipe.
-insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1));
 select pg_temp.agora('2033-02-01 12:00:00');
 insert into public.ocorrencia (id, tipo, origem, autor_id, motivo, criada_em)
 select pg_temp.id(n), 'suporte', 'app', pg_temp.id(11), 'outro', '2033-01-01' from unnest(array[114, 115]) n;

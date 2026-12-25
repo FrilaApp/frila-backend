@@ -8,7 +8,8 @@
 --   2. Operador inexistente é rejeitado com 422 campo_invalido (operador_id).
 --   3. Operador com conta não ativa (ex.: suspensa) é rejeitado com 422 campo_invalido (operador_id).
 --   4. Tentativa de auto-moderação (operador = alvo) é rejeitada com 422 campo_invalido (operador_id).
---   5. Operador válido (conta ativa e diferente do alvo) sucede normalmente (lives_ok).
+--   5. Operador válido (conta ativa, na lista da equipe e diferente do alvo) sucede normalmente (lives_ok).
+--   6. Conta fora da lista da equipe é rejeitada com 403 sem_permissao (operador_id).
 --
 -- Provas de Mutação Dinâmica via pg_get_functiondef:
 --   - Mutante M1: Omissão da trava de auto-moderação (operador = alvo)
@@ -21,7 +22,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
 
-select plan(7);
+select plan(8);
 
 -- Setup de Dados de Teste
 create temp table ids as select
@@ -55,6 +56,9 @@ insert into public.usuario (id, perfil, nome, email, telefone, nascimento, estad
   ('75800000-0000-4000-8000-000000000002', 'contratante', 'Operador Suspenso 758',  'op_suspenso758@test.com',  '+5561975800002', '1987-01-01', 'suspensa', '1.0', now()),
   ('75800000-0000-4000-8000-000000000003', 'profissional', 'Alvo de Moderação 758', 'alvo758@test.com',         '+5561975800003', '1990-01-01', 'ativa',    '1.0', now());
 
+-- As duas contas de operador estão na lista da equipe (20261225230000): o que se prova nas primeiras seções são as outras recusas.
+insert into privado.conta_equipe (usuario_id) values ('75800000-0000-4000-8000-000000000001'), ('75800000-0000-4000-8000-000000000002');
+
 -- ── 1. Operador nulo: campo_obrigatorio ───────────────────────────────────────────
 select throws_matching(
   $$ select privado.operacao_exigir_operador(null, '75800000-0000-4000-8000-000000000003'::uuid) $$,
@@ -87,6 +91,13 @@ select throws_matching(
 select lives_ok(
   $$ select privado.operacao_exigir_operador('75800000-0000-4000-8000-000000000001'::uuid, '75800000-0000-4000-8000-000000000003'::uuid) $$,
   'operador ativo e diferente do alvo passa normalmente sem erro'
+);
+
+-- ── 5b. Conta ativa fora da lista da equipe: sem_permissao ────────────────────────
+select throws_matching(
+  $$ select privado.operacao_exigir_operador('75800000-0000-4000-8000-000000000003'::uuid, '75800000-0000-4000-8000-000000000001'::uuid) $$,
+  'sem_permissao.*operador_id',
+  'conta ativa fora da lista da equipe é rejeitada com 403 sem_permissao (operador_id)'
 );
 
 -- ── 6. Prova de Mutação M1: Omissão da trava de auto-moderação ────────────────────

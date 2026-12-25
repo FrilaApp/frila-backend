@@ -235,6 +235,8 @@ select throws_ok(
   '8. denunciar: conta suspensa recebe 403 sem_permissao'
 );
 
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) select contratante_dono from ids on conflict do nothing;
 -- ── 9. contestarSuspensao: 409 contestacao_ja_aberta ──────────────────────────
 select privado.suspender(
   (select profissional_suspenso from ids),
