@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-996';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(58);
+select plan(62);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -255,6 +255,14 @@ select pg_temp.denunciar('falta', 11, pg_temp.casa(jsonb_build_object('motivo', 
 select ok(privado.anular_falta(pg_temp.id(311), 'A casa cancelou, caso sintético', pg_temp.id(8), pg_temp.oc('falta')) @> '{"falta_anulada": true}', 'E1 partida: a equipe anula a falta');
 select ok((select resolvido_em is not null from public.ocorrencia where id = pg_temp.oc('falta')), 'E2 partida: e isso encerra a denúncia');
 select is(pg_temp.ma_fe('falta'), 'denuncia_confirmada -', 'E3 ela se confirmou: não vira má-fé');
+
+-- ── G. O aviso fixo sai igual, haja o que houver ──────────────────────────────
+-- A conta 60 não tem nada; a 32 teve uma foto retirada que volta a ficar sem classificação; a 31 está com o caso separado.
+delete from privado.regra_da_decisao where ocorrencia_id in (pg_temp.oc('outra'), pg_temp.oc('outra_b'));
+select pg_temp.separar('antiga', true);
+select is(array[privado.retirado_sem_regra(pg_temp.oc('outra'))::text, privado.denuncia_separada(pg_temp.oc('antiga'))::text], array['true', 'true'], 'G1 partida: uma retirada sem classificação e um caso separado');
+select is(privado.meus_dados(pg_temp.id(n)) ->> 'aviso', 'Este arquivo não traz tudo o que o Frila guarda. Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. Para proteger outras pessoas, ele não diz se houve denúncia sobre você, quem denunciou nem se um conteúdo seu ficou escondido durante uma análise. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.', 'G2 o mesmo aviso, letra por letra: ' || o)
+  from (values (60, 'conta sem nada'), (32, 'retirada não classificada'), (31, 'caso separado')) x (n, o);
 
 -- ── F. Restrições e permissões ────────────────────────────────────────────────
 select throws_ok(sql, '23514', 'new row for relation "denuncia_detalhe" violates check constraint "' || nome || '"', 'F1 ' || nome)

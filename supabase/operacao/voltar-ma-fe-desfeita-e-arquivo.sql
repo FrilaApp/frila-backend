@@ -30,6 +30,12 @@ begin
   if md5(pg_get_functiondef('privado.operacao_gravar_regra(uuid,text,uuid)'::regprocedure)) <> '46519dd772668897e108a523ed557340' then
     raise exception 'voltar_ma_fe_desfeita: privado.operacao_gravar_regra não está como a 20261224321000 deixou';
   end if;
+  -- O aviso fixo: basta a frase estar lá uma vez, porque outra migração pode ter mexido noutra parte do arquivo.
+  v_def := pg_get_functiondef('privado.meus_dados(uuid)'::regprocedure);
+  if length(v_def) - length(replace(v_def, 'Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. ', '')) <> length('Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. ') then
+    raise exception 'voltar_ma_fe_desfeita: privado.meus_dados não está como a 20261224321000 deixou';
+  end if;
+
   -- Só o bloco desta migração, sem a linha em que ele se apoiou: outra migração pode ter entrado entre os dois.
   v_def := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
   if length(v_def) - length(replace(v_def, $b$  -- Retirada sem classificação fica fora do arquivo dos dados: uma vez por dia, a equipe é chamada a classificar.
@@ -54,6 +60,8 @@ $b$) then
     raise exception 'voltar_ma_fe_desfeita: verificar_saude não está como a 20261224321000 deixou';
   end if;
 
+  execute replace(pg_get_functiondef('privado.meus_dados(uuid)'::regprocedure), 'Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. ', '');
+  v_def := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
   execute replace(v_def, $b$  -- Retirada sem classificação fica fora do arquivo dos dados: uma vez por dia, a equipe é chamada a classificar.
   declare v_sem_classificar integer := privado.retiradas_sem_classificar();
   begin

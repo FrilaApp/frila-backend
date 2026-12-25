@@ -78,7 +78,7 @@ select is(pg_temp.sem_identidade(11), pg_temp.sem_identidade(12), 'A7 suporte, r
 
 -- ── B. O aviso ─────────────────────────────────────────────────────────────────
 select is(array(select distinct pg_temp.arquivo(n) ->> 'aviso' from unnest(array[1, 2, 11, 12, 13, 14]) n),
-  array['Este arquivo não traz tudo o que o Frila guarda. Para proteger outras pessoas, ele não diz se houve denúncia sobre você, quem denunciou nem se um conteúdo seu ficou escondido durante uma análise. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.'],
+  array['Este arquivo não traz tudo o que o Frila guarda. Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. Para proteger outras pessoas, ele não diz se houve denúncia sobre você, quem denunciou nem se um conteúdo seu ficou escondido durante uma análise. Isso vale para todas as contas. Para pedir mais, escreva para suporte@frilabr.com.'],
   'B1 a frase é a do Jurídico, igual para quem denunciou, para quem foi denunciado e para os outros');
 select is((select count(*)::int from public.usuario u where privado.meus_dados(u.id) ->> 'aviso' is null), 0, 'B2 nenhuma conta do banco fica sem ela');
 select is((select count(*)::int from public.usuario u, jsonb_array_elements(privado.meus_dados(u.id) -> 'ocorrencias') o where o ->> 'papel' = 'alvo' and o ->> 'tipo' not in ('suspensao', 'cancelamento')), 0,

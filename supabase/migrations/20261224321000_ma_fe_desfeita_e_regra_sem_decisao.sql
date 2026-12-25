@@ -9,6 +9,8 @@
 --   * Retirada no arquivo dos dados só depois de classificada: uma regra gravada (`termos` é a seção 8 dos Termos) ou tirada do
 --     arquivo. Sem isso fica fora, e o vigia chama a equipe. Assim a regra de crianças e adolescentes nunca sai como seção 8.
 --     A foto retirada sem denúncia nenhuma não tem o que classificar, e sai como antes.
+--   * O aviso fixo do arquivo passa a dizer que pode faltar decisão da equipe. É o mesmo para todas as contas, haja ou não
+--     alguma esperando.
 --   * Liberar um caso cuja foto já saiu pede a regra na mesma transação (privado.operacao_liberar_com_regra).
 --   * A regra de crianças e adolescentes entra também na denúncia que uma pessoa olhou e liberou, na foto retirada sem a decisão
 --     da denúncia urgente. Sem denúncia, a equipe não retira foto: na vaga e no texto dela, continua recusada.
@@ -242,6 +244,9 @@ $b$  perform privado.exigir_equipe_sem_relacao(v_op, v_id);
     perform public.erro(409, 'falta_a_regra', 'regra');
   end if;
 $b$),
+
+        -- O aviso fixo (J23) diz que pode faltar decisão. Sai sempre igual: não conta se há alguma em conferência.
+        ('privado.meus_dados(uuid)'::regprocedure, 'Este arquivo não traz tudo o que o Frila guarda. ', 'Este arquivo não traz tudo o que o Frila guarda. Ele pode não trazer alguma decisão da equipe sobre conteúdo seu, como a que ainda está em conferência. '),
 
         ('privado.verificar_saude()'::regprocedure, '  -- 7. Denúncias abertas além do prazo do tipo',
 $b$  -- Retirada sem classificação fica fora do arquivo dos dados: uma vez por dia, a equipe é chamada a classificar.

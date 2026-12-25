@@ -208,7 +208,7 @@ psql -v vaga_id="<uuid-da-vaga>" \
 
 As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
 
-**Classifique toda retirada.** Ela só entra no arquivo de quem publicou depois de classificada: com a regra aplicada, ou tirada do arquivo. Quem publicou lê a regra, e nunca o motivo marcado por quem denunciou:
+**Classifique toda retirada, na própria decisão.** Ela só entra no arquivo de quem publicou depois de classificada: com a regra aplicada, ou tirada do arquivo. Quem publicou lê a regra, e nunca o motivo marcado por quem denunciou:
 ```bash
 ./scripts/moderar.sh regra <ocorrencia devolvida pelo comando> <operador> <regra>
 ```
@@ -225,6 +225,10 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 | `termos` | (a frase da seção 8 dos Termos de Uso, quando nenhuma regra acima serve) |
 
 `termos` é uma escolha, e não o padrão: a seção 8 não fala de nudez, de dado de contato nem de crianças. O alerta `retirada_sem_classificar`, uma vez por dia, diz quantas retiradas esperam. Retirada antiga se classifica uma a uma, depois de olhar o motivo guardado no registro, nunca em lote; se ele não disser, responda a quem perguntar que não há esse detalhe, sem deduzir.
+
+**Prazo para classificar.** As retiradas antigas se classificam antes de ligar a função. Se sobrar alguma, em até 5 dias úteis do primeiro alerta, e **nunca depois de 15 dias corridos do pedido da pessoa** (na dúvida, conte do clique em "Exportar meus dados"). Caso separado fica fora desse prazo até ser liberado. Linha que entra tarde pode sair sem "Você pode contestar": se a pessoa não foi avisada da retirada na época, aceite a contestação.
+
+**Quem escreve perguntando** recebe resposta em até 15 dias, com o texto geral do aviso do arquivo. O suporte não confirma denúncia nem retirada e não diz que o arquivo está completo: repete o aviso e passa o pedido à equipe.
 
 **A regra de crianças e adolescentes** (`crianca`: "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes") tem caminho próprio. Nesse caso o arquivo nunca pode citar a seção 8.
 - **Foto denunciada, com a chave ligada:** a regra entra por `retirar`, depois de `separar` e `liberar`.
