@@ -1843,6 +1843,10 @@ select privado.operacao_classificar_retirada(f.retirada_id, case m.storage_path 
  where m.storage_path in ('perfil/cc02-antiga.jpg', 'perfil/cc02-outra.jpg') and f.situacao = 'retirado' \g /dev/null
 
 -- `eventos_app` (LGPD nUpPFCpM) já consta em MeusDados desde o contrato 0.2.45 (frila-docs#96).
+-- Uma recusa e uma aprovação publicada, para `revisoes_de_foto` vir com itens e os dois jeitos de `motivo` (0.2.147).
+insert into privado.revisao_de_foto (usuario_id, origem, pedida_em, decisao, motivo, decidida_em, publicada_em)
+values ('cc000000-0000-4000-8000-000000000002', 'nova_analise', privado.agora(), 'recusada', 'foto_inadequada', privado.agora(), null),
+       ('cc000000-0000-4000-8000-000000000002', 'suporte', privado.agora(), 'aprovada', 'sem_problema', privado.agora(), privado.agora());
 select pg_temp.guarda('exportarMeusDados',
   privado.meus_dados('cc000000-0000-4000-8000-000000000002'));
 

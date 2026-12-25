@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.146
+  version: 0.2.147
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,9 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.147, de 25/12/2026.** Um campo novo no arquivo dos dados, e nenhum app antigo precisa mudar.
+    - **`MeusDados.revisoes_de_foto`:** as revisões de foto de perfil que o titular pediu e que uma pessoa da equipe já concluiu.
 
     **Versão 0.2.146, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`cancelar_posicao` e `cancelar_vaga`:** o `motivo` com telefone, e-mail, link, rede social (`@`) ou chave Pix é recusado com
@@ -11641,6 +11644,49 @@ components:
           type: array
           items:
             type: string
+        revisoes_de_foto:
+          description: |
+            0.2.147. As revisões de foto de perfil que o titular pediu e que uma pessoa da equipe já concluiu, da mais antiga para a
+            mais nova. Só o dia, no fuso de Brasília, sem hora.
+
+            Pedido em aberto, ou encerrado sem decisão, não aparece. A aprovação só aparece depois de a foto ser publicada. O arquivo
+            não diz quem da equipe decidiu nem traz a nota dela, que se pede a suporte@frilabr.com.
+
+            Os textos são para ler: o app não os interpreta. Lista vazia quando não há nenhuma. Opcional nesta versão, pelo mesmo
+            motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [pedida_em, decidida_em, origem, foto, decisao, motivo, publicada_em]
+            properties:
+              pedida_em:
+                type: string
+                format: date
+              decidida_em:
+                type: string
+                format: date
+              origem:
+                type: string
+                description: '`nova análise no app` ou `pedido ao suporte`.'
+              foto:
+                type: string
+                description: '`perfil profissional` ou `estabelecimento`.'
+              decisao:
+                type: string
+                enum: [aprovada, recusada]
+              motivo:
+                description: |
+                  Só na recusa: `foto inadequada para o perfil`, `texto ou dado pessoal na foto` ou
+                  `a foto não mostra uma pessoa nem um serviço`. Nulo na aprovação.
+                oneOf:
+                  - type: string
+                  - type: 'null'
+              publicada_em:
+                description: O dia em que a foto aprovada foi publicada. Nulo na recusa.
+                oneOf:
+                  - type: string
+                    format: date
+                  - type: 'null'
         bloqueios:
           description: |
             Quem o titular bloqueou (RF26), no mesmo par `alvo_tipo` + `alvo_id` que `/rpc/bloquear`

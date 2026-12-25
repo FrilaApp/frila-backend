@@ -107,8 +107,8 @@ create temp table d as select privado.meus_dados((select ana from ids)) as j;
 
 select is(
   (select string_agg(k, ',' order by k) from jsonb_object_keys((select j from d)) k),
-  'avaliacoes_dadas,avaliacoes_recebidas,aviso,bloqueios,candidaturas,chamadas,checkins_por_codigo,conta,decisoes,despachos,disponibilidade,dispositivos,equipe_confianca,estabelecimentos,eventos_app,gerado_em,midias,notificacoes,ocorrencias,pedido_de_exclusao,perfil_profissional,registros_aceita_chamadas,turnos',
-  'o corpo tem exatamente as vinte e três chaves de MeusDados, e nenhuma a mais (checkins_por_codigo desde a 0.2.68, registros_aceita_chamadas desde a 0.2.88, aviso e decisoes desde a 0.2.140)');
+  'avaliacoes_dadas,avaliacoes_recebidas,aviso,bloqueios,candidaturas,chamadas,checkins_por_codigo,conta,decisoes,despachos,disponibilidade,dispositivos,equipe_confianca,estabelecimentos,eventos_app,gerado_em,midias,notificacoes,ocorrencias,pedido_de_exclusao,perfil_profissional,registros_aceita_chamadas,revisoes_de_foto,turnos',
+  'o corpo tem exatamente as vinte e quatro chaves de MeusDados, e nenhuma a mais (checkins_por_codigo desde a 0.2.68, registros_aceita_chamadas desde a 0.2.88, aviso e decisoes desde a 0.2.140, revisoes_de_foto desde a 0.2.147)');
 
 select is(
   (select jsonb_typeof(j->'eventos_app') from d), 'array',

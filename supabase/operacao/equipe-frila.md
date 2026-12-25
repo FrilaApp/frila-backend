@@ -149,6 +149,7 @@ Quem decide é da equipe, com a conta em `privado.conta_equipe`, e não é o don
 | Resposta | O que fazer |
 | --- | --- |
 | `na_fila_da_equipe` | O arquivo está guardado. Decida (abaixo) e responda ao e-mail. |
+| `pedido_ja_aberto` | Outra pessoa da casa já pediu a revisão desta foto. O pedido continua dela, e a foto está na fila: decida (abaixo). A quem escreveu, sem dizer quem pediu: "Recebemos a sua mensagem. Essa foto já está em análise, e uma pessoa da equipe vai decidir." |
 | `arquivo_ja_apagado` | O comando imprime a resposta. Envie **exatamente** esse texto e registre a hora da resposta com `foto-respondida`: os 7 dias contam da primeira resposta, e registrar de novo devolve `false` sem mudar o prazo. Se o pedido for registrado outra vez depois da resposta, o texto impresso já traz a data e a hora do prazo: envie esse, sem registrar hora nova. |
 | `reenvio_ja_concedido` | Essa recusa já deu a foto de volta uma vez, ou a foto recusada entrou por essa concessão. O comando imprime a resposta: envie esse texto. Antes, leia a exceção abaixo. |
 | `sem_recusa_no_prazo` | Antes de responder, olhe o registro do reenvio (abaixo): se já houve um, use o texto da situação dele. Se não houve, não há recusa nas 24 horas antes da chegada do e-mail. |
@@ -198,7 +199,7 @@ O registro (quando, quem, origem, decisão, motivo e nota) fica 5 anos, sem a fo
 - Pelo pedido: "O seu pedido continua em análise. Uma pessoa da equipe vai decidir e responder."
 - Se houve denúncia: não confirme nem negue, e nunca diga que o arquivo exportado está completo.
 
-**Se a pessoa pedir o registro.** Enquanto "Exportar meus dados" não o trouxer, o suporte o entrega a quem pedir, em até 15 dias corridos. A consulta abaixo dá só o que sai: decisão concluída, e a aprovação só depois de a foto ser publicada. Pedido aberto ou encerrado sem decisão não aparece, nem quem decidiu ou abriu a foto.
+**Se a pessoa pedir o registro.** "Exportar meus dados" o traz (`revisoes_de_foto`), no arquivo de **quem pediu**: quem tocou em pedir a nova análise, ou quem escreveu ao suporte, e não quem enviou a foto. A quem pedir pelo suporte, a equipe entrega em até 15 dias corridos, com a consulta abaixo, que dá só o que sai: decisão concluída, e a aprovação só depois de a foto ser publicada. Pedido aberto ou encerrado sem decisão não aparece, nem quem decidiu ou abriu a foto. **Pedido sem pessoa** não vai em arquivo nenhum: é o de casa cujo autor excluiu a conta, ou feito pelo app antes de o servidor guardar quem pede. O suporte o entrega a quem provar que pediu; procure pela casa, trocando na consulta `r.usuario_id = …` por `r.estabelecimento_id = '<uuid da casa>' and r.usuario_id is null`.
 
 ```sql
 select to_char(r.pedida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as pedido,
