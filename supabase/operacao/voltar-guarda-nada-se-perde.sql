@@ -18,23 +18,82 @@
 --
 -- A volta inteira é um único bloco: ou tudo se aplica, ou nada. Ela não usa BEGIN nem COMMIT, para poder ser ensaiada dentro de uma
 -- transação desfeita (scripts/ensaio-voltar-guarda-nada-se-perde.sh).
--- Antes de regravar cada uma das seis funções que a 20261224255000 reescreve inteiras, compara o resumo do texto de agora com o do que
--- ela deixou. Se outra migração mexeu depois, PARA sem trocar nada: volte antes a dela. É o caso da 20261225120000 (a ordem sobre a
--- vaga prende a ocorrência), com a volta em voltar-ordem-sobre-a-vaga-prende-a-ocorrencia.sql.
+-- Antes da primeira mudança, com ou sem pendência, confere tudo: as seis funções que a 20261224255000 reescreve inteiras (pelo
+-- resumo do texto que ela deixou) e os trechos que ela trocou nas outras. Se não baterem, PARA sem mudar nada e diz o que fazer:
+-- quando veio de migração conhecida, qual volta rodar antes e em que ordem; senão, que não se deve seguir.
+--   20261225130000 (corte e conferência atrasada): voltar-guarda-corte-e-conferencia-atrasada.sql, a primeira a voltar.
+--   20261225120000 (a ordem sobre a vaga prende a ocorrência): voltar-ordem-sobre-a-vaga-prende-a-ocorrencia.sql, depois dela.
 
 do $volta$
 declare
   v_trava record;
+  v_def   text;
+  v_antes text[] := '{}';
+  -- Os trechos que a ida pôs (ou trocou) nas funções que ela muda por substituição.
+  c_passo    constant text := E'    [\'guarda_da_apuracao_pendente\',     \'privado.concluir_guarda_pendente()\'],\n';
+  c_triag3   constant text := E'where g.origem in (\'vaga\', \'chamada\', \'evento\')';
+  c_triag2   constant text := E'where g.origem in (\'vaga\', \'chamada\')';
+  c_denun    constant text := E'  if privado.tem_relacao_com_a_denuncia(p_denuncia, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
+  c_caso     constant text := E'  if privado.tem_relacao_com_o_caso(p_caso, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
+  c_marca_v  constant text := E'  if privado.tem_relacao_com_o_caso(v_id, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
+  c_ordem    constant text := E'  if privado.tem_relacao_com_o_caso(p_ordem, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
+  c_saiu_l   constant text := E'         and not exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = c.id and x.apagando)\n';
+  c_ou       constant text := E' or exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = v_c.id and x.apagando)';
+  c_cego     constant text := E'  -- Ponto cego das listas: caso aberto há mais de 30 dias que, mesmo havendo conferência depois disso, não entrou em nenhuma\n  -- (a lista esconde de cada operador os casos com que ele tem relação). Só a contagem; nunca o id.\n  declare v_guarda_cegos int;\n  begin\n    select count(*) into v_guarda_cegos from public.ocorrencia o\n     where o.tipo in (''denuncia'', ''contestacao'') and o.resolvido_em is null\n       and o.criada_em < v_agora - interval ''30 days''\n       and exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.conferida_em > o.criada_em + interval ''30 days'')\n       and not exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.casos_antigos ? o.id::text);\n    if v_guarda_cegos > 0 and privado.emitir_alerta(''caso_guarda_sem_conferencia'', v_guarda_cegos) then\n      v_alertas := v_alertas + 1;\n    end if;\n  exception when others then null;\n  end;\n';
 begin
   perform set_config('lock_timeout', '2s', true);
   if to_regclass('privado.guarda_pendente') is null then
     raise exception 'voltar_guarda_36: a 20261224255000 não está neste banco. Não há o que voltar';
   end if;
-  -- O gatilho: como a ida deixou, ou como esta volta o deixa (segunda rodada, depois que as pendências acabam).
-  if md5(pg_get_functiondef('privado.guardar_se_em_apuracao()'::regprocedure))
-     not in ('7cddbd9247f5e45a613af1b1e2780b07', '66a14e7905ddbf9f97c85826c19b08c2') then
-    raise exception 'voltar_guarda_36: guardar_se_em_apuracao não está como a 20261224255000 deixou';
+
+  -- ── As conferências: TODAS antes da primeira mudança, com ou sem pendência ──
+  -- 1. O que se sabe que veio depois tem volta própria, e ela roda antes, da mais nova para a mais velha.
+  if position('conferencia_da_guarda_atrasada' in pg_get_functiondef('privado.verificar_saude()'::regprocedure)) > 0 then
+    v_antes := v_antes || 'supabase/operacao/voltar-guarda-corte-e-conferencia-atrasada.sql (desfaz a 20261225130000)'::text;
   end if;
+  if position('public.posicao pz' in pg_get_functiondef('privado.ordens_que_prendem(text,uuid)'::regprocedure)) > 0 then
+    v_antes := v_antes || 'supabase/operacao/voltar-ordem-sobre-a-vaga-prende-a-ocorrencia.sql (desfaz a 20261225120000)'::text;
+  end if;
+  if cardinality(v_antes) > 0 then
+    raise exception 'voltar_guarda_36: há migração posterior sobre a guarda. Antes desta volta, rode nesta ordem: %. Depois rode esta de novo. Nada foi mudado', array_to_string(v_antes, ', depois ');
+  end if;
+
+  -- 2. As seis reescritas inteiras, como a ida deixou. O gatilho também vale como esta volta o deixa (segunda rodada, depois
+  -- que as pendências acabam).
+  for v_trava in
+    select * from (values
+      ('privado.guardar_se_em_apuracao()',              array['7cddbd9247f5e45a613af1b1e2780b07', '66a14e7905ddbf9f97c85826c19b08c2']),
+      ('privado.guardar_foto_da_ordem(uuid)',           array['a26553d89da6a59a3921d2b3940590d3']),
+      ('privado.casos_que_prendem(text,uuid)',          array['e71ca0c2b20b6c93136bdedb9efeb011']),
+      ('privado.ordens_que_prendem(text,uuid)',         array['edfb97f15e08a885513843a6559a5aaf']),
+      ('privado.operacao_casos_da_guarda(uuid)',        array['7c0189db52fa8f07786efaa416df3523']),
+      ('privado.operacao_conferir_guarda(jsonb,uuid)',  array['0499e9a505b3e37a3a04a0c808c45ef8'])
+    ) x(funcao, resumos)
+  loop
+    if not md5(pg_get_functiondef(v_trava.funcao::regprocedure)) = any (v_trava.resumos) then
+      raise exception 'voltar_guarda_36: % não está como a 20261224255000 deixou, e não é mudança que esta volta conheça. Não siga: veja que outra migração mexeu ali antes de voltar. Nada foi mudado', split_part(split_part(v_trava.funcao, '.', 2), '(', 1);
+    end if;
+  end loop;
+
+  -- 3. Os trechos das outras, cada um o número certo de vezes.
+  for v_trava in
+    select * from (values
+      ('privado.executar_retencao_diaria()',                c_passo,   1),
+      ('privado.operacao_identificar_vaga(uuid,uuid,uuid)', c_triag3,  1),
+      ('privado.operacao_identificar_vaga(uuid,uuid,uuid)', c_denun,   1),
+      ('privado.operacao_ler_guarda(uuid,text,uuid)',       c_caso,    1),
+      ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])', c_marca_v, 1),
+      ('privado.operacao_encerrar_ordem(uuid,uuid)',        c_ordem,   1),
+      ('public.minhas_chamadas(text,text,integer)',         c_saiu_l,  2),
+      ('public.detalhe_chamada(uuid)',                      c_ou,      1),
+      ('privado.verificar_saude()',                         c_cego,    1)
+    ) x(funcao, trecho, vezes)
+  loop
+    v_def := pg_get_functiondef(v_trava.funcao::regprocedure);
+    if length(v_def) - length(replace(v_def, v_trava.trecho, '')) <> v_trava.vezes * length(v_trava.trecho) then
+      raise exception 'voltar_guarda_36: % não está como a 20261224255000 deixou, e não é mudança que esta volta conheça. Não siga: veja que outra migração mexeu ali antes de voltar. Nada foi mudado', split_part(split_part(v_trava.funcao, '.', 2), '(', 1);
+    end if;
+  end loop;
 
   drop trigger if exists evento_guarda_da_apuracao on public.evento;
   drop trigger if exists convite_guarda_da_apuracao on privado.convite_membro;
@@ -108,20 +167,6 @@ end $function$$antes$;
     raise notice 'voltar_guarda_36: há pendência ou cópia de evento, convite ou foto. O que as segura fica até acabarem';
     return;
   end if;
-  -- As outras cinco que a ida reescreve inteiras: só se regravam se estiverem como ela deixou.
-  for v_trava in
-    select * from (values
-      ('privado.guardar_foto_da_ordem(uuid)',           'a26553d89da6a59a3921d2b3940590d3'),
-      ('privado.casos_que_prendem(text,uuid)',          'e71ca0c2b20b6c93136bdedb9efeb011'),
-      ('privado.ordens_que_prendem(text,uuid)',         'edfb97f15e08a885513843a6559a5aaf'),
-      ('privado.operacao_casos_da_guarda(uuid)',        '7c0189db52fa8f07786efaa416df3523'),
-      ('privado.operacao_conferir_guarda(jsonb,uuid)',  '0499e9a505b3e37a3a04a0c808c45ef8')
-    ) x(funcao, resumo)
-  loop
-    if md5(pg_get_functiondef(v_trava.funcao::regprocedure)) <> v_trava.resumo then
-      raise exception 'voltar_guarda_36: % não está como a 20261224255000 deixou', split_part(split_part(v_trava.funcao, '.', 2), '(', 1);
-    end if;
-  end loop;
   execute $antes$CREATE OR REPLACE FUNCTION privado.guardar_foto_da_ordem(p_midia uuid)
  RETURNS boolean
  LANGUAGE plpgsql
@@ -213,41 +258,12 @@ AS $function$
    where p_origem = any (m.pecas)
      and m.encerrada_em is null and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)
 $function$$antes$;
-  -- A rotina diária: tira SÓ o passo da pendência que a 20261224255000 pôs, por substituição no texto de
-  -- AGORA da função (o inverso exato da ida), nunca regravando a função inteira — senão a volta apagaria os
-  -- passos que outros PRs acrescentaram depois. Se o passo não estiver exatamente uma vez, PARA sem trocar.
-  declare
-    v_def   text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
-    c_passo constant text := E'    [\'guarda_da_apuracao_pendente\',     \'privado.concluir_guarda_pendente()\'],\n';
-  begin
-    if length(v_def) - length(replace(v_def, c_passo, '')) <> length(c_passo) then
-      raise exception 'voltar_guarda_36: executar_retencao_diaria não está como a 20261224255000 deixou (passo da pendência)';
-    end if;
-    execute replace(v_def, c_passo, '');
-  end;
-  -- operacao_identificar_vaga: desfaz as duas inserções da ida (o 'evento' no filtro e o cheque de relação).
-  declare
-    v_def    text := pg_get_functiondef('privado.operacao_identificar_vaga(uuid,uuid,uuid)'::regprocedure);
-    c_triag3 constant text := E'where g.origem in (\'vaga\', \'chamada\', \'evento\')';
-    c_triag2 constant text := E'where g.origem in (\'vaga\', \'chamada\')';
-    c_denun  constant text := E'  if privado.tem_relacao_com_a_denuncia(p_denuncia, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
-  begin
-    if length(v_def) - length(replace(v_def, c_triag3, '')) <> length(c_triag3)
-       or length(v_def) - length(replace(v_def, c_denun, '')) <> length(c_denun) then
-      raise exception 'voltar_guarda_36: operacao_identificar_vaga não está como a 20261224255000 deixou';
-    end if;
-    execute replace(replace(v_def, c_denun, ''), c_triag3, c_triag2);
-  end;
-  -- operacao_ler_guarda: tira o cheque de relação que a ida pôs.
-  declare
-    v_def  text := pg_get_functiondef('privado.operacao_ler_guarda(uuid,text,uuid)'::regprocedure);
-    c_caso constant text := E'  if privado.tem_relacao_com_o_caso(p_caso, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
-  begin
-    if length(v_def) - length(replace(v_def, c_caso, '')) <> length(c_caso) then
-      raise exception 'voltar_guarda_36: operacao_ler_guarda não está como a 20261224255000 deixou';
-    end if;
-    execute replace(v_def, c_caso, '');
-  end;
+  -- As que a ida mudou por substituição voltam por substituição inversa no texto de AGORA, nunca regravando a função inteira —
+  -- senão a volta apagaria o que outras migrações puseram nelas (a rotina diária, em especial, ganha passos de várias).
+  execute replace(pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure), c_passo, '');
+  -- operacao_identificar_vaga: as duas inserções da ida (o 'evento' no filtro e o cheque de relação).
+  execute replace(replace(pg_get_functiondef('privado.operacao_identificar_vaga(uuid,uuid,uuid)'::regprocedure), c_denun, ''), c_triag3, c_triag2);
+  execute replace(pg_get_functiondef('privado.operacao_ler_guarda(uuid,text,uuid)'::regprocedure), c_caso, '');
   execute $antes$CREATE OR REPLACE FUNCTION privado.operacao_casos_da_guarda(p_operador uuid)
  RETURNS TABLE(caso_id uuid, tipo text, aberto_em timestamp with time zone, dias integer, copias integer)
  LANGUAGE plpgsql
@@ -289,57 +305,13 @@ begin
   return jsonb_build_object('conferida_em', v_c.conferida_em, 'casos_abertos', v_c.casos_abertos, 'ordens_em_vigor', v_c.ordens_em_vigor,
                             'copias', v_c.copias, 'casos_antigos', v_c.casos_antigos);
 end $function$$antes$;
-  -- operacao_marcar_ordem: tira o cheque de relação que a ida pôs depois do returning.
-  declare
-    v_def     text := pg_get_functiondef('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])'::regprocedure);
-    c_marca_v constant text := E'  if privado.tem_relacao_com_o_caso(v_id, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
-  begin
-    if length(v_def) - length(replace(v_def, c_marca_v, '')) <> length(c_marca_v) then
-      raise exception 'voltar_guarda_36: operacao_marcar_ordem não está como a 20261224255000 deixou';
-    end if;
-    execute replace(v_def, c_marca_v, '');
-  end;
-  -- operacao_encerrar_ordem: tira o cheque de relação que a ida pôs antes do update.
-  declare
-    v_def   text := pg_get_functiondef('privado.operacao_encerrar_ordem(uuid,uuid)'::regprocedure);
-    c_ordem constant text := E'  if privado.tem_relacao_com_o_caso(p_ordem, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n';
-  begin
-    if length(v_def) - length(replace(v_def, c_ordem, '')) <> length(c_ordem) then
-      raise exception 'voltar_guarda_36: operacao_encerrar_ordem não está como a 20261224255000 deixou';
-    end if;
-    execute replace(v_def, c_ordem, '');
-  end;
-  -- minhas_chamadas: tira as duas linhas "and not exists(... guarda_pendente ...)" que a ida pôs (profissional e casa).
-  declare
-    v_def    text := pg_get_functiondef('public.minhas_chamadas(text,text,integer)'::regprocedure);
-    c_saiu_l constant text := E'         and not exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = c.id and x.apagando)\n';
-  begin
-    if length(v_def) - length(replace(v_def, c_saiu_l, '')) <> 2 * length(c_saiu_l) then
-      raise exception 'voltar_guarda_36: minhas_chamadas não está como a 20261224255000 deixou';
-    end if;
-    execute replace(v_def, c_saiu_l, '');
-  end;
-  -- detalhe_chamada: tira o "or exists(... guarda_pendente ... v_c.id ...)" que a ida pôs no if not found.
-  declare
-    v_def text := pg_get_functiondef('public.detalhe_chamada(uuid)'::regprocedure);
-    c_ou  constant text := E' or exists (select 1 from privado.guarda_pendente x where x.origem = \'chamada\' and x.origem_id = v_c.id and x.apagando)';
-  begin
-    if length(v_def) - length(replace(v_def, c_ou, '')) <> length(c_ou) then
-      raise exception 'voltar_guarda_36: detalhe_chamada não está como a 20261224255000 deixou';
-    end if;
-    execute replace(v_def, c_ou, '');
-  end;
-  -- verificar_saude: tira o alerta do ponto cego que a ida pôs, por substituição, com a mesma disciplina:
-  -- o bloco tem de estar exatamente uma vez, senão PARA sem trocar.
-  declare
-    v_vs   text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
-    c_cego constant text := E'  -- Ponto cego das listas: caso aberto há mais de 30 dias que, mesmo havendo conferência depois disso, não entrou em nenhuma\n  -- (a lista esconde de cada operador os casos com que ele tem relação). Só a contagem; nunca o id.\n  declare v_guarda_cegos int;\n  begin\n    select count(*) into v_guarda_cegos from public.ocorrencia o\n     where o.tipo in (''denuncia'', ''contestacao'') and o.resolvido_em is null\n       and o.criada_em < v_agora - interval ''30 days''\n       and exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.conferida_em > o.criada_em + interval ''30 days'')\n       and not exists (select 1 from privado.guarda_da_apuracao_conferencia k where k.casos_antigos ? o.id::text);\n    if v_guarda_cegos > 0 and privado.emitir_alerta(''caso_guarda_sem_conferencia'', v_guarda_cegos) then\n      v_alertas := v_alertas + 1;\n    end if;\n  exception when others then null;\n  end;\n';
-  begin
-    if length(v_vs) - length(replace(v_vs, c_cego, '')) <> length(c_cego) then
-      raise exception 'voltar_guarda_36: verificar_saude não está como a 20261224255000 deixou (alerta do ponto cego)';
-    end if;
-    execute replace(v_vs, c_cego, '');
-  end;
+  execute replace(pg_get_functiondef('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])'::regprocedure), c_marca_v, '');
+  execute replace(pg_get_functiondef('privado.operacao_encerrar_ordem(uuid,uuid)'::regprocedure), c_ordem, '');
+  -- minhas_chamadas: as duas linhas (profissional e casa). detalhe_chamada: a condição no "if not found".
+  execute replace(pg_get_functiondef('public.minhas_chamadas(text,text,integer)'::regprocedure), c_saiu_l, '');
+  execute replace(pg_get_functiondef('public.detalhe_chamada(uuid)'::regprocedure), c_ou, '');
+  -- verificar_saude: o alerta do ponto cego.
+  execute replace(pg_get_functiondef('privado.verificar_saude()'::regprocedure), c_cego, '');
   alter table privado.guarda_da_apuracao_conferencia drop column pendentes_antigas;
   alter table privado.guarda_da_apuracao_conferencia drop column casos_ocultos;
   alter table privado.guarda_da_apuracao drop constraint guarda_da_apuracao_origem_check;
