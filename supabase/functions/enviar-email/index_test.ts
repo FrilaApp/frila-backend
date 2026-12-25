@@ -190,7 +190,7 @@ Deno.test("7yq1flLG 2: quem abriu a denúncia recebe o protocolo por e-mail", as
   const paraAutor = e.enviados.find((m) => m.para === "ana@frila.test");
   assert(paraAutor, "o autor não recebeu e-mail");
   assertStringIncludes(paraAutor.texto, OCORRENCIA);
-  assertStringIncludes(paraAutor.texto, "06/10/2026");
+  assert(!paraAutor.texto.includes("06/10/2026"), "o e-mail de quem denuncia não traz data de resposta");
   // A Equipe Frila só responde por e-mail: a resposta tem de cair na caixa de
   // atendimento (EMAIL_RESPONDER_PARA), e nunca no destino interno (EMAIL_EQUIPE e EMAIL_CASOS).
   assertEquals(paraAutor.responderPara, RESPONDER);
@@ -707,27 +707,48 @@ Deno.test("RN15 / LGPD: modelos de e-mail nunca vazam relato, telefone ou CPF, e
   );
 });
 
-Deno.test("prRWMvWj: modelos não contêm promessa de 24h e trazem prazos de 5 dias úteis e 15 dias corridos", () => {
+Deno.test("prRWMvWj: os outros modelos não prometem 24h e trazem prazos de 5 dias úteis e 15 dias corridos", () => {
   const d = dados();
   const denEquipe = denunciaParaEquipe(d);
-  const denAutor = denunciaParaAutor(d);
   const contAutor = contestacaoParaAutor(d);
   const revEquipe = revisaoDespachoParaEquipe(d);
   const revAutor = revisaoDespachoParaAutor(d);
 
-  for (const m of [denEquipe, denAutor, contAutor, revEquipe, revAutor]) {
+  for (const m of [denEquipe, contAutor, revEquipe, revAutor]) {
     assert(!m.assunto.toLowerCase().includes("24h") && !m.assunto.toLowerCase().includes("24 h"), `Assunto contém 24h: ${m.assunto}`);
     assert(!m.texto.toLowerCase().includes("24h") && !m.texto.toLowerCase().includes("24 h"), `Texto contém 24h: ${m.texto}`);
   }
 
   assertStringIncludes(denEquipe.texto, "5 dias úteis");
   assertStringIncludes(denEquipe.texto, "15 dias corridos");
-  assertStringIncludes(denAutor.texto, "5 dias úteis");
-  assertStringIncludes(denAutor.texto, "15 dias corridos");
   assertStringIncludes(contAutor.texto, "5 dias úteis");
   assertStringIncludes(contAutor.texto, "15 dias corridos");
   assertStringIncludes(revEquipe.texto, "5 dias úteis");
   assertStringIncludes(revAutor.texto, "5 dias úteis");
+});
+
+// Quem denuncia lê a regra inteira, sem data: o prazo é de 24 horas ou de 5 dias úteis conforme o motivo e a foto.
+Deno.test("denúncia, para quem denuncia: a regra dos prazos por extenso, sem data de resposta", async () => {
+  const PRAZOS =
+    "Analisamos em até 24 horas as denúncias de foto, de risco à segurança, de assédio e de discriminação; as demais, em até 5 dias úteis. " +
+    "Guarde o protocolo: é por ele que acompanhamos o caso.";
+
+  for (const motivo of ["assedio", "discriminacao", "risco_seguranca", "outro"]) {
+    const m = denunciaParaAutor(dados({ motivo }));
+    assertStringIncludes(m.texto, PRAZOS);
+    assertStringIncludes(m.texto, `Protocolo: ${OCORRENCIA}`);
+    assertStringIncludes(m.texto, "procure a autoridade policial");
+    assert(!/\d{2}\/\d{2}\/\d{4}/.test(m.assunto + m.texto), `${motivo}: o e-mail não traz data`);
+    assert(!m.texto.includes("Prazo de resposta"), `${motivo}: nem promete dia`);
+    assert(!m.texto.includes("15 dias corridos") && !m.texto.includes("triagem"), `${motivo}: nem o texto anterior`);
+  }
+
+  // O mesmo texto é o que sai pela fila.
+  const e = espiao([pedido()], dados());
+  assertEquals((await chamar(e, sucesso)).status, 200);
+  const enviado = e.enviados.find((m) => m.para === "ana@frila.test");
+  assert(enviado, "quem denunciou recebe o e-mail");
+  assertStringIncludes(enviado.texto, PRAZOS);
 });
 
 Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou negativos", async () => {
