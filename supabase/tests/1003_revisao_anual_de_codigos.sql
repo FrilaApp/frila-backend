@@ -1,11 +1,11 @@
 -- 1003_revisao_anual_de_codigos.sql
 --
 -- A revisão anual dos códigos, por lote (20261225210000): a lista, manter, apagar, o motivo, o que tem caso guardado, o registro,
--- o aviso e o prazo do registro. As disputas estão em scripts/corrida-texto-retirado.sh. Só dados sintéticos.
+-- o aviso, o prazo do registro e a liberação por e-mail de caso separado. As disputas estão em scripts/corrida-texto-retirado.sh. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1003';
-select plan(59);
+select plan(64);
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10030000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -170,6 +170,29 @@ select ok(not exists (select 1 from unnest(array['anon', 'authenticated', 'servi
                        where p.pronamespace = 'privado'::regnamespace and p.proname in ('codigos_de_reenvio', 'lotes_para_rever', 'rever_lote',
                              'operacao_manter_codigos', 'operacao_apagar_codigos', 'apagar_revisoes_de_codigo_vencidas') and has_function_privilege(r, p.oid, 'execute')),
   'F10 nenhum papel do app nem o service_role executa a revisão');
+
+-- ── G. A liberação por e-mail e o caso separado ──────────────────────────────
+-- O mesmo texto em três códigos: de um caso separado (710), de um caso comum guardado (711) e sem caso.
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, regra_aplicada, decisao, decisao_motivo, decidido_em, codigo_em)
+select pg_temp.id(700 + n), 'texto_perfil', gen_random_uuid(), '{}', 'ofensa', 'retirar', 'Motivo sintético da decisão', privado.agora(), privado.agora()
+  from unnest(array[10, 11]) n;
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo) values (pg_temp.id(720), 'denuncia', pg_temp.id(17), pg_temp.id(10), 'violencia_mulher');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, separada_em) values (pg_temp.id(720), 'texto_perfil', pg_temp.id(710), privado.agora());
+insert into privado.codigo_de_texto (codigo, escondido_id)
+select privado.codigo_do_texto('Frase sintética de três retiradas'), pg_temp.id(x) from (values (710), (711), (null)) x (x);
+create function pg_temp.revisar(liberar boolean) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_revisar_texto(%L, %L, %L)::text', 'Frase sintética de três retiradas', pg_temp.id(8), liberar)) $$;
+create function pg_temp.restam() returns text language sql as $$
+  select count(*) || ' ' || (select count(*) from privado.liberacao_de_texto) from privado.codigo_de_texto
+   where codigo = privado.codigo_do_texto('Frase sintética de três retiradas')
+$$;
+select is(pg_temp.revisar(true), 'caso_separado decida o caso antes de liberar', 'G1 com um código de caso separado, liberar recusa');
+select is(pg_temp.restam(), '3 0', 'G2 e nada sai nem é registrado, nem os outros');
+select is(array[pg_temp.revisar(false)::jsonb ->> 'casou', jsonb_array_length(pg_temp.revisar(false)::jsonb -> 'codigos')::text, pg_temp.restam()],
+  array['true', '3', '3 0'], 'G3 sem liberar, a consulta continua mostrando');
+update privado.denuncia_detalhe set separada_em = null where ocorrencia_id = pg_temp.id(720);
+select is(pg_temp.revisar(true)::jsonb ->> 'liberado', 'true', 'G4 visto o caso, o comum guardado é liberado como antes');
+select is(pg_temp.restam(), '0 3', 'G5 saem os três, e cada liberação fica registrada');
 
 select * from finish();
 rollback;

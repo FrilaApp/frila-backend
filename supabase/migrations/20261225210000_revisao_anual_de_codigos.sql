@@ -8,6 +8,7 @@
 --   * Código com caso guardado fica, com qualquer um dos dois comandos, e é registrado como tal: apagar não o toca.
 --   * Do ato fica quem, quando, o lote, o que fez, o motivo e quantos, sem o código nem o número dele, por 5 anos.
 --   * O aviso é diário a partir de 11 meses. Passados 12, diz que a revisão está atrasada.
+--   * A revisão pedida por e-mail (`revisar-texto` com `liberar`) não apaga nada se algum código que casa é de caso separado.
 --
 -- Volta: supabase/operacao/voltar-revisao-anual-de-codigos.sql, antes das voltas do reenvio.
 
@@ -282,6 +283,56 @@ begin
 
   return v_resultado || jsonb_build_object('falhas', v_falhas);
 end $function$;
+
+-- ── 6. A liberação por e-mail ─────────────────────────────────────────────────
+
+-- A revisão pedida por e-mail não libera o código de um caso separado: quem manda é a decisão do caso.
+create or replace function privado.operacao_revisar_texto(texto text, operador_id uuid, liberar boolean default false)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_codigo text := privado.codigo_do_texto(operacao_revisar_texto.texto);
+  v_ids    uuid[];
+  v_casos  jsonb;
+  v_k      record;
+begin
+  perform privado.operacao_exigir_operador(operacao_revisar_texto.operador_id, null);
+  if not exists (select 1 from privado.conta_equipe c where c.usuario_id = operacao_revisar_texto.operador_id) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  if v_codigo is null then
+    perform public.erro(422, 'campo_obrigatorio', 'texto');
+  end if;
+  -- Para liberar, os casos são travados antes do código, na ordem de quem decide e separa: quem separa no mesmo instante espera,
+  -- ou é visto aqui.
+  if operacao_revisar_texto.liberar then
+    for v_k in select e.id, e.conteudo, e.referencia from privado.conteudo_escondido e
+                where e.id in (select k.escondido_id from privado.codigo_de_texto k where k.codigo = v_codigo) order by e.id loop
+      perform privado.travar_conteudo(v_k.conteudo, v_k.referencia);
+      perform 1 from privado.conteudo_escondido e where e.id = v_k.id for no key update;
+    end loop;
+  end if;
+  -- O conjunto é travado antes de conferido: libera-se o que foi conferido, e o código marcado depois fica.
+  perform privado.travar_codigos(array[v_codigo]);
+  v_ids := array(select k.id from privado.codigo_de_texto k where k.codigo = v_codigo for update);
+  for v_k in select distinct k.escondido_id from privado.codigo_de_texto k where k.id = any (v_ids) and k.escondido_id is not null loop
+    perform privado.exigir_equipe_do_texto(v_k.escondido_id, operacao_revisar_texto.operador_id);
+  end loop;
+  select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('retirada', k.escondido_id, 'conteudo', e.conteudo, 'so_de_quem_publicou', k.so_do_autor,
+           'criado_em', k.criado_em)) order by k.criado_em), '[]')
+    into v_casos
+    from privado.codigo_de_texto k left join privado.conteudo_escondido e on e.id = k.escondido_id
+   where k.id = any (v_ids);
+  if operacao_revisar_texto.liberar then
+    -- Um só de caso separado e nada é liberado, nem o resto.
+    if exists (select 1 from privado.codigo_de_texto k where k.id = any (v_ids) and privado.conteudo_separado(k.escondido_id)) then
+      perform public.erro(409, 'caso_separado', 'decida o caso antes de liberar');
+    end if;
+    insert into privado.liberacao_de_texto (escondido_id, liberado_por)
+    select k.escondido_id, operacao_revisar_texto.operador_id from privado.codigo_de_texto k where k.id = any (v_ids);
+    delete from privado.codigo_de_texto k where k.id = any (v_ids);
+  end if;
+  return jsonb_build_object('casou', v_casos <> '[]', 'codigos', v_casos, 'liberado', coalesce(operacao_revisar_texto.liberar, false) and v_casos <> '[]');
+end $$;
 
 revoke all on function privado.codigos_de_reenvio(), privado.lotes_para_rever(), privado.rever_lote(text, text, text, text, uuid),
   privado.operacao_manter_codigos(text, text, text, uuid), privado.operacao_apagar_codigos(text, text, text, uuid),

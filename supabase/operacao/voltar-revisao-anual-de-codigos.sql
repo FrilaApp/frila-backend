@@ -109,6 +109,40 @@ begin
   return v_resultado || jsonb_build_object('falhas', v_falhas);
 end $function$;
 
+create or replace function privado.operacao_revisar_texto(texto text, operador_id uuid, liberar boolean default false)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_codigo text := privado.codigo_do_texto(operacao_revisar_texto.texto);
+  v_ids    uuid[];
+  v_casos  jsonb;
+  v_k      record;
+begin
+  perform privado.operacao_exigir_operador(operacao_revisar_texto.operador_id, null);
+  if not exists (select 1 from privado.conta_equipe c where c.usuario_id = operacao_revisar_texto.operador_id) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  if v_codigo is null then
+    perform public.erro(422, 'campo_obrigatorio', 'texto');
+  end if;
+  -- O conjunto é travado antes de conferido: libera-se o que foi conferido, e o código marcado depois fica.
+  perform privado.travar_codigos(array[v_codigo]);
+  v_ids := array(select k.id from privado.codigo_de_texto k where k.codigo = v_codigo for update);
+  for v_k in select distinct k.escondido_id from privado.codigo_de_texto k where k.id = any (v_ids) and k.escondido_id is not null loop
+    perform privado.exigir_equipe_do_texto(v_k.escondido_id, operacao_revisar_texto.operador_id);
+  end loop;
+  select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('retirada', k.escondido_id, 'conteudo', e.conteudo, 'so_de_quem_publicou', k.so_do_autor,
+           'criado_em', k.criado_em)) order by k.criado_em), '[]')
+    into v_casos
+    from privado.codigo_de_texto k left join privado.conteudo_escondido e on e.id = k.escondido_id
+   where k.id = any (v_ids);
+  if operacao_revisar_texto.liberar then
+    insert into privado.liberacao_de_texto (escondido_id, liberado_por)
+    select k.escondido_id, operacao_revisar_texto.operador_id from privado.codigo_de_texto k where k.id = any (v_ids);
+    delete from privado.codigo_de_texto k where k.id = any (v_ids);
+  end if;
+  return jsonb_build_object('casou', v_casos <> '[]', 'codigos', v_casos, 'liberado', coalesce(operacao_revisar_texto.liberar, false) and v_casos <> '[]');
+end $$;
+
 drop function privado.operacao_manter_codigos(text, text, text, uuid), privado.operacao_apagar_codigos(text, text, text, uuid),
   privado.rever_lote(text, text, text, text, uuid), privado.lotes_para_rever(), privado.codigos_de_reenvio(),
   privado.apagar_revisoes_de_codigo_vencidas(integer);
