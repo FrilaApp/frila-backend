@@ -6,7 +6,7 @@
 //   3. Apagar a foto durante uma gravação (preparo, publicação e conferência automática): nenhum arquivo volta.
 //   4. Gravação lenta, além do limite, e o dono apaga a foto ou a conta é excluída antes de ela terminar: as duas terminam dentro
 //      do prazo, o arquivo que volta depois do primeiro apagamento sai na segunda passada, dez minutos mais tarde (adiantados).
-// Uso: DB_URL=<a DB_URL do `supabase status -o env`> [RODADAS=10] deno run --allow-all --lock=deno.lock scripts/corrida-gravacao-de-foto.ts
+// Uso: DB_URL=<a DB_URL do `supabase status -o env`> [RODADAS=10] [REENVIO=1] deno run --allow-all --lock=deno.lock scripts/corrida-gravacao-de-foto.ts
 import postgres from "npm:postgres@3.4.4";
 import jpeg from "npm:jpeg-js@0.4.4";
 import { handler, type HandlerDeps } from "../supabase/functions/moderar-midia/index.ts";
@@ -140,6 +140,11 @@ async function emNovaAnalise(dono: string, dias: number) {
 async function aprovadaNaFila(dono: string) {
   const id = await emNovaAnalise(dono, 8);
   await outra`delete from pgmq.q_moderacao_midia where message ->> 'midia_id' = ${id}`;
+  // Com o reenvio ligado, o banco só aceita a aprovação da foto que passou pelo preparo, que a compara.
+  if (Deno.env.get("REENVIO")) {
+    await outra`select pgmq.send('foto_pessoa', jsonb_build_object('midia_id', ${id}::text, 'acao', 'preparar'))`;
+    await rodarFuncao();
+  }
   await outra`select privado.operacao_abrir_foto(${id}, ${equipe})`;
   await outra`select privado.operacao_decidir_foto(${id}, 'aprovar', null, null, ${equipe})`;
   return id;
@@ -171,9 +176,12 @@ async function disputas(nome: string, rodada: (n: number) => Promise<string | nu
 
 const antes = await outra`select foto_de_perfil from privado.configuracao_app`;
 const [chave] = await outra`select parada from privado.moderacao_controle`;
+// Com a chave do reenvio ligada, a conferência automática compara antes do provedor e conclui pela função do banco.
+const [reenvio] = await outra`select ligada from privado.denuncia_urgente_chave`;
 try {
   await outra`update privado.configuracao_app set foto_de_perfil = true`;
   await outra`update privado.moderacao_controle set parada = false`;
+  if (Deno.env.get("REENVIO")) await outra`update privado.denuncia_urgente_chave set ligada = true`;
   await conta(equipe, "Equipe Sintética");
   await outra`insert into privado.conta_equipe (usuario_id) values (${equipe})`;
 
@@ -311,6 +319,7 @@ try {
     await tx`delete from public.usuario where id::text like ${gente}`;
     await tx`update privado.configuracao_app set foto_de_perfil = ${antes[0]?.foto_de_perfil ?? false}`;
     await tx`update privado.moderacao_controle set parada = ${chave?.parada ?? true}`;
+    await tx`update privado.denuncia_urgente_chave set ligada = ${reenvio?.ligada ?? false}`;
   });
   await outra.end({ timeout: 2 });
 }

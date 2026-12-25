@@ -76,7 +76,18 @@ Sem decisão, o arquivo só é apagado se a própria pessoa apagar a foto ou man
 
 Excluída a conta, ou ficando a casa sem membros, o pedido que esperava se encerra sem decisão, a marca da próxima foto também, e o prazo da foto vence na hora. A equipe não abre nem decide mais (`conta_excluida`).
 
-Quem decide usa `./scripts/moderar.sh fotos`, `foto-ver`, `foto-aprovar` e `foto-recusar` (`equipe-frila.md`, seção 3.5). A fila da pessoa não usa o provedor: ela anda também com a moderação parada, desde que o agendamento `processar_fila_moderacao_midia` esteja ativo. Excluída a conta, a mensagem de quem esperava fica na fila até a foto ser apagada: não é falha. O encerramento em lote das fotos presas pula a que é de uma pessoa.
+Quem decide usa `./scripts/moderar.sh fotos`, `foto-ver`, `foto-aprovar` e `foto-recusar` (`equipe-frila.md`, seção 3.5). A fila da pessoa não usa o provedor: ela anda também com a moderação parada, desde que o agendamento `processar_fila_moderacao_midia` esteja ativo. Com a chave da denúncia urgente ligada, o mesmo vale para a fila que tira o código das fotos escondidas. Excluída a conta, a mensagem de quem esperava fica na fila até a foto ser apagada: não é falha. O encerramento em lote das fotos presas pula a que é de uma pessoa.
+
+**O limite de semelhança.** A comparação de fotos usa um valor que não está neste repositório: quem opera o servidor o recebe por fora e o grava à mão, uma vez em cada servidor. Sem ele, só o arquivo idêntico é barrado, e a chave não liga.
+
+```bash
+psql -v valor="<valor recebido>" <<'SQL'
+insert into privado.reenvio_limite (distancia) values (:valor)
+on conflict (unico) do update set distancia = excluded.distancia, gravado_em = now();
+SQL
+```
+
+**Religar a denúncia urgente.** Desligar a chave esquece a confirmação de que a `moderar-midia` sabe comparar fotos. Antes de religar, rode `select privado.testar_moderacao();` (ou espere a função processar uma fila): só então a condição `reenvio` volta a ficar cumprida.
 
 **Parar à mão:** `select privado.parar_moderacao();`
 
