@@ -17,9 +17,8 @@
 -- só saem nesse segundo momento. A chamada que espera uma pendência continua esperando.
 -- Esta volta APAGA as duas colunas de contagem das conferências já feitas (pendentes_antigas e casos_ocultos): esses números das
 -- conferências antigas se perdem. As conferências em si (operador, data, casos abertos, cópias, casos antigos) ficam.
--- Se a 20261225130000 (corte e conferência atrasada) estiver no banco, volte antes a dela.
--- Se a 20261225120000 (#840, a ordem sobre a vaga prende a ocorrência) estiver no banco, esta volta recria as funções da
--- 254000 e TIRA o alvo de vaga da ocorrência (o conserto do #840). Reaplique a 20261225120000 depois, numa migração nova.
+-- Se a 20261225130000 (corte e conferência atrasada) ou a 20261225120000 (a ordem sobre a vaga prende a ocorrência) estiver no
+-- banco, volte antes a dela: esta volta PARA sem trocar nada. Reaplique-a depois, numa migração nova.
 
 select set_config('lock_timeout', '2s', true);
 

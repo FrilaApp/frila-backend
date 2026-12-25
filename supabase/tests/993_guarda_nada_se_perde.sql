@@ -7,7 +7,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-993';
-select plan(82);
+select plan(86);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -306,6 +306,26 @@ insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, r
 select privado.verificar_saude();
 select is((select count(*)::int from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora()), 0, 'I4 sem conferência mas com caso recém-aberto, o vigia conta os dias do caso (zero) e ainda não alerta');
 
+-- ── I5 a I7: os cantos que faltam. Sem caso aberto não há alerta, e a conferência velha não pesa sobre o caso novo. ──
+create function pg_temp.atrasada() returns int language plpgsql as $$
+declare v int;
+begin
+  delete from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada';
+  perform privado.verificar_saude();
+  select count(*)::int into v from privado.alerta_emitido where codigo = 'conferencia_da_guarda_atrasada' and ultimo_em = privado.agora();
+  return v;
+end $$;
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada' where resolvido_em is null;
+delete from privado.guarda_da_apuracao_conferencia;
+select is(pg_temp.atrasada(), 0, 'I5 sem conferência e sem caso aberto, não alerta');
+-- Uma conferência feita e 30 dias parados.
+select privado.operacao_conferir_guarda('{}', pg_temp.id(9));
+select pg_temp.agora('2027-05-10 06:30:00');
+select is(pg_temp.atrasada(), 0, 'I6 conferência velha e nenhum caso aberto: não alerta');
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato, criada_em) values (pg_temp.id(99), 'denuncia', pg_temp.id(98), pg_temp.id(11), 'assedio', 'Relato sintético 99', privado.agora() - interval '1 day');
+select is(pg_temp.atrasada(), 0, 'I7a conferência velha e caso de ontem: conta do caso, não alerta');
+select pg_temp.agora('2027-05-20 06:30:00');
+select is(pg_temp.atrasada(), 1, 'I7b passados mais de 10 dias do caso sem nova conferência, alerta');
 
 select * from finish();
 rollback;
