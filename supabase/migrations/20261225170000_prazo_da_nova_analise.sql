@@ -8,9 +8,12 @@
 --   * A foto trocada ou apagada pela própria pessoa, de conta excluída ou de casa que ficou sem membros sai no prazo de sempre.
 --   * A foto trocada ou removida sai na hora da lista e da exportação de quem é dono, igual haja ou não um caso sobre ela.
 --   * Mandar outra foto troca a que espera uma nova análise: o pedido antigo se encerra e a antiga sai como qualquer foto
---     trocada. A primeira conferência continua uma por vez. A de denúncia aberta ou caso separado fica guardada até o caso fechar.
+--     trocada. A primeira conferência continua uma por vez.
 --
--- Publicação: esta migração vai ao servidor ANTES da função moderar-midia, que passa a ler privado.foto_presa_a_caso.
+--   * A foto de denúncia aberta ou caso separado não é apagada, saia da lista por onde sair: o dono vê o mesmo de sempre.
+--
+-- Publicação: isto só vai ao servidor real junto do texto da Política que diz que a foto denunciada fica guardada.
+-- E esta migração vai ao servidor ANTES da função moderar-midia, que passa a ler privado.foto_presa_a_caso.
 -- Volta: supabase/operacao/voltar-prazo-da-nova-analise.sql.
 
 select set_config('lock_timeout', '2s', true);
@@ -45,7 +48,7 @@ create trigger usuario_devolve_prazo_da_foto after update of estado on public.us
 
 alter table privado.midia add column guardada_pelo_caso boolean not null default false;
 comment on column privado.midia.guardada_pelo_caso is
-  'Trocada com denúncia aberta ou caso separado: o arquivo fica até o caso fechar. Para a pessoa, é uma foto removida.';
+  'Saiu com denúncia aberta ou caso separado: o arquivo fica até o caso fechar. Para a pessoa, é uma foto removida.';
 
 create function privado.foto_presa_a_caso(p_midia uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
@@ -58,13 +61,22 @@ returns boolean language sql stable security definer set search_path to '' as $$
        and (o.resolvido_em is null or privado.denuncia_separada(o.id)))
 $$;
 
+-- O ponto único: remover, trocar, aprovar outra, devolver, excluir a conta e a casa sem membros passam todos por aqui.
+create function privado.guardar_foto_de_caso()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  new.guardada_pelo_caso := privado.foto_presa_a_caso(old.id);
+  return new;
+end $$;
+create trigger midia_guarda_foto_de_caso before update of estado on privado.midia
+  for each row when (new.estado = 'removida' and old.estado <> 'removida') execute function privado.guardar_foto_de_caso();
+
 -- Do mesmo titular, a que espera uma nova análise dá lugar à que chega. A trava da linha faz duas trocas e o moderador
 -- esperarem a vez: quem chega depois lê que ela já saiu. A resposta antiga não a alcança, porque só muda foto em análise.
 create function privado.trocar_foto_pendente(p_nova uuid)
 returns void language plpgsql security definer set search_path to '' as $$
 declare
-  v_a      privado.midia%rowtype;
-  v_guarda boolean;
+  v_a privado.midia%rowtype;
 begin
   select m.* into v_a from privado.midia m join privado.midia n on n.id = p_nova
    where m.id <> n.id and m.tipo = 'foto_perfil' and m.estado = 'em_analise' and m.nova_analise_pedida_em is not null
@@ -73,12 +85,10 @@ begin
   if not found then
     return;
   end if;
-  v_guarda := privado.foto_presa_a_caso(v_a.id);
-  update privado.midia set estado = 'removida', guardada_pelo_caso = v_guarda, atualizado_em = privado.agora() where id = v_a.id;
+  update privado.midia set estado = 'removida', atualizado_em = privado.agora() where id = v_a.id;
   perform pgmq.delete('moderacao_midia', q.msg_id) from pgmq.q_moderacao_midia q where q.message ->> 'midia_id' = v_a.id::text;
-  if not v_guarda then
-    perform privado.pedir_expurgo_da_foto(v_a.id);
-  end if;
+  -- O pedido de apagar vai como o de qualquer outra: quem decide se apaga é o validador, na hora.
+  perform privado.pedir_expurgo_da_foto(v_a.id);
 end $$;
 
 create function privado.pedir_expurgo_da_foto(p_midia uuid)
@@ -95,7 +105,9 @@ returns void language plpgsql security definer set search_path to '' as $$
 declare
   v_id uuid;
 begin
-  for v_id in select m.id from privado.midia m where m.guardada_pelo_caso and not privado.foto_presa_a_caso(m.id) for update skip locked loop
+  for v_id in select m.id from privado.midia m
+               where m.guardada_pelo_caso and m.estado in ('removida', 'expurgada', 'recusada', 'nao_publicada') and not privado.foto_presa_a_caso(m.id)
+                 for update skip locked loop
     update privado.midia set guardada_pelo_caso = false, atualizado_em = privado.agora() where id = v_id;
     perform privado.pedir_expurgo_da_foto(v_id);
   end loop;
@@ -134,11 +146,17 @@ $b$  -- Outra foto troca a que espera uma nova análise pedida pela pessoa.
   begin
     update privado.midia set estado='em_analise',$b$),
       ('privado.validar_expurgo_midia_perfil(uuid, text, jsonb)'::regprocedure,
+$a$   where id = p_id;$a$,
+$b$   where id = p_id
+     for update;  -- trava a foto antes de ler: a denúncia que chega junto espera ou é esperada$b$),
+      ('privado.validar_expurgo_midia_perfil(uuid, text, jsonb)'::regprocedure,
 $a$  if privado.guardar_foto_da_ordem(p_id) then$a$,
-$b$  -- A que a troca deixou guardada por causa de um caso.
-  if exists (select 1 from privado.midia m where m.id = p_id and m.guardada_pelo_caso) then
+$b$  -- O caso é conferido na hora de apagar. O pedido fica na fila e volta; fechado o caso, o validador autoriza.
+  if privado.foto_presa_a_caso(p_id) then
+    update privado.midia m set guardada_pelo_caso = true where m.id = p_id and not m.guardada_pelo_caso;
     return false;
   end if;
+  update privado.midia m set guardada_pelo_caso = false where m.id = p_id and m.guardada_pelo_caso;
 
   if privado.guardar_foto_da_ordem(p_id) then$b$),
       ('privado.expurgar_midias_recusadas()'::regprocedure,
@@ -219,5 +237,5 @@ update privado.midia set recusa_expurgo_ate = expurgo_ate, expurgo_ate = null
 select privado.devolver_prazo_das_fotos_sem_conta();
 
 revoke all on function privado.teto_da_nova_analise(), privado.devolver_prazo_das_fotos_sem_conta(), privado.devolver_prazo_na_exclusao(),
-  privado.foto_presa_a_caso(uuid), privado.trocar_foto_pendente(uuid), privado.pedir_expurgo_da_foto(uuid), privado.soltar_fotos_guardadas_pelo_caso()
+  privado.guardar_foto_de_caso(), privado.foto_presa_a_caso(uuid), privado.trocar_foto_pendente(uuid), privado.pedir_expurgo_da_foto(uuid), privado.soltar_fotos_guardadas_pelo_caso()
   from public, anon, authenticated, service_role;

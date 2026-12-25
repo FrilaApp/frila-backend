@@ -72,7 +72,7 @@ select id, nova_analise_pedida_em from privado.midia
  where estado = 'em_analise' and nova_analise_pedida_em is not null order by 2;
 ```
 
-Sem decisão, o arquivo só é apagado se a própria pessoa apagar a foto ou mandar outra no lugar, se a conta for excluída ou se a casa ficar sem membros. A de denúncia aberta ou caso separado que foi trocada fica guardada até o caso fechar. Recusada de novo, ele sai 24 horas depois da segunda decisão.
+Sem decisão, o arquivo só é apagado se a própria pessoa apagar a foto ou mandar outra no lugar, se a conta for excluída ou se a casa ficar sem membros. A de denúncia aberta ou caso separado não é apagada, saia da lista por onde sair (removida, trocada, substituída, conta excluída ou casa sem membros): o arquivo espera o caso fechar, mesmo que a denúncia tenha chegado depois do pedido de apagar. Recusada de novo, ele sai 24 horas depois da segunda decisão.
 
 **Parar à mão:** `select privado.parar_moderacao();`
 

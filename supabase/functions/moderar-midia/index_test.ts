@@ -1259,6 +1259,18 @@ Deno.test("handler: a foto comum trocada no meio da nova análise não fica com 
   assertFalse(mundo.objetos.has(`perfil/${MIDIA_1}_thumb.jpg`));
 });
 
+Deno.test("handler: a foto removida no meio da análise fica com os arquivos se há um caso sobre ela", async () => {
+  const mundo = novoMundo();
+  semear(mundo, MIDIA_1, IMAGEM_BOA);
+  // A denúncia chegou e o titular removeu enquanto o provedor pensava: a linha pode ainda não ter a marca de guardada.
+  const provedor = provedorMock(mundo, () => {
+    Object.assign(mundo.midias.get(MIDIA_1)!, { estado: "removida", presaACaso: true });
+    return true;
+  });
+  await rodar(criarDeps(mundo, { provedor }));
+  assert(mundo.objetos.has(`perfil/${MIDIA_1}.jpg`), "o original ficou");
+});
+
 Deno.test("handler: a primeira análise que responde depois de a foto já esperar uma nova não grava nada", async () => {
   const mundo = novoMundo();
   const msg = semear(mundo, MIDIA_1, fazerJpeg(400, 300));

@@ -1056,9 +1056,11 @@ async function gravarObjeto(ctx: ContextoStorage, caminho: string, bytes: Uint8A
   return true;
 }
 
-/** A foto que saiu não fica com arquivo; a guardada por um caso fica. */
+/** A foto que saiu não fica com arquivo; a de um caso fica, mesmo que a denúncia tenha chegado depois da saída. */
 function apagaOQueFoiGravado(atual: MidiaModeracao | null): boolean {
-  return !atual || (atual.estado === "removida" && !atual.guardada) || atual.estado === "expurgada";
+  if (!atual) return true;
+  if (atual.presaACaso) return false;
+  return (atual.estado === "removida" && !atual.guardada) || atual.estado === "expurgada";
 }
 
 async function removerObjetoMelhorEsforco(ctx: ContextoStorage, caminho: string): Promise<void> {

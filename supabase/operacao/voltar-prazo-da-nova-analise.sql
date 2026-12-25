@@ -10,8 +10,10 @@ lock table privado.midia in share row exclusive mode;
 
 do $guarda$
 begin
-  if exists (select 1 from privado.midia where guardada_pelo_caso) then
-    raise exception 'voltar_prazo_da_nova_analise: há foto guardada por um caso. Sem a coluna, o arquivo dela ficaria para sempre: espere o caso fechar';
+  if exists (select 1 from privado.midia where guardada_pelo_caso)
+     or exists (select 1 from pgmq.q_expurgo_midia q join privado.midia m on m.id::text = q.message ->> 'verificacao_id'
+                 where q.message ->> 'origem' = 'foto_perfil' and privado.foto_presa_a_caso(m.id)) then
+    raise exception 'voltar_prazo_da_nova_analise: há foto guardada por um caso, ou pedido de apagar esperando um. A regra antiga apagaria o arquivo ou não o soltaria: espere o caso fechar';
   end if;
 end $guarda$;
 
@@ -48,10 +50,16 @@ $a$  -- Outra foto troca a que espera uma nova análise pedida pela pessoa.
 $b$  begin
     update privado.midia set estado='em_analise',$b$),
       ('privado.validar_expurgo_midia_perfil(uuid, text, jsonb)'::regprocedure,
-$a$  -- A que a troca deixou guardada por causa de um caso.
-  if exists (select 1 from privado.midia m where m.id = p_id and m.guardada_pelo_caso) then
+$a$   where id = p_id
+     for update;  -- trava a foto antes de ler: a denúncia que chega junto espera ou é esperada$a$,
+$b$   where id = p_id;$b$),
+      ('privado.validar_expurgo_midia_perfil(uuid, text, jsonb)'::regprocedure,
+$a$  -- O caso é conferido na hora de apagar. O pedido fica na fila e volta; fechado o caso, o validador autoriza.
+  if privado.foto_presa_a_caso(p_id) then
+    update privado.midia m set guardada_pelo_caso = true where m.id = p_id and not m.guardada_pelo_caso;
     return false;
   end if;
+  update privado.midia m set guardada_pelo_caso = false where m.id = p_id and m.guardada_pelo_caso;
 
   if privado.guardar_foto_da_ordem(p_id) then$a$,
 $b$  if privado.guardar_foto_da_ordem(p_id) then$b$),
@@ -130,6 +138,8 @@ comment on function privado.encerrar_foto_sem_analise(uuid) is
 update privado.midia set expurgo_ate = greatest(recusa_expurgo_ate, privado.agora() + interval '24 hours')
  where estado = 'em_analise' and expurgo_ate is null and recusa_expurgo_ate is not null;
 
+drop trigger midia_guarda_foto_de_caso on privado.midia;
+drop function privado.guardar_foto_de_caso();
 drop trigger usuario_devolve_prazo_da_foto on public.usuario;
 drop function privado.devolver_prazo_na_exclusao(), privado.devolver_prazo_das_fotos_sem_conta(), privado.teto_da_nova_analise(),
   privado.trocar_foto_pendente(uuid), privado.soltar_fotos_guardadas_pelo_caso(), privado.pedir_expurgo_da_foto(uuid), privado.foto_presa_a_caso(uuid);

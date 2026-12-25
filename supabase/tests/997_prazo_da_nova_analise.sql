@@ -4,7 +4,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-997';
-select plan(57);
+select plan(69);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99700000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
@@ -188,21 +188,21 @@ select is(array[pg_temp.estado(pg_temp.de('b')), pg_temp.estado(pg_temp.de('c'))
 -- Com denúncia aberta, a antiga não some: fica guardada até o caso fechar. Para a pessoa, é uma foto removida.
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo) values (pg_temp.id(912), 'denuncia', pg_temp.id(13), pg_temp.id(12), pg_temp.id(512), 'outro');
 select is(pg_temp.enviar(12, 'd'), 'em_analise', 'J7 a nova entra');
-select is(array[pg_temp.estado(pg_temp.id(512)), pg_temp.expurgos(pg_temp.id(512))::text], array['removida guardada', '0'], 'J8 a antiga fica guardada, sem pedido de apagar');
+select is(array[pg_temp.estado(pg_temp.id(512)), pg_temp.expurgos(pg_temp.id(512))::text], array['removida guardada', '1'], 'J8 a antiga fica guardada; o pedido de apagar vai como o de qualquer outra');
 select is(privado.validar_expurgo_midia_perfil(pg_temp.id(512), 'midia-perfil'), false, 'J9 nenhum pedido a apaga enquanto guardada');
 select privado.expurgar_midias_recusadas() \g /dev/null
 select is(pg_temp.estado(pg_temp.id(512)), 'removida guardada', 'J10 nem a rotina, com o caso aberto');
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Caso sintético encerrado' where id = pg_temp.id(912);
 select privado.expurgar_midias_recusadas() \g /dev/null
 select is(array[pg_temp.estado(pg_temp.id(512)), pg_temp.expurgos(pg_temp.id(512))::text, privado.validar_expurgo_midia_perfil(pg_temp.id(512), 'midia-perfil')::text],
-          array['removida', '1', 'true'], 'J11 fechado o caso, a rotina a apaga');
+          array['removida', '2', 'true'], 'J11 fechado o caso, a rotina pede de novo, e o validador autoriza');
 -- Caso separado, mesmo encerrado, continua guardando.
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo, resolvido_em, resultado)
 values (pg_temp.id(913), 'denuncia', pg_temp.id(11), pg_temp.id(13), pg_temp.id(513), 'outro', privado.agora(), 'Caso sintético');
 insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values (pg_temp.id(913), privado.agora());
 select pg_temp.enviar(13, 'e');
 select privado.expurgar_midias_recusadas() \g /dev/null
-select is(array[pg_temp.estado(pg_temp.id(513)), pg_temp.expurgos(pg_temp.id(513))::text], array['removida guardada', '0'], 'J12 caso separado: guardada');
+select is(array[pg_temp.estado(pg_temp.id(513)), privado.validar_expurgo_midia_perfil(pg_temp.id(513), 'midia-perfil')::text], array['removida guardada', 'false'], 'J12 caso separado: guardada');
 
 -- A foto da casa: quem a administra troca.
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(14), 'role', 'authenticated')::text, true);
@@ -281,5 +281,96 @@ select is(array[pg_temp.le(16), pg_temp.por_id(16)], (select array[l, p] from an
 -- Quem remove a própria foto também a vê sair na hora.
 select pg_temp.chama(16, format('select public.remover_midia(%L)::text', pg_temp.de('k16'))) \g /dev/null
 select is(array[coalesce(pg_temp.lista(16), 'vazia'), (pg_temp.exportado(16)::jsonb -> 'midias')::text], array['vazia', '[]'], 'K11 a removida pela pessoa também');
+
+-- ── L. Todo caminho que tira a foto guarda a de um caso (D72) ────────────────
+select pg_temp.agora('2027-06-01 12:00:00');
+delete from pgmq.q_expurgo_midia;
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), (case when n = 27 then 'contratante' else 'profissional' end)::public.perfil_conta, 'Conta sintética zq', 'c997-' || n || '@frila.test', '1990-01-01', '2026-11-13', '2027-01-01'
+  from generate_series(21, 30) n;
+insert into public.profissional (id, usuario_id, ponto_base) select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(21, 30) n where n <> 27;
+-- Casa de pessoa física com o documento de noves, que não passa na validação.
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(227), 'Casa Sintética 997 C', '99999999999', 'servico_domestico', 'Rua Sintética 997', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(27), pg_temp.id(227), 'administrador');
+create function pg_temp.poe(m int, n int, estado text default 'aprovada', casa uuid default null) returns void language sql as $$
+  insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em, atualizado_em)
+  values (pg_temp.id(m), pg_temp.id(n), casa, case when casa is null then 'profissional' else 'estabelecimento' end, 'foto_perfil', 'perfil/997-' || m || '.jpg',
+          'image/jpeg', 1000, estado, privado.agora(), privado.agora())
+$$;
+create function pg_temp.denuncia(k int, m int, n int) returns void language sql as $$
+  insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo)
+  values (pg_temp.id(k), 'denuncia', pg_temp.id(13), pg_temp.id(n), pg_temp.id(m), 'outro')
+$$;
+create function pg_temp.fechar(k int) returns void language sql as
+  $$ update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Caso sintético encerrado' where id = pg_temp.id(k) $$;
+-- O estado da foto, o que o validador responde agora e quantos pedidos de apagar ela tem na fila.
+create function pg_temp.como_esta(m int) returns text language plpgsql as $$
+declare apaga boolean := privado.validar_expurgo_midia_perfil(pg_temp.id(m), 'midia-perfil');
+begin
+  return pg_temp.estado(pg_temp.id(m)) || case when apaga then ' · apaga' else ' · não apaga' end || ' · ' || pg_temp.expurgos(pg_temp.id(m));
+end $$;
+
+-- L1: o dono remove.
+select pg_temp.poe(521, 21);
+select pg_temp.denuncia(921, 521, 21);
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(21), 'role', 'authenticated')::text, true);
+select public.remover_midia(pg_temp.id(521)) \g /dev/null
+select is(pg_temp.como_esta(521), 'removida guardada · não apaga · 1', 'L1 removida pelo dono com denúncia aberta: guardada');
+-- L2: a troca da que espera nova análise é o J. L3: outra foto aprovada toma o lugar, como faz a moderar-midia.
+select pg_temp.poe(523, 23);
+select pg_temp.denuncia(923, 523, 23);
+select pg_temp.poe(623, 23, 'em_analise');
+update privado.midia set estado = 'removida', atualizado_em = privado.agora() where id = pg_temp.id(523);
+select privado.pedir_expurgo_da_foto(pg_temp.id(523));
+update privado.midia set estado = 'aprovada' where id = pg_temp.id(623);
+select is(pg_temp.como_esta(523), 'removida guardada · não apaga · 1', 'L3 substituída por outra aprovada com o caso aberto: guardada');
+-- L4: a foto escondida volta, mas já há outra no ar, e o caso segue separado.
+select pg_temp.poe(524, 24);
+update privado.midia set estado = 'ocultada' where id = pg_temp.id(524);
+insert into privado.conteudo_escondido (id, conteudo, referencia, original) values (pg_temp.id(824), 'foto_perfil', pg_temp.id(524), '{}');
+select pg_temp.poe(624, 24);
+select pg_temp.denuncia(924, 524, 24);
+select pg_temp.fechar(924);
+insert into privado.denuncia_detalhe (ocorrencia_id, escondido_id, separada_em) values (pg_temp.id(924), pg_temp.id(824), privado.agora());
+select privado.devolver_conteudo(pg_temp.id(824)) \g /dev/null
+select is(pg_temp.como_esta(524), 'removida guardada · não apaga · 1', 'L4 devolvida quando já há outra, com o caso separado: guardada');
+-- L5: conta excluída. L6: casa de pessoa física que ficou sem membros.
+select pg_temp.poe(525, 25);
+select pg_temp.denuncia(925, 525, 25);
+select pg_temp.poe(527, 27, 'aprovada', pg_temp.id(227));
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, midia_id, motivo) values (pg_temp.id(927), 'denuncia', pg_temp.id(13), pg_temp.id(227), pg_temp.id(527), 'outro');
+select 'preparo: ' || (privado.excluir_conta(pg_temp.id(n)) ->> 'turnos_cancelados') from unnest(array[25, 27]) n;
+select pg_temp.agora('2027-06-20 12:00:00');
+select privado.limpar_foto_e_perfil_rico_de_contas_anonimizadas(1) \g /dev/null
+select privado.limpar_casas_pf_sem_membros(1) \g /dev/null
+select set_config('privado.retencao', 'off', true);
+select is(pg_temp.como_esta(525), 'removida guardada · não apaga · 1', 'L5 conta excluída: a foto do caso fica');
+select is(pg_temp.como_esta(527), 'removida guardada · não apaga · 1', 'L6 casa sem membros: a foto do caso fica');
+-- L7: a denúncia chega depois do pedido de apagar, com ele ainda na fila.
+select pg_temp.poe(528, 28);
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(28), 'role', 'authenticated')::text, true);
+select public.remover_midia(pg_temp.id(528)) \g /dev/null
+select is(pg_temp.como_esta(528), 'removida · apaga · 1', 'L7 partida: sem caso, apaga');
+select pg_temp.denuncia(928, 528, 28);
+select is(pg_temp.como_esta(528), 'removida guardada · não apaga · 1', 'L7b a denúncia que chega depois também a segura');
+-- L8: a recusada, que a rotina marca como expurgada antes de o arquivo sair.
+select pg_temp.poe(529, 29, 'recusada');
+select pg_temp.denuncia(929, 529, 29);
+select pg_temp.agora('2027-06-22 12:00:00');
+select privado.expurgar_midias_recusadas() \g /dev/null
+select is(pg_temp.como_esta(529), 'expurgada guardada · não apaga · 1', 'L8 recusada com o caso aberto: o pedido fica na fila, sem apagar');
+-- L9: fechado o caso, sai na rotina.
+select pg_temp.fechar(k) from unnest(array[921, 923, 925, 927, 928, 929]) k;
+select is(array[pg_temp.como_esta(521), pg_temp.como_esta(529)],
+          array['removida · apaga · 1', 'expurgada · apaga · 1'], 'L9 fechado o caso, o validador autoriza o pedido que esperava');
+select privado.expurgar_midias_recusadas() \g /dev/null
+select is(array(select pg_temp.estado(pg_temp.id(m)) from unnest(array[523, 525, 527]) m), array['removida', 'removida', 'removida'], 'L10 e a rotina solta as que estavam marcadas');
+select is(pg_temp.como_esta(524), 'removida guardada · não apaga · 1', 'L11 o caso separado continua segurando');
+-- Sem caso, todo caminho apaga como antes.
+select pg_temp.poe(530, 30);
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(30), 'role', 'authenticated')::text, true);
+select public.remover_midia(pg_temp.id(530)) \g /dev/null
+select is(pg_temp.como_esta(530), 'removida · apaga · 1', 'L12 sem caso, o pedido é autorizado');
 select * from finish();
 rollback;
