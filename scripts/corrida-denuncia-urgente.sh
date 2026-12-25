@@ -21,6 +21,9 @@
 # H. A mesma conta e a mesma foto em duas conexões, por SEGUNDOS: uma diz qual é a foto, a outra não. A fila da conta vem antes de gravar a
 #    denúncia; depois, uma seguraria a foto e a outra a fila, e cairiam em impasse.
 #
+# K. Duas retiradas DIFERENTES da mesma foto, `termos` numa e `crianca` na outra, em duas sessões, nas duas ordens: a trava é da foto, e
+#    não da retirada, e as duas nunca ficam juntas.
+#
 # Liga a chave no banco LOCAL e a deixa como estava no fim, com tudo o que criou apagado.
 #
 # Uso: ./scripts/corrida-denuncia-urgente.sh        PESSOAS=2 RODADAS=4 SEGUNDOS=5 ./scripts/corrida-denuncia-urgente.sh
@@ -65,6 +68,8 @@ delete from privado.alerta_emitido where codigo in (select codigo from avisos);
 delete from pgmq.q_moderacao_midia where message ->> 'midia_id' in (select id::text from fotos);
 delete from public.ocorrencia where id in (select id from denuncias);
 delete from privado.marca_da_proxima_retirada where referencia in ($CONTEUDOS) or referencia in (select id from fotos);
+delete from privado.retirada_ligada_a_denuncia where ocorrencia_id in (select id from denuncias);
+delete from privado.retirada_de_foto_sensivel where midia_id = '$FOTO' or midia_id in (select id from fotos);
 delete from privado.decisao_da_foto where midia_id = '$FOTO' or midia_id in (select id from fotos);
 delete from privado.midia where id in (select id from fotos);
 delete from public.turno where id = '$TURNO';
@@ -435,4 +440,28 @@ for rodada in $(seq 1 "$RODADAS"); do
   if [ "$fim" != crianca ] || ! grep -q "$recusa" "$TMP/dois"; then falhou "$nome, rodada $rodada: ficou $fim, esperava crianca e $recusa"; cat "$TMP/um" "$TMP/dois" >&2; fi
 done
 [ "$falha" = 0 ] && echo "✓ $nome: em $RODADAS disputas, valeu a classificação de quem liberou, e a outra foi recusada"
+
+# K. A primeira a chegar segura a transação aberta por um segundo; a outra larga meio segundo depois.
+nome="termos × crianca em retiradas diferentes"
+antes_k=$falha
+for rodada in $(seq 1 "$RODADAS"); do
+  foto=$(psql -c "insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (gen_random_uuid(), '$(id 19)', 'profissional', 'foto_perfil', 'perfil/corrida-$RUN-k$rodada.jpg', 'image/jpeg', 1000, 'aprovada') returning id" </dev/null)
+  # Duas retiradas da mesma foto, com a volta no meio; a denúncia é da segunda, e está separada.
+  for estado in ocultada recusada aprovada ocultada recusada; do psql -c "update privado.midia set estado = '$estado' where id = '$foto'" </dev/null >/dev/null; done
+  primeira=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado' order by id limit 1" </dev/null)
+  denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
+  psql -c "insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values ('$denuncia', now())" </dev/null >/dev/null
+  liberar="select 'liberou' from privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'crianca')"
+  classificar="select 'classificou' from privado.operacao_classificar_retirada('$primeira', 'termos', '$EQUIPE2')"
+  if (( rodada % 2 )); then antes="$liberar" depois="$classificar"; else antes="$classificar" depois="$liberar"; fi
+  largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
+  psql -c "begin" -c "select pg_sleep_until('$largada')" -c "$antes" -c "select pg_sleep(1)" -c "commit" </dev/null > "$TMP/um" 2>&1 &
+  psql -c "select pg_sleep_until(timestamptz '$largada' + interval '0.5 seconds')" -c "$depois" </dev/null > "$TMP/dois" 2>&1 &
+  wait
+  fim=$(psql -c "select string_agg(classificacao, ',' order by id) from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
+  # Quem chega depois espera: ou lê que há crianca e é recusado, ou grava crianca e devolve o termos a pendente.
+  if (( rodada % 2 )); then esperado=$(grep -c '"code" : "foto_com_crianca"' "$TMP/dois"); else esperado=$(grep -c '^liberou' "$TMP/dois"); fi
+  if [ "$fim" != "pendente,crianca" ] || [ "$esperado" != 1 ]; then falhou "$nome, rodada $rodada: ficou $fim"; cat "$TMP/um" "$TMP/dois" >&2; fi
+done
+[ "$falha" = "$antes_k" ] && echo "✓ $nome: em $RODADAS disputas, nas duas ordens, a segunda esperou e as duas não ficaram juntas"
 exit "$falha"

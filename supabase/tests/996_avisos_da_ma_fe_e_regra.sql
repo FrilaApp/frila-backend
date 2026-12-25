@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-996';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(125);
+select plan(135);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -434,6 +434,12 @@ insert into privado.decisao_da_foto (midia_id, situacao, em) values (pg_temp.id(
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo, criada_em)
 select pg_temp.id(900 + n), 'denuncia', pg_temp.id(12), pg_temp.id(n - 500), pg_temp.id(n), 'outro', '2027-01-10' from unnest(array[554, 555, 556]) n;
 insert into privado.regra_da_decisao (ocorrencia_id, regra, gravada_por) select pg_temp.id(900 + n), r, pg_temp.id(8) from (values (554, 'contato'), (555, 'golpe'), (556, 'ofensa')) x (n, r);
+insert into privado.decisao_da_foto (midia_id, situacao, em) select pg_temp.id(n), 'retirado', '2027-01-11' from unnest(array[541, 542]) n;
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo, criada_em)
+select pg_temp.id(k), 'denuncia', pg_temp.id(autor), pg_temp.id(m - 500), pg_temp.id(m), 'outro', '2027-01-10'
+  from (values (941, 12, 541), (943, 13, 541), (942, 12, 542), (944, 13, 542)) x (k, autor, m);
+insert into privado.regra_da_decisao (ocorrencia_id, regra, gravada_por) select pg_temp.id(k), r, pg_temp.id(8)
+  from (values (941, 'contato'), (943, 'golpe'), (942, 'ofensa'), (944, 'ofensa')) x (k, r);
 select set_config('privado.retencao', 'on', true);
 delete from public.ocorrencia where id = pg_temp.id(1455);
 select set_config('privado.retencao', 'off', true);
@@ -444,6 +450,7 @@ alter table public.ocorrencia enable trigger ocorrencia_retirada_pendente;
 select privado.classificar_o_que_ja_existe();
 select is(array[pg_temp.classe(554), pg_temp.classe(555), pg_temp.classe(556), (select regra from privado.regra_da_decisao where ocorrencia_id = pg_temp.id(1457))],
           array['contato', 'pendente', 'pendente,pendente', 'pendente'], 'T9 a regra da denúncia do episódio; denúncia apagada, ou duas retiradas e uma regra: pendente');
+select is(array[pg_temp.classe(541), pg_temp.classe(542)], array['pendente', 'ofensa'], 'T9c duas denúncias da mesma retirada: regras diferentes, pendente; iguais, a regra');
 select privado.classificar_o_que_ja_existe();
 select is(array[pg_temp.classe(554), pg_temp.classe(556)], array['contato', 'pendente,pendente'], 'T9b repetir não muda nada');
 
@@ -499,25 +506,37 @@ select pg_temp.liberar('t2', 'ofensa');
 select is(array[(select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r2')),
                 (select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r1'))],
           array['ofensa', 'termos'], 'T12b liberada, a escolha vale só para a ligada');
--- Duas retiradas no mesmo episódio: não se sabe qual é. Nenhuma se liga, e nada some.
+-- V1: com a denúncia separada, ocultar de novo a vaga não desfaz a ligação dela.
+select pg_temp.separar('t2', true);
+create temp table antes_v1 as select pg_temp.linhas(1) as l;
 select pg_temp.agora('2027-03-12 14:00:00');
 insert into vagas values ('r3', (privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Teste sintético', pg_temp.id(8)) ->> 'ocorrencia_id')::uuid);
+select is(pg_temp.linhas(1), (select l from antes_v1), 'V1 ocultar de novo não traz de volta a frase separada');
+select is(array(select retirada from privado.retirada_ligada_a_denuncia where ocorrencia_id = pg_temp.oc('t2')), array[(select id from vagas where k = 'r2')],
+          'V1b a ligação gravada segue a mesma');
+select pg_temp.liberar('t2', 'violencia');
+select is(array[(select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r2')),
+                (select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r3'))],
+          array['violencia', 'pendente'], 'V1c e liberar vale para ela, sem episódio incerto');
+select is(pg_temp.regra(pg_temp.oc('t2'), 'violencia'), 'true', 'V1d a regra pela denúncia vai para a ligada');
+-- Outra denúncia chega com duas retiradas no episódio: não se sabe qual é. Nenhuma se liga, e nada some.
+select pg_temp.denuncia_do_texto('t3', '2027-03-12 14:30:00');
 create temp table antes_t12c as select pg_temp.linhas(1) as l;
-select pg_temp.separar('t2', true);
+select pg_temp.separar('t3', true);
 select is(pg_temp.linhas(1), (select l from antes_t12c), 'T12c episódio incerto: nenhuma linha some');
 create temp table inc as select (select id::text from vagas where k = 'r2') || ', ' || (select id::text from vagas where k = 'r3') as numeros;
-select is(pg_temp.liberar('t2', 'violencia'), (select 'retirada_incerta ' || numeros from inc), 'T12d liberar com regra é recusado, com os números');
-select is(pg_temp.regra(pg_temp.oc('t2'), 'violencia'), 'falta_liberar_o_caso regra', 'T12d2 separado, a regra pela denúncia também não');
-create temp table resp as select pg_temp.liberar('t2', 'sem-retirada')::jsonb as j;
+select is(pg_temp.liberar('t3', 'golpe'), (select 'retirada_incerta ' || numeros from inc), 'T12d liberar com regra é recusado, com os números');
+select is(pg_temp.regra(pg_temp.oc('t3'), 'golpe'), 'falta_liberar_o_caso regra', 'T12d2 separado, a regra pela denúncia também não');
+create temp table resp as select pg_temp.liberar('t3', 'sem-retirada')::jsonb as j;
 select is(array[(j ->> 'separada'), (j -> 'retiradas_pendentes')::text, (j ->> 'ATENCAO' like '%não classificou nenhuma%')::text],
           array['false', (select jsonb_build_array(id)::text from vagas where k = 'r3'), 'true'], 'T12d3 a liberação diz quais ficaram sem classificação') from resp;
-select is(pg_temp.regra(pg_temp.oc('t2'), 'violencia'), (select 'retirada_incerta ' || numeros from inc), 'T12d4 e a regra pela denúncia diz os números');
+select is(pg_temp.regra(pg_temp.oc('t3'), 'golpe'), (select 'retirada_incerta ' || numeros from inc), 'T12d4 e a regra pela denúncia diz os números');
 select is((select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r3')), 'pendente', 'T12e a incerta segue pendente');
 create temp table antes_t12f as select pg_temp.linhas(1) as l;
-select is(pg_temp.tenta(format('select to_jsonb(privado.operacao_tirar_do_arquivo(%L, %L))', pg_temp.oc('t2'), pg_temp.id(8))),
+select is(pg_temp.tenta(format('select to_jsonb(privado.operacao_tirar_do_arquivo(%L, %L))', pg_temp.oc('t3'), pg_temp.id(8))),
           (select 'retirada_incerta ' || numeros from inc), 'T12f episódio incerto: tirar do arquivo é recusado, com os números');
 select is(array[array_to_string(pg_temp.linhas(1), '|'), (select count(*)::text from privado.marca_da_proxima_retirada where referencia = pg_temp.id(31)),
-                (select count(*)::text from privado.ocorrencia_fora_do_arquivo where ocorrencia_id = pg_temp.oc('t2'))],
+                (select count(*)::text from privado.ocorrencia_fora_do_arquivo where ocorrencia_id = pg_temp.oc('t3'))],
           (select array[array_to_string(l, '|'), '0', '0'] from antes_t12f), 'T12g e nada fica marcado');
 -- Repetir ou errar o número: diz, e não grava.
 select is(pg_temp.tenta(format('select to_jsonb(privado.operacao_tirar_do_arquivo(%L, %L))',
@@ -526,8 +545,8 @@ select is(pg_temp.tenta(format('select to_jsonb(privado.operacao_tirar_do_arquiv
 create temp table antes_rep as
   select (select count(*) from public.ocorrencia) as oc, (select gravada_em from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r2')) as em;
 select pg_temp.agora('2027-03-12 15:00:00');
-select is(array[pg_temp.classificar((select id from vagas where k = 'r2'), 'ofensa'), pg_temp.regra((select id from vagas where k = 'r2'), 'ofensa'),
-                privado.operacao_corrigir_classificacao((select id from vagas where k = 'r2'), 'ofensa', 'Repetição, caso sintético', pg_temp.id(8))::text],
+select is(array[pg_temp.classificar((select id from vagas where k = 'r2'), 'violencia'), pg_temp.regra((select id from vagas where k = 'r2'), 'violencia'),
+                privado.operacao_corrigir_classificacao((select id from vagas where k = 'r2'), 'violencia', 'Repetição, caso sintético', pg_temp.id(8))::text],
           array['true', 'true', 'true'], 'T12i repetir a mesma classificação responde');
 select is(array[(select count(*) from public.ocorrencia)::text, (select gravada_em::text from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r2'))],
           (select array[oc::text, em::text] from antes_rep), 'T12j e não grava nada');
@@ -536,6 +555,40 @@ select is(array[pg_temp.regra((select id from vagas where k = 'r1'), 'violencia'
           array['so_por_correcao regra', 'termos'], 'T15 a vaga de volta: a classificação não troca');
 select ok(privado.operacao_corrigir_classificacao((select id from vagas where k = 'r1'), 'violencia', 'Engano na leitura, caso sintético', pg_temp.id(8)), 'T16 a da vaga também se corrige');
 select is((select regra from privado.regra_da_decisao where ocorrencia_id = (select id from vagas where k = 'r1')), 'violencia', 'T16b e a correção vale');
+
+-- V2: separada antes de haver retirada, a denúncia se liga à que nasce, e só a ela. Vaga e foto.
+select pg_temp.agora('2027-03-13 09:00:00');
+select privado.operacao_moderar_conteudo(pg_temp.id(31), 'reexibir', 'Teste sintético', pg_temp.id(8));
+select pg_temp.texto('v2', 'reexibir', '2027-03-13 10:00:00');
+select pg_temp.denuncia_do_texto('t4', '2027-03-13 12:00:00');
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('t4');
+select pg_temp.texto('r4', 'ocultar', '2027-03-13 13:00:00');
+select pg_temp.agora('2027-03-13 14:00:00');
+insert into vagas values ('r5', (privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Teste sintético', pg_temp.id(8)) ->> 'ocorrencia_id')::uuid);
+select is(array(select retirada from privado.retirada_ligada_a_denuncia where ocorrencia_id = pg_temp.oc('t4')), array[(select id from vagas where k = 'r4')],
+          'V2 a denúncia separada se liga à retirada que nasce, e não à seguinte');
+select is(array[privado.retirada_separada((select id from vagas where k = 'r4')), privado.retirada_separada((select id from vagas where k = 'r5'))],
+          array[true, false], 'V2b só a dela sai');
+select pg_temp.agora('2027-03-13 15:00:00');
+select pg_temp.denuncia_de_foto('f543', 543);
+insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values (pg_temp.oc('f543'), privado.agora());
+select pg_temp.retirar(543, '2027-03-13 16:00:00');
+select is(array(select retirada from privado.retirada_ligada_a_denuncia where ocorrencia_id = pg_temp.oc('f543')), array[pg_temp.ret(543)],
+          'V2c na foto também');
+
+-- V3: termos e crianca na mesma foto, escritos por fora do gatilho que recusa: a tabela não deixa.
+select pg_temp.retirar(544, '2027-03-14 12:00:00');
+select pg_temp.retirar(544, '2027-03-15 12:00:00');
+select set_config('frila.troca_de_classificacao', 'correcao', true);
+update privado.decisao_da_foto set classificacao = 'crianca' where retirada_id = pg_temp.ret(544, 2);
+select set_config('frila.troca_de_classificacao', '', true);
+alter table privado.decisao_da_foto disable trigger decisao_da_foto_fixa;
+select throws_ok(format($t$do $d$ begin
+  update privado.decisao_da_foto set classificacao = 'termos' where retirada_id = %L;
+  set constraints privado.termos_nao_convive_com_crianca immediate;
+end $d$$t$, pg_temp.ret(544, 1)), '23P01', null, 'V3 a restrição recusa termos junto de crianca');
+alter table privado.decisao_da_foto enable trigger decisao_da_foto_fixa;
+select is(pg_temp.classe(544), 'pendente,crianca', 'V3b e nada ficou');
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 
 -- ── G. O aviso fixo sai igual, haja o que houver ──────────────────────────────
@@ -557,7 +610,7 @@ select throws_ok(sql, '23514', 'new row for relation "denuncia_detalhe" violates
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'F2 o app não executa as funções novas')
   from unnest(array['anon', 'authenticated']) r,
        unnest(array['privado.recusar_regra_sem_denuncia()', 'privado.retiradas()', 'privado.retiradas_sem_classificar()', 'privado.operacao_liberar_com_regra(uuid,text,uuid,text)',
-                    'privado.operacao_classificar_retirada(uuid,text,uuid)', 'privado.operacao_corrigir_classificacao(uuid,text,text,uuid)', 'privado.retiradas_incertas(uuid)', 'privado.recusar_retirada_incerta(text,text)', 'privado.classificar_o_que_ja_existe()',
+                    'privado.operacao_classificar_retirada(uuid,text,uuid)', 'privado.operacao_corrigir_classificacao(uuid,text,text,uuid)', 'privado.retiradas_incertas(uuid)', 'privado.ligar_denuncia(uuid)', 'privado.ligar_as_separadas(text,uuid)', 'privado.travar_conteudo_de(uuid)', 'privado.recusar_retirada_incerta(text,text)', 'privado.classificar_o_que_ja_existe()',
                     'privado.retiradas_para_a_equipe()', 'privado.gravar_classificacao(uuid,text,uuid)']) f;
 select throws_ok(format('update privado.decisao_da_foto set classificacao = %L where midia_id = %L', 'inventada', pg_temp.id(532)), '23514', null, 'F3 decisao_da_foto_classificacao');
 select throws_ok(format('insert into privado.conteudo_escondido (conteudo, referencia, original, classificacao) values (%L, %L, %L, %L)', 'foto_perfil', pg_temp.id(599), '{}', 'inventada'),
