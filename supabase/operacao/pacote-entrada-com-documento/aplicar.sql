@@ -1872,4 +1872,85 @@ begin
   end if;
   perform set_config('search_path', caminho, true);
 end $confere$;
+set local search_path = '';
+set local TimeZone = 'UTC';
+set local DateStyle = 'ISO, MDY';
+set local IntervalStyle = 'postgres';
+select 'RETRATO (guarde; a volta o exige): ' || (with esquema as (select oid, nspname, nspowner, nspacl from pg_namespace where nspname in ('public', 'privado')),
+    de_extensao as (select classid, objid from pg_depend where deptype = 'e'),
+    rel as (select c.* from pg_class c join esquema e on e.oid = c.relnamespace
+             where not exists (select 1 from de_extensao x where x.classid = 'pg_class'::regclass and x.objid = c.oid)),
+    fn as (select f.* from pg_proc f join esquema e on e.oid = f.pronamespace
+            where not exists (select 1 from de_extensao x where x.classid = 'pg_proc'::regclass and x.objid = f.oid)),
+    tipo as (select t.* from pg_type t join esquema e on e.oid = t.typnamespace
+              where t.typtype in ('e', 'd', 'r') or (t.typtype = 'c' and t.typrelid in (select oid from rel where relkind = 'c'))),
+    linha (grupo, t) as (
+      select 'tabelas', concat_ws('|', r.oid::regclass, r.relkind, r.relpersistence, r.relrowsecurity, r.relforcerowsecurity, r.reloptions,
+             case when r.relkind in ('v', 'm') then pg_get_viewdef(r.oid) end) from rel r where r.relkind not in ('i', 'I')
+      union all
+      select 'colunas', concat_ws('|', r.oid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attidentity, a.attgenerated,
+             a.attcollation, pg_get_expr(d.adbin, d.adrelid))
+        from rel r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+        left join pg_attrdef d on d.adrelid = r.oid and d.adnum = a.attnum where r.relkind not in ('i', 'I')
+      union all
+      select 'sequencias', concat_ws('|', r.oid::regclass, q.seqstart, q.seqincrement, q.seqmin, q.seqmax, q.seqcache, q.seqcycle)
+        from rel r join pg_sequence q on q.seqrelid = r.oid
+      union all
+      select 'restricoes', concat_ws('|', c.conrelid::regclass, c.contypid::regtype, c.conname, pg_get_constraintdef(c.oid), c.convalidated)
+        from pg_constraint c join esquema e on e.oid = c.connamespace
+      union all
+      select 'indices', concat_ws('|', pg_get_indexdef(i.indexrelid), i.indisvalid) from pg_index i join rel r on r.oid = i.indrelid
+      union all
+      select 'gatilhos', concat_ws('|', pg_get_triggerdef(g.oid), g.tgenabled) from pg_trigger g join rel r on r.oid = g.tgrelid
+       where not g.tgisinternal
+      union all
+      select 'funcoes', case when f.prokind = 'a' then f.oid::regprocedure::text else pg_get_functiondef(f.oid) end from fn f
+      union all
+      select 'politicas', concat_ws('|', o.polrelid::regclass, o.polname, o.polcmd, o.polpermissive, o.polroles::regrole[],
+             pg_get_expr(o.polqual, o.polrelid), pg_get_expr(o.polwithcheck, o.polrelid)) from pg_policy o join rel r on r.oid = o.polrelid
+      union all
+      select 'tipos', concat_ws('|', t.oid::regtype, t.typtype, format_type(t.typbasetype, t.typtypmod), t.typnotnull, t.typdefault,
+             (select string_agg(enumlabel, ',' order by enumsortorder) from pg_enum where enumtypid = t.oid)) from tipo t
+      union all
+      select 'donos', concat_ws('|', e.nspname, pg_get_userbyid(e.nspowner)) from esquema e
+      union all
+      select 'donos', concat_ws('|', r.oid::regclass, pg_get_userbyid(r.relowner)) from rel r
+      union all
+      select 'donos', concat_ws('|', f.oid::regprocedure, pg_get_userbyid(f.proowner)) from fn f
+      union all
+      select 'donos', concat_ws('|', t.oid::regtype, pg_get_userbyid(t.typowner)) from tipo t
+      union all
+      select 'permissoes', concat_ws('|', e.nspname, coalesce((select string_agg(a, ',' order by a) from unnest(e.nspacl::text[]) a), 'padrao')) from esquema e
+      union all
+      select 'permissoes', concat_ws('|', r.oid::regclass, coalesce((select string_agg(a, ',' order by a) from unnest(r.relacl::text[]) a), 'padrao')) from rel r
+      union all
+      select 'permissoes', concat_ws('|', r.oid::regclass, a.attname, coalesce((select string_agg(a, ',' order by a) from unnest(a.attacl::text[]) a), 'padrao'))
+        from rel r join pg_attribute a on a.attrelid = r.oid where a.attacl is not null and not a.attisdropped
+      union all
+      select 'permissoes', concat_ws('|', f.oid::regprocedure, coalesce((select string_agg(a, ',' order by a) from unnest(f.proacl::text[]) a), 'padrao')) from fn f
+      union all
+      select 'permissoes', concat_ws('|', t.oid::regtype, coalesce((select string_agg(a, ',' order by a) from unnest(t.typacl::text[]) a), 'padrao')) from tipo t
+      union all
+      select 'permissoes', concat_ws('|', pg_get_userbyid(d.defaclrole), d.defaclnamespace::regnamespace, d.defaclobjtype, coalesce((select string_agg(a, ',' order by a) from unnest(d.defaclacl::text[]) a), 'padrao'))
+        from pg_default_acl d join esquema e on e.oid = d.defaclnamespace
+      union all
+      select 'comentarios', concat_ws('|', pg_describe_object(d.classoid, d.objoid, d.objsubid), d.description) from pg_description d
+       where (d.classoid = 'pg_namespace'::regclass and d.objoid in (select oid from esquema))
+          or (d.classoid = 'pg_class'::regclass and d.objoid in (select oid from rel))
+          or (d.classoid = 'pg_proc'::regclass and d.objoid in (select oid from fn))
+          or (d.classoid = 'pg_type'::regclass and d.objoid in (select oid from tipo))
+          or (d.classoid = 'pg_constraint'::regclass and d.objoid in (select c.oid from pg_constraint c join esquema e on e.oid = c.connamespace))
+          or (d.classoid = 'pg_trigger'::regclass and d.objoid in (select g.oid from pg_trigger g join rel r on r.oid = g.tgrelid))
+          or (d.classoid = 'pg_policy'::regclass and d.objoid in (select o.oid from pg_policy o join rel r on r.oid = o.polrelid))
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.config_auth x
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.recurso x where x.chave = 'documento_profissional_obrigatorio'
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.recurso_versao_minima x where x.recurso = 'documento_profissional_obrigatorio'
+    )
+    select string_agg(g.grupo || ':' || g.resumo, ';' order by g.grupo)
+      from (select n.grupo, md5(coalesce(string_agg(l.t, E'\n' order by l.t collate "C"), '')) as resumo
+              from unnest(array['tabelas', 'colunas', 'sequencias', 'restricoes', 'indices', 'gatilhos', 'funcoes', 'politicas', 'tipos', 'donos', 'permissoes', 'comentarios', 'configuracao']) n(grupo) left join linha l on l.grupo = n.grupo
+             group by n.grupo) g) as retrato;
 commit;

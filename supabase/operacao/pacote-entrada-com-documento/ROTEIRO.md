@@ -68,6 +68,8 @@ linha de comando; o endereço vai.
    `DIFERENTE`, meça de novo com a `main` em dia e repita o ensaio.
 4. **Banco:** rodar `aplicar.sql`. Tem de sair sem erro; se recusar, nada foi gravado. Ele recusa também se a coluna ou o
    recurso que cria já existirem, se houver chave da entrada ou de envio de documento no cofre, ou pedido de verificação. Rodar `conferir.sql`: `8 de 8` e todos `depois`.
+   **Logo depois, guarde o retrato:** o `aplicar.sql` o imprime no fim da própria transação (linha `RETRATO`), e o `conferir.sql`
+   na linha `retrato`; os dois têm de ser iguais. Sem ele a volta não roda.
 5. **Função.** Baixar a que está publicada (`supabase functions download autenticar-senha --project-ref <ref> --use-api
    --workdir <pasta de volta>`), anotar versão e `verify_jwt` (é `false`) e ler a diferença para a deste ramo. Pode vir
    junto o prazo de 10 segundos por chamada ao serviço de contas. Publicar só ela, com o nome escrito:
@@ -81,11 +83,19 @@ linha de comando; o endereço vai.
 Criar a chave e ligar pedem procedimento próprio, revisado e ensaiado antes, que ainda não existe. **Sem ele, não ligar.**
 
 ## Volta
+**Se outra coisa entrou no banco depois do pacote, desfaça-a antes ou use `desligar.sql`,** que é na hora e não perde nada.
+
 | Situação | O que fazer |
 |---|---|
 | A entrada por documento deu problema | `desligar.sql`. É na hora, e o e-mail não muda. |
 | A função deu problema no e-mail | Publicar de novo a pasta guardada no passo 5. A função antiga funciona com o pacote aplicado. |
-| Desfazer o banco | Com a entrada ligada, `desligar.sql` antes. Depois `voltar.sql`, que recusa sem mudar nada, e diz o que reverter primeiro, se: a entrada estiver ligada; houver versão mínima ou o recurso estiver ligado; função, comentário, permissão ou tabela do pacote tiver mudança que não é dele (no vigia, só o trecho dos alertas do limite); o apagamento da casa com CPF já tiver entrado; ou houver dado que a volta perderia. A função nova pode ficar: sem a base, responde 503 a documento. |
+| Desfazer o banco | Com a entrada ligada, `desligar.sql` antes. Depois `psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1 -v retrato='<o guardado>' -f $P/voltar.sql`. Antes da primeira mudança ele compara o banco com o retrato e recusa, sem mudar nada, dizendo em que grupo está a diferença. Também recusa com a entrada ligada, com o apagamento da casa com CPF já aplicado ou havendo dado que a volta perderia. Não há opção de forçar. A função nova pode ficar: sem a base, responde 503 a documento. |
+
+**O retrato** é um resumo, por grupo, do catálogo inteiro de `public` e `privado` (tabelas, colunas e padrões, restrições,
+índices, gatilhos, funções, políticas, tipos, donos, permissões e comentários) e das linhas de configuração que o pacote cria ou
+toca. Não traz dado de pessoa. Dois limites:
+1. Função não se trava: sobra uma janela mínima entre a comparação e a mudança. Não rode a volta junto com outra publicação.
+2. Uma atualização da plataforma que mexa em `public` faz a volta recusar. É o lado seguro: use `desligar.sql`.
 
 As voltas recusam, sem escrever nada, quando perderiam dado.
 
@@ -104,8 +114,9 @@ Numa pilha local **descartável** e só sua (outro `project_id`, outras portas),
 ```bash
 ./scripts/ensaio-pacote-entrada-documento.sh <pasta da pilha>
 ```
-Ele monta a base de destino com a `main` e o `JA_NO_DESTINO`, mede os resumos, prova as recusas do aplicar e da volta, aplica,
-volta com o catálogo, o dono, o comentário e as permissões iguais aos de antes, reaplica, roda os
+Ele monta a base de destino com a `main` e o `JA_NO_DESTINO`, mede os resumos, prova as recusas do aplicar, aplica,
+confere que o retrato não muda entre leituras, volta com o catálogo, o dono, o comentário e as permissões iguais aos de antes,
+faz a volta recusar uma mudança de cada tipo feita depois de aplicar, reaplica, roda os
 testes do documento só com o que a base de destino tem, liga, desliga e religa, aplica por cima o que falta da `develop` e roda
 os testes do banco.
 

@@ -1,14 +1,21 @@
 -- VOLTAR o pacote. Uma transação só.
 -- Gerado por scripts/gerar-pacote-entrada-documento.py; não edite à mão. Leia o ROTEIRO.md antes.
--- Recusa, antes da primeira mudança: entrada ligada; versão mínima ou recurso ligado; função, comentário, permissão ou
--- tabela do pacote com mudança que não é dele; CNPJ com letras; documento informado por alguém na própria conta.
+-- Exige o retrato guardado depois de aplicar (-v retrato=...), e recusa, antes da primeira mudança: se o banco mudou desde
+-- ele; entrada ligada; CNPJ com letras; documento informado por alguém na própria conta.
+\if :{?retrato}
+\else
+\set retrato ''
+\endif
 begin;
 set local lock_timeout = '2s';
 set local statement_timeout = '60s';
 select pg_advisory_xact_lock(20261224000001);
 lock table supabase_migrations.schema_migrations in share row exclusive mode;
+select set_config('frila.retrato', :'retrato', true) as retrato_recebido \gset
 do $guarda$
 declare caminho text := current_setting('search_path');
+  v_retrato text;
+  v_grupos text;
 begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261223050000','20261223060000')) <> 0 then
     raise exception 'recusado (antes): o histórico não tem 0 das 2 migrações do apagamento da casa com CPF';
@@ -16,253 +23,100 @@ begin
   if (select count(*) from supabase_migrations.schema_migrations where version in ('20261127041000','20261127051000','20261216120000','20261216153000','20261216170000','20261224280000','20261225140000','20261225150000')) <> 8 then
     raise exception 'recusado (antes): o histórico não tem 8 das 8 migrações deste pacote';
   end if;
+  lock table privado.config_auth, privado.identificador_documento, privado.documento_reindexamento, privado.recurso,
+             privado.recurso_versao_minima, public.estabelecimento, public.membro_estabelecimento, public.usuario in access exclusive mode;
+  if coalesce(current_setting('frila.retrato', true), '') = '' then
+    raise exception 'recusado (antes): falta o retrato guardado depois de aplicar; passe com -v retrato=...';
+  end if;
   perform set_config('search_path', '', true);
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'acionar_sincronizacao_documento_casa') <> 'b0340f3a4128c00839bb76509f07ebd2' then
-    raise exception 'recusado (antes): privado.acionar_sincronizacao_documento_casa não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'conta_do_documento') <> 'b35dd460f1a97d1769d2c6e2d671a509' then
-    raise exception 'recusado (antes): privado.conta_do_documento não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'documento_em_mascara') <> '02c38bd45eb2a0c13e58934c59ce5cae' then
-    raise exception 'recusado (antes): privado.documento_em_mascara não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'documento_valido') <> 'c8d8d274bc9248bc33558e83c8fd3f2a' then
-    raise exception 'recusado (antes): privado.documento_valido não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'exigir_resposta_inteira') <> '390582ad6dad39f95e96e7fdd4476ca2' then
-    raise exception 'recusado (antes): privado.exigir_resposta_inteira não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'limite_de_documento_excedido') <> '54c0321c541dd16e91f2d0ced5abecf1' then
-    raise exception 'recusado (antes): privado.limite_de_documento_excedido não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'limpar_documentos_conta_anonimizada') <> '2195b9461784c0718caf75d7c5dad2e3' then
-    raise exception 'recusado (antes): privado.limpar_documentos_conta_anonimizada não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'meus_dados') <> 'c9ff261e951e1ae9424bf2badea16772' then
-    raise exception 'recusado (antes): privado.meus_dados não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'normalizar_documento') <> 'acb9e5a7f4350b8e99af31b5724de79b' then
-    raise exception 'recusado (antes): privado.normalizar_documento não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'recusar_sem_desfazer') <> '6f13a23408f3e4f881b150c741c1e4e8' then
-    raise exception 'recusado (antes): privado.recusar_sem_desfazer não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'rede_da_requisicao') <> 'e971404a2c2b339dcde81bd36775db5b' then
-    raise exception 'recusado (antes): privado.rede_da_requisicao não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'reindexar_documentos_estabelecimento') <> '99f2b0e8521941dd99e7b9d78c3ba848' then
-    raise exception 'recusado (antes): privado.reindexar_documentos_estabelecimento não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'reservar_reenvio_desafio') <> 'd0f7d913dc44d6ef5a54a74a2c28e760' then
-    raise exception 'recusado (antes): privado.reservar_reenvio_desafio não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'resolver_login_por_documento') <> '4057d8b21f8503fd9f792bac99d68f5f' then
-    raise exception 'recusado (antes): privado.resolver_login_por_documento não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'retirar_documento_da_conta') <> 'e044d54068c316d054a92476e054a00a' then
-    raise exception 'recusado (antes): privado.retirar_documento_da_conta não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'privado'::regnamespace and p.proname = 'sincronizar_documentos_da_casa') <> '43d658ef1e9a0b68ae82afbb939911d5' then
-    raise exception 'recusado (antes): privado.sincronizar_documentos_da_casa não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'public'::regnamespace and p.proname = 'cadastrar_estabelecimento') <> '0ecfcff2f47895707b5400c6874297a2' then
-    raise exception 'recusado (antes): public.cadastrar_estabelecimento não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'public'::regnamespace and p.proname = 'configuracao_do_app') <> 'd658521873ed97e9a1f70e104dd5dec7' then
-    raise exception 'recusado (antes): public.configuracao_do_app não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'public'::regnamespace and p.proname = 'conta_em_json') <> '42e02352a21be0f027ac7b68ba3bfeba' then
-    raise exception 'recusado (antes): public.conta_em_json não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'public'::regnamespace and p.proname = 'criar_conta') <> '11b506e6e437b8e6f91beae0ad803688' then
-    raise exception 'recusado (antes): public.criar_conta não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'public'::regnamespace and p.proname = 'informar_documento') <> 'fca4a69e8d732e12fa2c451f5f155eb9' then
-    raise exception 'recusado (antes): public.informar_documento não está como esperado';
-  end if;
-  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
-      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
-      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
-      where p.pronamespace = 'public'::regnamespace and p.proname = 'vaga_publica') <> '54d0d2ef980d72e126ad7921eb9d15fb' then
-    raise exception 'recusado (antes): public.vaga_publica não está como esperado';
-  end if;
-  if (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
-      where conrelid = 'public.estabelecimento'::regclass and conname = 'estabelecimento_documento_check') <> '77940defdbbb8cb13e05c98bb7aec465' then
-    raise exception 'recusado (antes): public.estabelecimento.estabelecimento_documento_check não está como esperado';
-  end if;
-  if (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
-      where conrelid = 'privado.recurso_versao_minima'::regclass and conname = 'recurso_versao_minima_recurso') <> 'fb0963b4d1723243ef2416d0fce251f0' then
-    raise exception 'recusado (antes): privado.recurso_versao_minima.recurso_versao_minima_recurso não está como esperado';
-  end if;
-  if (select coalesce((select md5(concat_ws(' | ', pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
-      obj_description(c.oid, 'pg_class'), (select string_agg(a, ',' order by a) from unnest(c.relacl::text[]) a),
-      (select string_agg(concat_ws(':', t.attname, format_type(t.atttypid, t.atttypmod), t.attnotnull, t.attidentity, t.attgenerated,
-              pg_get_expr(d.adbin, d.adrelid), col_description(c.oid, t.attnum), (select string_agg(a, ',' order by a) from unnest(t.attacl::text[]) a)), ';' order by t.attname)
-         from pg_attribute t left join pg_attrdef d on d.adrelid = t.attrelid and d.adnum = t.attnum
-        where t.attrelid = c.oid and t.attnum > 0 and not t.attisdropped),
-      (select string_agg(conname || ' ' || pg_get_constraintdef(oid), ';' order by conname) from pg_constraint where conrelid = c.oid),
-      (select string_agg(pg_get_indexdef(indexrelid), ';' order by pg_get_indexdef(indexrelid)) from pg_index where indrelid = c.oid),
-      (select string_agg(pg_get_triggerdef(oid), ';' order by tgname) from pg_trigger where tgrelid = c.oid and not tgisinternal),
-      (select string_agg(concat_ws(':', polname, polcmd, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid), polroles::regrole[]), ';' order by polname)
-         from pg_policy where polrelid = c.oid)))
-    from pg_class c where c.oid = to_regclass('privado.identificador_documento')), 'ausente')) <> '1f746c26b54ea4cf0b1f737771e775dc' then
-    raise exception 'recusado (antes): privado.identificador_documento não está como esperado';
-  end if;
-  if (select coalesce((select md5(concat_ws(' | ', pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
-      obj_description(c.oid, 'pg_class'), (select string_agg(a, ',' order by a) from unnest(c.relacl::text[]) a),
-      (select string_agg(concat_ws(':', t.attname, format_type(t.atttypid, t.atttypmod), t.attnotnull, t.attidentity, t.attgenerated,
-              pg_get_expr(d.adbin, d.adrelid), col_description(c.oid, t.attnum), (select string_agg(a, ',' order by a) from unnest(t.attacl::text[]) a)), ';' order by t.attname)
-         from pg_attribute t left join pg_attrdef d on d.adrelid = t.attrelid and d.adnum = t.attnum
-        where t.attrelid = c.oid and t.attnum > 0 and not t.attisdropped),
-      (select string_agg(conname || ' ' || pg_get_constraintdef(oid), ';' order by conname) from pg_constraint where conrelid = c.oid),
-      (select string_agg(pg_get_indexdef(indexrelid), ';' order by pg_get_indexdef(indexrelid)) from pg_index where indrelid = c.oid),
-      (select string_agg(pg_get_triggerdef(oid), ';' order by tgname) from pg_trigger where tgrelid = c.oid and not tgisinternal),
-      (select string_agg(concat_ws(':', polname, polcmd, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid), polroles::regrole[]), ';' order by polname)
-         from pg_policy where polrelid = c.oid)))
-    from pg_class c where c.oid = to_regclass('privado.documento_reindexamento')), 'ausente')) <> '6770693ef557ea68ee6ae549a24e16df' then
-    raise exception 'recusado (antes): privado.documento_reindexamento não está como esperado';
+  perform set_config('TimeZone', 'UTC', true);
+  perform set_config('DateStyle', 'ISO, MDY', true);
+  perform set_config('IntervalStyle', 'postgres', true);
+  v_retrato := (with esquema as (select oid, nspname, nspowner, nspacl from pg_namespace where nspname in ('public', 'privado')),
+    de_extensao as (select classid, objid from pg_depend where deptype = 'e'),
+    rel as (select c.* from pg_class c join esquema e on e.oid = c.relnamespace
+             where not exists (select 1 from de_extensao x where x.classid = 'pg_class'::regclass and x.objid = c.oid)),
+    fn as (select f.* from pg_proc f join esquema e on e.oid = f.pronamespace
+            where not exists (select 1 from de_extensao x where x.classid = 'pg_proc'::regclass and x.objid = f.oid)),
+    tipo as (select t.* from pg_type t join esquema e on e.oid = t.typnamespace
+              where t.typtype in ('e', 'd', 'r') or (t.typtype = 'c' and t.typrelid in (select oid from rel where relkind = 'c'))),
+    linha (grupo, t) as (
+      select 'tabelas', concat_ws('|', r.oid::regclass, r.relkind, r.relpersistence, r.relrowsecurity, r.relforcerowsecurity, r.reloptions,
+             case when r.relkind in ('v', 'm') then pg_get_viewdef(r.oid) end) from rel r where r.relkind not in ('i', 'I')
+      union all
+      select 'colunas', concat_ws('|', r.oid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attidentity, a.attgenerated,
+             a.attcollation, pg_get_expr(d.adbin, d.adrelid))
+        from rel r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+        left join pg_attrdef d on d.adrelid = r.oid and d.adnum = a.attnum where r.relkind not in ('i', 'I')
+      union all
+      select 'sequencias', concat_ws('|', r.oid::regclass, q.seqstart, q.seqincrement, q.seqmin, q.seqmax, q.seqcache, q.seqcycle)
+        from rel r join pg_sequence q on q.seqrelid = r.oid
+      union all
+      select 'restricoes', concat_ws('|', c.conrelid::regclass, c.contypid::regtype, c.conname, pg_get_constraintdef(c.oid), c.convalidated)
+        from pg_constraint c join esquema e on e.oid = c.connamespace
+      union all
+      select 'indices', concat_ws('|', pg_get_indexdef(i.indexrelid), i.indisvalid) from pg_index i join rel r on r.oid = i.indrelid
+      union all
+      select 'gatilhos', concat_ws('|', pg_get_triggerdef(g.oid), g.tgenabled) from pg_trigger g join rel r on r.oid = g.tgrelid
+       where not g.tgisinternal
+      union all
+      select 'funcoes', case when f.prokind = 'a' then f.oid::regprocedure::text else pg_get_functiondef(f.oid) end from fn f
+      union all
+      select 'politicas', concat_ws('|', o.polrelid::regclass, o.polname, o.polcmd, o.polpermissive, o.polroles::regrole[],
+             pg_get_expr(o.polqual, o.polrelid), pg_get_expr(o.polwithcheck, o.polrelid)) from pg_policy o join rel r on r.oid = o.polrelid
+      union all
+      select 'tipos', concat_ws('|', t.oid::regtype, t.typtype, format_type(t.typbasetype, t.typtypmod), t.typnotnull, t.typdefault,
+             (select string_agg(enumlabel, ',' order by enumsortorder) from pg_enum where enumtypid = t.oid)) from tipo t
+      union all
+      select 'donos', concat_ws('|', e.nspname, pg_get_userbyid(e.nspowner)) from esquema e
+      union all
+      select 'donos', concat_ws('|', r.oid::regclass, pg_get_userbyid(r.relowner)) from rel r
+      union all
+      select 'donos', concat_ws('|', f.oid::regprocedure, pg_get_userbyid(f.proowner)) from fn f
+      union all
+      select 'donos', concat_ws('|', t.oid::regtype, pg_get_userbyid(t.typowner)) from tipo t
+      union all
+      select 'permissoes', concat_ws('|', e.nspname, coalesce((select string_agg(a, ',' order by a) from unnest(e.nspacl::text[]) a), 'padrao')) from esquema e
+      union all
+      select 'permissoes', concat_ws('|', r.oid::regclass, coalesce((select string_agg(a, ',' order by a) from unnest(r.relacl::text[]) a), 'padrao')) from rel r
+      union all
+      select 'permissoes', concat_ws('|', r.oid::regclass, a.attname, coalesce((select string_agg(a, ',' order by a) from unnest(a.attacl::text[]) a), 'padrao'))
+        from rel r join pg_attribute a on a.attrelid = r.oid where a.attacl is not null and not a.attisdropped
+      union all
+      select 'permissoes', concat_ws('|', f.oid::regprocedure, coalesce((select string_agg(a, ',' order by a) from unnest(f.proacl::text[]) a), 'padrao')) from fn f
+      union all
+      select 'permissoes', concat_ws('|', t.oid::regtype, coalesce((select string_agg(a, ',' order by a) from unnest(t.typacl::text[]) a), 'padrao')) from tipo t
+      union all
+      select 'permissoes', concat_ws('|', pg_get_userbyid(d.defaclrole), d.defaclnamespace::regnamespace, d.defaclobjtype, coalesce((select string_agg(a, ',' order by a) from unnest(d.defaclacl::text[]) a), 'padrao'))
+        from pg_default_acl d join esquema e on e.oid = d.defaclnamespace
+      union all
+      select 'comentarios', concat_ws('|', pg_describe_object(d.classoid, d.objoid, d.objsubid), d.description) from pg_description d
+       where (d.classoid = 'pg_namespace'::regclass and d.objoid in (select oid from esquema))
+          or (d.classoid = 'pg_class'::regclass and d.objoid in (select oid from rel))
+          or (d.classoid = 'pg_proc'::regclass and d.objoid in (select oid from fn))
+          or (d.classoid = 'pg_type'::regclass and d.objoid in (select oid from tipo))
+          or (d.classoid = 'pg_constraint'::regclass and d.objoid in (select c.oid from pg_constraint c join esquema e on e.oid = c.connamespace))
+          or (d.classoid = 'pg_trigger'::regclass and d.objoid in (select g.oid from pg_trigger g join rel r on r.oid = g.tgrelid))
+          or (d.classoid = 'pg_policy'::regclass and d.objoid in (select o.oid from pg_policy o join rel r on r.oid = o.polrelid))
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.config_auth x
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.recurso x where x.chave = 'documento_profissional_obrigatorio'
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.recurso_versao_minima x where x.recurso = 'documento_profissional_obrigatorio'
+    )
+    select string_agg(g.grupo || ':' || g.resumo, ';' order by g.grupo)
+      from (select n.grupo, md5(coalesce(string_agg(l.t, E'\n' order by l.t collate "C"), '')) as resumo
+              from unnest(array['tabelas', 'colunas', 'sequencias', 'restricoes', 'indices', 'gatilhos', 'funcoes', 'politicas', 'tipos', 'donos', 'permissoes', 'comentarios', 'configuracao']) n(grupo) left join linha l on l.grupo = n.grupo
+             group by n.grupo) g);
+  if v_retrato <> current_setting('frila.retrato') then
+    select string_agg(split_part(a, ':', 1), ', ') into v_grupos from unnest(string_to_array(v_retrato, ';')) a
+     where a <> all (string_to_array(current_setting('frila.retrato'), ';'));
+    raise exception 'recusado (antes): o banco mudou desde o retrato, em: %. Desfaça a mudança antes, ou use desligar.sql', v_grupos;
   end if;
   perform set_config('search_path', caminho, true);
-  if (select length(f) - length(replace(f, t, '')) <> length(t)
-        from (select pg_get_functiondef('privado.verificar_saude()'::regprocedure) as f, $novo$    from privado.falha_execucao
-   where criada_em > v_agora - interval '15 minutes' and origem <> 'limite_documento';
-  if v_falhas_exec > 0 then
-    if privado.emitir_alerta('falha_execucao_edge_function', v_falhas_exec) then
-      v_alertas := v_alertas + 1;
-    end if;
-  end if;
-
-  -- Alerta próprio para o limite de tentativas ao informar o documento: um por código, sem disputar a vez de outra falha.
-  declare v_limite record;
-  begin
-    for v_limite in
-      select f.codigo, count(*) as total from privado.falha_execucao f
-       where f.origem = 'limite_documento' and f.criada_em > v_agora - interval '15 minutes'
-       group by f.codigo
-    loop
-      if privado.emitir_alerta(left('limite_documento_' || v_limite.codigo, 60), v_limite.total) then
-        v_alertas := v_alertas + 1;
-      end if;
-    end loop;
-  end;
-$novo$::text as t) x) then
-    raise exception 'recusado (antes): privado.verificar_saude não tem, uma vez só, o trecho que o pacote pôs';
-  end if;
   if exists (select 1 from vault.secrets where name = 'documento_pepper') then
     raise exception 'recusado (antes): a entrada por documento está ligada; rode desligar.sql antes';
-  end if;
-  if exists (select 1 from privado.recurso_versao_minima where recurso = 'documento_profissional_obrigatorio') then
-    raise exception 'recusado (antes): há versão mínima em privado.recurso_versao_minima para documento_profissional_obrigatorio; apague-a antes';
-  end if;
-  if not exists (select 1 from privado.recurso where chave = 'documento_profissional_obrigatorio' and not ligado) then
-    raise exception 'recusado (antes): o recurso documento_profissional_obrigatorio não está como o pacote deixou; desligue-o antes';
   end if;
   if exists (select 1 from public.estabelecimento where documento !~ '^([0-9]{11}|[0-9]{14})$') then
     raise exception 'recusado: já há CNPJ com letras cadastrado; a restrição antiga não o aceita';
@@ -948,6 +802,14 @@ begin
       || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'vaga_publica') <> '71561af3cdd64de50c37a4f5d4ecad47' then
     raise exception 'recusado (depois): public.vaga_publica não está como esperado';
+  end if;
+  if (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
+      where p.pronamespace = 'privado'::regnamespace and p.proname = 'verificar_saude') <> '7d319cc5b5f98cc6a81afea5a448d793' then
+    raise exception 'recusado (depois): privado.verificar_saude não está como esperado';
   end if;
   if (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
       where conrelid = 'public.estabelecimento'::regclass and conname = 'estabelecimento_documento_check') <> 'da7527d8a95b856f16503b9178d44bae' then

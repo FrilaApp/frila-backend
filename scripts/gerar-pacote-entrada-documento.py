@@ -214,15 +214,9 @@ ANTES_DE_APLICAR = """  if exists (select 1 from vault.secrets where name in ('d
     raise exception 'recusado (antes): há pedido de verificação de identidade; pare e apure de onde veio';
   end if;
 """
-# O que a volta apagaria sem ser do pacote, e a entrada ainda ligada.
+# Dado, e não catálogo: o retrato não vê o cofre.
 ANTES_DE_VOLTAR = """  if exists (select 1 from vault.secrets where name = 'documento_pepper') then
     raise exception 'recusado (antes): a entrada por documento está ligada; rode desligar.sql antes';
-  end if;
-  if exists (select 1 from privado.recurso_versao_minima where recurso = 'documento_profissional_obrigatorio') then
-    raise exception 'recusado (antes): há versão mínima em privado.recurso_versao_minima para documento_profissional_obrigatorio; apague-a antes';
-  end if;
-  if not exists (select 1 from privado.recurso where chave = 'documento_profissional_obrigatorio' and not ligado) then
-    raise exception 'recusado (antes): o recurso documento_profissional_obrigatorio não está como o pacote deixou; desligue-o antes';
   end if;
 """
 GUARDA = "do $guarda$\ndeclare caminho text := current_setting('search_path');\nbegin\n"
@@ -236,6 +230,126 @@ def lista_sql(vs):
 def historico(vs, quantas, quando, oque="deste pacote"):
     return (f"  if (select count(*) from supabase_migrations.schema_migrations where version in ({lista_sql(vs)})) <> {quantas} then\n"
             f"    raise exception 'recusado ({quando}): o histórico não tem {quantas} das {len(vs)} migrações {oque}';\n  end if;\n")
+
+
+# ── O retrato ────────────────────────────────────────────────────────────────
+# Um resumo por grupo do catálogo inteiro de public e privado, mais as linhas de configuração que o pacote cria ou toca. O
+# aplicar imprime, o conferir também, e a volta exige o valor guardado: qualquer coisa que tenha entrado depois a faz recusar.
+# Vale com search_path vazio e com o fuso e o formato de data fixos, para duas leituras do mesmo banco darem o mesmo texto.
+FIXAR = (("search_path", ""), ("TimeZone", "UTC"), ("DateStyle", "ISO, MDY"), ("IntervalStyle", "postgres"))
+GRUPOS = ["tabelas", "colunas", "sequencias", "restricoes", "indices", "gatilhos", "funcoes", "politicas", "tipos",
+          "donos", "permissoes", "comentarios", "configuracao"]
+
+
+def _permissoes(coluna):
+    return f"coalesce((select string_agg(a, ',' order by a) from unnest({coluna}::text[]) a), 'padrao')"
+
+
+def retrato():
+    """Expressão SQL que devolve 'grupo:resumo;...'."""
+    return f"""(with esquema as (select oid, nspname, nspowner, nspacl from pg_namespace where nspname in ('public', 'privado')),
+    de_extensao as (select classid, objid from pg_depend where deptype = 'e'),
+    rel as (select c.* from pg_class c join esquema e on e.oid = c.relnamespace
+             where not exists (select 1 from de_extensao x where x.classid = 'pg_class'::regclass and x.objid = c.oid)),
+    fn as (select f.* from pg_proc f join esquema e on e.oid = f.pronamespace
+            where not exists (select 1 from de_extensao x where x.classid = 'pg_proc'::regclass and x.objid = f.oid)),
+    tipo as (select t.* from pg_type t join esquema e on e.oid = t.typnamespace
+              where t.typtype in ('e', 'd', 'r') or (t.typtype = 'c' and t.typrelid in (select oid from rel where relkind = 'c'))),
+    linha (grupo, t) as (
+      select 'tabelas', concat_ws('|', r.oid::regclass, r.relkind, r.relpersistence, r.relrowsecurity, r.relforcerowsecurity, r.reloptions,
+             case when r.relkind in ('v', 'm') then pg_get_viewdef(r.oid) end) from rel r where r.relkind not in ('i', 'I')
+      union all
+      select 'colunas', concat_ws('|', r.oid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attidentity, a.attgenerated,
+             a.attcollation, pg_get_expr(d.adbin, d.adrelid))
+        from rel r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+        left join pg_attrdef d on d.adrelid = r.oid and d.adnum = a.attnum where r.relkind not in ('i', 'I')
+      union all
+      select 'sequencias', concat_ws('|', r.oid::regclass, q.seqstart, q.seqincrement, q.seqmin, q.seqmax, q.seqcache, q.seqcycle)
+        from rel r join pg_sequence q on q.seqrelid = r.oid
+      union all
+      select 'restricoes', concat_ws('|', c.conrelid::regclass, c.contypid::regtype, c.conname, pg_get_constraintdef(c.oid), c.convalidated)
+        from pg_constraint c join esquema e on e.oid = c.connamespace
+      union all
+      select 'indices', concat_ws('|', pg_get_indexdef(i.indexrelid), i.indisvalid) from pg_index i join rel r on r.oid = i.indrelid
+      union all
+      select 'gatilhos', concat_ws('|', pg_get_triggerdef(g.oid), g.tgenabled) from pg_trigger g join rel r on r.oid = g.tgrelid
+       where not g.tgisinternal
+      union all
+      select 'funcoes', case when f.prokind = 'a' then f.oid::regprocedure::text else pg_get_functiondef(f.oid) end from fn f
+      union all
+      select 'politicas', concat_ws('|', o.polrelid::regclass, o.polname, o.polcmd, o.polpermissive, o.polroles::regrole[],
+             pg_get_expr(o.polqual, o.polrelid), pg_get_expr(o.polwithcheck, o.polrelid)) from pg_policy o join rel r on r.oid = o.polrelid
+      union all
+      select 'tipos', concat_ws('|', t.oid::regtype, t.typtype, format_type(t.typbasetype, t.typtypmod), t.typnotnull, t.typdefault,
+             (select string_agg(enumlabel, ',' order by enumsortorder) from pg_enum where enumtypid = t.oid)) from tipo t
+      union all
+      select 'donos', concat_ws('|', e.nspname, pg_get_userbyid(e.nspowner)) from esquema e
+      union all
+      select 'donos', concat_ws('|', r.oid::regclass, pg_get_userbyid(r.relowner)) from rel r
+      union all
+      select 'donos', concat_ws('|', f.oid::regprocedure, pg_get_userbyid(f.proowner)) from fn f
+      union all
+      select 'donos', concat_ws('|', t.oid::regtype, pg_get_userbyid(t.typowner)) from tipo t
+      union all
+      select 'permissoes', concat_ws('|', e.nspname, {_permissoes('e.nspacl')}) from esquema e
+      union all
+      select 'permissoes', concat_ws('|', r.oid::regclass, {_permissoes('r.relacl')}) from rel r
+      union all
+      select 'permissoes', concat_ws('|', r.oid::regclass, a.attname, {_permissoes('a.attacl')})
+        from rel r join pg_attribute a on a.attrelid = r.oid where a.attacl is not null and not a.attisdropped
+      union all
+      select 'permissoes', concat_ws('|', f.oid::regprocedure, {_permissoes('f.proacl')}) from fn f
+      union all
+      select 'permissoes', concat_ws('|', t.oid::regtype, {_permissoes('t.typacl')}) from tipo t
+      union all
+      select 'permissoes', concat_ws('|', pg_get_userbyid(d.defaclrole), d.defaclnamespace::regnamespace, d.defaclobjtype, {_permissoes('d.defaclacl')})
+        from pg_default_acl d join esquema e on e.oid = d.defaclnamespace
+      union all
+      select 'comentarios', concat_ws('|', pg_describe_object(d.classoid, d.objoid, d.objsubid), d.description) from pg_description d
+       where (d.classoid = 'pg_namespace'::regclass and d.objoid in (select oid from esquema))
+          or (d.classoid = 'pg_class'::regclass and d.objoid in (select oid from rel))
+          or (d.classoid = 'pg_proc'::regclass and d.objoid in (select oid from fn))
+          or (d.classoid = 'pg_type'::regclass and d.objoid in (select oid from tipo))
+          or (d.classoid = 'pg_constraint'::regclass and d.objoid in (select c.oid from pg_constraint c join esquema e on e.oid = c.connamespace))
+          or (d.classoid = 'pg_trigger'::regclass and d.objoid in (select g.oid from pg_trigger g join rel r on r.oid = g.tgrelid))
+          or (d.classoid = 'pg_policy'::regclass and d.objoid in (select o.oid from pg_policy o join rel r on r.oid = o.polrelid))
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.config_auth x
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.recurso x where x.chave = 'documento_profissional_obrigatorio'
+      union all
+      select 'configuracao', to_jsonb(x)::text from privado.recurso_versao_minima x where x.recurso = 'documento_profissional_obrigatorio'
+    )
+    select string_agg(g.grupo || ':' || g.resumo, ';' order by g.grupo)
+      from (select n.grupo, md5(coalesce(string_agg(l.t, E'\\n' order by l.t collate "C"), '')) as resumo
+              from unnest(array[{', '.join(repr(x) for x in GRUPOS)}]) n(grupo) left join linha l on l.grupo = n.grupo
+             group by n.grupo) g)"""
+
+
+def fixar_local():
+    return "".join(f"set local {k} = '{v}';\n" for k, v in FIXAR)
+
+
+def imprimir_retrato():
+    return (fixar_local() + "select 'RETRATO (guarde; a volta o exige): ' || " + retrato() + " as retrato;\n")
+
+
+def exigir_retrato():
+    """Na volta, antes da primeira mudança: o banco está como no retrato guardado. Diz em que grupo está a diferença."""
+    fixa = "".join(f"  perform set_config('{k}', '{v}', true);\n" for k, v in FIXAR)
+    return f"""  lock table privado.config_auth, privado.identificador_documento, privado.documento_reindexamento, privado.recurso,
+             privado.recurso_versao_minima, public.estabelecimento, public.membro_estabelecimento, public.usuario in access exclusive mode;
+  if coalesce(current_setting('frila.retrato', true), '') = '' then
+    raise exception 'recusado (antes): falta o retrato guardado depois de aplicar; passe com -v retrato=...';
+  end if;
+{fixa}  v_retrato := {retrato()};
+  if v_retrato <> current_setting('frila.retrato') then
+    select string_agg(split_part(a, ':', 1), ', ') into v_grupos from unnest(string_to_array(v_retrato, ';')) a
+     where a <> all (string_to_array(current_setting('frila.retrato'), ';'));
+    raise exception 'recusado (antes): o banco mudou desde o retrato, em: %. Desfaça a mudança antes, ou use desligar.sql', v_grupos;
+  end if;
+  perform set_config('search_path', caminho, true);
+"""
 
 
 CABECA = """begin;
@@ -255,7 +369,7 @@ def aplicar():
     s += "\n-- ═══ histórico ═══\ninsert into supabase_migrations.schema_migrations (version, name, statements) values\n"
     s += ",\n".join(f"  ('{v}', '{nome(por_versao[v])}', array['{MARCA}'])" for v in ENTRAM) + ";\n"
     s += "\n" + CONFERE + historico(ENTRAM, len(ENTRAM), "depois") + exigir(1, "depois")
-    return s + "end $confere$;\ncommit;\n"
+    return s + "end $confere$;\n" + imprimir_retrato() + "commit;\n"
 
 
 def repor(fora=()):
@@ -287,15 +401,8 @@ def trechos_do_vigia():
     return s.split("$antes$")[1], s.split("$novo$")[1]
 
 
-def exigir_trecho_do_vigia():
-    """Na volta o vigia não é conferido inteiro: outra migração pode ter mexido em outro item dele. Basta o trecho do pacote."""
-    return (f"  if (select length(f) - length(replace(f, t, '')) <> length(t)\n"
-            f"        from (select pg_get_functiondef('{VIGIA}()'::regprocedure) as f, $novo${trechos_do_vigia()[1]}$novo$::text as t) x) then\n"
-            f"    raise exception 'recusado (antes): {VIGIA} não tem, uma vez só, o trecho que o pacote pôs';\n  end if;\n")
-
-
 def repor_vigia():
-    """O trecho do vigia, como era antes. A guarda já conferiu que o do pacote está lá."""
+    """O trecho do vigia, como era antes. O retrato já conferiu que o vigia está como o pacote deixou."""
     antes_, novo = trechos_do_vigia()
     return (f"\n-- ═══ {VIGIA}: o item das falhas de execução, como antes ═══\ndo $vigia$\ndeclare\n"
             f"  c_antes constant text := $antes${antes_}$antes$;\n  c_novo  constant text := $novo${novo}$novo$;\n"
@@ -304,10 +411,13 @@ def repor_vigia():
 
 def voltar():
     s = ("-- VOLTAR o pacote. Uma transação só.\n" + GERADO
-         + "-- Recusa, antes da primeira mudança: entrada ligada; versão mínima ou recurso ligado; função, comentário, permissão ou\n"
-         + "-- tabela do pacote com mudança que não é dele; CNPJ com letras; documento informado por alguém na própria conta.\n")
-    s += CABECA + GUARDA + historico(APAGAMENTO, 0, "antes", "do apagamento da casa com CPF")
-    s += historico(ENTRAM, len(ENTRAM), "antes") + exigir(1, "antes", fora=(VIGIA,)) + exigir_trecho_do_vigia() + ANTES_DE_VOLTAR
+         + "-- Exige o retrato guardado depois de aplicar (-v retrato=...), e recusa, antes da primeira mudança: se o banco mudou desde\n"
+         + "-- ele; entrada ligada; CNPJ com letras; documento informado por alguém na própria conta.\n"
+         + "\\if :{?retrato}\n\\else\n\\set retrato ''\n\\endif\n")
+    s += CABECA + "select set_config('frila.retrato', :'retrato', true) as retrato_recebido \\gset\n"
+    s += GUARDA.replace("begin\n", "  v_retrato text;\n  v_grupos text;\nbegin\n")
+    s += historico(APAGAMENTO, 0, "antes", "do apagamento da casa com CPF")
+    s += historico(ENTRAM, len(ENTRAM), "antes") + exigir_retrato() + ANTES_DE_VOLTAR
     s += """  if exists (select 1 from public.estabelecimento where documento !~ '^([0-9]{11}|[0-9]{14})$') then
     raise exception 'recusado: já há CNPJ com letras cadastrado; a restrição antiga não o aceita';
   end if;
@@ -344,7 +454,7 @@ alter table public.estabelecimento add constraint estabelecimento_documento_chec
 """
     s += (f"\ndelete from supabase_migrations.schema_migrations where version in ({lista_sql(ENTRAM)})\n"
           f"   and statements = array['{MARCA}'];\n" + CONFERE + historico(ENTRAM, 0, "depois"))
-    return s + exigir(0, "depois", fora=(VIGIA,)) + "end $confere$;\ncommit;\n"
+    return s + exigir(0, "depois") + "end $confere$;\ncommit;\n"
 
 
 def conferir():
@@ -353,7 +463,7 @@ def conferir():
     atual = "\n".join(f"      when '{n}' then {no_banco(n)}" for n in OBJETOS)
     return f"""-- CONFERIR antes e depois. Só leitura: contagens e resumos, nenhum dado de pessoa.
 {GERADO}begin read only;
-set local search_path = '';
+{fixar_local()}select 0, 'retrato', {retrato()};
 with f(nome, antes, depois) as (values
 {linhas}
 ), atual as (
