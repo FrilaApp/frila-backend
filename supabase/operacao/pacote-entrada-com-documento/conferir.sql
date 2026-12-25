@@ -3,83 +3,201 @@
 begin read only;
 set local search_path = '';
 with f(nome, antes, depois) as (values
-    ('privado.acionar_sincronizacao_documento_casa', 'ausente', '8f208aaf1d66480f6a41e500eb59832e'),
-    ('privado.conta_do_documento', 'ausente', '7f04d940b2a51bd4c630fe1e354fb04c'),
-    ('privado.documento_em_mascara', 'ausente', '323f7dcc8760fdaa258513c9d6b6cc5a'),
-    ('privado.documento_valido', 'b8b1443c344f8526db06db76d6d8ce8b', '3927a2ac04f4e5946c54858d17abf06d'),
-    ('privado.exigir_resposta_inteira', 'ausente', '0893766cc538a5f98a8b0aef67d0befe'),
-    ('privado.limite_de_documento_excedido', 'ausente', 'ecb39ff5ac0206a0b5761df50c3b17e8'),
-    ('privado.limpar_documentos_conta_anonimizada', 'ausente', 'e791bbabd73fe9685a4970d821d74934'),
-    ('privado.meus_dados', '27d86f9d403e4c0db12caa9e87faaa55', 'e74f806d4bbb23febd6ebf78f0c6d92f'),
-    ('privado.normalizar_documento', 'ausente', 'f53307040d182d511668085de0557be2'),
-    ('privado.recusar_sem_desfazer', 'ausente', '9ce964443c3a42cc61876ffe3cc7d27c'),
-    ('privado.rede_da_requisicao', 'ausente', '84e8aaab2008891ab53c40834602a992'),
-    ('privado.reindexar_documentos_estabelecimento', 'ausente', '06721c5882a48415f40634e60fccf398'),
-    ('privado.reservar_reenvio_desafio', '29b5416e5bb2b1df3b39f5591df8f7db', 'a97ec42647047e6d04d2d5b98fd2dc36'),
-    ('privado.resolver_login_por_documento', 'ausente', '9499f6a69d89fb12e1c4054cb2884465'),
-    ('privado.retirar_documento_da_conta', 'ausente', '575b909cf3ae5909d1d6a9ca95997621'),
-    ('privado.sincronizar_documentos_da_casa', 'ausente', '2a4c9786565f3e6b8b81afe8777abdcb'),
-    ('public.cadastrar_estabelecimento', '77b6c4da6e1b3742a5fba29baa50da82', 'c9e8c3235ffb549fa0c76bade312de13'),
-    ('public.configuracao_do_app', 'bbdb5f7190ee605171117c42f83f034b', 'fc2967c64e48f9b18a2ee2a82d4d664e'),
-    ('public.conta_em_json', '92432bacd60b8e4a63339c662b51f258', '319e9f4207f389678907c5d701b1909c'),
-    ('public.criar_conta', 'b2e9b6d03d484a2d84b749fcca56d4d7', 'd743a944fce07fde82aed03c8b371fc3'),
-    ('public.informar_documento', 'ausente', '9b5bc751219c776ff09b05d329cf4b94'),
-    ('public.vaga_publica', '30bef801202cbbc0758eeddd43ef0fb5', '02ba96a42c4c5b33ed3ec5893bb4304b'),
-    ('privado.verificar_saude', 'bf8c323b1d5608415c5ce9406725cfae', 'a09c2026f686fbd966d326d3bc39c66a'),
+    ('privado.acionar_sincronizacao_documento_casa', 'ausente', 'b0340f3a4128c00839bb76509f07ebd2'),
+    ('privado.conta_do_documento', 'ausente', 'b35dd460f1a97d1769d2c6e2d671a509'),
+    ('privado.documento_em_mascara', 'ausente', '02c38bd45eb2a0c13e58934c59ce5cae'),
+    ('privado.documento_valido', '7282c2be7c5327dbe901d1b4e815bce8', 'c8d8d274bc9248bc33558e83c8fd3f2a'),
+    ('privado.exigir_resposta_inteira', 'ausente', '390582ad6dad39f95e96e7fdd4476ca2'),
+    ('privado.limite_de_documento_excedido', 'ausente', '54c0321c541dd16e91f2d0ced5abecf1'),
+    ('privado.limpar_documentos_conta_anonimizada', 'ausente', '2195b9461784c0718caf75d7c5dad2e3'),
+    ('privado.meus_dados', '3be23a6c1f2616d207f5ae9aa9c7805f', 'c9ff261e951e1ae9424bf2badea16772'),
+    ('privado.normalizar_documento', 'ausente', 'acb9e5a7f4350b8e99af31b5724de79b'),
+    ('privado.recusar_sem_desfazer', 'ausente', '6f13a23408f3e4f881b150c741c1e4e8'),
+    ('privado.rede_da_requisicao', 'ausente', 'e971404a2c2b339dcde81bd36775db5b'),
+    ('privado.reindexar_documentos_estabelecimento', 'ausente', '99f2b0e8521941dd99e7b9d78c3ba848'),
+    ('privado.reservar_reenvio_desafio', '84c75e70a294c4d52008d335e41be7cb', 'd0f7d913dc44d6ef5a54a74a2c28e760'),
+    ('privado.resolver_login_por_documento', 'ausente', '4057d8b21f8503fd9f792bac99d68f5f'),
+    ('privado.retirar_documento_da_conta', 'ausente', 'e044d54068c316d054a92476e054a00a'),
+    ('privado.sincronizar_documentos_da_casa', 'ausente', '43d658ef1e9a0b68ae82afbb939911d5'),
+    ('public.cadastrar_estabelecimento', '4e81ac18af5c5e2b71c2371381ba8cbd', '0ecfcff2f47895707b5400c6874297a2'),
+    ('public.configuracao_do_app', '6d756ff4c2adc12a1171b9250532dd29', 'd658521873ed97e9a1f70e104dd5dec7'),
+    ('public.conta_em_json', 'f739a8cafe27bdcfdb00e75c5ab8829f', '42e02352a21be0f027ac7b68ba3bfeba'),
+    ('public.criar_conta', '14f177f36fc6aa529fdb4c2e08da65bc', '11b506e6e437b8e6f91beae0ad803688'),
+    ('public.informar_documento', 'ausente', 'fca4a69e8d732e12fa2c451f5f155eb9'),
+    ('public.vaga_publica', '71561af3cdd64de50c37a4f5d4ecad47', '54d0d2ef980d72e126ad7921eb9d15fb'),
+    ('privado.verificar_saude', '7d319cc5b5f98cc6a81afea5a448d793', '860a50e41d21fcda7514d11c55321137'),
     ('public.estabelecimento.estabelecimento_documento_check', 'da7527d8a95b856f16503b9178d44bae', '77940defdbbb8cb13e05c98bb7aec465'),
-    ('privado.recurso_versao_minima.recurso_versao_minima_recurso', '99c5d8ebf3c46f8473349887ba834eeb', 'fb0963b4d1723243ef2416d0fce251f0')
+    ('privado.recurso_versao_minima.recurso_versao_minima_recurso', '99c5d8ebf3c46f8473349887ba834eeb', 'fb0963b4d1723243ef2416d0fce251f0'),
+    ('privado.identificador_documento', 'ausente', '1f746c26b54ea4cf0b1f737771e775dc'),
+    ('privado.documento_reindexamento', 'ausente', '6770693ef557ea68ee6ae549a24e16df')
 ), atual as (
   select f.*, case f.nome
-      when 'privado.acionar_sincronizacao_documento_casa' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.acionar_sincronizacao_documento_casa' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'acionar_sincronizacao_documento_casa')
-      when 'privado.conta_do_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.conta_do_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'conta_do_documento')
-      when 'privado.documento_em_mascara' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.documento_em_mascara' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'documento_em_mascara')
-      when 'privado.documento_valido' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.documento_valido' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'documento_valido')
-      when 'privado.exigir_resposta_inteira' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.exigir_resposta_inteira' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'exigir_resposta_inteira')
-      when 'privado.limite_de_documento_excedido' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.limite_de_documento_excedido' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'limite_de_documento_excedido')
-      when 'privado.limpar_documentos_conta_anonimizada' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.limpar_documentos_conta_anonimizada' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'limpar_documentos_conta_anonimizada')
-      when 'privado.meus_dados' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.meus_dados' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'meus_dados')
-      when 'privado.normalizar_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.normalizar_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'normalizar_documento')
-      when 'privado.recusar_sem_desfazer' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.recusar_sem_desfazer' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'recusar_sem_desfazer')
-      when 'privado.rede_da_requisicao' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.rede_da_requisicao' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'rede_da_requisicao')
-      when 'privado.reindexar_documentos_estabelecimento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.reindexar_documentos_estabelecimento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'reindexar_documentos_estabelecimento')
-      when 'privado.reservar_reenvio_desafio' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.reservar_reenvio_desafio' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'reservar_reenvio_desafio')
-      when 'privado.resolver_login_por_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.resolver_login_por_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'resolver_login_por_documento')
-      when 'privado.retirar_documento_da_conta' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.retirar_documento_da_conta' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'retirar_documento_da_conta')
-      when 'privado.sincronizar_documentos_da_casa' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.sincronizar_documentos_da_casa' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'sincronizar_documentos_da_casa')
-      when 'public.cadastrar_estabelecimento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'public.cadastrar_estabelecimento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'cadastrar_estabelecimento')
-      when 'public.configuracao_do_app' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'public.configuracao_do_app' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'configuracao_do_app')
-      when 'public.conta_em_json' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'public.conta_em_json' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'conta_em_json')
-      when 'public.criar_conta' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'public.criar_conta' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'criar_conta')
-      when 'public.informar_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'public.informar_documento' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'informar_documento')
-      when 'public.vaga_publica' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'public.vaga_publica' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'vaga_publica')
-      when 'privado.verificar_saude' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner))), 'ausente') from pg_proc p
+      when 'privado.verificar_saude' then (select coalesce(string_agg(md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao')), ',' order by md5(pg_get_functiondef(p.oid) || ' dono=' || pg_get_userbyid(p.proowner)
+      || ' comentario=' || coalesce(obj_description(p.oid, 'pg_proc'), '')
+      || ' permissoes=' || coalesce((select string_agg(a, ',' order by a) from unnest(p.proacl::text[]) a), 'padrao'))), 'ausente') from pg_proc p
       where p.pronamespace = 'privado'::regnamespace and p.proname = 'verificar_saude')
       when 'public.estabelecimento.estabelecimento_documento_check' then (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
       where conrelid = 'public.estabelecimento'::regclass and conname = 'estabelecimento_documento_check')
       when 'privado.recurso_versao_minima.recurso_versao_minima_recurso' then (select coalesce(md5(string_agg(pg_get_constraintdef(oid), ',')), 'ausente') from pg_constraint
       where conrelid = 'privado.recurso_versao_minima'::regclass and conname = 'recurso_versao_minima_recurso')
+      when 'privado.identificador_documento' then (select coalesce((select md5(concat_ws(' | ', pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
+      obj_description(c.oid, 'pg_class'), (select string_agg(a, ',' order by a) from unnest(c.relacl::text[]) a),
+      (select string_agg(concat_ws(':', t.attname, format_type(t.atttypid, t.atttypmod), t.attnotnull, t.attidentity, t.attgenerated,
+              pg_get_expr(d.adbin, d.adrelid), col_description(c.oid, t.attnum), (select string_agg(a, ',' order by a) from unnest(t.attacl::text[]) a)), ';' order by t.attname)
+         from pg_attribute t left join pg_attrdef d on d.adrelid = t.attrelid and d.adnum = t.attnum
+        where t.attrelid = c.oid and t.attnum > 0 and not t.attisdropped),
+      (select string_agg(conname || ' ' || pg_get_constraintdef(oid), ';' order by conname) from pg_constraint where conrelid = c.oid),
+      (select string_agg(pg_get_indexdef(indexrelid), ';' order by pg_get_indexdef(indexrelid)) from pg_index where indrelid = c.oid),
+      (select string_agg(pg_get_triggerdef(oid), ';' order by tgname) from pg_trigger where tgrelid = c.oid and not tgisinternal),
+      (select string_agg(concat_ws(':', polname, polcmd, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid), polroles::regrole[]), ';' order by polname)
+         from pg_policy where polrelid = c.oid)))
+    from pg_class c where c.oid = to_regclass('privado.identificador_documento')), 'ausente'))
+      when 'privado.documento_reindexamento' then (select coalesce((select md5(concat_ws(' | ', pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
+      obj_description(c.oid, 'pg_class'), (select string_agg(a, ',' order by a) from unnest(c.relacl::text[]) a),
+      (select string_agg(concat_ws(':', t.attname, format_type(t.atttypid, t.atttypmod), t.attnotnull, t.attidentity, t.attgenerated,
+              pg_get_expr(d.adbin, d.adrelid), col_description(c.oid, t.attnum), (select string_agg(a, ',' order by a) from unnest(t.attacl::text[]) a)), ';' order by t.attname)
+         from pg_attribute t left join pg_attrdef d on d.adrelid = t.attrelid and d.adnum = t.attnum
+        where t.attrelid = c.oid and t.attnum > 0 and not t.attisdropped),
+      (select string_agg(conname || ' ' || pg_get_constraintdef(oid), ';' order by conname) from pg_constraint where conrelid = c.oid),
+      (select string_agg(pg_get_indexdef(indexrelid), ';' order by pg_get_indexdef(indexrelid)) from pg_index where indrelid = c.oid),
+      (select string_agg(pg_get_triggerdef(oid), ';' order by tgname) from pg_trigger where tgrelid = c.oid and not tgisinternal),
+      (select string_agg(concat_ws(':', polname, polcmd, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid), polroles::regrole[]), ';' order by polname)
+         from pg_policy where polrelid = c.oid)))
+    from pg_class c where c.oid = to_regclass('privado.documento_reindexamento')), 'ausente'))
     end as agora
     from f
 ), julgada as (

@@ -54,18 +54,20 @@ gatilho da `20261216153000`). O convite do app passa pela trava da casa. Consert
 
 ## Passos
 Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOKEN` só na memória da sessão.
-`source scripts/pg-sem-senha.sh`; "rodar" é `psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1 -f <arquivo>`.
+`source scripts/pg-sem-senha.sh`; "rodar" é `psql_url "$FRILA_DB_URL" -X -v ON_ERROR_STOP=1 -f <arquivo>`. Com isso a senha não vai à
+linha de comando; o endereço vai.
 `P=supabase/operacao/pacote-entrada-com-documento`.
 
 1. **Medir e ensaiar.** `git fetch`; conferir em `JA_NO_DESTINO` (`scripts/gerar-pacote-entrada-documento.py`) as
-   migrações que a base de destino tem e a `main` não; rodar o ensaio. Se os resumos mudaram, rodar com `PACOTE_MEDIR=1`,
+   migrações que a base de destino tem e a `main` não; rodar o ensaio numa pilha descartável (o uso está no topo do script). Se os resumos mudaram, rodar com `PACOTE_MEDIR=1`,
    revisar a diferença e commitar.
 2. **Cópia de segurança do dia,** com sucesso.
 3. **Antes:** rodar `conferir.sql` e guardar a saída. Esperado: `0 de 8`; nenhum objeto `DIFERENTE`, todos `antes`;
    as três linhas de chaves e de verificação de identidade em `0`.
-   **Qualquer `DIFERENTE`: pare,** meça de novo com a `main` em dia e repita o ensaio.
+   **Qualquer divergência do esperado, em qualquer linha, inclusive chave já no cofre: pare** e apure antes de seguir. Com objeto
+   `DIFERENTE`, meça de novo com a `main` em dia e repita o ensaio.
 4. **Banco:** rodar `aplicar.sql`. Tem de sair sem erro; se recusar, nada foi gravado. Ele recusa também se a coluna ou o
-   recurso que cria já existirem. Rodar `conferir.sql`: `8 de 8` e todos `depois`.
+   recurso que cria já existirem, se houver chave da entrada ou de envio de documento no cofre, ou pedido de verificação. Rodar `conferir.sql`: `8 de 8` e todos `depois`.
 5. **Função.** Baixar a que está publicada (`supabase functions download autenticar-senha --project-ref <ref> --use-api
    --workdir <pasta de volta>`), anotar versão e `verify_jwt` (é `false`) e ler a diferença para a deste ramo. Pode vir
    junto o prazo de 10 segundos por chamada ao serviço de contas. Publicar só ela, com o nome escrito:
@@ -76,20 +78,14 @@ Na raiz de uma cópia do repositório, com `FRILA_DB_URL` e `SUPABASE_ACCESS_TOK
 7. **PR espelho** das migrações aplicadas para a `main`, com os testes que mudam junto.
 
 ### Ligar (outro ato; não faz parte deste pacote)
-1. Criar a chave `documento_pepper` no cofre da base de destino, uma vez, gerada sem aparecer na tela, com cópia no cofre de
-   senhas da equipe **antes** de gravar. O passo a passo é o do #773, seção "`documento_pepper`". Nunca criar `storage_url`
-   nem `storage_jwt_secret`: são da verificação de identidade, que continua sem uso.
-2. `select privado.reindexar_documentos_estabelecimento();` tem de responder `t`.
-3. `conferir.sql`: chave `1`; chaves de envio `0`; pedidos de verificação `0`.
-4. Prova com contas criadas para isso, com o documento que um sócio decidir, nunca um inventado; depois, os apps, um de cada
-   vez.
+Criar a chave e ligar pedem procedimento próprio, revisado e ensaiado antes, que ainda não existe. **Sem ele, não ligar.**
 
 ## Volta
 | Situação | O que fazer |
 |---|---|
 | A entrada por documento deu problema | `desligar.sql`. É na hora, e o e-mail não muda. |
 | A função deu problema no e-mail | Publicar de novo a pasta guardada no passo 5. A função antiga funciona com o pacote aplicado. |
-| Desfazer o banco | `voltar.sql`. Recusa se o apagamento da casa com CPF já tiver entrado, ou se outra migração tiver mudado alguma das funções (no vigia, só o trecho dos alertas do limite). A função nova pode ficar: sem a base, responde 503 a documento. |
+| Desfazer o banco | Com a entrada ligada, `desligar.sql` antes. Depois `voltar.sql`, que recusa sem mudar nada, e diz o que reverter primeiro, se: a entrada estiver ligada; houver versão mínima ou o recurso estiver ligado; função, comentário, permissão ou tabela do pacote tiver mudança que não é dele (no vigia, só o trecho dos alertas do limite); o apagamento da casa com CPF já tiver entrado; ou houver dado que a volta perderia. A função nova pode ficar: sem a base, responde 503 a documento. |
 
 As voltas recusam, sem escrever nada, quando perderiam dado.
 
@@ -103,12 +99,13 @@ As voltas recusam, sem escrever nada, quando perderiam dado.
 4. **CNPJ com letras já cadastrado.** A regra antiga não o aceita, e a volta recusa.
 
 ## Ensaio
-Numa pilha local só sua (outro `project_id`, outras portas), com `supabase/` copiado deste ramo:
+Numa pilha local **descartável** e só sua (outro `project_id`, outras portas), com `supabase/` copiado deste ramo e o arquivo-marca
+`.pilha-descartavel`. O ensaio zera o banco dela e apaga `real/` e `supabase/tests`; sem a marca, ou num repositório git, recusa:
 ```bash
 ./scripts/ensaio-pacote-entrada-documento.sh <pasta da pilha>
 ```
-Ele monta a base de destino com a `main` e o `JA_NO_DESTINO`, mede os resumos, prova as recusas (função com atributo
-diferente, coluna e recurso que já existem, segunda rodada), aplica, volta com o catálogo igual ao de antes, reaplica, roda os
+Ele monta a base de destino com a `main` e o `JA_NO_DESTINO`, mede os resumos, prova as recusas do aplicar e da volta, aplica,
+volta com o catálogo, o dono, o comentário e as permissões iguais aos de antes, reaplica, roda os
 testes do documento só com o que a base de destino tem, liga, desliga e religa, aplica por cima o que falta da `develop` e roda
 os testes do banco.
 
