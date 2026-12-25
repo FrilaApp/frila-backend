@@ -6,7 +6,7 @@ import { DadosDaDecisao, decisaoSobreConteudo, REGRAS_DA_COMUNIDADE } from "../s
 
 type Email = DadosDaDecisao & { lado: string; aguardar?: boolean };
 
-export function previa(resposta: { emails?: Email[] }): string {
+export function previa(resposta: { emails?: Email[]; codigo_de_texto?: unknown }): string {
   const emails = resposta.emails ?? [];
   for (const lado of ["quem_denunciou", "quem_publicou"]) if (!emails.some((e) => e.lado === lado)) emails.unshift({ lado, modelo: "nenhum", para: "" });
   return emails.map((e) => {
@@ -16,7 +16,7 @@ export function previa(resposta: { emails?: Email[] }): string {
     const m = decisaoSobreConteudo(e);
     if (!m) throw new Error(`Sem texto para ${e.modelo}: não confirme.`);
     return `── ${quem}\nAssunto: ${m.assunto}\n\n${m.texto}`;
-  }).join("\n\n");
+  }).join("\n\n") + (resposta.codigo_de_texto ? `\n\n── CÓDIGO DO TEXTO (só para a equipe)\n${JSON.stringify(resposta.codigo_de_texto, null, 2)}` : "");
 }
 
 export const regras = () => Object.entries(REGRAS_DA_COMUNIDADE).map(([chave, frase]) => `${chave} ${frase}`).join("\n");

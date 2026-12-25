@@ -141,7 +141,7 @@ update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where
 select privado.chave_do_reenvio() \g /dev/null
 select privado.confirmar_reenvio('texto') \g /dev/null
 -- Valor de teste. O do servidor é outro, preenchido à mão, e fica fora do repositório.
-insert into privado.reenvio_limite (distancia) values (11);
+insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20);
 select is((select cumprida_em is not null from privado.denuncia_urgente_condicao where codigo = 'reenvio'), true,
   'A1 o limite gravado cumpre a condição, sem a função rodar de novo');
 create temp table antes_da_chave as

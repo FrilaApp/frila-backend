@@ -19,6 +19,9 @@
 #   ./scripts/moderar.sh liberar        <protocolo da denúncia> <operador> <regra|termos|sem-retirada> <justificativa…>
 #   ./scripts/moderar.sh ma-fe          <protocolo da denúncia> <operador> <motivo…>
 #   ./scripts/moderar.sh desfazer-ma-fe <protocolo da denúncia> <operador> <motivo…>
+#   ./scripts/moderar.sh textos-para-marcar
+#   ./scripts/moderar.sh marcar-texto   <retirada> <operador> [campo,campo…]
+#   ./scripts/moderar.sh revisar-texto  <operador> [liberar]      (o texto entra pela entrada padrão)
 #   ./scripts/moderar.sh volume
 #   ./scripts/moderar.sh fotos
 #   ./scripts/moderar.sh foto-pedido     <usuario_id> "<AAAA-MM-DD HH:MM em que o e-mail chegou>" <operador> [casa]
@@ -179,11 +182,11 @@ SQL
   retirar|manter|fora)
     decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
     decidir() {
-      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" <<'SQL'
-select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', '')));
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" <<'SQL'
+select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', ''), string_to_array(nullif(replace(:'campos', ' ', ''), ''), ',')));
 SQL
     }
-    publico=false regra=""
+    publico=false regra="" campos=""
     if [ "$decisao" = retirar ]; then
       lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
       printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
@@ -193,6 +196,8 @@ SQL
       read -r numero
       [[ "$numero" =~ ^[1-9]$ ]] && regra=$(sed -n "${numero}p" <<<"$lista" | cut -d' ' -f1)
       [ -n "$regra" ] || { echo "Nada foi feito: escolha um número da lista." >&2; exit 1; }
+      printf 'Se for texto, quais campos não podem ser escritos de novo? Marque só o que descumpre a regra: apresentacao, onde_trabalhei, cursos, descricao_pacote, inclui, responsavel_local, traje, observacoes, evento_nome, recado ou motivo, separados por vírgula. Vazio: nenhum.\nCampos: '
+      read -r campos
     fi
     if [ "$decisao" = manter ]; then
       printf 'Quem denunciar o mesmo conteúdo depois pode receber este motivo na hora. Ele cita alguém, ou algo que só esta denúncia contou? (s/n) '
@@ -207,6 +212,34 @@ SQL
     read -r resposta
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     decidir "$2" "$3" "${*:4}" "$codigo"
+    ;;
+
+  textos-para-marcar)
+    psql <<'SQL'
+\pset border 2
+\pset title 'Textos retirados sem os campos marcados'
+select retirada, conteudo, array_to_string(campos, ',') as campos, to_char(retirada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as desde
+  from privado.textos_para_marcar();
+SQL
+    ;;
+
+  # Sem campos: a equipe olhou e não marcou nenhum, e a retirada sai da lista.
+  marcar-texto)
+    psql -tA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v campos="${4:-}" <<'SQL'
+select jsonb_pretty(privado.operacao_marcar_texto(:'retirada'::uuid, coalesce(string_to_array(nullif(replace(:'campos', ' ', ''), ''), ','), '{}'), :'operador'::uuid));
+SQL
+    ;;
+
+  # O texto que a pessoa mandou por e-mail. Vai como parâmetro, fora do comando, para não entrar no registro do banco.
+  revisar-texto)
+    operador="${2:?operador}" liberar=false
+    [ "${3:-}" != liberar ] || liberar=true
+    [ ! -t 0 ] || echo 'Cole o texto como a pessoa mandou e termine com Ctrl-D.' >&2
+    texto=$(cat)
+    [ -n "$texto" ] || { echo "Nada foi feito: sem texto." >&2; exit 1; }
+    psql -tA -v texto="$texto" -v operador="$operador" -v liberar="$liberar" <<'SQL'
+select jsonb_pretty(privado.operacao_revisar_texto($1, $2::uuid, $3::boolean)) \bind :texto :operador :liberar \g
+SQL
     ;;
 
   separar)

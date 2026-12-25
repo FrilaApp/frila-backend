@@ -78,12 +78,12 @@ Excluída a conta, ou ficando a casa sem membros, o pedido que esperava se encer
 
 Quem decide usa `./scripts/moderar.sh fotos`, `foto-ver`, `foto-aprovar` e `foto-recusar` (`equipe-frila.md`, seção 3.5). A fila da pessoa não usa o provedor: ela anda também com a moderação parada, desde que o agendamento `processar_fila_moderacao_midia` esteja ativo. Com a chave da denúncia urgente ligada, o mesmo vale para a fila que tira o código das fotos escondidas. Excluída a conta, a mensagem de quem esperava fica na fila até a foto ser apagada: não é falha. O encerramento em lote das fotos presas pula a que é de uma pessoa.
 
-**O limite de semelhança.** A comparação de fotos usa um valor que não está neste repositório: quem opera o servidor o recebe por fora e o grava à mão, uma vez em cada servidor. Sem ele, só o arquivo idêntico é barrado, e a chave não liga.
+**Os limites do reenvio.** A comparação de fotos e a de textos usam dois valores que não estão neste repositório: quem opera o servidor os recebe por fora e os grava à mão, uma vez em cada servidor. Sem o da foto, só o arquivo idêntico é barrado; sem o do texto, nenhum texto ganha código; sem os dois, a chave não liga.
 
 ```bash
-psql -v valor="<valor recebido>" <<'SQL'
-insert into privado.reenvio_limite (distancia) values (:valor)
-on conflict (unico) do update set distancia = excluded.distancia, gravado_em = now();
+psql -v foto="<valor recebido>" -v texto="<valor recebido>" <<'SQL'
+insert into privado.reenvio_limite (distancia, texto_minimo) values (:foto, :texto)
+on conflict (unico) do update set distancia = excluded.distancia, texto_minimo = excluded.texto_minimo, gravado_em = now();
 SQL
 ```
 
