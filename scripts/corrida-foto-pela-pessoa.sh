@@ -5,6 +5,8 @@
 #   C. A mesma decisão duas vezes ao mesmo tempo: uma decide, a outra lê que já estava decidida, e a foto é mandada publicar uma vez.
 #   D. Decisão × troca da foto pelo dono, nas duas ordens. Ou a decisão vem antes e a troca tira a foto decidida, que não é
 #      publicada, ou a troca vem antes e a decisão lê `foto_trocada`.
+#   E a H. Exclusão da conta × aprovar, publicar, abrir e registrar o pedido, nas duas ordens. Quem chega depois da exclusão lê
+#      `conta_excluida` (a publicação, `mudou`), nada é publicado para conta excluída, o pedido não fica aberto e nada trava.
 # Uso: [DB_CONTAINER=…] [RODADAS=10] ./scripts/corrida-foto-pela-pessoa.sh
 set -uo pipefail
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
@@ -23,18 +25,20 @@ limpar() {
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
 begin;
 set local session_replication_role = 'replica';
-create temp table fotos on commit drop as select id, storage_path from privado.midia where dono_usuario_id = '$DONO';
+create temp table gente on commit drop as select id from public.usuario where id::text like 'f0$(printf %06d "$RUN")-%';
+create temp table fotos on commit drop as select id, storage_path from privado.midia where dono_usuario_id in (select id from gente);
 delete from pgmq.q_moderacao_midia where message ->> 'midia_id' in (select id::text from fotos);
 delete from pgmq.q_foto_pessoa where message ->> 'midia_id' in (select id::text from fotos);
 delete from pgmq.q_expurgo_midia where message ->> 'verificacao_id' in (select id::text from fotos);
 delete from storage.objects where bucket_id = 'midia-perfil' and name in (select storage_path from fotos);
 delete from privado.midia_link_leitura where midia_id in (select id from fotos);
-delete from privado.revisao_de_foto_abertura where revisao_id in (select id from privado.revisao_de_foto where usuario_id = '$DONO');
-delete from privado.revisao_de_foto where usuario_id = '$DONO';
+delete from privado.revisao_de_foto_abertura where revisao_id in (select id from privado.revisao_de_foto where usuario_id in (select id from gente));
+delete from privado.revisao_de_foto where usuario_id in (select id from gente);
 delete from privado.midia where id in (select id from fotos);
 delete from privado.conta_equipe where usuario_id in ('$UMA', '$OUTRA');
-delete from public.profissional where usuario_id = '$DONO';
-delete from public.usuario where id in ('$DONO', '$UMA', '$OUTRA');
+delete from public.notificacao where usuario_id in (select id from gente);
+delete from public.profissional where usuario_id in (select id from gente);
+delete from public.usuario where id in (select id from gente);
 update privado.configuracao_app set foto_de_perfil = '${recurso:-f}';
 commit;
 SQL
@@ -148,4 +152,63 @@ for rodada in $(seq 1 "$RODADAS"); do
   [ "$fim" = "$esperado" ] || { falhou "decisão × troca, rodada $rodada: $fim, esperava $esperado"; cat "$TMP/um" "$TMP/dois" >&2; }
 done
 [ "$falhas" = "$antes" ] && echo "✓ decisão × troca: em $RODADAS disputas, a foto trocada nunca foi publicada"
+
+excluir() { echo "begin; select 'excluiu' from privado.excluir_conta('$1'); select pg_sleep($2); commit;"; }
+aprovar() { echo "begin; select 'ok=' || (privado.operacao_decidir_foto('$1', 'aprovar', null, null, '$UMA') ->> 'decisao'); select pg_sleep($2); commit;"; }
+publicar() { echo "begin; select 'ok=' || privado.publicar_foto_decidida('$1'); select pg_sleep($2); commit;"; }
+abrindo() { echo "begin; select 'ok=abriu' from privado.operacao_abrir_foto('$1', '$UMA'); select pg_sleep($2); commit;"; }
+pedindo() { echo "begin; select 'ok=' || (privado.operacao_registrar_pedido_de_foto('$DONO', now() - interval '1 minute', '$UMA') ->> 'resultado'); select pg_sleep($2); commit;"; }
+# Uma conta nova por rodada: a exclusão não tem volta.
+conta_nova() {
+  SEQ=$((SEQ + 1))
+  DONO="f0$(printf %06d "$RUN")-0000-4000-8000-1$(printf %011d "$SEQ")"
+  psql >/dev/null <<SQL
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values ('$DONO', 'profissional', 'Conta Sintética', 'corrida-pessoa-$RUN-$SEQ@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.profissional (id, usuario_id, ponto_base) values ('$DONO', '$DONO', 'POINT(-47.8822 -15.7852)');
+SQL
+}
+SEQ=0
+
+# <nome> <preparo> <operação> <resposta quando a operação chega antes> <resposta quando a exclusão chega antes>
+com_exclusao() {
+  local nome="$1" preparo="$2" operacao="$3" antes_ok="$4" depois="$5" antes=$falhas rodada foto resposta esperado aberto publicada
+  for rodada in $(seq 1 "$RODADAS"); do
+    conta_nova
+    "$preparo"
+    foto=$FOTO
+    if (( rodada % 2 )); then
+      "$operacao" "$foto" 0.5 | psql > "$TMP/um" 2>&1 & sleep 0.2; excluir "$DONO" 0 | psql > "$TMP/dois" 2>&1 &
+      esperado=$antes_ok
+    else
+      excluir "$DONO" 0.5 | psql > "$TMP/dois" 2>&1 & sleep 0.2; "$operacao" "$foto" 0 | psql > "$TMP/um" 2>&1 &
+      esperado=$depois
+    fi
+    wait
+    resposta=$(grep -oE 'ok=[a-z_]+|conta_excluida' "$TMP/um" | head -1)
+    # Depois de excluída a conta, a publicação que sobrou na fila não publica.
+    publicada=$(um "select estado from privado.midia where id = '$foto'")
+    if [ "$publicada" != aprovada ]; then um "select privado.publicar_foto_decidida('$foto')" >/dev/null; publicada=$(um "select estado from privado.midia where id = '$foto'"); fi
+    aberto=$(um "select count(*) from privado.revisao_de_foto where usuario_id = '$DONO' and encerrada_em is null and (decisao is null or (decisao = 'aprovada' and publicada_em is null))")
+    if grep -q 'deadlock' "$TMP/um" "$TMP/dois" || ! grep -q '^excluiu' "$TMP/dois"; then falhou "$nome, rodada $rodada: travou ou não excluiu"; cat "$TMP/um" "$TMP/dois" >&2; continue; fi
+    [ "$resposta" = "$esperado" ] || { falhou "$nome, rodada $rodada: respondeu $resposta, esperava $esperado"; cat "$TMP/um" >&2; }
+    [ "$aberto" = 0 ] || falhou "$nome, rodada $rodada: o pedido ficou aberto"
+    # Só a publicação que terminou antes da exclusão deixa a foto publicada.
+    [ "$publicada" != aprovada ] || [ "$resposta" = ok=publicada ] || falhou "$nome, rodada $rodada: publicada para conta excluída"
+  done
+  [ "$falhas" = "$antes" ] && echo "✓ exclusão × $nome: $RODADAS disputas, nada publicado para conta excluída, nada aberto e sem travamento"
+}
+na_fila() { FOTO=$(esperando); }
+aberta() { FOTO=$(esperando); abrir "$FOTO" "$UMA" 0 | psql >/dev/null 2>&1; }
+aprovada_na_fila() { aberta; um "select privado.operacao_decidir_foto('$FOTO', 'aprovar', null, null, '$UMA')" >/dev/null; }
+recusada() {
+  FOTO=$(enviando)
+  um "update privado.midia set estado = 'recusada', motivo_recusa = 'foto_inadequada' where id = '$FOTO'" >/dev/null
+  um "update privado.midia set recusada_em = now() - interval '1 hour' where id = '$FOTO'" >/dev/null
+}
+
+com_exclusao "aprovação" aberta aprovar ok=aprovada conta_excluida
+com_exclusao "publicação" aprovada_na_fila publicar ok=publicada ok=mudou
+com_exclusao "abertura pela equipe" na_fila abrindo ok=abriu conta_excluida
+com_exclusao "registro do pedido" recusada pedindo ok=na_fila_da_equipe conta_excluida
 exit $((falhas > 0))
