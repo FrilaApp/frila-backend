@@ -1,6 +1,6 @@
 -- Documento da conta: limite de tentativas ao informar e operações do suporte (20261224280000).
 begin;
-select plan(52);
+select plan(57);
 -- Fora dos primeiros 10 minutos da hora, para a janela de 1 hora não se confundir com uma menor.
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-12 12:35:00+00', true);
@@ -83,9 +83,9 @@ select pg_temp.informar_979(17, '52998224725', '::ffff:203.0.113.60');
 select is(pg_temp.contagem_979(pg_temp.rede_979('203.0.113.60')), 1, 'IPv4 escrito dentro de IPv6 conta na rede do IPv4');
 select pg_temp.informar_979(8, '52998224725', '2001:db8:1:2::1'), pg_temp.informar_979(9, '52998224725', '2001:db8:1:2:ffff::9'), pg_temp.informar_979(10, '52998224725', '2001:db8:1:3::1');
 select is(pg_temp.contagem_979(pg_temp.rede_979('2001:db8:1:2::/64')), 2, 'no IPv6, a rede é o /64');
-select is(pg_temp.informar_979(11, '52998224725', 'isto não é endereço') ->> 'status', '409', 'endereço que não se lê conta só por conta');
+select is(pg_temp.informar_979(11, '52998224725', 'isto não é endereço') ->> 'status', '409', 'endereço que não se lê não impede a tentativa');
 
--- Pela web: o endereço assinado; sem assinatura válida, só por conta.
+-- Pela web: o endereço assinado; sem assinatura válida, o do servidor da web não vale.
 select vault.create_secret(repeat('ab', 32), 'ip_visitante_hmac_a');
 create function pg_temp.pela_web_979(n integer, visitante text, valida boolean) returns jsonb language plpgsql as $$
 declare v_c text := floor(extract(epoch from clock_timestamp()))::bigint::text;
@@ -103,6 +103,23 @@ select is(pg_temp.contagem_979(pg_temp.rede_979('203.0.113.51')) + pg_temp.conta
 select is(pg_temp.contagem_979('documento:conta:' || pg_temp.conta_979(13)), 1, 'mas conta na conta');
 select is((select count(*)::int from privado.rate_limit_auth where chave ~ '203\.0\.113|2001:db8|52998224725'), 0,
   'a contagem não guarda o endereço nem o documento');
+
+-- A contagem vale também quando a rede não é conhecida. Só a função do limite, sem documento.
+create function pg_temp.limite_979(n integer, cabecalhos text) returns boolean language plpgsql as $$
+begin
+  perform set_config('request.headers', cabecalhos, true);
+  return privado.limite_de_documento_excedido(pg_temp.conta_979(n));
+end $$;
+delete from privado.rate_limit_auth where chave = 'documento:rede:desconhecida';
+select pg_temp.limite_979(18, '');
+select is(pg_temp.contagem_979('documento:rede:desconhecida'), 1, 'rede não conhecida: a tentativa conta');
+select pg_temp.limite_979(19, '{"cf-connecting-ip": "isto não é endereço"}');
+select is(pg_temp.contagem_979('documento:rede:desconhecida'), 2, 'rede não conhecida: a segunda forma também conta');
+update privado.rate_limit_auth set contagem = 199 where chave = 'documento:rede:desconhecida';
+select is(pg_temp.limite_979(20, ''), false, 'rede não conhecida: a 200ª passa');
+select is(pg_temp.limite_979(21, ''), true, 'rede não conhecida: a 201ª é recusada');
+select is(pg_temp.limite_979(22, '{"cf-connecting-ip": "203.0.113.200"}'), false, 'rede conhecida segue');
+delete from privado.rate_limit_auth where chave = 'documento:rede:desconhecida';
 
 -- A operação responde sempre inteira e só pela sua rota.
 select is(pg_temp.informar_979(14, '52998224725') -> 'corpo' ->> 'details', 'filtro', 'chamada com filtro é recusada') /* pgrst_call where */;
