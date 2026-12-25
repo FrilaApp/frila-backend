@@ -255,6 +255,7 @@ VIGIADAS = {
     ("republicarPosicoesRestantes", "404"): "nao_encontrado",
     ("republicarPosicoesRestantes", "422"): "republicacao_indisponivel",
     # A casa para de procurar gente para a vaga (contrato 0.2.138)
+    ("valoresParaComparar", "401"): "nao_autenticado",
     ("pararDeProcurar", "401"): "nao_autenticado",
     ("pararDeProcurar", "403"): "sem_permissao",
     ("pararDeProcurar", "404"): "nao_encontrado",
@@ -491,6 +492,11 @@ PENDENTES = {
     # Upload de mídia v2 (0.2.119, frila-docs#309): espelho 0.2.120 entra antes da RPC; sai daqui no PR
     # que implementar solicitar_upload_midia_v2.
     "solicitarUploadMidiaV2": "upload de mídia v2 (0.2.119, frila-docs#309), ainda sem implementação na develop",
+    # Denúncia urgente (contrato 0.2.139–0.2.141): `denunciar` já responde; as três da página pública
+    # entram antes da RPC. Cada uma sai daqui no PR que a implementa, com as recusas em VIGIADAS. Não
+    # vão para ISENTAS: a isenção por par seguiria valendo depois de a função nascer, sem medir a recusa.
+    **{op: "denúncia urgente (0.2.139), ainda sem implementação na develop" for op in (
+        "notificarConteudo", "acompanharDenuncia", "contestarDecisao")},
 }
 
 def recusas_declaradas(doc):

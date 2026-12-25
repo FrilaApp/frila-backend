@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.138
+  version: 0.2.142
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -107,7 +107,7 @@ info:
     | 422 | `horario_invalido` | Fim antes do início, ou turno no passado |
     | 422 | `inelegivel` | `details`: `turno_sobreposto` (RN21), `perfil_suspenso` (RN13) ou `funcao_incompativel` (RN05) |
     | 422 | `avaliacao_indisponivel` | `details`: `antes_do_fim` ou `sem_presenca_verificada` (RN07) |
-    | 422 | `fora_da_janela` | Check-in ou check-out fora da janela que a regra permite para o turno (RN22); desde a 0.2.80 (check-in) e a 0.2.83 (check-out), inclui toques que chegam ao servidor depois do limite (fim previsto para check-in, fim previsto + 60 min para check-out). `details: antes_do_inicio` no check-out feito antes do início do turno (0.2.130) |
+    | 422 | `fora_da_janela` | Check-in ou check-out fora da janela que a regra permite para o turno (RN22); desde a 0.2.80 (check-in) e a 0.2.83 (check-out), inclui toques que chegam ao servidor depois do limite (fim previsto para check-in, fim previsto + 60 min para check-out). `details: antes_do_inicio` no check-out feito antes do início do turno (0.2.130). Desde a 0.2.139, também a contestação de uma decisão depois do prazo (`details: contestacao`) |
     | 422 | `fora_do_raio` | Leitura do código de check-in com distância superior ao raio de validação (50 m provisório). Não conta como tentativa errada (0.2.76) |
     | 422 | `sem_localizacao` | Leitura do código de check-in sem posição do aparelho (`distancia_m` nulo). Não conta como tentativa errada; orienta confirmação manual (0.2.76) |
     | 422 | `codigo_invalido` | Código de check-in recusado (0.2.68): errado, vencido ou de outro turno lido dentro do raio de validação (0.2.76). Um código só, sem `details`. Conta como tentativa errada |
@@ -120,6 +120,41 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.142, de 24/12/2026.** Leitura nova `valores_para_comparar`: a tabela da convenção coletiva para dez funções, que a
+    tela de publicar a vaga mostra como texto de apoio, até 30/04/2027. Recurso novo `RecursosDoApp.valor_sugerido`, desligado por
+    padrão; desligado, o campo não vem, e a resposta de `configuracao_do_app` é a mesma de antes. O valor digitado pela casa continua
+    livre, e nenhuma operação o compara com a tabela. Nenhum código de erro novo.
+
+    **Versão 0.2.141, de 24/12/2026.** Na denúncia de imagem íntima e de violência contra a mulher, uma pergunta a mais: se a pessoa
+    que aparece no conteúdo parece ter menos de 18 anos. E, na de violência, quem avisa. Um campo opcional e um enum novo; nenhum app
+    precisa mudar.
+    - **`denunciar`** e **`notificar_conteudo`** ganham `parece_menor` (`sim`, `nao` ou `nao_sei`). A resposta não trava nem atrasa o
+      envio. Sem ela, vale o mesmo que `nao_sei`.
+    - **Com `sim`,** o caso segue um roteiro próprio: quem publicou não recebe aviso, e quem denunciou recebe só um recibo.
+    - **`papel` também em `violencia_mulher`,** opcional como antes. O app pergunta "Este conteúdo é sobre você?". Sem a resposta, a
+      denúncia vale igual, mas o servidor não sabe que é a pessoa exposta quem avisa.
+    - **Sem código de erro novo.** `campo_invalido` ganha `details: parece_menor`.
+
+    **Versão 0.2.140, de 24/12/2026.** `/exportar-meus-dados`: o arquivo passa a avisar que não traz tudo e a dizer as decisões
+    sobre o conteúdo da pessoa. Só acréscimo; nenhum app precisa mudar, porque os três entregam o arquivo como ele vem.
+    - **`MeusDados.aviso`** (texto) é a mesma frase em todas as contas, e **`MeusDados.decisoes`** (lista de frases prontas) traz
+      os conteúdos da pessoa que a equipe retirou, e os que voltaram depois disso, só com o dia.
+    - **`MeusDados.midias`**: `estado` passa a ser o da última decisão sobre a foto. O app continua lendo o estado do momento em
+      `/rpc/minhas_midias`, que não muda.
+    - **`MeusDados.ocorrencias`** passa a sair por lista do que entra: o que a pessoa abriu, e a suspensão e o cancelamento que
+      atingiram a conta dela. A forma de cada item não muda.
+
+    **Versão 0.2.139, de 24/12/2026.** Denúncia de imagem íntima e de violência contra a mulher, com os prazos do Decreto
+    12.976/2026. Só campos opcionais, dois valores novos num enum que o app envia e três operações novas; nenhum app antigo
+    precisa mudar. Desenho: `arquitetura/desenho-denuncia-urgente.md`.
+    - **`MotivoDenuncia`** ganha `conteudo_intimo` e `violencia_mulher`. O app só os mostra com `recursos.denuncia_urgente`.
+    - **`denunciar`** ganha `conteudo`, `vaga_id`, `papel` e `representacao`. Nos dois motivos novos, o servidor esconde na
+      hora o conteúdo indicado, e uma pessoa da equipe decide depois. `Protocolo` ganha `conteudo_oculto` e `decidir_ate`.
+    - **`notificar_conteudo`**, sem login: o mesmo aviso, para quem não tem conta.
+    - **`acompanhar_denuncia`** e **`contestar_decisao`:** a decisão, com o motivo e o caminho para contestar, para quem
+      denunciou e para quem publicou. Quem publicou nunca fica sabendo quem denunciou.
+    - **Sem código de erro novo.** `campo_obrigatorio` e `campo_invalido` ganham os `details` dos campos novos.
 
     **Versão 0.2.138, de 24/12/2026.** Operação nova `parar_de_procurar`: a casa fecha só os lugares vazios da vaga, com as
     candidaturas e as chamadas, antes ou depois do início. Quem já aceitou não muda, e nenhum lugar reabre depois. Com isso,
@@ -4172,6 +4207,107 @@ paths:
         '401':
           $ref: '#/components/responses/NaoAutenticado'
 
+  /rpc/valores_para_comparar:
+    get:
+      tags: [Catálogo]
+      operationId: valoresParaComparar
+      summary: Tabela da convenção coletiva, para comparar ao publicar a vaga
+      description: |
+        O texto de apoio que a casa vê embaixo do campo de valor ao publicar uma vaga (0.2.142): os valores da convenção coletiva para
+        a função. A tela está em `design/valor-para-comparar-ao-publicar-a-vaga.md`.
+
+        **Uma leitura por abertura da tela**, com todas as funções da tabela de uma vez. Não há parâmetro: o app não manda a função
+        escolhida nem o valor digitado. Ligue cada linha à função por `funcao_id`.
+
+        A lista só traz o que pode aparecer hoje. Vem **vazia, com `200`**, quando o recurso `valor_sugerido` está desligado no servidor
+        ou quando a tabela venceu. Função sem linha não tem o que mostrar. Diferente dos outros recursos (RN46), desligado aqui não é
+        `403`: é só um texto de apoio, e a casa publica do mesmo jeito.
+
+        **É só leitura.** O valor da vaga continua livre. Nenhuma operação preenche, recusa, ordena, avisa ou registra nada por causa
+        desta tabela, e o servidor não guarda nem calcula quem ficou perto, acima ou abaixo dela.
+      responses:
+        '200':
+          description: As funções da tabela em vigor, em ordem de título. Vazia quando não há o que mostrar. No exemplo, os `funcao_id` são inventados; o resto é o da convenção.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ValorParaComparar'
+              example:
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000001
+                  titulo: "Para comparar: auxiliar de bar em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000002
+                  titulo: "Para comparar: auxiliar de cozinha em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000003
+                  titulo: "Para comparar: bartender em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000004
+                  titulo: "Para comparar: chapeiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000005
+                  titulo: "Para comparar: churrasqueiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 22000
+                  valor_fora_centavos: 30500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000006
+                  titulo: "Para comparar: copeiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000007
+                  titulo: "Para comparar: cozinheiro de festa em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 22000
+                  valor_fora_centavos: 30500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000008
+                  titulo: "Para comparar: garçom em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000009
+                  titulo: "Para comparar: garçonete em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000010
+                  titulo: "Para comparar: maître em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 26500
+                  valor_fora_centavos: 37500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+
   /regiao_administrativa:
     get:
       tags: [Catálogo]
@@ -6647,6 +6783,23 @@ paths:
         (`campo_invalido`, com o campo em `details`: `alvo_tipo` fora do enum, `alvo_id` não UUID,
         `motivo` fora do enum `MotivoDenuncia`, `relato` com menos de 10 caracteres, `chave` não UUID,
         `midia_id` que não seja foto de perfil do alvo, ou `chamada_id` inexistente ou de terceiros).
+
+        **Imagem íntima e violência contra a mulher (0.2.139).** Com `motivo` `conteudo_intimo` ou `violencia_mulher`:
+        - `conteudo` é obrigatório. O servidor tira do ar, na mesma transação, o que ele indica, e responde
+          `conteudo_oculto: true`. Vaga, chamada e turno continuam valendo; some só o texto ou a foto.
+        - `conteudo_oculto: false` quer dizer que nada saiu do ar sozinho: a equipe foi avisada e responde até `decidir_ate`.
+        - `papel` é obrigatório em `conteudo_intimo`, e `representacao`, quando `papel` é `representante`.
+        - Em `violencia_mulher`, `papel` é opcional (0.2.141). A tela pergunta "Este conteúdo é sobre você?": "Sim" envia `vitima`;
+          "Represento a pessoa", `representante`, com `representacao`; "Não", `outra_pessoa`. Sem resposta, não envie o campo.
+        - Conteúdo que a equipe já analisou e manteve só sai do ar de novo com fato novo. Sem ele, `conteudo_oculto` é `false`, e uma
+          pessoa da equipe lê a denúncia.
+        - Em `texto_vaga`, `vaga_id` é obrigatório; em `recado_chamada`, `chamada_id`; em `motivo_cancelamento`, `turno_id`.
+          Em `foto_perfil`, sem `midia_id`, vale a foto que está no ar no perfil do alvo.
+        - Mais recusas: `campo_obrigatorio` com `conteudo`, `vaga_id`, `chamada_id`, `turno_id`, `papel` ou `representacao` em
+          `details`; `campo_invalido` com `conteudo` (fora da lista, ou que o alvo não tem), `vaga_id` (não é da casa
+          denunciada), `papel` ou `representacao`.
+        - `parece_menor` (0.2.141) é opcional e não muda a resposta. Com `sim`, a tela mostra o texto próprio, com `conteudo_oculto`
+          dizendo se o conteúdo já saiu do ar. Fora da lista: `campo_invalido` com `details: parece_menor`.
       x-requisitos: [RF26, RN13, RN15, UC17, CD-S13]
       requestBody:
         required: true
@@ -6693,6 +6846,21 @@ paths:
                   oneOf:
                     - $ref: '#/components/schemas/Uuid'
                     - type: 'null'
+                conteudo:
+                  description: 0.2.139. O que se denuncia. Obrigatório em `conteudo_intimo` e `violencia_mulher`; opcional nos outros.
+                  $ref: '#/components/schemas/ConteudoDenunciado'
+                vaga_id:
+                  description: 0.2.139. A vaga cujo texto se denuncia. Tem de ser da casa denunciada.
+                  $ref: '#/components/schemas/Uuid'
+                papel:
+                  description: 0.2.139. Quem avisa. Obrigatório em `conteudo_intimo`; opcional em `violencia_mulher`, e a tela pergunta (0.2.141).
+                  $ref: '#/components/schemas/PapelDeQuemAvisa'
+                representacao:
+                  description: 0.2.139. Só com `papel` `representante`, e aí obrigatório.
+                  $ref: '#/components/schemas/RepresentacaoDeQuemAvisa'
+                parece_menor:
+                  description: 0.2.141. Opcional. O app pergunta em `conteudo_intimo` e `violencia_mulher`.
+                  $ref: '#/components/schemas/PareceMenor'
       responses:
         '200':
           description: Denúncia registrada.
@@ -6706,6 +6874,182 @@ paths:
           $ref: '#/components/responses/ContaSuspensa'
         '404':
           $ref: '#/components/responses/NaoEncontrado'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/notificar_conteudo:
+    post:
+      tags: [Confiança e direitos]
+      operationId: notificarConteudo
+      summary: Avisar de imagem íntima ou violência contra a mulher, sem ter conta
+      description: |
+        0.2.139. A página pública `frilabr.com/app/denunciar-imagem-intima`. **Dispensa o token do usuário:** a chave
+        publicável basta. Quem está com a sessão aberta usa `denunciar`.
+
+        O servidor procura o conteúdo pelo `link` da vaga ou pelo nome do perfil, como ele aparece no Frila. Achou um só:
+        esconde na hora, como em `denunciar`. Não achou, ou achou mais de um: a equipe é avisada, e a pessoa recebe por
+        e-mail o pedido do dado que falta.
+
+        **A resposta é sempre a mesma,** ache ou não: não diz se o perfil existe. O que aconteceu vai por e-mail, com o link
+        de `acompanhar_denuncia`.
+
+        Recusas: `campo_obrigatorio` (`nome`, `email`, `papel`, `representacao`, `motivo`, `conteudo`, `relato`, `chave`, ou
+        `perfil_nome` quando não há `link`) e `campo_invalido` com o campo em `details`. `motivo` aceita só `conteudo_intimo` e
+        `violencia_mulher`.
+      x-requisitos: [RF26, RN13, RN15]
+      security:
+        - chaveDoProjeto: []
+        - chaveDoProjeto: []
+          tokenDoUsuario: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nome, email, papel, motivo, conteudo, relato, chave]
+              properties:
+                nome:
+                  description: Quem avisa. Não aparece para quem publicou.
+                  type: string
+                  minLength: 2
+                  maxLength: 120
+                email:
+                  type: string
+                  format: email
+                papel:
+                  $ref: '#/components/schemas/PapelDeQuemAvisa'
+                representacao:
+                  $ref: '#/components/schemas/RepresentacaoDeQuemAvisa'
+                parece_menor:
+                  description: 0.2.141. Opcional.
+                  $ref: '#/components/schemas/PareceMenor'
+                motivo:
+                  $ref: '#/components/schemas/MotivoDenuncia'
+                conteudo:
+                  $ref: '#/components/schemas/ConteudoDenunciado'
+                perfil_tipo:
+                  $ref: '#/components/schemas/TipoDeAlvo'
+                perfil_nome:
+                  description: O nome da pessoa ou do estabelecimento, como aparece no Frila.
+                  type: string
+                  maxLength: 120
+                regiao:
+                  description: A região administrativa, para separar perfis de mesmo nome.
+                  type: string
+                  maxLength: 60
+                link:
+                  description: O endereço da vaga no Frila, se a pessoa tiver.
+                  type: string
+                  maxLength: 300
+                relato:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+      responses:
+        '200':
+          description: Aviso registrado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [protocolo, criada_em]
+                properties:
+                  protocolo:
+                    $ref: '#/components/schemas/Uuid'
+                  criada_em:
+                    $ref: '#/components/schemas/Instante'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/acompanhar_denuncia:
+    post:
+      tags: [Confiança e direitos]
+      operationId: acompanharDenuncia
+      summary: Ver em que pé está uma denúncia
+      description: |
+        0.2.139. Para quem denunciou e para quem publicou o conteúdo. Com sessão, basta o `protocolo` da própria denúncia. Sem
+        sessão, vale a `chave_acesso` do link que foi no e-mail; cada lado tem a sua.
+
+        Quem publicou lê só o conteúdo, a regra e a decisão: a resposta dele não diz que houve denúncia, nem quem a fez, nem o
+        motivo escolhido. Protocolo que não existe, de outra pessoa ou com a chave errada recebe o mesmo `404 nao_encontrado`.
+      x-requisitos: [RF26, RN13, RN15]
+      security:
+        - chaveDoProjeto: []
+        - chaveDoProjeto: []
+          tokenDoUsuario: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [protocolo]
+              properties:
+                protocolo:
+                  $ref: '#/components/schemas/Uuid'
+                chave_acesso:
+                  type: string
+      responses:
+        '200':
+          description: A situação de agora.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacaoDaDenuncia'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/contestar_decisao:
+    post:
+      tags: [Confiança e direitos]
+      operationId: contestarDecisao
+      summary: Contestar a decisão sobre um conteúdo denunciado
+      description: |
+        0.2.139. Para os dois lados, com a mesma identificação de `acompanhar_denuncia`: quem publicou contesta o conteúdo
+        escondido ou retirado, e quem denunciou contesta o que ficou no ar. Uma contestação por lado; o prazo são 5 dias úteis
+        depois da decisão. Nos motivos `conteudo_intimo` e `violencia_mulher`, a equipe responde em até 24 horas.
+
+        Repetir com a mesma `chave` devolve a mesma resposta. Recusas: `404 nao_encontrado`; `409 contestacao_ja_aberta`;
+        `422 campo_obrigatorio` ou `campo_invalido` com `relato` ou `chave`; `422 fora_da_janela` com `details: contestacao`, vencido o prazo.
+      x-requisitos: [RF24, RF26, RN13]
+      security:
+        - chaveDoProjeto: []
+        - chaveDoProjeto: []
+          tokenDoUsuario: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [protocolo, relato, chave]
+              properties:
+                protocolo:
+                  $ref: '#/components/schemas/Uuid'
+                chave_acesso:
+                  type: string
+                relato:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+      responses:
+        '200':
+          description: Contestação registrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacaoDaDenuncia'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
@@ -8538,7 +8882,71 @@ components:
       enum: [administrador, operador]
     MotivoDenuncia:
       type: string
-      enum: [assedio, discriminacao, risco_seguranca, outro]
+      description: |
+        Desde a 0.2.139, também `conteudo_intimo` (imagem ou texto íntimo sem autorização, inclusive feito ou alterado por
+        inteligência artificial) e `violencia_mulher` (violência contra a mulher). O app mostra os dois só com
+        `recursos.denuncia_urgente`.
+      enum: [assedio, discriminacao, risco_seguranca, outro, conteudo_intimo, violencia_mulher]
+    ConteudoDenunciado:
+      description: |
+        0.2.139. O que se denuncia. `texto_perfil` só existe no profissional; `texto_vaga` e `recado_chamada`, só no
+        estabelecimento. `nome` é o nome do perfil. `nenhum` é o caso que não está escrito nem publicado no Frila.
+      type: string
+      enum: [foto_perfil, texto_perfil, texto_vaga, recado_chamada, motivo_cancelamento, nome, nenhum]
+    PapelDeQuemAvisa:
+      description: 0.2.139. A pessoa exposta, quem a representa, ou outra pessoa que viu o conteúdo.
+      type: string
+      enum: [vitima, representante, outra_pessoa]
+    RepresentacaoDeQuemAvisa:
+      description: 0.2.139. A resposta a "Como você representa essa pessoa?". Nenhum documento é pedido.
+      type: string
+      enum: [advogado, autoridade, responsavel_legal, pessoa_autorizada]
+    PareceMenor:
+      description: |
+        0.2.141. A resposta a "A pessoa que aparece no conteúdo parece ter menos de 18 anos?". Ajuda da tela: "Na dúvida, escolha
+        "Não sei". Isso não atrasa a denúncia."
+      type: string
+      enum: [sim, nao, nao_sei]
+    SituacaoDaDenuncia:
+      type: object
+      required: [protocolo, estado, contestacao]
+      description: 0.2.139. O que um dos lados lê de uma denúncia de conteúdo.
+      properties:
+        protocolo:
+          $ref: '#/components/schemas/Uuid'
+        conteudo:
+          $ref: '#/components/schemas/ConteudoDenunciado'
+        estado:
+          description: |
+            `em_analise`: a equipe ainda vai decidir. `retirado` e `mantido`: decidido. `sem_dados`: falta saber qual é o conteúdo.
+          type: string
+          enum: [em_analise, retirado, mantido, sem_dados]
+        conteudo_oculto:
+          description: Se o conteúdo está fora do ar agora.
+          type: boolean
+        motivo_da_decisao:
+          description: O motivo concreto, escrito pela equipe. Nulo antes da decisão.
+          type: [string, 'null']
+        regra:
+          description: A regra da comunidade aplicada. Nulo quando nenhuma foi.
+          type: [string, 'null']
+        decidir_ate:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        decidida_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        contestar_ate:
+          description: Até quando dá para contestar. Nulo quando não cabe contestação deste lado.
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        contestacao:
+          description: A contestação deste lado.
+          type: string
+          enum: [nenhuma, em_analise, aceita, recusada]
     CategoriaSuporte:
       description: |
         O motivo do chamado de suporte, escolhido pela pessoa na tela do turno (UC14). Não é o
@@ -9150,6 +9558,18 @@ components:
             `criar_conta` aplica a mesma regra quando recebe `plataforma` e `versao_app`. Ausente ou
             `false` vale como recurso desligado.
           type: boolean
+        valor_sugerido:
+          description: |
+            0.2.142. O texto "Para comparar" ao publicar a vaga (`valores_para_comparar`). Segue a regra da 0.2.65 (chave e versão mínima
+            por plataforma). **Só vem quando está ligado:** desligado, o campo não aparece na resposta. Ausente vale `false`, e o app nem
+            pede a tabela.
+          type: boolean
+        denuncia_urgente:
+          description: |
+            0.2.139. Os motivos `conteudo_intimo` e `violencia_mulher` e a entrada "Denunciar imagem íntima". Segue a regra da
+            0.2.65 (chave e versão mínima por plataforma) e só vem `true` com o esconder na hora ligado no servidor. Ausente
+            vale `false`.
+          type: boolean
     TipoMidia:
       type: string
       description: |
@@ -9523,6 +9943,37 @@ components:
           $ref: '#/components/schemas/Uuid'
         profissional_id:
           $ref: '#/components/schemas/Uuid'
+    ValorParaComparar:
+      type: object
+      description: |
+        0.2.142. Uma função da tabela da convenção coletiva. Se algum campo faltar ou vier fora do esperado, o app não mostra o bloco.
+      required: [funcao_id, titulo, valor_no_estabelecimento_centavos, valor_fora_centavos, horas_limite, fonte_url, valido_ate]
+      properties:
+        funcao_id:
+          $ref: '#/components/schemas/Uuid'
+        titulo:
+          type: string
+          description: O título pronto, como a tela o mostra.
+        valor_no_estabelecimento_centavos:
+          type: integer
+          minimum: 1
+          description: O valor da tabela para o serviço no próprio estabelecimento. Não é um mínimo.
+        valor_fora_centavos:
+          type: integer
+          minimum: 1
+          description: O valor da tabela para o serviço fora do estabelecimento. Não é um máximo.
+        horas_limite:
+          type: integer
+          minimum: 1
+          description: Até quantas horas de serviço a tabela vale.
+        fonte_url:
+          type: string
+          format: uri
+          description: O endereço da convenção, em `https`.
+        valido_ate:
+          type: string
+          format: date
+          description: O último dia em que a referência aparece, no horário de Brasília. O app também confere, para a tela que ficou aberta.
     Funcao:
       type: object
       required: [id, nome, categoria]
@@ -10875,6 +11326,15 @@ components:
         prazo_resposta_ate:
           type: string
           format: date
+        conteudo_oculto:
+          description: |
+            0.2.139. Só na denúncia de `conteudo_intimo` ou `violencia_mulher`: se o conteúdo indicado já saiu do ar.
+          type: boolean
+        decidir_ate:
+          description: |
+            0.2.139. Só na denúncia de `conteudo_intimo` ou `violencia_mulher`: até quando a equipe decide. Nela,
+            `prazo_resposta_ate` é o dia deste instante, e não os 5 dias úteis.
+          $ref: '#/components/schemas/Instante'
     Bloqueio:
       type: object
       required: [alvo_tipo, alvo_id, criado_em]
@@ -11073,16 +11533,14 @@ components:
             $ref: '#/components/schemas/Candidatura'
         ocorrencias:
           description: |
-            Os registros em que o titular saiu do curso normal, de um lado ou do outro: denúncia
-            que ele abriu, contestação de suspensão, pedido de revisão de despacho, atendimento de
-            suporte, suspensão aplicada a ele e cancelamento registrado no nome dele. `papel` diz
-            de que lado ele está em cada um.
+            Só o que está nesta lista (0.2.140): o que o próprio titular abriu, de qualquer tipo
+            (`papel: autor`), e a suspensão e o cancelamento que atingiram a conta dele (`papel: alvo`).
+            Tipo novo de registro não entra sozinho. O arquivo diz isso ao titular em `aviso`, com a
+            mesma frase para todas as contas.
 
-            **`motivo` vem só quando o titular é o autor**, ou quando o tipo é `suspensao` — nesse
-            caso o motivo é da Equipe Frila e ele já o lê em `/rpc/situacao_da_conta`. Quando ele é
-            o alvo de uma denúncia, o texto foi escrito por outra pessoa, e devolvê-lo aqui abriria
-            pela porta da portabilidade o que RF26 e RN07 fecham: quem denuncia precisa poder
-            denunciar sem ser identificado.
+            **`motivo` vem só quando o titular é o autor**, ou quando o tipo é `suspensao`: nesse caso
+            o motivo é da Equipe Frila, diz a regra descumprida, e ele já o lê em
+            `/rpc/situacao_da_conta`. No cancelamento de outra pessoa, o texto é dela e não vem.
 
             **Sem `resultado`.** O desfecho que a Equipe Frila escreve fala das duas partes; o que
             o titular precisa saber do próprio caso é se ele foi resolvido, e `resolvido_em` diz.
@@ -11106,13 +11564,41 @@ components:
                 oneOf:
                   - type: string
                   - type: 'null'
-                description: Nulo quando o titular é o alvo e o tipo não é `suspensao`.
+                description: Nulo no cancelamento feito por outra pessoa.
               criada_em:
                 $ref: '#/components/schemas/Instante'
               resolvido_em:
                 oneOf:
                   - $ref: '#/components/schemas/Instante'
                   - type: 'null'
+        aviso:
+          description: |
+            0.2.140. O que o arquivo não traz e como pedir mais. É a mesma frase no arquivo de todas as contas, e o app não a
+            interpreta.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: string
+        decisoes:
+          description: |
+            0.2.140. Os conteúdos do titular (vaga, texto da vaga e foto) que a equipe retirou, da decisão mais antiga para a
+            mais nova, em frases prontas. Só o dia, no fuso de Brasília: sem hora e sem número de registro. As frases:
+
+            - "Conteúdo retirado em DD/MM/AAAA, porque as Regras da Comunidade [regra]. Você pode contestar." A regra é a que a
+              equipe gravou ao decidir.
+            - "Conteúdo retirado em DD/MM/AAAA, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."
+              Quando não há regra gravada.
+            - "Conteúdo voltou a aparecer em DD/MM/AAAA." Só depois de uma retirada desfeita.
+
+            "Você pode contestar." sai até o quinto dia útil depois da retirada; passado o prazo, a frase vem sem ela.
+
+            O arquivo não diz se um conteúdo ficou escondido durante uma análise, e `aviso` conta isso a todas as contas. Lista
+            vazia quando não há nenhuma retirada. O app não interpreta o texto. Há decisão que não sai no arquivo automático e só é
+            respondida por uma pessoa, em suporte@frilabr.com; `aviso` já diz a todos que o arquivo não é completo.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: string
         bloqueios:
           description: |
             Quem o titular bloqueou (RF26), no mesmo par `alvo_tipo` + `alvo_id` que `/rpc/bloquear`
@@ -11229,6 +11715,9 @@ components:
             devolve, e com as mesmas exclusões: nunca o caminho no Storage, o código fino da análise,
             o classificador usado nem o hash. `url`, quando vem, vale 1 h, como lá. Mídia já expurgada
             (RN14) aparece só com o que sobrou do registro dela, sem `url`.
+
+            0.2.140: aqui, `estado` é o da última decisão sobre a foto, e não se ela está no ar neste momento. `ocultada` não
+            sai no arquivo; `aviso` diz a todas as contas o que ele não conta.
 
             Opcional nesta versão, como as sete coleções da 0.2.33 antes de o servidor devolvê-las
             sempre: passa a `required` na versão em que a exportação do backend publicado a montar.
