@@ -7,6 +7,7 @@ umask 077
 cd "$(dirname "$0")/.."
 export IMAGEM="${IMAGEM:-public.ecr.aws/supabase/postgres:17.6.1.075}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/frila-teste-trava.XXXXXX"); C="frila-teste-trava-$$"
+# shellcheck disable=SC2329 # chamada pelo trap (mais abaixo é redefinida para os dois contêineres)
 limpar() { docker rm -f "$C" >/dev/null 2>&1 || true; rm -rf -- "${tmp:?}"; }
 trap limpar EXIT
 falhar() { echo "FALHOU: $*" >&2; exit 1; }

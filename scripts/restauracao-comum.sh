@@ -1,4 +1,4 @@
-# shellcheck shell=bash
+# shellcheck shell=bash disable=SC2154 # `tmp` vem de quem dá o source
 # Comum a restauracao-real.sh e restaurar-em-destino.sh. Para dar `source`; não roda sozinho. Quem chama define `tmp` (pasta
 # 0700) e as funções rc_restore [args do pg_restore] e rc_sql <sql>, as duas com o erro em $tmp/erro, e rc_esquema (o SQL de
 # estrutura da cópia). O texto de erro pode trazer linhas da cópia: nunca é mostrado, só a classe.
