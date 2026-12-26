@@ -170,7 +170,12 @@ novo_caso() {
 }
 # Um caso que já passou por alguém tem linha na área. É o que importa aqui: ao criar a linha, a chave estrangeira já trava a
 # ocorrência por conta própria, e um caso virgem esconderia a corrida.
-ja_teve_dono() { psql >/dev/null <<<"insert into privado.equipe_caso (ocorrencia_id) values ('$1') on conflict (ocorrencia_id) do nothing;"; }
+ja_teve_dono() {
+  # Sem a linha, a cena passa mesmo sem a trava que ela prova: não preparar é reprovar.
+  psql >/dev/null <<<"insert into privado.equipe_caso (ocorrencia_id) values ('$1') on conflict (ocorrencia_id) do nothing;" &&
+    [ "$(psql <<<"select count(*) from privado.equipe_caso where ocorrencia_id = '$1';")" = 1 ] ||
+    falhou "não deu para preparar o caso que já teve dono"
+}
 # Espera alguma conexão entrar na pausa.
 dormindo() {
   for _ in $(seq 1 60); do
