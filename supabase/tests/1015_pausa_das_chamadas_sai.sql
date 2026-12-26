@@ -6,7 +6,8 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 insert into privado.recurso (chave, ligado) values ('chamada_direta', true) on conflict (chave) do update set ligado = true;
 
-select plan(16);
+set local timezone = 'UTC';
+select plan(20);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('e1015000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -28,14 +29,9 @@ begin
   end;
   return coalesce(r ->> 'pausado_ate', 'sem pausa');
 end $$;
--- Põe a pausa direto na linha, inclusive uma data que já passou (a trava só confere o que é gravado depois).
-create function pg_temp.pausar(dias int) returns void language plpgsql as $$
-begin
-  alter table public.profissional_preferencia_chamada drop constraint profissional_preferencia_chamada_pausado_ate_check;
-  update public.profissional_preferencia_chamada set pausado_ate = current_date + dias where profissional_id = pg_temp.id(11);
-  alter table public.profissional_preferencia_chamada
-    add constraint profissional_preferencia_chamada_pausado_ate_check check (pausado_ate is null or pausado_ate >= current_date) not valid;
-end $$;
+-- Põe a pausa direto na linha, inclusive uma data que já passou.
+create function pg_temp.pausar(dias int) returns void language sql as
+  $$ update public.profissional_preferencia_chamada set pausado_ate = pg_temp.hoje() + dias where profissional_id = pg_temp.id(11) $$;
 create function pg_temp.guardada() returns text language sql as
   $$ select coalesce(pausado_ate::text, 'sem pausa') from public.profissional_preferencia_chamada where profissional_id = pg_temp.id(11) $$;
 
@@ -76,6 +72,20 @@ select is(pg_temp.pedir(1, format('pausado_ate => %L::date', pg_temp.hoje())), p
 select ok(has_function_privilege('authenticated', 'public.definir_preferencia_chamadas(boolean,date,integer,text,boolean,boolean,text)', 'execute')
           and not has_function_privilege('anon', 'public.definir_preferencia_chamadas(boolean,date,integer,text,boolean,boolean,text)', 'execute'),
   'D6: as permissões são as de antes');
+
+-- A tabela não confere o dia: a linha vencida entra de novo numa cópia e aceita outra gravação.
+select pg_temp.pausar(-3);
+create temp table copia as select * from public.profissional_preferencia_chamada where profissional_id = pg_temp.id(11);
+delete from public.profissional_preferencia_chamada where profissional_id = pg_temp.id(11);
+select lives_ok($$ insert into public.profissional_preferencia_chamada select * from copia $$, 'E1: a linha com pausa vencida é recarregada');
+select lives_ok($$ update public.profissional_preferencia_chamada set aceita_chamadas = false where profissional_id = pg_temp.id(11) $$,
+  'E2: e outra gravação nela passa, como a da limpeza de conta excluída');
+-- 22 h em Brasília: o dia daqui é um a menos que o do banco (UTC).
+select set_config('frila.agora', current_date::text || ' 01:00:00+00', true);
+select is(pg_temp.pedir(1, format('pausado_ate => %L::date', pg_temp.hoje())), (current_date - 1)::text,
+  'E3: às 22 h de Brasília, pausar até hoje passa');
+select is(pg_temp.pedir(1, format('pausado_ate => %L::date', pg_temp.hoje() - 1)), 'campo_invalido:pausado_ate',
+  'E4: e ontem continua recusado, pela função');
 
 select * from finish();
 rollback;

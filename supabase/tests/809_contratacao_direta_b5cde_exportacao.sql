@@ -20,7 +20,7 @@ on conflict (chave) do update set ligado = true;
 select set_config('frila.agora', '2026-11-20 14:00:00-03', true);
 set local frila.agendador_secret = 'segredo-de-teste';
 
-select plan(64);
+select plan(62);
 
 -- Helpers
 create function pg_temp.executar(conta uuid, sql text) returns void language plpgsql as $$
@@ -855,33 +855,19 @@ select lives_ok(
   'dispositivo_versao_app_check: versao_app nula e aceita'
 );
 
--- 7.2 profissional_preferencia_chamada_pausado_ate_check (pausado_ate is null or pausado_ate >= current_date)
-select throws_ok(
-  $$ update public.profissional_preferencia_chamada
-        set pausado_ate = current_date - 1
-      where profissional_id = '80900000-0000-4000-8000-000000000011' $$,
-  '23514',
-  null,
-  'profissional_preferencia_chamada_pausado_ate_check: pausado_ate no passado viola CHECK 23514'
-);
-select throws_ok(
-  $$ insert into public.profissional_preferencia_chamada (profissional_id, pausado_ate)
-     values ('80900000-0000-4000-8000-000000000012', current_date - 1) $$,
-  '23514',
-  null,
-  'profissional_preferencia_chamada_pausado_ate_check (insert): pausado_ate no passado viola CHECK 23514'
-);
+-- 7.2 pausado_ate
+-- A tabela não trava a data (20261225330000): quem recusa o passado é a função, coberta no 1015.
 select lives_ok(
   $$ update public.profissional_preferencia_chamada
         set pausado_ate = current_date + 7
       where profissional_id = '80900000-0000-4000-8000-000000000011' $$,
-  'profissional_preferencia_chamada_pausado_ate_check: pausado_ate no futuro e aceito'
+  'pausado_ate no futuro e aceito'
 );
 select lives_ok(
   $$ update public.profissional_preferencia_chamada
         set pausado_ate = null
       where profissional_id = '80900000-0000-4000-8000-000000000011' $$,
-  'profissional_preferencia_chamada_pausado_ate_check: pausado_ate nulo e aceito'
+  'pausado_ate nulo e aceito'
 );
 
 -- 7.3 profissional_preferencia_chamada_antecedencia_minima_h_check (in (2, 6, 24, 48))

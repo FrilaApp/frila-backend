@@ -2,10 +2,16 @@
 -- mantinha a data. Agora o padrão do parâmetro marca o campo omitido, e o `null` mandado tira a pausa. `remover_pausa` segue
 -- valendo. Uma pausa já vencida vale como sem pausa na hora de gravar. A assinatura, o retorno e as recusas não mudam.
 --
+-- Sai também a trava da tabela que comparava a data com o dia em que se lê (`pausado_ate >= current_date`, em UTC): recusava
+-- pausar "até hoje" à noite em Brasília, e uma linha com pausa vencida não passava nela ao ser gravada de novo, nem ao ser
+-- recarregada de uma cópia. Quem recusa data no passado é a função, pelo dia de Brasília, e ela é o caminho de escrita.
+--
 -- Volta: supabase/operacao/voltar-pausa-das-chamadas-sai.sql
 
 -- contrato: corpo-sem-mudanca-de-superficie public.definir_preferencia_chamadas 0.2.151
 select set_config('lock_timeout', '2s', true);
+
+alter table public.profissional_preferencia_chamada drop constraint profissional_preferencia_chamada_pausado_ate_check;
 
 create or replace function public.definir_preferencia_chamadas(
   aceita_de_quem_ja_trabalhou boolean default null,
