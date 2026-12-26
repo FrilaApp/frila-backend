@@ -177,6 +177,7 @@ limpar() {
   local code=$?
   local erro_limpeza=0
 
+  psql_cmd -c "drop trigger if exists fx_aviso_de_teste on public.usuario; drop function if exists public.fx_aviso_de_teste()" >/dev/null 2>&1 || erro_limpeza=1
   [ -z "$PASTA_DO_BANCO" ] || rm -rf "$PASTA_DO_BANCO"
   if [ "$POS_MARCA_DE_TESTE" -eq 1 ] && ! psql_cmd -c "delete from privado.ambiente" >/dev/null; then
     echo "✗ Falha ao tirar a marca de teste do banco: delete from privado.ambiente;" >&2
@@ -195,6 +196,7 @@ limpar() {
          or id in ('$OC_SUPORTE_1', '$OC_SUPORTE_2', '$OC_DENUNCIA');
       delete from public.chamada where id = '$CHAMADA_ID';
       delete from public.despacho where vaga_id = '$VAGA_ID';
+      delete from public.turno where posicao_id in (select id from public.posicao where vaga_id = '$VAGA_ID');
       delete from public.posicao where vaga_id = '$VAGA_ID';
       delete from public.vaga where id = '$VAGA_ID';
       delete from public.membro_estabelecimento where estabelecimento_id = '$ESTAB_ID';
@@ -203,6 +205,7 @@ limpar() {
       delete from privado.conta_equipe where usuario_id in ('$OPERADOR_ID', '$ALVO_ID');
       delete from privado.revisao_de_foto where usuario_id = '$ALVO_ID' or estabelecimento_id = '$ESTAB_ID';
       delete from public.profissional where id = '$PROF_ID';
+      delete from public.profissional where usuario_id = '$SUSP_ID';
       delete from public.usuario where id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID');
       commit;
     " >/dev/null; then
@@ -491,6 +494,12 @@ SQL
     obtido=$(psql_cmd -tAc "$conferencia")
     [ "$obtido" = "$esperado" ] || { echo "✗ moderar.sh $comando: esperava '$esperado', obteve '$obtido'" >&2; exit 1; }
     [ "$(motivo_gravado)" -eq "$((antes + 1))" ] || { echo "✗ moderar.sh $comando: o motivo não foi gravado como veio" >&2; exit 1; }
+    case "$comando" in
+      ocultar) grep -qF "envie o Modelo C1" <<<"$saida" ;;
+      ocultar-texto) grep -qF "envie o Modelo C2" <<<"$saida" ;;
+      reexibir) grep -qF "A vaga deixou de estar oculta. Ela volta a ser oferecida" <<<"$saida" ;;
+    esac || { echo "✗ moderar.sh $comando: a resposta não é a esperada" >&2; printf '%s\n' "$saida" >&2; exit 1; }
+    grep -qF "Próximo passo:" <<<"$saida" && ! grep -qF '"vaga_id"' <<<"$saida" || { echo "✗ moderar.sh $comando: respondeu sem a frase e o próximo passo" >&2; printf '%s\n' "$saida" >&2; exit 1; }
     echo "  ✓ moderar.sh $comando: fez o que diz e gravou o motivo como veio"
   }
   moderar_vaga ocultar        "select privado.vaga_oculta('$VAGA_ID'::uuid)"          t
@@ -663,13 +672,27 @@ EOF
     falhou "moderar.sh suspender sem CONFIRMO saiu como sucesso" "$saida"
   fi
   grep -qF "$MOTIVO_DA_CONTA" <<<"$saida" && [ "$(estado)" = ativa ] || falhou "moderar.sh suspender: faltou mostrar o texto, ou mudou sem CONFIRMO" "$saida"
+  for trecho in 'turnos futuros cancelados: 0' 'vagas que saem: 0' 'candidaturas retiradas: 0' 'NÃO recebe e-mail sozinha: o Modelo A é enviado à mão'; do
+    grep -qF "$trecho" <<<"$saida" || falhou "moderar.sh suspender: a prévia não disse '$trecho'" "$saida"
+  done
+  ! grep -qE 'o_banco_vai_recusar|psql|confirmo=' <<<"$saida" || falhou "moderar.sh suspender: a tela ainda traz coluna do banco ou instrução de psql" "$saida"
+  # O que o banco recusa sai em português, sem pedir o CONFIRMO.
+  if saida=$(moderar_local suspender "$SUSP_ID" "$OPERADOR_ID" "Suspensa depois de denúncia." 2>&1); then falhou "moderar.sh suspender com motivo que cita denúncia saiu como sucesso" "$saida"; fi
+  grep -qF "o motivo cita denúncia" <<<"$saida" && ! grep -qF "digite CONFIRMO" <<<"$saida" && [ "$(estado)" = ativa ] \
+    || falhou "moderar.sh suspender: a recusa do motivo não veio em português antes do CONFIRMO" "$saida"
   saida=$(no_terminal ensaio_local,CONFIRMO ensaio_local suspender "$SUSP_ID" "$OPERADOR_ID" "$MOTIVO_DA_CONTA") \
     || falhou "moderar.sh suspender falhou" "$saida"
   [ "$(estado)" = suspensa ] || falhou "moderar.sh suspender: confirmado, e a conta não ficou suspensa" "$saida"
+  grep -qF "Conta suspensa. Turnos cancelados: 0." <<<"$saida" && grep -qF "envie o Modelo A" <<<"$saida" && ! grep -qF '"estado_atual"' <<<"$saida" \
+    || falhou "moderar.sh suspender: faltou a frase do que aconteceu e o próximo passo" "$saida"
+  saida=$(moderar_local suspender "$SUSP_ID" "$OPERADOR_ID" "$MOTIVO_DA_CONTA" 2>&1) && grep -qF "já está suspensa" <<<"$saida" && ! grep -qF "digite CONFIRMO" <<<"$saida" \
+    || falhou "moderar.sh suspender de conta suspensa não disse que já está" "$saida"
   recusa "moderar.sh reativar no servidor sem terminal" "pede a confirmação num terminal" \
     no_servico ensaio_local reativar "$SUSP_ID" "$OPERADOR_ID" "Contestação aceita."
   saida=$(no_terminal ensaio_local ensaio_local reativar "$SUSP_ID" "$OPERADOR_ID" "Contestação aceita.") || falhou "moderar.sh reativar falhou" "$saida"
   [ "$(estado)" = ativa ] || falhou "moderar.sh reativar: a conta não voltou" "$saida"
+  grep -qF "Conta reativada." <<<"$saida" && grep -qF "Modelo B" <<<"$saida" && ! grep -qF '"estado_atual"' <<<"$saida" \
+    || falhou "moderar.sh reativar: faltou a frase e o próximo passo" "$saida"
   echo "  ✓ moderar.sh suspender e reativar: confirmação no servidor, e sem terminal recusam"
 
   um=$(uuid_gen) outro=$(uuid_gen)
@@ -695,6 +718,174 @@ EOF
     recusa "fechar-chamado sem chamado aberto ($chave)" "nenhum chamado de suporte aberto" moderar_local fechar-chamado "$chave"
   done
   echo "  ✓ moderar.sh fechar-chamado: protocolo de dois e chamado que não há saem com erro, sem mudar nada"
+
+  # ── Teste 6d: o alvo de cada caso, na leitura e antes da confirmação ────────
+  # Quem denuncia é a conta suspensa e reativada acima: o nome dela e o relato não podem aparecer na lista.
+  pela_vaga=$(uuid_gen) pelo_turno=$(uuid_gen) so_casa=$(uuid_gen) de_conta=$(uuid_gen) pos=$(uuid_gen)
+  psql_cmd -c "
+    insert into public.posicao (id, vaga_id, estado, profissional_id, confirmado_em, inicio_em, fim_em)
+      select '$pos', v.id, 'confirmada', '$PROF_ID', now(), v.inicio_em, v.fim_em from public.vaga v where v.id = '$VAGA_ID';
+    insert into public.turno (id, posicao_id, valor_acordado_centavos) values ('$pelo_turno', '$pos', 15000);
+    insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, usuario_id, turno_id, motivo, relato) values
+      ('$pela_vaga', 'denuncia', '$SUSP_ID', '$ESTAB_ID', null, null, 'golpe', 'relato sintetico que nao sai na lista'),
+      ('$pelo_turno', 'denuncia', '$SUSP_ID', '$ESTAB_ID', null, '$pelo_turno', 'assedio', 'relato sintetico que nao sai na lista'),
+      ('$so_casa', 'denuncia', '$SUSP_ID', '$ESTAB_ID', null, null, 'discriminacao', 'relato sintetico que nao sai na lista'),
+      ('$de_conta', 'denuncia', '$SUSP_ID', null, '$ALVO_ID', null, 'risco_seguranca', 'relato sintetico que nao sai na lista');
+    insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id) values ('$pela_vaga', '$VAGA_ID');
+  " >/dev/null
+  saida=$(moderar_local pendentes 2>&1) || falhou "moderar.sh pendentes falhou" "$saida"
+  # Uma linha por caso: a saída larga vem em um campo por linha, e aqui ela volta a se juntar pelo protocolo.
+  caso() {
+    python3 -I -c 'import re,sys
+texto, ident = sys.stdin.read(), sys.argv[1]
+for parte in re.split(r"(?m)^.*RECORD.*$", texto):
+    if re.search(r"protocolo\s*\|\s*" + ident, parte): print(parte); break
+else:
+    print("\n".join(l for l in texto.splitlines() if l.split("|")[1:2] and ident in l.split("|")[1]))' "$1" <<<"$saida"; }
+  esperado_da_vaga="$VAGA_ID · $(psql_cmd -tAc "select f.nome from public.vaga v join public.funcao f on f.id = v.funcao_id where v.id = '$VAGA_ID'") · "
+  for id in "$pela_vaga" "$pelo_turno" "$OC_DENUNCIA"; do
+    grep -qF "$esperado_da_vaga" <<<"$(caso "$id")" && grep -qF "casa Estabelecimento Teste Operacao" <<<"$(caso "$id")" \
+      || falhou "moderar.sh pendentes: o caso não mostrou a vaga (pela denúncia, pelo turno ou pela chamada)" "$(caso "$id")"
+  done
+  grep -qF "não ligada a uma vaga · casa Estabelecimento Teste Operacao, 1 vaga(s) publicada(s) ou futura(s): ./scripts/moderar.sh local vagas $ESTAB_ID" <<<"$(caso "$so_casa")" \
+    || falhou "moderar.sh pendentes: a denúncia só da casa não disse onde procurar" "$(caso "$so_casa")"
+  grep -qF "$ALVO_ID · Alvo Teste Operacao" <<<"$(caso "$de_conta")" && grep -qF "não ligada a uma vaga" <<<"$(caso "$de_conta")" \
+    || falhou "moderar.sh pendentes: a denúncia de pessoa não mostrou a conta" "$(caso "$de_conta")"
+  ! grep -qE 'Conta sintética a suspender|relato sintetico|Relato teste' <<<"$saida" || falhou "moderar.sh pendentes: mostrou quem denunciou ou o relato" "$saida"
+  saida=$(psql_file "$DIR_OPERACAO/consultar-ocorrencias.sql")
+  grep -qF "$VAGA_ID" <<<"$saida" && grep -qF "vagas $ESTAB_ID" <<<"$saida" || falhou "consultar-ocorrencias.sql não disse a vaga nem onde procurar" "$saida"
+  saida=$(moderar_local vagas "$ESTAB_ID" 2>&1) || falhou "moderar.sh vagas falhou" "$saida"
+  grep -qF "$VAGA_ID" <<<"$saida" || falhou "moderar.sh vagas não listou a vaga da casa" "$saida"
+  echo "  ✓ moderar.sh: a leitura diz o alvo de cada caso, sem quem denunciou nem o relato"
+
+  nada=$(uuid_gen)
+  for comando in ocultar reexibir ocultar-texto reexibir-texto; do
+    recusa "moderar.sh $comando de vaga que não há" "não há vaga com esse id" no_servico ensaio_local "$comando" "$nada" "$OPERADOR_ID" "motivo"
+  done
+  for comando in suspender reativar; do
+    recusa "moderar.sh $comando de conta que não há" "não há conta com esse id" no_servico ensaio_local "$comando" "$nada" "$OPERADOR_ID" "motivo"
+  done
+  for comando in foto-ver foto-aprovar foto-recusar; do
+    recusa "moderar.sh $comando de foto que não há" "não há foto com esse id" moderar_local "$comando" "$nada" "$OPERADOR_ID"
+  done
+  recusa "moderar.sh foto-pedido de conta que não há" "não há conta com esse id" moderar_local foto-pedido "$nada" "2027-01-10 10:00" "$OPERADOR_ID"
+  recusa "moderar.sh foto-pedido de casa que não há" "não há casa com esse id" moderar_local foto-pedido "$ALVO_ID" "2027-01-10 10:00" "$OPERADOR_ID" "$nada"
+  recusa "moderar.sh foto-respondida de pedido que não há" "não há pedido com esse id" moderar_local foto-respondida "$nada" "2027-01-10 10:00" "$OPERADOR_ID"
+  recusa "moderar.sh vagas de casa que não há" "não há casa com esse id" moderar_local vagas "$nada"
+
+  saida=$(no_terminal nao ensaio_local ocultar "$VAGA_ID" "$OPERADOR_ID" "motivo") && falhou "moderar.sh ocultar sem o nome saiu como sucesso" "$saida"
+  antes=${saida%%Isto muda dados*}
+  [ "$antes" != "$saida" ] && grep -qF "▸ Vaga de " <<<"$antes" && grep -qF "casa Estabelecimento Teste Operacao" <<<"$antes" \
+    || falhou "moderar.sh ocultar: a vaga não aparece antes da pergunta" "$saida"
+  saida=$(no_terminal nao ensaio_local suspender "$SUSP_ID" "$OPERADOR_ID" "motivo") && falhou "moderar.sh suspender sem o nome saiu como sucesso" "$saida"
+  grep -qF "▸ Conta de Conta sintética a suspender · susp-$RAND_SFX@frila.test · profissional · ativa" <<<"${saida%%Isto muda dados*}" \
+    || falhou "moderar.sh suspender: nome, e-mail e estado não aparecem antes da pergunta" "$saida"
+  psql_cmd -c "insert into privado.revisao_de_foto (id, usuario_id, origem, pedida_em) values ('$nada', '$ALVO_ID', 'suporte', now())" >/dev/null
+  saida=$(moderar_local foto-respondida "$nada" "2027-01-10 10:00" "$OPERADOR_ID" 2>&1 || true)
+  grep -qF "▸ Pedido de foto de Alvo Teste Operacao · alvo-$RAND_SFX@frila.test" <<<"$saida" || falhou "moderar.sh foto-respondida: não disse de quem é o pedido" "$saida"
+  psql_cmd -c "set privado.retencao = 'on'; delete from privado.revisao_de_foto where id = '$nada'; delete from public.ocorrencia where id in ('$pela_vaga', '$pelo_turno', '$so_casa', '$de_conta'); delete from public.turno where posicao_id = '$pos'; delete from public.posicao where id = '$pos';" >/dev/null
+  echo "  ✓ moderar.sh: antes de perguntar mostra o alvo, e id que não existe é recusado ali"
+
+  # Os números da prévia são os desta conta: quem publicou é a única pessoa da casa, que tem uma vaga futura. Nada fica gravado.
+  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local suspender "$PUB_ID" "$OPERADOR_ID" "Falta de respeito no turno." </dev/null 2>&1) && falhou "moderar.sh suspender sem CONFIRMO saiu como sucesso" "$saida"
+  grep -qF "vagas que saem: 1" <<<"$saida" && grep -qF "casa Estabelecimento Teste Operacao" <<<"$saida" \
+    || falhou "moderar.sh suspender: a prévia não contou a vaga da casa" "$saida"
+  [ "$(psql_cmd -tAc "select u.estado || ' ' || v.estado from public.usuario u, public.vaga v where u.id = '$PUB_ID' and v.id = '$VAGA_ID'")" = "ativa publicada" ] \
+    && [ "$(psql_cmd -tAc "select count(*) from public.ocorrencia where usuario_id = '$PUB_ID' and tipo = 'suspensao'")" = 0 ] \
+    || falhou "moderar.sh suspender: a prévia deixou rastro no banco" "$saida"
+  echo "  ✓ moderar.sh suspender: a prévia conta o que sai, e não grava nada"
+
+  # Um aviso do banco no meio não pode tomar o lugar da resposta.
+  psql_cmd -c "create function public.fx_aviso_de_teste() returns trigger language plpgsql as \$\$ begin raise warning 'aviso sintetico'; return null; end \$\$;
+    create trigger fx_aviso_de_teste after update on public.usuario for each row execute function public.fx_aviso_de_teste();" >/dev/null
+  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local suspender "$PUB_ID" "$OPERADOR_ID" "Falta de respeito no turno." </dev/null 2>&1 || true)
+  psql_cmd -c "drop trigger fx_aviso_de_teste on public.usuario; drop function public.fx_aviso_de_teste()" >/dev/null
+  grep -qF "aviso sintetico" <<<"$saida" && grep -qF "vagas que saem: 1" <<<"$saida" && grep -qF "turnos futuros cancelados: 0" <<<"$saida" \
+    || falhou "moderar.sh suspender: com um aviso do banco, a prévia perdeu os números" "$saida"
+  echo "  ✓ moderar.sh: aviso do banco não toma o lugar da resposta"
+
+  # ── Teste 6e: o que se mostrou é o que se faz ───────────────────────────────
+  # A resposta só sai depois que o banco mudou por fora, como se outra pessoa agisse no meio.
+  mkfifo "$PASTA_DO_BANCO/entrada"
+  esperar_na_tela() { # <quantas perguntas>
+    for _ in $(seq 1 150); do
+      [ "$(grep -o 'digite CONFIRMO' "$PASTA_DO_BANCO/tela" | wc -l)" -ge "$1" ] && return 0
+      sleep 0.2
+    done
+    falhou "moderar.sh suspender: a pergunta não saiu" "$(cat "$PASTA_DO_BANCO/tela")"
+  }
+  no_meio() { # <sql entre a prévia e o CONFIRMO> <segunda resposta, ou vazio> <usuario>
+    local sql="$1" segunda="$2" conta="$3" pid codigo=0
+    : > "$PASTA_DO_BANCO/tela"
+    DB_CONTAINER="$DB" ./scripts/moderar.sh local suspender "$conta" "$OPERADOR_ID" "Falta de respeito no turno." \
+      < "$PASTA_DO_BANCO/entrada" > "$PASTA_DO_BANCO/tela" 2>&1 &
+    pid=$!
+    exec 7> "$PASTA_DO_BANCO/entrada"
+    esperar_na_tela 1
+    psql_cmd -c "$sql" >/dev/null
+    echo CONFIRMO >&7
+    if [ -n "$segunda" ]; then esperar_na_tela 2; echo "$segunda" >&7; fi
+    exec 7>&-
+    wait "$pid" || codigo=$?
+    saida=$(cat "$PASTA_DO_BANCO/tela")
+    return "$codigo"
+  }
+  confirmado() { # <posicao> <turno> <profissional>: um turno confirmado na vaga da casa
+    printf "insert into public.posicao (id, vaga_id, estado, profissional_id, confirmado_em, inicio_em, fim_em)
+      select '%s', v.id, 'confirmada', '%s', now(), v.inicio_em, v.fim_em from public.vaga v where v.id = '%s';
+      insert into public.turno (id, posicao_id, valor_acordado_centavos) values ('%s', '%s', 15000);" "$1" "$3" "$VAGA_ID" "$2" "$1"
+  }
+  pos=$(uuid_gen) turno=$(uuid_gen)
+  no_meio "$(confirmado "$pos" "$turno" "$PROF_ID")" nao "$PUB_ID" && falhou "moderar.sh suspender: com um turno novo no meio, saiu como sucesso" "$saida"
+  grep -qF "turnos futuros cancelados: 0" <<<"$saida" && grep -qF "A conta mudou desde a prévia: nada foi feito" <<<"$saida" \
+    && grep -qF "turnos futuros cancelados: 1" <<<"$saida" && ! grep -qF "Conta suspensa." <<<"$saida" \
+    || falhou "moderar.sh suspender: o turno confirmado no meio não desfez nem refez a prévia" "$saida"
+  [ "$(psql_cmd -tAc "select u.estado || ' ' || p.estado || ' ' || v.estado from public.usuario u, public.posicao p, public.vaga v where u.id = '$PUB_ID' and p.id = '$pos' and v.id = '$VAGA_ID'")" = "ativa confirmada publicada" ] \
+    || falhou "moderar.sh suspender: fez alguma coisa depois de a conta ter mudado" "$saida"
+  psql_cmd -c "delete from public.turno where id = '$turno'; delete from public.posicao where id = '$pos';" >/dev/null
+
+  no_meio "update public.usuario set estado = 'suspensa' where id = '$SUSP_ID'" "" "$SUSP_ID" && falhou "moderar.sh suspender de conta suspensa no meio saiu como sucesso" "$saida"
+  grep -qF "A conta já foi suspensa por outra pessoa: nada mudou." <<<"$saida" && ! grep -qF "Modelo A por e-mail" <<<"$saida" \
+    || falhou "moderar.sh suspender: suspensa por outra pessoa, e a tela não disse ou mandou o Modelo A" "$saida"
+  psql_cmd -c "update public.usuario set estado = 'ativa' where id = '$SUSP_ID'" >/dev/null
+
+  # Confirmando a prévia nova, faz o que ela diz.
+  pos=$(uuid_gen) turno=$(uuid_gen) prof_susp=$(uuid_gen)
+  psql_cmd -c "insert into public.profissional (id, usuario_id, ponto_base) values ('$prof_susp', '$SUSP_ID', 'POINT(-47.8825 -15.7942)'::extensions.geography)" >/dev/null
+  no_meio "$(confirmado "$pos" "$turno" "$prof_susp")" CONFIRMO "$SUSP_ID" || falhou "moderar.sh suspender: confirmada a prévia nova, não fez" "$saida"
+  grep -qF "Conta suspensa. Turnos cancelados: 1." <<<"$saida" && [ "$(estado)" = suspensa ] \
+    || falhou "moderar.sh suspender: a suspensão confirmada não fez o que mostrou" "$saida"
+  moderar_local reativar "$SUSP_ID" "$OPERADOR_ID" "Contestação aceita." >/dev/null 2>&1 || falhou "moderar.sh reativar depois do ensaio falhou"
+  echo "  ✓ moderar.sh suspender: faz o que mostrou, ou nada"
+
+  # A casa só é avisada quando o manual deixa.
+  caso_proprio() { # <nome> <motivo> <separada_em: now() ou null>
+    local nome="$1" id comando
+    id=$(uuid_gen)
+    psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato) values ('$id', 'denuncia', '$SUSP_ID', '$ESTAB_ID', '$2', 'relato sintetico que nao sai na lista');
+      insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id, separada_em) values ('$id', '$VAGA_ID', $3);" >/dev/null
+    for comando in ocultar ocultar-texto; do
+      saida=$(moderar_local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1) || falhou "moderar.sh $comando com $nome falhou" "$saida"
+      grep -qF "NÃO avise a casa: siga o caminho próprio deste caso" <<<"$saida" && ! grep -qE 'Modelo C|Conta sintética|relato sintetico' <<<"$saida" \
+        || falhou "moderar.sh $comando com $nome: sugeriu avisar a casa, ou disse de quem veio" "$saida"
+    done
+    moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir depois de $nome falhou"
+    moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto depois de $nome falhou"
+    psql_cmd -c "set privado.retencao = 'on'; delete from public.ocorrencia where id = '$id'" >/dev/null
+  }
+  caso_proprio "caso separado" golpe "now()"
+  caso_proprio "violência contra a mulher" violencia_mulher null
+  echo "  ✓ moderar.sh ocultar: com caso que tem caminho próprio, manda não avisar a casa"
+
+  for estado_da_vaga in cancelada preenchida; do
+    moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes de reexibir $estado_da_vaga falhou"
+    psql_cmd -c "update public.vaga set estado = '$estado_da_vaga' where id = '$VAGA_ID'" >/dev/null
+    saida=$(moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1) || falhou "moderar.sh reexibir de vaga $estado_da_vaga falhou" "$saida"
+    grep -qF "A vaga deixou de estar oculta." <<<"$saida" && ! grep -qF "oferecida" <<<"$saida" \
+      || falhou "moderar.sh reexibir de vaga $estado_da_vaga: prometeu que volta a ser oferecida" "$saida"
+    psql_cmd -c "update public.vaga set estado = 'publicada' where id = '$VAGA_ID'" >/dev/null
+  done
+  echo "  ✓ moderar.sh reexibir: só promete a oferta na vaga publicada e futura"
 
   # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
   MANUAL=supabase/operacao/equipe-frila.md

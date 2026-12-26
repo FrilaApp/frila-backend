@@ -23,7 +23,7 @@
 
 \if :{?motivo}
 \else
-  do $recusa$ begin raise exception 'variável motivo ausente. Uso: -v motivo="''<motivo>''"'; end $recusa$;
+  do $recusa$ begin raise exception 'variável motivo ausente. Uso: -v motivo="<motivo>"'; end $recusa$;
 \endif
 
 \if :{?operador_id}

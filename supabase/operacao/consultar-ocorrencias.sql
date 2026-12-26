@@ -41,12 +41,24 @@ select o.id as ocorrencia_id,
        u_alvo.nome as alvo_nome,
        u_alvo.id as alvo_usuario_id,
        e.nome as estabelecimento_alvo,
+       v.id as vaga_id,
+       case when v.id is not null then format('%s · %s', f.nome, to_char(v.inicio_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI'))
+            when o.tipo <> 'denuncia' then null
+            when e.id is not null then format('não ligada a uma vaga (%s publicada(s) ou futura(s): moderar.sh <banco> vagas %s)',
+                   (select count(*) from public.vaga x where x.estabelecimento_id = e.id and (x.estado = 'publicada' or x.inicio_em > privado.agora())), e.id)
+            else 'não ligada a uma vaga' end as vaga,
        o.relato,
        privado.denuncia_separada(o.id) as separada
   from public.ocorrencia o
   join public.usuario u_autor on u_autor.id = o.autor_id
   left join public.usuario u_alvo on u_alvo.id = o.usuario_id
   left join public.estabelecimento e on e.id = o.estabelecimento_id
+  left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+  -- A vaga do caso: a que a denúncia diz, a do turno ou a da chamada.
+  left join public.vaga v on v.id = coalesce(d.vaga_id,
+         (select q.vaga_id from public.turno t join public.posicao q on q.id = t.posicao_id where t.id = o.turno_id),
+         (select c.vaga_id from public.chamada c where c.id = o.chamada_id))
+  left join public.funcao f on f.id = v.funcao_id
  where o.resolvido_em is null
     or privado.denuncia_separada(o.id) -- separada depois de encerrada: continua à vista até alguém liberar
  order by
