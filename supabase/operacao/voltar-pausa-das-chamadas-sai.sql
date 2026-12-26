@@ -1,13 +1,12 @@
--- Volta de 20261225330000 (a pausa das chamadas sai): a função volta a tratar `null` como campo omitido, e a trava da tabela
--- volta. Ela entra sem conferir as linhas que já estão lá (not valid): pausa vencida não impede a volta. Nenhum dado muda.
+-- Volta de 20261225330000 (a pausa das chamadas sai): a função volta a tratar `null` como campo omitido. Nenhum dado muda.
+--
+-- A trava `pausado_ate >= current_date` NÃO volta, de propósito. Mesmo sem conferir as linhas antigas (not valid), ela
+-- conferiria toda gravação nova numa linha com pausa vencida: quebraria a limpeza diária de conta excluída e a restauração de
+-- uma cópia. A função anterior funciona sem ela, e recusa data no passado.
 --
 --   psql -X -v ON_ERROR_STOP=1 -f supabase/operacao/voltar-pausa-das-chamadas-sai.sql
 begin;
 select set_config('lock_timeout', '2s', true);
-
-alter table public.profissional_preferencia_chamada drop constraint if exists profissional_preferencia_chamada_pausado_ate_check;
-alter table public.profissional_preferencia_chamada
-  add constraint profissional_preferencia_chamada_pausado_ate_check check (pausado_ate is null or pausado_ate >= current_date) not valid;
 
 create or replace function public.definir_preferencia_chamadas(
   aceita_de_quem_ja_trabalhou boolean default null,

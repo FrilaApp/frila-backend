@@ -11,7 +11,7 @@
 -- contrato: corpo-sem-mudanca-de-superficie public.definir_preferencia_chamadas 0.2.151
 select set_config('lock_timeout', '2s', true);
 
-alter table public.profissional_preferencia_chamada drop constraint profissional_preferencia_chamada_pausado_ate_check;
+alter table public.profissional_preferencia_chamada drop constraint if exists profissional_preferencia_chamada_pausado_ate_check;
 
 create or replace function public.definir_preferencia_chamadas(
   aceita_de_quem_ja_trabalhou boolean default null,
