@@ -721,7 +721,7 @@ EOF
 
   # ── Teste 6d: o alvo de cada caso, na leitura e antes da confirmação ────────
   # Quem denuncia é a conta suspensa e reativada acima: o nome dela e o relato não podem aparecer na lista.
-  pela_vaga=$(uuid_gen) pelo_turno=$(uuid_gen) so_casa=$(uuid_gen) de_conta=$(uuid_gen) pos=$(uuid_gen)
+  pela_vaga=$(uuid_gen) pelo_turno=$(uuid_gen) so_casa=$(uuid_gen) de_conta=$(uuid_gen) pos=$(uuid_gen) prof_turno=$(uuid_gen) prof_chamada=$(uuid_gen)
   psql_cmd -c "
     insert into public.posicao (id, vaga_id, estado, profissional_id, confirmado_em, inicio_em, fim_em)
       select '$pos', v.id, 'confirmada', '$PROF_ID', now(), v.inicio_em, v.fim_em from public.vaga v where v.id = '$VAGA_ID';
@@ -732,6 +732,9 @@ EOF
       ('$so_casa', 'denuncia', '$SUSP_ID', '$ESTAB_ID', null, null, 'discriminacao', 'relato sintetico que nao sai na lista'),
       ('$de_conta', 'denuncia', '$SUSP_ID', null, '$ALVO_ID', null, 'risco_seguranca', 'relato sintetico que nao sai na lista');
     insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id) values ('$pela_vaga', '$VAGA_ID');
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, turno_id, chamada_id, motivo, relato) values
+      ('$prof_turno', 'denuncia', '$PUB_ID', '$ALVO_ID', '$pelo_turno', null, 'assedio', 'relato sintetico que nao sai na lista'),
+      ('$prof_chamada', 'denuncia', '$PUB_ID', '$ALVO_ID', null, '$CHAMADA_ID', 'outro', 'relato sintetico que nao sai na lista');
   " >/dev/null
   saida=$(moderar_local pendentes 2>&1) || falhou "moderar.sh pendentes falhou" "$saida"
   # Uma linha por caso: a saída larga vem em um campo por linha, e aqui ela volta a se juntar pelo protocolo.
@@ -751,12 +754,33 @@ else:
     || falhou "moderar.sh pendentes: a denúncia só da casa não disse onde procurar" "$(caso "$so_casa")"
   grep -qF "$ALVO_ID · Alvo Teste Operacao" <<<"$(caso "$de_conta")" && grep -qF "não ligada a uma vaga" <<<"$(caso "$de_conta")" \
     || falhou "moderar.sh pendentes: a denúncia de pessoa não mostrou a conta" "$(caso "$de_conta")"
+  # Contra um profissional, a casa da vaga é quem denunciou: nem casa, nem vaga, nem função, nem dia.
+  for par in "$prof_turno:de um turno" "$prof_chamada:de uma chamada"; do
+    linha=$(caso "${par%%:*}")
+    grep -qF "| ${par#*:} " <<<"$linha" && ! grep -qE "Estabelecimento Teste|$VAGA_ID" <<<"$linha" \
+      || falhou "moderar.sh pendentes: a denúncia contra o profissional mostrou a casa ou a vaga de quem denunciou" "$linha"
+  done
   ! grep -qE 'Conta sintética a suspender|relato sintetico|Relato teste' <<<"$saida" || falhou "moderar.sh pendentes: mostrou quem denunciou ou o relato" "$saida"
   saida=$(psql_file "$DIR_OPERACAO/consultar-ocorrencias.sql")
   grep -qF "$VAGA_ID" <<<"$saida" && grep -qF "vagas $ESTAB_ID" <<<"$saida" || falhou "consultar-ocorrencias.sql não disse a vaga nem onde procurar" "$saida"
   saida=$(moderar_local vagas "$ESTAB_ID" 2>&1) || falhou "moderar.sh vagas falhou" "$saida"
   grep -qF "$VAGA_ID" <<<"$saida" || falhou "moderar.sh vagas não listou a vaga da casa" "$saida"
   echo "  ✓ moderar.sh: a leitura diz o alvo de cada caso, sem quem denunciou nem o relato"
+
+  # As duas telas com os mesmos casos vivos. A casa desta vaga denunciou um profissional, pelo turno e pela chamada: em `pendentes`
+  # eles não dizem a casa; se a tela de ocultar os listasse ao lado da vaga, o protocolo ligaria uma coisa à outra.
+  for comando in ocultar ocultar-texto; do
+    saida=$(moderar_local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1) || falhou "moderar.sh $comando com os casos vivos falhou" "$saida"
+    for id in "$pela_vaga" "$pelo_turno" "$OC_DENUNCIA"; do
+      grep -qF "$id" <<<"$saida" || falhou "moderar.sh $comando: não listou uma denúncia contra a casa desta vaga" "$saida"
+    done
+    for id in "$prof_turno" "$prof_chamada" "$de_conta"; do
+      ! grep -qF "$id" <<<"$saida" || falhou "moderar.sh $comando: listou uma denúncia contra profissional, que liga a casa a quem denunciou" "$saida"
+    done
+  done
+  moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir depois das duas telas falhou"
+  moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto depois das duas telas falhou"
+  echo "  ✓ moderar.sh ocultar: lista só as denúncias contra a casa"
 
   nada=$(uuid_gen)
   for comando in ocultar reexibir ocultar-texto reexibir-texto; do
@@ -783,7 +807,7 @@ else:
   psql_cmd -c "insert into privado.revisao_de_foto (id, usuario_id, origem, pedida_em) values ('$nada', '$ALVO_ID', 'suporte', now())" >/dev/null
   saida=$(moderar_local foto-respondida "$nada" "2027-01-10 10:00" "$OPERADOR_ID" 2>&1 || true)
   grep -qF "▸ Pedido de foto de Alvo Teste Operacao · alvo-$RAND_SFX@frila.test" <<<"$saida" || falhou "moderar.sh foto-respondida: não disse de quem é o pedido" "$saida"
-  psql_cmd -c "set privado.retencao = 'on'; delete from privado.revisao_de_foto where id = '$nada'; delete from public.ocorrencia where id in ('$pela_vaga', '$pelo_turno', '$so_casa', '$de_conta'); delete from public.turno where posicao_id = '$pos'; delete from public.posicao where id = '$pos';" >/dev/null
+  psql_cmd -c "set privado.retencao = 'on'; delete from privado.revisao_de_foto where id = '$nada'; delete from public.ocorrencia where id in ('$pela_vaga', '$pelo_turno', '$so_casa', '$de_conta', '$prof_turno', '$prof_chamada'); delete from public.turno where posicao_id = '$pos'; delete from public.posicao where id = '$pos';" >/dev/null
   echo "  ✓ moderar.sh: antes de perguntar mostra o alvo, e id que não existe é recusado ali"
 
   # Os números da prévia são os desta conta: quem publicou é a única pessoa da casa, que tem uma vaga futura. Nada fica gravado.
@@ -866,6 +890,8 @@ else:
       insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id, separada_em) values ('$id', '$VAGA_ID', $3);" >/dev/null
     for comando in ocultar ocultar-texto; do
       saida=$(moderar_local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1) || falhou "moderar.sh $comando com $nome falhou" "$saida"
+      grep -qF "Continuam abertas" <<<"$saida" && grep -qF "caso com caminho próprio" <<<"$saida" && ! grep -qF "$id" <<<"$saida" \
+        || falhou "moderar.sh $comando com $nome: o caso de caminho próprio tem de aparecer aberto, e sem protocolo" "$saida"
       grep -qF "NÃO avise a casa: siga o caminho próprio deste caso" <<<"$saida" && ! grep -qE 'Modelo C|Conta sintética|relato sintetico' <<<"$saida" \
         || falhou "moderar.sh $comando com $nome: sugeriu avisar a casa, ou disse de quem veio" "$saida"
     done
@@ -876,6 +902,72 @@ else:
   caso_proprio "caso separado" golpe "now()"
   caso_proprio "violência contra a mulher" violencia_mulher null
   echo "  ✓ moderar.sh ocultar: com caso que tem caminho próprio, manda não avisar a casa"
+
+  # ── Teste 6f: ocultar não encerra; o que a equipe lê depois ─────────────────
+  # O alvo desistiu de um turno e denunciou a casa em seguida: a falta fica suspensa enquanto a denúncia estiver aberta.
+  pos=$(uuid_gen) turno=$(uuid_gen) com_falta=$(uuid_gen)
+  psql_cmd -c "
+    insert into public.posicao (id, vaga_id, estado, profissional_id, confirmado_em, inicio_em, fim_em, falta)
+      select '$pos', v.id, 'cancelada', '$PROF_ID', now(), v.inicio_em, v.fim_em, true from public.vaga v where v.id = '$VAGA_ID';
+    insert into public.turno (id, posicao_id, valor_acordado_centavos) values ('$turno', '$pos', 15000);
+    insert into public.ocorrencia (tipo, autor_id, posicao_id, motivo, criada_em) values ('cancelamento', '$ALVO_ID', '$pos', 'Motivo sintetico', now());
+    insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, turno_id, motivo, relato)
+      values ('$com_falta', 'denuncia', '$ALVO_ID', '$ESTAB_ID', '$turno', 'assedio', 'relato sintetico que nao sai na lista');
+  " >/dev/null
+  estado_da_denuncia() { psql_cmd -tAc "select (resolvido_em is null and resultado is null)::text from public.ocorrencia where id = '$com_falta'"; }
+  for comando in ocultar ocultar-texto; do
+    saida=$(moderar_local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1) || falhou "moderar.sh $comando com denúncia aberta falhou" "$saida"
+    grep -qF "Continuam abertas. Decida cada uma: encerrar <protocolo> <operador> <justificativa>" <<<"$saida" \
+      && grep -qE "^  $com_falta · assedio · tratar até [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}" <<<"$saida" \
+      || falhou "moderar.sh $comando: não listou a denúncia aberta com protocolo, motivo e prazo" "$saida"
+    ! grep -qE 'Alvo Teste|alvo-|relato sintetico|voltaram a contar|voltar a contar' <<<"$saida" \
+      || falhou "moderar.sh $comando: disse quem denunciou, ou anunciou falta que volta" "$saida"
+    [ "$(estado_da_denuncia)" = true ] || falhou "moderar.sh $comando encerrou a denúncia" "$saida"
+  done
+  # A recusa da má-fé diz por quê. A denúncia precisa estar encerrada, e a chave das urgentes ligada.
+  ligada=$(psql_cmd -tAc "select ligada::text from privado.denuncia_urgente_chave where unica")
+  aviso="encerrar a denúncia $com_falta faz voltar a contar uma falta"
+  # O passo da CI que roda este teste não tem deno. Aqui basta que o script entregue à prévia um JSON inteiro.
+  mkdir "$PASTA_DO_BANCO/sem_deno"
+  cat > "$PASTA_DO_BANCO/sem_deno/deno" <<'STUB'
+#!/bin/sh
+case "$*" in *' regras') exit 0 ;; esac
+exec python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin), ensure_ascii=False))'
+STUB
+  chmod +x "$PASTA_DO_BANCO/sem_deno/deno"
+  com_previa_de_teste() { PATH="$PASTA_DO_BANCO/sem_deno:$PATH" moderar_local "$@"; }
+  # Os outros três comandos que encerram avisam antes também, e nenhum diz a posição, que é de quem denunciou. A lista de
+  # protocolos avisa o que segura falta, mesmo que não seja o primeiro.
+  for comando in retirar manter fora; do
+    saida=$(com_previa_de_teste "$comando" "$OC_DENUNCIA,$com_falta" "$OPERADOR_ID" "Motivo sintetico da decisao" 2>&1 || true)
+    grep -qF "$aviso" <<<"$saida" && ! grep -qF "$pos" <<<"$saida" && ! grep -qF "a denúncia $OC_DENUNCIA faz voltar" <<<"$saida" \
+      && [ "$(estado_da_denuncia)" = true ] || falhou "moderar.sh $comando: não avisou da falta antes, disse a posição, ou encerrou sem CONFIRMO" "$saida"
+  done
+  # Antes da pergunta: quem não digita o nome do serviço já leu o aviso, e nada muda.
+  saida=$(no_terminal nao ensaio_local encerrar "$com_falta" "$OPERADOR_ID" "Analisada, caso sintetico") && falhou "moderar.sh encerrar sem o nome saiu como sucesso" "$saida"
+  antes=${saida%%Isto muda dados*}
+  [ "$antes" != "$saida" ] && grep -qF "$aviso" <<<"$antes" && [ "$(estado_da_denuncia)" = true ] \
+    || falhou "moderar.sh encerrar: o aviso da falta não saiu antes da pergunta" "$saida"
+  saida=$(moderar_local encerrar "$com_falta" "$OPERADOR_ID" "Analisada, caso sintetico" 2>&1) || falhou "moderar.sh encerrar falhou" "$saida"
+  grep -qF "$aviso" <<<"$saida" && ! grep -qF "$pos" <<<"$saida" && [ "$(estado_da_denuncia)" = false ] \
+    || falhou "moderar.sh encerrar: não avisou da falta, disse a posição, ou não encerrou" "$saida"
+  saida=$(moderar_local encerrar "$com_falta" "$OPERADOR_ID" "Analisada, caso sintetico" 2>&1) || falhou "moderar.sh encerrar de novo falhou" "$saida"
+  ! grep -qF "voltar a contar" <<<"$saida" || falhou "moderar.sh encerrar de denúncia já encerrada avisou de falta" "$saida"
+  psql_cmd -c "update privado.denuncia_urgente_chave set ligada = true where unica" >/dev/null
+  saida=$(moderar_local ma-fe "$com_falta" "$OPERADOR_ID" "O relato descreve um fato que nao aconteceu" 2>&1) && falhou "moderar.sh ma-fe com a vaga oculta saiu como sucesso" "$saida"
+  grep -qF "o texto ou a vaga dessa denúncia está fora do ar" <<<"$saida" || falhou "moderar.sh ma-fe: a recusa não disse por quê" "$saida"
+  moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir antes da má-fé falhou"
+  moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto antes da má-fé falhou"
+  # Reexibida, o primeiro passo mostra o texto que vai à pessoa; sem CONFIRMO, nada é gravado.
+  saida=$(com_previa_de_teste ma-fe "$com_falta" "$OPERADOR_ID" "O relato descreve um fato que nao aconteceu" 2>&1) && falhou "moderar.sh ma-fe sem CONFIRMO saiu como sucesso" "$saida"
+  grep -qF "O relato descreve um fato que nao aconteceu" <<<"$saida" && grep -qF "digite CONFIRMO" <<<"$saida" \
+    && [ "$(psql_cmd -tAc "select count(*) from privado.denuncia_detalhe where ocorrencia_id = '$com_falta' and ma_fe_em is not null")" = 0 ] \
+    || falhou "moderar.sh ma-fe: reexibida a vaga, não mostrou o texto para confirmar, ou gravou sem CONFIRMO" "$saida"
+  psql_cmd -c "update privado.denuncia_urgente_chave set ligada = $ligada where unica;
+    set privado.retencao = 'on';
+    delete from public.ocorrencia where id = '$com_falta' or posicao_id = '$pos' or motivo like 'Encerramento da denúncia $com_falta%';
+    delete from public.turno where id = '$turno'; delete from public.posicao where id = '$pos';" >/dev/null
+  echo "  ✓ moderar.sh: ocultar não encerra e lista as abertas; encerrar avisa da falta; má-fé recusada com a vaga oculta"
 
   for estado_da_vaga in cancelada preenchida; do
     moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes de reexibir $estado_da_vaga falhou"

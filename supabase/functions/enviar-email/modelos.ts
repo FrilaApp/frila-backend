@@ -24,6 +24,10 @@ export interface DadosDaOcorrencia {
   criada_em: string;
   prazo_resposta_ate: string;
   alvo_tipo?: string | null;
+  // Só na denúncia contra a casa, e só no e-mail da equipe: a vaga do caso, ou a casa onde procurá-la. Contra um profissional
+  // não vem, porque a casa da vaga é quem denunciou.
+  vaga?: { id: string; funcao: string; inicio_em: string; casa: string };
+  casa_id?: string;
   // Só na denúncia de motivo com prazo em lei (0.2.139), ou de foto de perfil com o esconder ligado: até quando decidir, e se o conteúdo já
   // saiu do ar.
   decidir_ate?: string;
@@ -113,6 +117,15 @@ function horasDoPrazoEmLei(d: DadosDaOcorrencia): number | null {
   return Number.isFinite(horas) ? horas : null;
 }
 
+function linhasDaVaga(d: DadosDaOcorrencia): string[] {
+  if (d.vaga) {
+    // O nome da casa é texto dela: numa linha só, para não se passar por outra linha do e-mail.
+    const casa = d.vaga.casa.replace(/\s+/g, " ").trim();
+    return [`Vaga: ${d.vaga.funcao} · ${formatarInstante(d.vaga.inicio_em)} · casa ${casa}`, `Id da vaga: ${d.vaga.id}`];
+  }
+  return d.casa_id ? ["Não ligada a uma vaga.", `Vagas da casa: ./scripts/moderar.sh <banco> vagas ${d.casa_id}`] : [];
+}
+
 const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurídico e o Cauê.";
 
 // Fora dos motivos com prazo em lei, o prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que
@@ -143,6 +156,7 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
       `Protocolo: ${d.ocorrencia_id}`,
       `Categoria: ${categoria(d.motivo)}`,
       `Aberta em: ${formatarInstante(d.criada_em)} (horário de Brasília)`,
+      ...linhasDaVaga(d),
       ...(dependeDaFoto
         ? [
           `Prazo: com foto, até 24 horas da abertura (${limite}); sem foto, até 5 dias úteis`,

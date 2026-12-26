@@ -204,8 +204,8 @@ select is(
   'alerta contestacao_vencida registrado em privado.alerta_emitido para contestação vencida'
 );
 
--- ── Teste 4: operacao_moderar_conteudo('ocultar') fecha denúncia da vaga,
--- mas NÃO apaga denúncias de outras vagas do mesmo estabelecimento nem de perfil (Item 21c) ─────
+-- ── Teste 4: operacao_moderar_conteudo('ocultar') não encerra denúncia nenhuma,
+-- nem a da vaga, nem as de outras vagas do mesmo estabelecimento ou do perfil (20261225280000) ─────
 create temp table den_vaga as
 select
   gen_random_uuid() as den1_id,
@@ -265,9 +265,9 @@ select lives_ok(
 
 -- Denúncia 1 da vaga 1 foi fechada
 select is(
-  (select resolvido_em is not null from public.ocorrencia where id = (select den1_id from den_vaga)),
+  (select resolvido_em is null from public.ocorrencia where id = (select den1_id from den_vaga)),
   true,
-  'operacao_moderar_conteudo preenche resolvido_em da denúncia da vaga moderada'
+  'operacao_moderar_conteudo não encerra a denúncia da vaga moderada'
 );
 
 -- Denúncia 2 da vaga 2 do MESMO estabelecimento CONTINUA aberta
@@ -294,7 +294,7 @@ select is(
   'alerta moderacao_vencida continua disparando para denúncia vencida da outra vaga/perfil'
 );
 
--- ── Teste 5: operacao_moderar_texto fecha SÓ a denúncia da vaga moderada ───────
+-- ── Teste 5: operacao_moderar_texto também não encerra ─────────────────────────
 create temp table den_texto_vaga as
 select gen_random_uuid() as den_texto_id;
 
@@ -318,9 +318,9 @@ select lives_ok(
 );
 
 select is(
-  (select resolvido_em is not null from public.ocorrencia where id = (select den_texto_id from den_texto_vaga)),
+  (select resolvido_em is null from public.ocorrencia where id = (select den_texto_id from den_texto_vaga)),
   true,
-  'operacao_moderar_texto preenche resolvido_em da denúncia da vaga 1'
+  'operacao_moderar_texto não encerra a denúncia da vaga 1'
 );
 
 select is(

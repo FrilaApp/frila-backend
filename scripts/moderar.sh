@@ -54,10 +54,12 @@
 # observações não é motivo para cancelar o turno de ninguém.
 #
 # As duas gravam `ocorrencia` de `suporte` assinada pelo **operador**, e não pelo alvo. As
-# duas são reversíveis, e a reexibição devolve o texto inteiro.
+# duas são reversíveis, e a reexibição devolve o texto inteiro. Nenhuma encerra denúncia: ao ocultar, o script lista as abertas
+# daquela vaga, para decidir uma a uma.
 #
-# `encerrar` termina a análise que não pediu nenhuma dessas ações. Não avisa ninguém, e a falta que a denúncia
-# suspendia volta a contar. Para tirar a falta de vez, `privado.anular_falta`, que também encerra a denúncia.
+# `encerrar` termina a análise de uma denúncia, também a da vaga que a equipe ocultou. Não avisa ninguém, e a falta que a denúncia
+# suspendia volta a contar: o script diz antes, aqui e em `retirar`, `manter` e `fora`. Para tirar a falta de vez, `privado.anular_falta`, que
+# também encerra a denúncia.
 #
 # `retirar` e `manter` decidem o conteúdo de uma denúncia de imagem íntima ou de violência contra a mulher, e a foto de perfil denunciada
 # por qualquer motivo com o esconder ligado, e encerram a denúncia. O motivo vai por e-mail a
@@ -89,7 +91,7 @@
 # um caso que está separado, menos quando a gravada é `crianca`.
 #
 # `ma-fe` registra que uma pessoa da equipe reconheceu a má-fé de uma denúncia já analisada. Denúncia que não se confirmou, ou que se
-# repetiu, não é má-fé por isso. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sair do ar sozinha; imagem
+# repetiu, não é má-fé por isso, e a denúncia contra a casa cuja vaga está oculta ou sem o texto é recusada. Com duas em 90 dias, a foto denunciada por aquela conta por motivo comum deixa de sair do ar sozinha; imagem
 # íntima e violência contra a mulher continuam saindo. Não suspende a conta. `desfazer-ma-fe` volta atrás. O motivo vai por e-mail a quem
 # denunciou, que pode contestar: escreva para essa pessoa, sem citar quem foi denunciado. O script mostra o e-mail e pede a confirmação.
 #
@@ -234,7 +236,27 @@ sql_do_alvo() {
   left join public.estabelecimento e on e.id = r.estabelecimento_id left join public.usuario u on u.id = r.usuario_id where r.id = :'id'::uuid;" ;;
   esac
 }
+# Encerrar a denúncia faz voltar a contar a falta que ela suspendia: quem opera lê antes de confirmar. Sem a posição: ela é de quem denunciou.
+sql_da_falta() {
+  cat <<'SQL'
+select format('ATENÇÃO: encerrar a denúncia %s faz voltar a contar uma falta que ela suspendia. Se a falta não deve contar, anule com anular-falta.sql.', o.id)
+  from public.ocorrencia o
+  join public.turno t on t.id = o.turno_id
+  join public.posicao p on p.id = t.posicao_id and p.falta
+ cross join lateral privado.denuncia_que_suspende_falta(p.id) d
+ where o.id = :'id'::uuid and o.resolvido_em is null and d.ocorrencia_id = o.id;
+SQL
+}
+avisar_falta() { # <protocolo da denúncia>
+  local linha
+  linha=$(psql -qtA -v id="$1" <<<"$(sql_da_falta)")
+  [ -z "$linha" ] || printf '▸ %s\n' "$linha" >&2
+}
 case "$1" in
+  encerrar) avisar_falta "${2:?protocolo}" ;;
+  retirar|manter|fora)
+    IFS=, read -ra protocolos <<<"${2:?protocolo}"
+    for protocolo in "${protocolos[@]}"; do avisar_falta "${protocolo// /}"; done ;;
   ocultar|reexibir|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
   suspender|reativar) mostrar conta "${2:?usuario_id}" ;;
   foto-ver|foto-aprovar|foto-recusar) mostrar foto "${2:?midia}" ;;
@@ -261,14 +283,14 @@ lista() {
   fi
 }
 
-# Roda o SQL (pela entrada) e devolve a linha marcada com `=> `, que é a resposta para quem opera. Os avisos do banco podem
+# Roda o SQL (pela entrada) e devolve as linhas marcadas com `=> `, que são a resposta para quem opera. Os avisos do banco podem
 # chegar antes ou depois dela (vêm pela saída de erro), e são repassados. Recusa do banco sai em português.
 rodar() {
   local saida resposta
   if ! saida=$(psql -qtA "$@" 2>&1); then recusa_do_banco "$saida"; return 1; fi
   grep -v '^=> ' <<<"$saida" >&2 || true
   resposta=$(grep '^=> ' <<<"$saida") || { echo "O banco não respondeu o que era esperado. Confira antes de repetir." >&2; return 1; }
-  printf '%s\n' "${resposta#=> }"
+  sed 's/^=> //' <<<"$resposta"
 }
 recusa_do_banco() {
   local codigo detalhe porque
@@ -279,6 +301,9 @@ recusa_do_banco() {
     sem_permissao/*) porque='a conta de operador não pode fazer isto: precisa estar ativa, na lista da equipe, e não ser o alvo.' ;;
     */vaga_nao_ocultada) porque='a vaga não foi ocultada pela equipe: não há o que reexibir.' ;;
     */texto_nao_ocultado) porque='o texto não foi ocultado pela equipe: não há o que reexibir.' ;;
+    denuncia_confirmada/vaga_oculta) porque='o texto ou a vaga dessa denúncia está fora do ar.' ;;
+    denuncia_confirmada/*) porque='a equipe agiu por causa desta denúncia (retirou o conteúdo, ocultou ou anulou a falta): ela se confirmou.' ;;
+    denuncia_aberta/*) porque='a denúncia ainda está aberta: a má-fé só vale depois da análise.' ;;
     */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
     conteudo_em_denuncia/*) porque='o texto está fora do ar por uma denúncia ainda sem decisão: decida a denúncia primeiro.' ;;
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
@@ -322,9 +347,21 @@ select '=> ' || case
            || case when caminho_proprio then 'NÃO avise a casa: siga o caminho próprio deste caso, e confira o caso antes de classificar (equipe-frila.md, 5.3 e 7).'
                    else format('Próximo passo: classifique a retirada (regra <ocorrência> <operador> <regra>) e envie o Modelo %s (equipe-frila.md, 7).',
                                case when j ? 'texto_oculto' then 'C2' else 'C1' end) end
-           || case when j ? 'faltas_que_voltam_a_contar' then
-                (select format(' ATENÇÃO: %s falta(s) voltaram a contar; decida se anula (anular-falta.sql), posição: %s.', count(*), string_agg(f ->> 'posicao_id', ', '))
-                   from jsonb_array_elements(j -> 'faltas_que_voltam_a_contar') f) else '' end
+           -- Ocultar não encerra nada: as abertas desta vaga ficam à vista, para decidir uma a uma. O caso de caminho próprio aparece sem protocolo.
+           -- Só as contra a casa: a da casa contra um profissional, ao lado desta vaga, diria em `pendentes` qual casa denunciou.
+           || coalesce((select E'\n=> Continuam abertas. Decida cada uma: encerrar <protocolo> <operador> <justificativa>'
+                               || string_agg(E'\n=>   ' || case when privado.denuncia_separada(o.id) or privado.motivo_urgente(o.motivo) or d.parece_menor in ('sim', 'nao_sei')
+                                                              or privado.aviso_segurado(d.escondido_id) or privado.denuncia_espera_decisao(o.id) then 'caso com caminho próprio'
+                                      else format('%s · %s · tratar até %s%s', o.id, o.motivo, to_char(p.tratar_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'),
+                                                  case when p.vencida then ' (VENCIDA)' else '' end) end, '' order by o.criada_em, o.id)
+                          from public.ocorrencia o
+                          join privado.moderacao_pendente('24 hours') p on p.ocorrencia_id = o.id
+                          left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+                         where o.estabelecimento_id is not null
+                           and coalesce(d.vaga_id,
+                                 (select q.vaga_id from public.turno t join public.posicao q on q.id = t.posicao_id where t.id = o.turno_id),
+                                 (select c.vaga_id from public.chamada c where c.id = o.chamada_id)) = :'vaga'::uuid
+                        having count(*) > 0), '')
          else
            case when j ? 'texto_oculto' then 'Texto de volta.' else 'A vaga deixou de estar oculta.' end
            || case when not j ? 'texto_oculto' and exists (select 1 from public.vaga v where v.id = :'vaga'::uuid and v.estado = 'publicada' and v.inicio_em > privado.agora())
@@ -395,7 +432,9 @@ select p.ocorrencia_id          as protocolo,
        to_char(p.tratar_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as tratar_ate,
        case when p.vencida then 'VENCIDA' else 'no prazo' end as prazo,
        p.motivo,
-       case when v.id is not null then format('%s · %s · %s · casa %s', v.id, f.nome, to_char(v.inicio_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'), ev.nome)
+       -- Contra um profissional, a casa da vaga é quem denunciou: a coluna diz só de onde veio.
+       case when o.usuario_id is not null then case when o.turno_id is not null then 'de um turno' when o.chamada_id is not null then 'de uma chamada' else 'não ligada a uma vaga' end
+            when v.id is not null then format('%s · %s · %s · casa %s', v.id, f.nome, to_char(v.inicio_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'), ev.nome)
             when e.id is not null then format('não ligada a uma vaga · casa %s, %s vaga(s) publicada(s) ou futura(s): ./scripts/moderar.sh %s vagas %s', e.nome,
                    (select count(*) from public.vaga x where x.estabelecimento_id = e.id and (x.estado = 'publicada' or x.inicio_em > privado.agora())), :'banco', e.id)
             else 'não ligada a uma vaga' end as vaga,
@@ -587,11 +626,12 @@ SQL
   ma-fe|desfazer-ma-fe)
     acao="$1"
     ma_fe() {
-      psql -tA -v denuncia="${1:?protocolo}" -v operador="${2:?operador}" -v motivo="$3" -v acao="$acao" -v codigo="$4" <<'SQL'
-select jsonb_pretty(privado.operacao_reconhecer_ma_fe(:'denuncia'::uuid, :'motivo', :'operador'::uuid, :'acao' = 'ma-fe', nullif(:'codigo', '')));
+      rodar -v denuncia="${1:?protocolo}" -v operador="${2:?operador}" -v motivo="$3" -v acao="$acao" -v codigo="$4" <<'SQL'
+select privado.operacao_reconhecer_ma_fe(:'denuncia'::uuid, :'motivo', :'operador'::uuid, :'acao' = 'ma-fe', nullif(:'codigo', '')) as r \gset
+select '=> ' || replace(jsonb_pretty(:'r'::jsonb), E'\n', E'\n=> ');
 SQL
     }
-    previa=$(ma_fe "${2:-}" "${3:-}" "${*:4}" "")
+    previa=$(ma_fe "${2:-}" "${3:-}" "${*:4}" "") || exit 1
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"

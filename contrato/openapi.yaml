@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.148
+  version: 0.2.149
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,9 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.149, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`denunciar`, `vaga_id`:** é a vaga a partir da qual se denuncia, em qualquer motivo, e vale sozinha, sem `conteudo`.
 
     **Versão 0.2.148, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`MeusDados.revisoes_de_foto`, `motivo`:** a foto de estabelecimento recusada por não mostrar o que devia sai com frase própria:
@@ -6894,7 +6897,7 @@ paths:
                   description: 0.2.139. O que se denuncia. Obrigatório em `conteudo_intimo` e `violencia_mulher`; opcional nos outros.
                   $ref: '#/components/schemas/ConteudoDenunciado'
                 vaga_id:
-                  description: 0.2.139. A vaga cujo texto se denuncia. Tem de ser da casa denunciada.
+                  description: 0.2.139. A vaga a partir da qual se denuncia; tem de ser da casa denunciada. Vale sozinha, sem `conteudo` (0.2.149).
                   $ref: '#/components/schemas/Uuid'
                 papel:
                   description: 0.2.139. Quem avisa. Obrigatório em `conteudo_intimo`; opcional em `violencia_mulher`, e a tela pergunta (0.2.141).
