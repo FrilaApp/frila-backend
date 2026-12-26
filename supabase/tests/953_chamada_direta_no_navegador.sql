@@ -19,7 +19,12 @@ create function pg_temp.garcom() returns uuid language sql stable as $$ select i
 create function pg_temp.como(conta int, sql text) returns jsonb language plpgsql as $$
 declare r jsonb; msg text;
 begin
-  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(conta), 'role', 'authenticated')::text, true);
+  -- A sessão que o registro de aparelho confere. O id dela é o da conta.
+  if sql like '%registrar_dispositivo%' then
+    insert into auth.sessions (id, user_id, created_at, updated_at)
+    select u.id, u.id, now(), now() from auth.users u where u.id = pg_temp.id(conta) on conflict (id) do nothing;
+  end if;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(conta), 'role', 'authenticated', 'session_id', pg_temp.id(conta))::text, true);
   execute 'set local role authenticated';
   begin
     execute sql into r;

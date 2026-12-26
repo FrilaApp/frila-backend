@@ -35,9 +35,19 @@ create function pg_temp.como(conta uuid, sql text) returns jsonb
 language plpgsql as $$
 declare r jsonb;
 begin
+  -- A sessão que o registro de aparelho confere. O id dela é o da conta. Esta suíte cria a conta só em public.usuario, e a
+  -- sessão precisa da linha dela no Auth.
+  if sql like '%registrar_dispositivo%' then
+    insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+    values ('00000000-0000-0000-0000-000000000000', conta, 'authenticated', 'authenticated', conta || '@auth.invalid',
+            now(), now(), false, false)
+    on conflict (id) do nothing;
+    insert into auth.sessions (id, user_id, created_at, updated_at)
+    select u.id, u.id, now(), now() from auth.users u where u.id = conta on conflict (id) do nothing;
+  end if;
   execute 'set local role authenticated';
   execute format('set local request.jwt.claims = %L',
-                 json_build_object('sub', conta, 'role', 'authenticated')::text);
+                 json_build_object('sub', conta, 'role', 'authenticated', 'session_id', conta)::text);
   execute sql into r;
   reset role;
   execute 'reset request.jwt.claims';
