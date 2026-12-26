@@ -1,22 +1,31 @@
 -- 1014_sair_de_todos_tira_os_avisos.sql
 --
--- "Sair de todos os dispositivos" tira a conta da lista de avisos (20261225320000). Ids próprios (`e1014000`); só dados sintéticos.
+-- "Sair de todos os dispositivos" tira a conta da lista de avisos, e o registro de aparelho exige a sessão de quem chama aberta
+-- (20261225320000). A sessão antiga e a nova têm ids diferentes. Ids próprios (`e1014000`); só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2026-12-28 12:00:00+00', true);
 
-select plan(10);
+select plan(17);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('e1014000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
--- Entra e registra o aparelho, como o app faz.
-create function pg_temp.registrar(n int, aparelho text) returns void language plpgsql as $$
+-- Registra o aparelho como o app faz, com o token da sessão `sessao`. Devolve 'ok' ou o código da recusa.
+create function pg_temp.registrar(n int, aparelho text, sessao int) returns text language plpgsql as $$
+declare r text := 'ok'; msg text;
 begin
-  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(n), 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims',
+    jsonb_strip_nulls(jsonb_build_object('sub', pg_temp.id(n), 'role', 'authenticated', 'session_id', pg_temp.id(sessao)))::text, true);
   execute 'set local role authenticated';
-  perform public.registrar_dispositivo('token-de-faz-de-conta-' || aparelho, 'ios', '1.3.0');
+  begin
+    perform public.registrar_dispositivo('token-de-faz-de-conta-' || aparelho, 'ios', '1.3.0');
+  exception when sqlstate 'PGRST' then
+    get stacked diagnostics msg = message_text;
+    r := msg::jsonb ->> 'code';
+  end;
   execute 'reset role';
   perform set_config('request.jwt.claims', '', true);
+  return r;
 end $$;
 -- Para quantos aparelhos vai o que está na fila de avisos da conta.
 create function pg_temp.destinos(n int) returns int language sql as
@@ -37,9 +46,9 @@ select pg_temp.id(100 + n), pg_temp.id(n), now(), now() from generate_series(1, 
 insert into privado.dispositivos_confiaveis (usuario_id, token_hash, plataforma, expira_em)
 select pg_temp.id(n), 'resumo-de-faz-de-conta-' || n, 'ios', privado.agora() + interval '30 days' from generate_series(1, 2) n;
 
-select pg_temp.registrar(1, 'um-da-conta-a');
-select pg_temp.registrar(1, 'dois-da-conta-a');
-select pg_temp.registrar(2, 'um-da-conta-b');
+select pg_temp.registrar(1, 'um-da-conta-a', 101);
+select pg_temp.registrar(1, 'dois-da-conta-a', 101);
+select pg_temp.registrar(2, 'um-da-conta-b', 102);
 select privado.notificar(pg_temp.id(1), 'reativacao'::public.tipo_notificacao, pg_temp.id(201), '{}'::jsonb);
 
 select is(pg_temp.aparelhos(1) || ' ' || pg_temp.aparelhos(2), '2 1', 'A0: duas linhas numa conta, uma na outra');
@@ -52,13 +61,27 @@ select is((select count(*)::int from auth.sessions where user_id in (pg_temp.id(
   'A6: só as sessões da conta saem, como antes');
 select is(privado.revogar_todos_dispositivos(pg_temp.id(1)), 0, 'A7: repetir não muda nada');
 
--- Entrar de novo.
+-- O acesso de antes da saída ainda não venceu, mas a sessão dele não existe mais.
+select is(pg_temp.registrar(1, 'um-da-conta-a', 101), 'nao_autenticado', 'B1: o acesso antigo não registra o aparelho de novo');
+select is(pg_temp.aparelhos(1), 0, 'B2: e a conta segue sem aparelho');
+
+-- Entrar de novo: sessão nova.
 insert into auth.sessions (id, user_id, created_at, updated_at) values (pg_temp.id(111), pg_temp.id(1), now(), now());
-select pg_temp.registrar(1, 'um-da-conta-a');
-select is(pg_temp.aparelhos(1) || ' ' || pg_temp.destinos(1), '1 1', 'A8: entrar de novo registra o aparelho, e o aviso volta a ter destino');
+select is(pg_temp.registrar(1, 'um-da-conta-a', 111), 'ok', 'B3: a sessão nova registra');
+select is(pg_temp.aparelhos(1) || ' ' || pg_temp.destinos(1), '1 1', 'B4: e o aviso volta a ter destino');
+select is(pg_temp.registrar(1, 'um-da-conta-a', null), 'nao_autenticado', 'B5: token sem sessão não registra');
+select is(pg_temp.registrar(1, 'um-da-conta-a', 102), 'nao_autenticado', 'B6: nem com a sessão de outra conta');
+update auth.sessions set not_after = now() - interval '1 minute' where id = pg_temp.id(111);
+select is(pg_temp.registrar(1, 'tres-da-conta-a', 111), 'nao_autenticado', 'B7: nem com a sessão vencida');
+select ok((select position('for key share' in p.prosrc) > 0
+              and position('for key share' in p.prosrc) < position('insert into public.dispositivo' in p.prosrc)
+             from pg_proc p where p.oid = 'public.registrar_dispositivo(text,text,text)'::regprocedure),
+  'B8: a sessão é travada antes de gravar');
 select ok(not has_function_privilege('anon', 'privado.revogar_todos_dispositivos(uuid)', 'execute')
-          and not has_function_privilege('authenticated', 'privado.revogar_todos_dispositivos(uuid)', 'execute'),
-  'A9: nenhum cliente executa a função');
+          and not has_function_privilege('authenticated', 'privado.revogar_todos_dispositivos(uuid)', 'execute')
+          and not has_function_privilege('anon', 'public.registrar_dispositivo(text,text,text)', 'execute')
+          and has_function_privilege('authenticated', 'public.registrar_dispositivo(text,text,text)', 'execute'),
+  'B9: as permissões das duas funções são as de antes');
 
 select * from finish();
 rollback;
