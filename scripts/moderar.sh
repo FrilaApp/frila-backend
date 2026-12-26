@@ -745,8 +745,8 @@ SQL
     [ -n "${email:-}" ] || { echo "Faltou o e-mail." >&2; exit 2; }
     printf '%s' "$email" | base64 | tr -d '\n' | {
       read -r codificado || true
-      psql -tA <<SQL
-select jsonb_pretty(privado.equipe_conferir(convert_from(decode('$codificado', 'base64'), 'UTF8')));
+      psql -tA -v codificado="$codificado" <<'SQL'
+select jsonb_pretty(privado.equipe_conferir(convert_from(decode(:'codificado', 'base64'), 'UTF8')));
 SQL
     }
     ;;
@@ -754,8 +754,8 @@ SQL
     usuario="${2:?usuario_id}" operador="${3:?operador}" motivo="${*:4}"
     funcao=equipe_por
     [ "$1" = equipe-por ] || funcao=equipe_tirar
-    psql -tA -v usuario="$usuario" -v operador="$operador" -v motivo="$motivo" <<SQL
-select jsonb_pretty(privado.$funcao(:'usuario'::uuid, :'operador'::uuid, :'motivo'));
+    psql -tA -v funcao="$funcao" -v usuario="$usuario" -v operador="$operador" -v motivo="$motivo" <<'SQL'
+select jsonb_pretty(privado.:"funcao"(:'usuario'::uuid, :'operador'::uuid, :'motivo'));
 SQL
     ;;
 

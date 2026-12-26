@@ -175,7 +175,7 @@ begin
   -- quem falha nela está fora: saiu da conta ou trocou a senha (a sessão some do Auth), não confirmou o aparelho ou deve a senha.
   if p_conta is null or p_sessao is null or not privado.equipe_na_area(p_conta)
      or not exists (select 1 from auth.sessions s
-                     where s.id = p_sessao and s.user_id = p_conta and (s.not_after is null or s.not_after > now()))
+                     where s.id = p_sessao and s.user_id = p_conta and (s.not_after is null or s.not_after > privado.agora()))
      or not privado.sessao_tem_dispositivo_verificado(p_sessao, p_conta)
      or privado.usuario_precisa_definir_senha(p_conta, p_sessao) then
     return jsonb_build_object('status', 404, 'fora', true);
