@@ -17,7 +17,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2026-12-28 12:00:00+00', true);
 
-select plan(99);
+select plan(107);
 
 -- ── Ajudantes ─────────────────────────────────────────────────────────────────
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -351,6 +351,25 @@ select is(privado.equipe_tirar(pg_temp.id(3), pg_temp.id(9), 'saiu do time') ->>
 select ok((select com is null from privado.equipe_caso where ocorrencia_id = pg_temp.id(401)), 'K2: ninguém com o caso');
 select is(pg_temp.s(pg_temp.eq('equipe_fila', 3)), '404 fora', 'K3: a chamada seguinte é a de quem está fora');
 select ok((select saiu_em is not null from privado.equipe_area where usuario_id = pg_temp.id(3)), 'K4: a linha fica, com a saída');
+
+-- ── N. As restrições valem também para quem escreve direto na tabela ──────────
+select throws_ok($$ insert into privado.equipe_area (usuario_id, quem, posto_por, motivo_entrada) values (pg_temp.id(6), 'x', pg_temp.id(9), 'a') $$,
+  '23514', null, 'N1: entrada sem motivo de verdade');
+select throws_ok($$ update privado.equipe_area set saiu_em = privado.agora(), tirado_por = pg_temp.id(9), motivo_saida = 'a' where saiu_em is null $$,
+  '23514', null, 'N2: saída sem motivo de verdade');
+select throws_ok($$ update privado.equipe_area set saiu_em = privado.agora() where saiu_em is null $$,
+  '23514', null, 'N3: saída sem quem tirou');
+select throws_ok($$ insert into privado.equipe_area (usuario_id, quem, posto_por, motivo_entrada)
+  select usuario_id, quem, posto_por, 'de novo' from privado.equipe_area where saiu_em is null limit 1 $$,
+  '23505', null, 'N4: uma conta não fica duas vezes na lista');
+select throws_ok($$ insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.id(401), pg_temp.id(1), 'preguica') $$,
+  '23514', null, 'N5: passagem só pelos motivos da tela');
+select throws_ok($$ insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que, texto) values (pg_temp.id(401), pg_temp.id(1), 'outro', repeat('a', 501)) $$,
+  '23514', null, 'N6: texto da passagem até 500');
+select throws_ok($$ insert into privado.equipe_registro (usuario_id, quem, ocorrencia_id, acao) values (pg_temp.id(1), 'x', pg_temp.id(401), 'apagar') $$,
+  '23514', null, 'N7: registro só das ações que existem');
+select throws_ok($$ update privado.equipe_caso set assumido_em = null, parado_desde = null where com is not null $$,
+  '23514', null, 'N8: com quem está, desde quando');
 
 -- ── L. Rotina e permissões ────────────────────────────────────────────────────
 select ok(pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure) like '%equipe_apagar_vencidos%',
