@@ -104,7 +104,11 @@ case "$ARQUIVO_CIFRADO" in
   *.dump.age|*.dump.cms) mv "$tmp_restore/pacote" "$tmp_restore/banco.dump" ;;
   *) exit 1 ;;
 esac
+```
 
+Depois restaure, no mesmo terminal:
+
+```bash
 pg_restore --exit-on-error --single-transaction --no-owner \
   --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>&1
 if [[ -f "$tmp_restore/extensoes.sql" ]]; then
@@ -135,30 +139,55 @@ sem mostrar a linha:
 SEM_TRAVA="esquema.tabela:nome_da_trava" ARQUIVO_CIFRADO=… CHAVE_PRIVADA=… SAIDA=… ./scripts/restauracao-real.sh
 ```
 
-**À mão**, num destino novo e vazio (descarte o que falhou). Para achar o nome da trava, grave o erro num arquivo do
-temporário restrito e leia só o trecho dos nomes, porque as linhas seguintes trazem o conteúdo recusado:
+**À mão.** O bloco de restauração acima fecha o terminal e apaga a cópia aberta no primeiro erro (`set -e` e `trap`).
+Abra um terminal novo, **rode de novo o primeiro bloco, o de preparação** (decifrar e extrair, até o `esac`) e siga, um bloco
+de cada vez.
+
+1. Desligue a saída no primeiro erro, repita a restauração inteira guardando o erro e confirme que é uma trava. O erro tem
+   linhas da cópia: não abra o arquivo nem cole em lugar nenhum; o comando mostra só os nomes.
 
 ```bash
+set +eu
 pg_restore --exit-on-error --single-transaction --no-owner \
-  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>"$tmp_restore/erro" || true
-grep -oE 'relation "[^"]+" violates check constraint "[^"]+"' "$tmp_restore/erro"
+  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>"$tmp_restore/erro"
+grep -m1 '^pg_restore: error: COPY failed for table' "$tmp_restore/erro" | grep -oE 'relation "[a-z_0-9]+" violates check constraint "[a-z_0-9]+"'
 ```
 
-Depois restaure em três seções, sem a trava enquanto os dados entram:
+**Só siga se aparecer a linha `relation "…" violates check constraint "…"`.** Sem ela o problema é outro: pare.
+
+2. Confirme que o destino continua vazio (a restauração inteira foi desfeita). Tem de sair `0`:
+
+```bash
+sql() { psql -X --no-password --set ON_ERROR_STOP=1 --dbname "$RESTORE_DB_URL" -Atc "$1"; }
+sql "select count(*) from pg_tables where schemaname in ('public', 'privado')"
+```
+
+3. Preencha com os nomes do passo 1 (o esquema quase sempre é `public` ou `privado`):
+
+```bash
+ESQUEMA=public
+TABELA=nome_da_tabela
+TRAVA=nome_da_trava
+```
+
+4. Restaure em três seções, sem a trava enquanto os dados entram. A definição que o banco devolve já vem com `CHECK (…)`:
+   ela volta inteira, uma vez, seguida de um só `not valid`.
 
 ```bash
 restaurar() { pg_restore --exit-on-error --single-transaction --no-owner --section="$1" \
-  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>&1; }
-sql() { psql -X --no-password --set ON_ERROR_STOP=1 --dbname "$RESTORE_DB_URL" -Atc "$1"; }
-
-restaurar pre-data
-# guarde a definição que sair daqui: é ela que volta no fim
-sql "select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'ESQUEMA.TABELA'::regclass and conname = 'TRAVA'"
-sql "alter table ESQUEMA.TABELA drop constraint TRAVA"
-restaurar data
-restaurar post-data
-sql "alter table ESQUEMA.TABELA add constraint TRAVA CHECK (…a definição guardada…) not valid"
+  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>"$tmp_restore/erro" || { echo "a seção $1 falhou"; return 1; }; }
+ALVO="\"$ESQUEMA\".\"$TABELA\""
+restaurar pre-data &&
+  definicao=$(sql "select pg_get_constraintdef(oid) from pg_constraint where contype = 'c' and conrelid = '$ALVO'::regclass and conname = '$TRAVA'") &&
+  [ -n "$definicao" ] &&
+  sql "alter table $ALVO drop constraint \"$TRAVA\"" &&
+  restaurar data &&
+  restaurar post-data &&
+  sql "alter table $ALVO add constraint \"$TRAVA\" ${definicao% NOT VALID} not valid" &&
+  echo "restaurado, com a trava de volta"
 ```
+
+**Só siga se sair `restaurado, com a trava de volta`.** Se não sair, descarte o destino e comece de novo.
 
 Siga para o suplemento (`extensoes.sql`) como no roteiro acima. A trava volta `not valid`: ela não confere as linhas que
 já vieram, mas continua valendo para o que for gravado depois, **inclusive um `update` na linha antiga**. Se o banco

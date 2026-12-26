@@ -51,8 +51,23 @@ agora() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 TEMPOS="$SAIDA/tempos.tsv"
 : > "$TEMPOS"
 marcar() { awk -v a="$2" -v b="$3" -v e="$1" 'BEGIN { printf "%s\t%.3f\n", e, b - a }' >> "$TEMPOS"; }
-# Erro de ferramenta sem dado: só as linhas de erro, cortadas, com valores entre aspas mascarados (menos nome de papel).
-erro_seguro() { grep -E 'error|ERROR' "$1" | sed -E '/role "/!s/"[^"]*"/"…"/g' | cut -c1-240 | head -8 >&2 || true; }
+# O texto de erro do pg_restore e do psql pode trazer linhas da cópia (uma linha de DETAIL com a palavra ERROR, por
+# exemplo). Nada dele é mostrado: só um diagnóstico fixo, pela classe do erro.
+classe_do_erro() {
+  local par
+  for par in 'violates check constraint|uma linha não passa numa trava check' \
+             'violates foreign key constraint|chave estrangeira sem a linha apontada' \
+             'violates unique constraint|valor repetido numa chave única' \
+             'violates not-null constraint|campo obrigatório vazio' \
+             'permission denied|falta permissão no destino' \
+             'already exists|o destino já tem o objeto (não está vazio)' \
+             'does not exist|falta um objeto ou um papel no destino' \
+             'No space left|sem espaço em disco'; do
+    if grep -qF "${par%%|*}" "$1"; then echo "${par#*|}"; return; fi
+  done
+  echo "erro não classificado"
+}
+sem_o_texto() { echo "ERRO: $1: $(classe_do_erro "$tmp/erro"). O texto do erro não é mostrado, porque pode trazer dados da cópia." >&2; }
 
 tmp=""
 criou_conteiner=0
@@ -151,15 +166,17 @@ restaurar() {
     "$@" /tmp/restauracao/banco.dump >/dev/null 2>"$tmp/erro" || falhou_o_restore
 }
 falhou_o_restore() {
-  local achado tabela trava esquema
-  echo "ERRO: pg_restore falhou:" >&2; erro_seguro "$tmp/erro"
-  # Só nomes de tabela e de trava: a linha recusada não é mostrada.
-  achado=$({ grep -oE 'relation "[a-z_0-9]+" violates check constraint "[a-z_0-9]+"' "$tmp/erro" || true; } | head -1)
-  if [ -n "$achado" ]; then
-    tabela=$(cut -d'"' -f2 <<<"$achado"); trava=$(cut -d'"' -f4 <<<"$achado")
+  local linha tabela trava esquema
+  sem_o_texto "pg_restore falhou"
+  # Só nomes de tabela e de trava, tirados da linha de erro do próprio pg_restore e conferidos contra a cópia.
+  linha=$({ grep -m1 -E '^pg_restore: error: COPY failed for table "[a-z_0-9]+": ERROR:  new row for relation "[a-z_0-9]+" violates check constraint "[a-z_0-9]+"$' "$tmp/erro" || true; })
+  if [ -n "$linha" ]; then
+    tabela=$(cut -d'"' -f4 <<<"$linha"); trava=$(cut -d'"' -f6 <<<"$linha")
     esquema=$(awk -v t="$tabela" '/ TABLE DATA / && $(NF-1) == t { print $(NF-2); exit }' "$tmp/toc")
-    echo "Uma linha da cópia não passa na trava $trava. Nada foi restaurado. Leia docs/BackupDoProd.md e, se for o caso," >&2
-    echo "rode de novo com SEM_TRAVA=\"${esquema:-esquema}.$tabela:$trava\"" >&2
+    if [ -n "$esquema" ] && grep -qE "CONSTRAINT $trava CHECK" < <(docker exec "$C" pg_restore --schema-only -f - /tmp/restauracao/banco.dump 2>/dev/null); then
+      echo "Uma linha da cópia não passa na trava $trava, da tabela $esquema.$tabela. Nada foi restaurado. Leia docs/BackupDoProd.md" >&2
+      echo "e, se for o caso, rode de novo com SEM_TRAVA=\"$esquema.$tabela:$trava\" (outras travas entram separadas por espaço)" >&2
+    fi
   fi
   exit 1
 }
@@ -168,25 +185,28 @@ if [ -z "${SEM_TRAVA:-}" ]; then
 else
   restaurar --section=pre-data
   recriar=""
-  for item in $SEM_TRAVA; do
+  read -r -a travas <<<"$SEM_TRAVA"   # separa por espaço, sem expandir * nem ?
+  for item in "${travas[@]}"; do
     tabela=${item%%:*}; trava=${item#*:}
     [[ "$tabela" =~ ^[a-z_0-9]+\.[a-z_0-9]+$ && "$trava" =~ ^[a-z_0-9]+$ ]] \
       || { echo "ERRO: SEM_TRAVA pede esquema.tabela:trava" >&2; exit 2; }
+    alvo="\"${tabela%%.*}\".\"${tabela#*.}\""
     definicao=$(psql_c -d "$BANCO" -At -c "select pg_get_constraintdef(oid) from pg_constraint
-      where contype = 'c' and conrelid = to_regclass('$tabela') and conname = '$trava'")
+      where contype = 'c' and conrelid = to_regclass('$alvo') and conname = '$trava'" 2>"$tmp/erro") \
+      || { sem_o_texto "não li a trava"; exit 1; }
     [ -n "$definicao" ] || { echo "ERRO: não há a trava check $trava em $tabela" >&2; exit 1; }
-    psql_c -d "$BANCO" -c "alter table $tabela drop constraint $trava" >/dev/null
-    recriar+="alter table $tabela add constraint $trava ${definicao% NOT VALID} not valid;"
+    psql_c -d "$BANCO" -c "alter table $alvo drop constraint \"$trava\"" >/dev/null 2>"$tmp/erro" || { sem_o_texto "não tirei a trava"; exit 1; }
+    recriar+="alter table $alvo add constraint \"$trava\" ${definicao% NOT VALID} not valid;"
   done
   restaurar --section=data
   restaurar --section=post-data
-  psql_c -d "$BANCO" --single-transaction -c "$recriar" >/dev/null
+  psql_c -d "$BANCO" --single-transaction -c "$recriar" >/dev/null 2>"$tmp/erro" || { sem_o_texto "não recriei a trava"; exit 1; }
   echo "travas recriadas sem conferir as linhas que já vieram (not valid): $SEM_TRAVA"
 fi
 t1=$(agora); marcar pg_restore "$t0" "$t1"
 t0=$(agora)
 psql_c -d "$BANCO" --single-transaction -f /tmp/restauracao/extensoes.sql >/dev/null 2>"$tmp/erro" \
-  || { echo "ERRO: suplemento falhou:" >&2; erro_seguro "$tmp/erro"; exit 1; }
+  || { sem_o_texto "suplemento falhou"; exit 1; }
 t1=$(agora); marcar suplemento "$t0" "$t1"
 docker exec "$C" rm -rf /tmp/restauracao
 T_FIM_RESTAURO=$(agora)
@@ -225,7 +245,7 @@ if [ -n "${PROD_DB_URL:-}" ]; then
     "select 'momento', to_char(now() at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"');" \
     "$CONSULTA" "commit;" > "$tmp/prod.sql"
   com_senha_da_url psql "$PG_URL_SEM_SENHA" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -f "$tmp/prod.sql" \
-    > "$tmp/prod.out" 2>"$tmp/erro" || { echo "ERRO: leitura do Prod falhou (a conexão não é mostrada)" >&2; erro_seguro "$tmp/erro"; exit 1; }
+    > "$tmp/prod.out" 2>"$tmp/erro" || { sem_o_texto "leitura do Prod falhou"; exit 1; }
   unset PG_SENHA PG_URL_SEM_SENHA
   echo "Prod lido (READ ONLY) em $(awk -F '\t' '$1 == "momento" { print $2 }' "$tmp/prod.out")"
   awk -F '\t' 'NF == 2 && $1 != "momento"' "$tmp/prod.out" | sort > "$SAIDA/contagem-prod.tsv"

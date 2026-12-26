@@ -19,12 +19,13 @@ until docker exec "$C" pg_isready -q -h localhost -U supabase_admin; do sleep 1;
 P() { docker exec -i "$C" psql -X -q -h localhost -U supabase_admin -v ON_ERROR_STOP=1 "$@"; }
 P -d postgres -c 'create database origem template template0'
 P -d origem >/dev/null <<'SQL'
-create table public.agenda_de_teste (id int primary key, ate date constraint agenda_de_teste_ate_check check (ate is null or ate >= current_date));
+create table public.agenda_de_teste (id int primary key, obs text, ate date constraint agenda_de_teste_ate_check check (ate is null or ate >= current_date));
 create table public.outra_de_teste (id int primary key);
 insert into public.outra_de_teste select generate_series(1, 5);
 -- o dia passou: a trava continua igual e validada no catálogo, e a linha ficou para trás
 alter table public.agenda_de_teste drop constraint agenda_de_teste_ate_check;
-insert into public.agenda_de_teste values (1, current_date - 1);
+-- o campo tem a palavra ERROR de propósito: nem assim a linha pode aparecer na saída
+insert into public.agenda_de_teste values (1, 'ERROR campo-inventado-9f3', current_date - 1);
 alter table public.agenda_de_teste add constraint agenda_de_teste_ate_check check (ate is null or ate >= current_date) not valid;
 update pg_constraint set convalidated = true where conname = 'agenda_de_teste_ate_check';
 SQL
@@ -35,11 +36,14 @@ tar -cf "$tmp/pacote.tar" -C "$tmp" formato.txt banco.dump extensoes.sql
 age -r "$destinatario" -o "$tmp/pacote.tar.age" "$tmp/pacote.tar"
 docker rm -f "$C" >/dev/null
 
-rodar() { ARQUIVO_CIFRADO="$tmp/pacote.tar.age" CHAVE_PRIVADA="$tmp/chave" SAIDA="$tmp/$1" ./scripts/restauracao-real.sh > "$tmp/$1.log" 2>&1; }
+SCRIPT="${SCRIPT:-./scripts/restauracao-real.sh}"
+rodar() { ARQUIVO_CIFRADO="$tmp/pacote.tar.age" CHAVE_PRIVADA="$tmp/chave" SAIDA="$tmp/$1" "$SCRIPT" > "$tmp/$1.log" 2>&1; }
 
 if SEM_TRAVA="" rodar sem; then falhar "sem SEM_TRAVA a restauração passou"; fi
 grep -q 'SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check"' "$tmp/sem.log" || { cat "$tmp/sem.log"; falhar "não disse como rodar de novo"; }
 echo "ok: sem SEM_TRAVA falha inteira e diz o nome da trava"
+if grep -q 'campo-inventado' "$tmp/sem.log"; then falhar "a saída mostrou o conteúdo da linha recusada"; fi
+echo "ok: a linha recusada não aparece na saída"
 
 SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check" rodar com || { cat "$tmp/com.log"; falhar "com SEM_TRAVA não restaurou"; }
 grep -q '^OK: restaurado igual ao pacote' "$tmp/com.log" || { cat "$tmp/com.log"; falhar "as contagens não bateram"; }
