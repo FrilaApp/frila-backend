@@ -28,7 +28,7 @@ set local frila.agendador_secret = 'segredo-de-teste';
 -- funcao levanta segredo_ausente, de proposito (RN14, cartao 86CC7PW3).
 select vault.create_secret('jwt-sintetico-da-matriz-786-com-mais-de-32-caracteres', 'storage_jwt_secret');
 
-select plan(290);
+select plan(293);
 
 -- 2. Censo rigoroso do catalogo de rotinas publicas
 select is(
@@ -36,8 +36,8 @@ select is(
    where p.pronamespace = 'public'::regnamespace
      and p.prosecdef = true
      and p.proname not in ('rls_auto_enable')),
-  80::bigint,
-  'censo de RPCs: schema public contem exatamente 80 RPCs expostas (com parar_de_procurar, 0.2.138, buscar_profissionais, 0.2.88, aceitar_termos, 0.2.90, publicar_escala, 0.2.96, vaga_publica, 0.2.100, membros_do_estabelecimento, 0.2.103, e estado_autenticacao, 0.2.112)'
+  81::bigint,
+  'censo de RPCs: schema public contem exatamente 81 RPCs expostas (inclui valores_para_comparar, 0.2.142, com parar_de_procurar, 0.2.138, buscar_profissionais, 0.2.88, aceitar_termos, 0.2.90, publicar_escala, 0.2.96, vaga_publica, 0.2.100, membros_do_estabelecimento, 0.2.103, e estado_autenticacao, 0.2.112)'
 );
 
 -- 3. Fixtures e contas representativas da matriz
@@ -545,6 +545,11 @@ select is(pg_temp.testar_autorizacao('anon', null, 'select public.parar_de_procu
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.parar_de_procurar(''78600000-0000-4000-8000-000000000100''::uuid)'), '422_PERFIL_INCOMPATIVEL', 'parar_de_procurar [profissional]: profissional toma 422 perfil_incompativel');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.parar_de_procurar(''78600000-0000-4000-8000-000000000100''::uuid)'), '404_NAO_ENCONTRADO', 'parar_de_procurar [outro contratante]: outro contratante toma 404 em vaga alheia');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.parar_de_procurar(''78600000-0000-4000-8000-000000000100''::uuid)'), 'PGRST_OUTRO:vaga_encerrada:HTTP_409', 'parar_de_procurar [dono]: dono passa da autorizacao e chega a regra (a vaga da matriz ja terminou)');
+
+-- --- valores_para_comparar ---
+select is(pg_temp.testar_autorizacao('anon', null, 'select public.valores_para_comparar()'), '42501_SEM_EXECUTE', 'valores_para_comparar [anon]: anon nao possui EXECUTE em valores_para_comparar');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.valores_para_comparar()'), 'AUTORIZADO', 'valores_para_comparar [contratante]: contratante le a tabela');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.valores_para_comparar()'), 'AUTORIZADO', 'valores_para_comparar [profissional]: profissional tambem le');
 
 -- --- republicar_posicoes_restantes ---
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.republicar_posicoes_restantes(''78600000-0000-4000-8000-000000000100''::uuid, gen_random_uuid())'), '42501_SEM_EXECUTE', 'republicar_posicoes_restantes [anon]: anon nao possui EXECUTE em republicar_posicoes_restantes');
