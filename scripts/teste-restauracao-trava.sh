@@ -34,6 +34,14 @@ alter table public.agenda_de_teste add constraint agenda_de_teste_ate_check chec
 update pg_constraint set convalidated = true where conname = 'agenda_de_teste_ate_check';
 SQL
 docker exec "$C" pg_dump -h localhost -U supabase_admin -d origem --format=custom > "$tmp/banco.dump"
+# uma segunda trava vencida, para o caso de ela só aparecer depois de a estrutura já estar no destino
+P -d origem >/dev/null <<'SQL'
+create table public.zz_de_teste (id int primary key, ate date);
+insert into public.zz_de_teste values (1, current_date - 1);
+alter table public.zz_de_teste add constraint zz_de_teste_ate_check check (ate >= current_date) not valid;
+update pg_constraint set convalidated = true where conname = 'zz_de_teste_ate_check';
+SQL
+docker exec "$C" pg_dump -h localhost -U supabase_admin -d origem --format=custom > "$tmp/duas.dump"
 : > "$tmp/extensoes.sql"
 echo frila-backup-v2 > "$tmp/formato.txt"
 tar -cf "$tmp/pacote.tar" -C "$tmp" formato.txt banco.dump extensoes.sql
@@ -68,16 +76,21 @@ limpar() { docker rm -f "$C" "$D" >/dev/null 2>&1 || true; rm -rf -- "${tmp:?}";
 empacotar() { local n=$1; cp "$2" "$tmp/banco.dump"; echo "$3" > "$tmp/extensoes.sql"
   tar -cf "$tmp/$n.tar" -C "$tmp" formato.txt banco.dump extensoes.sql; age -r "$destinatario" -o "$tmp/$n.tar.age" "$tmp/$n.tar"; }
 cp "$tmp/banco.dump" "$tmp/trava.dump"
-empacotar comum "$tmp/comum.dump" 'select 1;'; empacotar trava "$tmp/trava.dump" 'select 1;'
-empacotar suplemento "$tmp/comum.dump" 'insert into public.nao_existe values (1);'
+CAB="SET DateStyle = 'ISO'; SET IntervalStyle = 'postgres'; SET client_encoding = 'UTF8';"   # a 1ª linha do backup-logico.sh
+limpa_e_copia() { printf '%s\nTRUNCATE ONLY %s; COPY %s (%s) FROM stdin;\n%s\n\\.\n' "$CAB" "$1" "$1" "$2" "$3"; }
+empacotar comum "$tmp/comum.dump" "$CAB"; empacotar trava "$tmp/trava.dump" "$CAB"; empacotar duas "$tmp/duas.dump" "$CAB"
+empacotar suplemento "$tmp/comum.dump" "$(limpa_e_copia public.nao_existe x 1)"
+empacotar fila "$tmp/comum.dump" "$(limpa_e_copia pgmq.meta queue_name fila_de_teste)"
+empacotar solto "$tmp/comum.dump" "$CAB
+drop table public.agenda_de_teste;"
 docker run -d --name "$D" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$PW" "$IMAGEM" >/dev/null
 until grep -q 'init process complete' < <(docker logs "$D" 2>&1); do sleep 1; done
 until docker exec "$D" pg_isready -q -h localhost -U supabase_admin; do sleep 1; done
 porta=$(docker port "$D" 5432 | head -1); porta=${porta##*:}
-for b in d1 d2 d3 d4; do docker exec "$D" psql -X -q -h localhost -U supabase_admin -d postgres -c "create database $b template template0" >/dev/null; done
+for b in d1 d2 d3 d4 d5; do docker exec "$D" psql -X -q -h localhost -U supabase_admin -d postgres -c "create database $b template template0" >/dev/null; done
 destino() { # $1 pacote, $2 banco, $3 código esperado (0 ou outro), $4 trecho que tem de aparecer
   local codigo=0
-  RESTORE_DB_URL="postgresql://supabase_admin:${PW}@127.0.0.1:${porta}/$2" ARQUIVO_CIFRADO="$tmp/$1.tar.age" CHAVE_PRIVADA="$tmp/chave" \
+  DESTINO_DESCARTAVEL="${DESCARTAVEL-local}" RESTORE_DB_URL="postgresql://supabase_admin:${PW}@127.0.0.1:${porta}/$2" ARQUIVO_CIFRADO="$tmp/$1.tar.age" CHAVE_PRIVADA="$tmp/chave" \
     TMPDIR="$tmp/abertas" ./scripts/restaurar-em-destino.sh > "$tmp/destino.log" 2>&1 || codigo=$?
   { [ "$3" = 0 ] && [ "$codigo" = 0 ]; } || { [ "$3" != 0 ] && [ "$codigo" != 0 ] && ! grep -q '^OK: restaurado' "$tmp/destino.log"; } \
     || { cat "$tmp/destino.log"; falhar "$1 em $2: saiu $codigo"; }
@@ -91,8 +104,18 @@ destino trava d2 1 'SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check"
 SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check" destino trava d2 0 'OK: restaurado'
 destino suplemento d3 1 'o suplemento falhou'
 destino comum d1 1 'o destino não está vazio'
+SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check" destino duas d4 1 \
+  'SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check public.zz_de_teste:zz_de_teste_ate_check"'
+grep -q 'DESCARTE este destino' "$tmp/destino.log" || falhar "a segunda trava não mandou descartar o destino"
+DESCARTAVEL='' destino comum d5 1 'DESTINO_DESCARTAVEL'
+DESCARTAVEL=abcdefghijklmnopqrst destino comum d5 1 'não bate com a referência'
+destino solto d5 1 'não tem o formato'
+# um destino usado só numa tabela de extensão: nada em public nem em conta, só uma fila no pgmq
+docker exec "$D" psql -X -q -h localhost -U supabase_admin -d d5 -v ON_ERROR_STOP=1 -c 'create extension pgmq cascade' -c "select pgmq.create('fila_de_teste')" >/dev/null
+destino fila d5 1 'há linha em pgmq.meta'
+[ "$(docker exec "$D" psql -X -qAt -h localhost -U supabase_admin -d d5 -c "select count(*) from pgmq.meta")" = 1 ] || falhar "o destino recusado foi mexido"
 for ref in jcobftbhbqdikratzizz hbjkkcenbudiezmamiak; do
-  saida=$(RESTORE_DB_URL="postgresql://postgres.$ref:x@127.0.0.1:1/postgres" ARQUIVO_CIFRADO="$tmp/comum.tar.age" CHAVE_PRIVADA="$tmp/chave" ./scripts/restaurar-em-destino.sh 2>&1) && falhar "aceitou o projeto $ref"
+  saida=$(DESTINO_DESCARTAVEL="$ref" RESTORE_DB_URL="postgresql://postgres.$ref:x@127.0.0.1:1/postgres" ARQUIVO_CIFRADO="$tmp/comum.tar.age" CHAVE_PRIVADA="$tmp/chave" ./scripts/restaurar-em-destino.sh 2>&1) && falhar "aceitou o projeto $ref"
   grep -q 'projeto do time ou o de produção' <<<"$saida" || falhar "recusou o projeto por outro motivo"
 done
 echo "ok: recusa o projeto do time e o de produção antes de conectar"

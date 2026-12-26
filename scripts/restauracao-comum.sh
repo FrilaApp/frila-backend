@@ -31,8 +31,14 @@ restaurar_copia() {
   tabela=$(cut -d'"' -f4 <<<"$linha"); trava=$(cut -d'"' -f6 <<<"$linha")
   alvo=$(tabela_da_trava "$tabela" "$trava")
   if [ -n "$alvo" ]; then
-    echo "Uma linha da cópia não passa na trava $trava, da tabela $alvo. Nada foi restaurado. Leia docs/BackupDoProd.md" >&2
-    echo "e, se for o caso, rode de novo com SEM_TRAVA=\"$alvo:$trava\" (outras travas entram separadas por espaço)" >&2
+    echo "Uma linha da cópia não passa na trava $trava, da tabela $alvo. Leia docs/BackupDoProd.md." >&2
+    if [ -z "${escrito:-}" ]; then
+      echo "Nada foi restaurado. Se for o caso, rode de novo com SEM_TRAVA=\"$alvo:$trava\"" >&2
+    else
+      echo "A estrutura já foi gravada: DESCARTE este destino, crie outro e, se for o caso, rode com SEM_TRAVA=\"$SEM_TRAVA $alvo:$trava\"" >&2
+    fi
+  elif [ -n "${escrito:-}" ]; then
+    echo "A estrutura já foi gravada: descarte este destino antes de tentar de novo." >&2
   fi
   exit 1
 }
@@ -41,6 +47,7 @@ restaurar_com_travas() {
   local item tabela trava alvo definicao recriar="" travas
   if [ -z "${SEM_TRAVA:-}" ]; then restaurar_copia; return; fi
   restaurar_copia --section=pre-data
+  escrito=1   # daqui em diante o destino tem a estrutura: qualquer falha pede outro destino
   read -r -a travas <<<"$SEM_TRAVA"   # separa por espaço, sem expandir * nem ?
   for item in "${travas[@]}"; do
     tabela=${item%%:*}; trava=${item#*:}
