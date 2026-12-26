@@ -38,6 +38,7 @@ Qualquer `UPDATE` que altere múltiplas linhas de `public.vaga`, `public.posicao
 | `privado.fechar_turnos_e_vagas()` | Pré-trava `vaga (ORDER BY id, FOR NO KEY UPDATE)` antes de `UPDATE posicao` e `UPDATE vaga` | `20261117190000_residuos_ordem_de_travas.sql` (#565) | `scripts/corrida-chamada.sh` (25), `889`, `896` |
 | `privado.limpar_contas_anonimizadas(int)` | Pré-trava `vaga (ORDER BY id, FOR NO KEY UPDATE)` antes de `UPDATE vaga` | `20261117190000_residuos_ordem_de_travas.sql` (#565) | `scripts/corrida-chamada.sh` (27), `889`, `896` |
 | `public.cancelar_vaga(...)` | `vaga (FOR NO KEY UPDATE)` antes de cancelar `posicao` aberta | `20261117200000_cancelar_vaga_ordem_de_travas.sql` (#572) | `scripts/corrida-chamada.sh` (28–30), `890`, `896` |
+| `public.registrar_dispositivo(...)` e `privado.revogar_todos_dispositivos(uuid)` | registro: `auth.sessions` (a própria, `FOR KEY SHARE`) → `dispositivo`; saída: `dispositivos_confiaveis` → `sessoes_verificadas` → `auth.sessions` → `dispositivo` | `20261225320000_sair_de_todos_tira_os_avisos.sql` | `scripts/corrida-sair-de-todos.sh`, `1014` |
 | `privado.equipe_assumir`, `equipe_passar`, `equipe_mostrar_quem_denunciou` (área da equipe) | `equipe_sessao` (a própria) → `ocorrencia (FOR NO KEY UPDATE)`, a mesma linha que quem encerra trava → `equipe_caso (FOR UPDATE)`; `equipe_tirar`: `equipe_sessao` → `equipe_caso` | `20261225310000_area_da_equipe.sql` | `scripts/corrida-area-da-equipe.sh`, `896` |
 
 ---
