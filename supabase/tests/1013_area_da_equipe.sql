@@ -18,7 +18,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2026-12-28 12:00:00+00', true);
 
-select plan(125);
+select plan(127);
 
 -- ── Ajudantes ─────────────────────────────────────────────────────────────────
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -315,7 +315,11 @@ select is(pg_temp.entrar(3), '200', 'M14e: entra');
 select is(pg_temp.s(pg_temp.eq('equipe_caso_abrir', 3, jsonb_build_object('id', pg_temp.id(401)))), '404 nao_encontrado',
   'M14f: e o caso não existe para ela');
 update public.vaga set publicado_por = pg_temp.id(5) where id = pg_temp.id(301);
-delete from public.ocorrencia where id = pg_temp.id(407);
+update public.chamada set criada_por = pg_temp.id(3) where id = pg_temp.id(304);
+select ok(privado.equipe_e_parte(pg_temp.id(407), pg_temp.id(3)) and not privado.equipe_e_parte(pg_temp.id(401), pg_temp.id(3)),
+  'M14g: quem enviou a chamada é parte, mesmo fora da casa');
+update public.chamada set criada_por = pg_temp.id(5) where id = pg_temp.id(304);
+select ok(not privado.equipe_e_parte(pg_temp.id(407), pg_temp.id(3)), 'M14h: sem ter enviado nem publicado, não é');
 
 -- Contestação: quem suspendeu não decide.
 select privado.operacao_suspender_conta(pg_temp.id(6), 'Motivo de prova da suspensão', pg_temp.id(1));

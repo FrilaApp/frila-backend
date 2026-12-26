@@ -4,7 +4,7 @@
 -- Regras:
 -- - a lista é própria (não é privado.conta_equipe) e nasce vazia; quem entra e sai dela, por supabase/operacao;
 -- - cada chamada confere: lista, conta ativa e que não seja de demonstração, sessão ainda aberta no Auth, aparelho confirmado,
---   senha definida, código de menos de 12 h, chamada há menos de 30 min, termo da versão que vale, e se a pessoa é parte do caso;
+--   nenhuma senha pendente, código de menos de 12 h, chamada há menos de 30 min, termo da versão que vale, e se a pessoa é parte do caso;
 -- - relato, conteúdo e nomes só para quem está com o caso; e-mail, telefone, CPF, CNPJ, nascimento e endereço não saem nunca;
 -- - cada entrega de relato, de conteúdo ou do nome de quem denunciou fica num registro que a área não apaga, por 5 anos;
 -- - nenhuma recusa levanta exceção: a contagem de tentativas e o registro têm de sobreviver a ela.
@@ -380,8 +380,8 @@ language sql stable security definer set search_path to '' as $$
    where o.id = p_oc and o.tipo in ('denuncia', 'contestacao')
 $$;
 
--- Parte: quem denunciou, quem foi denunciado, quem é da equipe da casa envolvida (inclusive quem entrou nela depois) e quem
--- publicou a vaga da denúncia, do turno ou da chamada, mesmo que já tenha saído da casa.
+-- Parte: quem denunciou, quem foi denunciado, quem é da equipe da casa envolvida (inclusive quem entrou nela depois), quem
+-- publicou a vaga da denúncia, do turno ou da chamada e quem enviou a chamada, mesmo que já tenha saído da casa.
 create function privado.equipe_e_parte(p_oc uuid, p_conta uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select privado.tem_relacao_com_a_denuncia(p_oc, p_conta)
@@ -396,6 +396,8 @@ returns boolean language sql stable security definer set search_path to '' as $$
                           (select p.vaga_id from public.turno t join public.posicao p on p.id = t.posicao_id where t.id = o.turno_id),
                           (select c.vaga_id from public.chamada c where c.id = o.chamada_id)])
                   where o.id = p_oc and v.publicado_por = p_conta)
+      or exists (select 1 from public.ocorrencia o join public.chamada c on c.id = o.chamada_id
+                  where o.id = p_oc and c.criada_por = p_conta)
 $$;
 
 -- Para quem não pode ver, o caso não existe: parte, passado por conhecer alguém, ou separado.
