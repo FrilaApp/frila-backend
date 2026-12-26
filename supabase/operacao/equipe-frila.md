@@ -22,6 +22,7 @@ A caixa oficial (`suporte@frilabr.com`) e a fila de ocorrências do banco de dad
 | **Solicitação de dados do titular (LGPD)** | **Até 5 dias úteis** | LGPD art. 18 / RF25 |
 | **Suporte a partir do turno (via e-mail `suporte@frilabr.com`)** | **Até 5 dias úteis** | RF23 / UC14 / D1=C / Contrato 0.2.40 |
 | **Suporte geral e dúvidas** | **Até 5 dias úteis** | UC14 |
+| **Resposta por e-mail a quem denunciou** | **Até 5 dias úteis do registro da denúncia** | Política, Termos, Regras e Suporte |
 
 ### 1.1. Em qual banco, e como ligar
 
@@ -465,7 +466,7 @@ Toda denúncia registrada deve ser avaliada sob três critérios objetivos:
 - **Hipóteses:**
   - Divergência simples sobre execução de tarefa no turno, reclamação de atraso isolado (já tratado pelo motor de avaliação e comparecimento).
 - **Ação:**
-  - Registrar arquivamento na ocorrência e responder às partes orientando o uso das avaliações e suporte mútuo.
+  - Registrar arquivamento na ocorrência e responder só a quem denunciou, nunca às duas partes (modelo F2, seção 7).
 
 ---
 
@@ -644,7 +645,7 @@ O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art
 
 ## 7. Modelos Oficiais de Resposta por E-mail
 
-Ao responder às partes, use exclusivamente os modelos abaixo adaptando os campos entre colchetes. Mantenha tom formal, transparente e acolhedor.
+Ao responder, use exclusivamente os modelos abaixo adaptando os campos entre colchetes. Mantenha tom formal, transparente e acolhedor.
 
 ### Modelo A: Suspensão de Conta (Notificação ao Usuário Suspenso)
 
@@ -769,6 +770,84 @@ Recebemos seu pedido de suporte referente ao turno [Data/Função] sob o protoco
 Se precisar de novos esclarecimentos, basta responder a este e-mail mantendo o protocolo no assunto.
 
 Atenciosamente,
+Equipe Frila
+suporte@frilabr.com
+```
+
+### Modelos F: Resposta a quem denunciou
+
+**Quem responder e o que falta**
+```bash
+# As encerradas sem resposta, com o prazo de análise, o de resposta e o e-mail de quem denunciou
+./scripts/moderar.sh <banco> a-responder
+
+# Depois de enviar o e-mail, grave qual modelo foi (o script não manda nada)
+./scripts/moderar.sh <banco> respondida <protocolo> <uuid-do-operador> <F1|F2|F3|automatico_a_mao|sem_resposta_conta_excluida>
+```
+O banco guarda só a data, o modelo e quem registrou, sem cópia do e-mail, pelos mesmos 5 anos da denúncia. Quem denunciou vê as datas em "Exportar meus dados"; o nome de quem respondeu, nunca.
+
+**Como usar**
+- Responda **só a quem denunciou**, nunca às duas partes: escrever à outra parte revelaria a denúncia.
+- Conte o que houve com o conteúdo e com a falta de quem denunciou. Advertência, suspensão ou falta de outra pessoa, não.
+- Responda na mesma conversa, se houver. Sem conversa, o assunto é `[Frila] Protocolo PROTOCOLO`.
+- Em risco, assédio ou ameaça, ponha antes da assinatura, nos três: "Se você estiver em perigo, ligue 190."
+- **F3 não encerra o caso.** Mande dentro do prazo de análise e não adie medida de proteção. Sem retorno, use o F2 e troque "não encontrou descumprimento das regras do Frila" por "não encontrou informação suficiente para confirmar um descumprimento".
+- **Falta suspensa:** decida se ela será anulada **antes** de encerrar, porque encerrar faz a falta voltar a contar.
+- **Não use** se já saiu e-mail automático de decisão para a mesma denúncia, ou se ele ainda está na fila, nem em caso separado. O `a-responder` não lista esses.
+- **O e-mail automático não saiu** (decisão, "não está no Frila" ou má-fé que o provedor não entregou): o `a-responder` marca e mostra o texto. Mande esse texto, sem F1 nem F2, e registre `automatico_a_mao`. A falha também acende o alerta `falha_execucao_edge_function`.
+- **Conta suspensa:** responda com o mesmo texto. **Conta excluída:** decida o caso, mas não procure o e-mail em outro lugar. Só responda se a denúncia veio por e-mail e a conversa ainda está guardada, ou se a pessoa escrever. Sem isso, registre `sem_resposta_conta_excluida`.
+- **Passou do prazo:** confirme que uma pessoa analisou o caso (se não, analise) e acrescente, depois de "Olá, [Nome].": "Esta resposta passou do prazo, e pedimos desculpa pelo atraso." Os 5 dias úteis para discordar contam desse e-mail. Comece por risco, assédio e discriminação, que o `a-responder` já mostra primeiro.
+
+**F1, houve medida**
+```
+Olá, [Nome].
+
+Uma pessoa da equipe analisou a sua denúncia, PROTOCOLO, e tomou uma medida.
+
+[Só se a vaga foi oculta: A vaga que você apontou saiu da lista do Frila.]
+[Só se foi o texto: O texto que você apontou saiu da vaga.]
+[Só se a falta era de quem denunciou: A falta registrada para você nesse turno foi anulada.]
+
+Motivo: [uma frase, sem nome de ninguém e sem citar outra denúncia].
+
+Para proteger as pessoas envolvidas, não informamos se houve medida na conta de outra pessoa, nem qual.
+
+Se você discorda ou quer acrescentar algo, responda a este e-mail em até 5 dias úteis. Uma pessoa da equipe confere e responde em até 5 dias úteis.
+
+Equipe Frila
+suporte@frilabr.com
+```
+
+**F2, sem descumprimento**
+```
+Olá, [Nome].
+
+Uma pessoa da equipe analisou a sua denúncia, PROTOCOLO, e não encontrou descumprimento das regras do Frila. Por isso, ela foi encerrada sem medida.
+
+Motivo: [uma frase, sem nome de ninguém e sem citar outra denúncia].
+
+[Só se havia falta suspensa e ela não foi anulada: A falta registrada para você nesse turno, que não contava durante a análise, voltou a contar.]
+
+Isso não quer dizer que você agiu de má-fé. Se algo acontecer, você pode denunciar de novo.
+
+Se você discorda ou tem algo novo, responda a este e-mail em até 5 dias úteis. Uma pessoa da equipe confere e responde em até 5 dias úteis.
+
+Equipe Frila
+suporte@frilabr.com
+```
+
+**F3, faltou informação**
+```
+Olá, [Nome].
+
+Uma pessoa da equipe leu a sua denúncia, PROTOCOLO, mas faltam informações para decidir.
+
+Responda a este e-mail em até 5 dias úteis contando: [só o que falta: o que aconteceu, quando, em que vaga, turno ou parte do app]. Se tiver comprovante, pode mandar. Não mande imagem com nudez nem de criança ou adolescente.
+
+Depois da sua resposta, uma pessoa da equipe analisa e responde em até 5 dias úteis. Se você não responder, decidimos com o que temos e avisamos você.
+
+Não contamos à outra pessoa quem fez a denúncia.
+
 Equipe Frila
 suporte@frilabr.com
 ```

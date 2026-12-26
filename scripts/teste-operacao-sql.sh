@@ -474,6 +474,24 @@ echo "✓ Todos os 5 scripts de supabase/operacao/ foram testados com sucesso."
 if [ "${1:-}" != "--sem-mutar" ]; then
   falhou() { echo "✗ $1" >&2; printf '%s\n' "${2:-}" | sed 's/^/      /' >&2; exit 1; }
 
+  # Toda chamada do moderar.sh passa por aqui. Se sai com sucesso, a saída de erro só tem as linhas "▸" e os avisos do banco;
+  # em qualquer caso, nenhuma mensagem do shell. O que sobrar é cobrado no fim.
+  VIGIA=$(mktemp)
+  DO_SHELL='command not found|moderar\.sh: line [0-9]+|unbound variable|syntax error near'
+  ESPERADO='^(▸ |(psql:[^ ]+ )?(WARNING|NOTICE):  |DETAIL:  |CONTEXT:  |$)'
+  vigiar() {
+    local erro codigo=0
+    erro=$(mktemp)
+    "$@" 2>"$erro" || codigo=$?
+    if [ "$codigo" = 0 ]; then grep -vE "$ESPERADO" "$erro" >>"$VIGIA" || true
+    else grep -E "$DO_SHELL" "$erro" >>"$VIGIA" || true; fi
+    cat "$erro" >&2
+    rm -f "$erro"
+    return "$codigo"
+  }
+  # Sem aspas no delimitador, o shell expande o que está dentro do heredoc: até uma crase num comentário do SQL vira comando.
+  if grep -qE '<<-?[A-Za-z_]' scripts/moderar.sh; then falhou "moderar.sh tem heredoc sem aspas" "$(grep -nE '<<-?[A-Za-z_]' scripts/moderar.sh)"; fi
+
   # ── Teste 6: os comandos de vaga do moderar.sh ──────────────────────────────
   # O motivo é texto livre de quem opera: vai com apóstrofo, aspas e espaço em dobro, e tem de chegar igual à ocorrência.
   MOTIVO_LIVRE="Anúncio d'um \"bico\"  com espaço em dobro"
@@ -486,7 +504,7 @@ SQL
   moderar_vaga() {
     local comando="$1" conferencia="$2" esperado="$3" antes saida obtido
     antes=$(motivo_gravado)
-    if ! saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1); then
+    if ! saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1); then
       echo "✗ moderar.sh $comando: o comando falhou" >&2
       printf '%s\n' "$saida" | sed 's/^/      /' >&2
       exit 1
@@ -564,10 +582,13 @@ sys.stdout.write(saida.decode('utf-8', 'replace'))
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 PYTHON
   ensaio() { env PGSERVICEFILE="$PASTA_DO_BANCO/pg_service.conf" PGPASSWORD=postgres MODERAR_ENSAIO_NESTE_COMPUTADOR=1 "$@"; }
-  no_servico() { ensaio ./scripts/moderar.sh "$@" </dev/null; }
+  no_servico() { vigiar ensaio ./scripts/moderar.sh "$@" </dev/null; }
   no_terminal() {
-    local resposta="$1"; shift
-    ensaio python3 -I "$PASTA_DO_BANCO/terminal.py" "$resposta" ./scripts/moderar.sh "$@"
+    local resposta="$1" tela codigo=0; shift
+    tela=$(ensaio python3 -I "$PASTA_DO_BANCO/terminal.py" "$resposta" ./scripts/moderar.sh "$@") || codigo=$?
+    grep -E "$DO_SHELL" <<<"$tela" >>"$VIGIA" || true
+    printf '%s\n' "$tela"
+    return "$codigo"
   }
   recusa() { # recusa <nome> <trecho esperado> <comando…>
     local nome="$1" trecho="$2" saida; shift 2
@@ -576,7 +597,7 @@ PYTHON
     ! grep -qE 'senha-de-exemplo|exemplo\.invalid|127\.0\.0\.1' <<<"$saida" || falhou "$nome: imprimiu endereço ou senha" "$saida"
   }
   oculta() { psql_cmd -tAc "select privado.vaga_oculta('$VAGA_ID'::uuid)"; }
-  moderar_local() { DB_CONTAINER="$DB" ./scripts/moderar.sh local "$@" </dev/null; }
+  moderar_local() { vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local "$@" </dev/null; }
 
   recusa "moderar.sh sem banco" "Diga em qual banco" ./scripts/moderar.sh
   recusa "moderar.sh pendentes sem banco" "Faltou dizer o banco" ./scripts/moderar.sh pendentes
@@ -796,6 +817,10 @@ else:
   recusa "moderar.sh foto-pedido de casa que não há" "não há casa com esse id" moderar_local foto-pedido "$ALVO_ID" "2027-01-10 10:00" "$OPERADOR_ID" "$nada"
   recusa "moderar.sh foto-respondida de pedido que não há" "não há pedido com esse id" moderar_local foto-respondida "$nada" "2027-01-10 10:00" "$OPERADOR_ID"
   recusa "moderar.sh vagas de casa que não há" "não há casa com esse id" moderar_local vagas "$nada"
+  # Os comandos que montam o nome da função: chegam à função certa, que recusa o lote que não há.
+  recusa "moderar.sh manter-codigos de lote que não há" '"details" : "lote"' moderar_local manter-codigos "$OPERADOR_ID" foto 01/2026 em_uso
+  confirmado_local() { echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local "$@"; }
+  recusa "moderar.sh apagar-codigos de lote que não há" '"details" : "lote"' confirmado_local apagar-codigos "$OPERADOR_ID" foto 01/2026 funcao_encerrada
 
   saida=$(no_terminal nao ensaio_local ocultar "$VAGA_ID" "$OPERADOR_ID" "motivo") && falhou "moderar.sh ocultar sem o nome saiu como sucesso" "$saida"
   antes=${saida%%Isto muda dados*}
@@ -811,7 +836,7 @@ else:
   echo "  ✓ moderar.sh: antes de perguntar mostra o alvo, e id que não existe é recusado ali"
 
   # Os números da prévia são os desta conta: quem publicou é a única pessoa da casa, que tem uma vaga futura. Nada fica gravado.
-  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local suspender "$PUB_ID" "$OPERADOR_ID" "Falta de respeito no turno." </dev/null 2>&1) && falhou "moderar.sh suspender sem CONFIRMO saiu como sucesso" "$saida"
+  saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local suspender "$PUB_ID" "$OPERADOR_ID" "Falta de respeito no turno." </dev/null 2>&1) && falhou "moderar.sh suspender sem CONFIRMO saiu como sucesso" "$saida"
   grep -qF "vagas que saem: 1" <<<"$saida" && grep -qF "casa Estabelecimento Teste Operacao" <<<"$saida" \
     || falhou "moderar.sh suspender: a prévia não contou a vaga da casa" "$saida"
   [ "$(psql_cmd -tAc "select u.estado || ' ' || v.estado from public.usuario u, public.vaga v where u.id = '$PUB_ID' and v.id = '$VAGA_ID'")" = "ativa publicada" ] \
@@ -822,7 +847,7 @@ else:
   # Um aviso do banco no meio não pode tomar o lugar da resposta.
   psql_cmd -c "create function public.fx_aviso_de_teste() returns trigger language plpgsql as \$\$ begin raise warning 'aviso sintetico'; return null; end \$\$;
     create trigger fx_aviso_de_teste after update on public.usuario for each row execute function public.fx_aviso_de_teste();" >/dev/null
-  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local suspender "$PUB_ID" "$OPERADOR_ID" "Falta de respeito no turno." </dev/null 2>&1 || true)
+  saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local suspender "$PUB_ID" "$OPERADOR_ID" "Falta de respeito no turno." </dev/null 2>&1 || true)
   psql_cmd -c "drop trigger fx_aviso_de_teste on public.usuario; drop function public.fx_aviso_de_teste()" >/dev/null
   grep -qF "aviso sintetico" <<<"$saida" && grep -qF "vagas que saem: 1" <<<"$saida" && grep -qF "turnos futuros cancelados: 0" <<<"$saida" \
     || falhou "moderar.sh suspender: com um aviso do banco, a prévia perdeu os números" "$saida"
@@ -852,6 +877,7 @@ else:
     exec 7>&-
     wait "$pid" || codigo=$?
     saida=$(cat "$PASTA_DO_BANCO/tela")
+    grep -E "$DO_SHELL" "$PASTA_DO_BANCO/tela" >>"$VIGIA" || true
     return "$codigo"
   }
   confirmado() { # <posicao> <turno> <profissional>: um turno confirmado na vaga da casa
@@ -951,7 +977,41 @@ STUB
   saida=$(moderar_local encerrar "$com_falta" "$OPERADOR_ID" "Analisada, caso sintetico" 2>&1) || falhou "moderar.sh encerrar falhou" "$saida"
   grep -qF "$aviso" <<<"$saida" && ! grep -qF "$pos" <<<"$saida" && [ "$(estado_da_denuncia)" = false ] \
     || falhou "moderar.sh encerrar: não avisou da falta, disse a posição, ou não encerrou" "$saida"
+  # ── A quem falta responder ─────────────────────────────────────────────────
+  grep -qF "FALTA RESPONDER a quem denunciou ($com_falta): até " <<<"$saida" || falhou "moderar.sh encerrar: não lembrou de responder a quem denunciou" "$saida"
+  saida=$(moderar_local a-responder 2>&1) || falhou "moderar.sh a-responder falhou" "$saida"
+  grep -qF "$com_falta" <<<"$saida" && grep -qF "alvo-$RAND_SFX@frila.test" <<<"$saida" && grep -qF "analise_ate" <<<"$saida" && grep -qF "responder_ate" <<<"$saida" \
+    && ! grep -qF "relato sintetico" <<<"$saida" || falhou "moderar.sh a-responder: não listou a denúncia com os dois prazos e o e-mail, ou mostrou o relato" "$saida"
+  recusa "moderar.sh respondida F3 de caso encerrado" "responda com F1 ou F2, e não com F3" moderar_local respondida "$com_falta" "$OPERADOR_ID" F3
+  recusa "moderar.sh respondida com modelo que não há" "o modelo é F1, F2, F3" moderar_local respondida "$com_falta" "$OPERADOR_ID" F9
+  recusa "moderar.sh respondida com o automático sem haver um" "não há e-mail automático pendente" moderar_local respondida "$com_falta" "$OPERADOR_ID" automatico_a_mao
+  # O automático que não saiu: fora do Frila decidido, sem envio e sem pedido na fila. A lista marca e mostra o texto dele.
+  sem_envio=$(uuid_gen)
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, resolvido_em) values ('$sem_envio', 'denuncia', '$ALVO_ID', '$ESTAB_ID', 'violencia_mulher', 'relato sintetico que nao sai na lista', now());
+    insert into privado.denuncia_detalhe (ocorrencia_id, fora_do_frila_em) values ('$sem_envio', now());" >/dev/null
+  saida=$(com_previa_de_teste a-responder 2>&1) || falhou "moderar.sh a-responder com automático que não saiu falhou" "$saida"
+  grep -qF "o e-mail automático não saiu" <<<"$saida" && grep -qF "Protocolo $sem_envio: o e-mail automático não saiu" <<<"$saida" && grep -qF '"denuncia_fora"' <<<"$saida" \
+    && ! grep -qF "Protocolo $com_falta:" <<<"$saida" || falhou "moderar.sh a-responder: não marcou o automático que não saiu, ou não mostrou o texto dele" "$saida"
+  recusa "moderar.sh respondida F2 com o automático sem sair" "registre automatico_a_mao" moderar_local respondida "$sem_envio" "$OPERADOR_ID" F2
+  saida=$(moderar_local respondida "$sem_envio" "$OPERADOR_ID" automatico_a_mao 2>&1) || falhou "moderar.sh respondida automatico_a_mao falhou" "$saida"
+  grep -qF "Resposta registrada (automatico_a_mao)." <<<"$saida" || falhou "moderar.sh respondida: não registrou o automático mandado à mão" "$saida"
+  psql_cmd -c "set privado.retencao = 'on'; delete from public.ocorrencia where id = '$sem_envio'" >/dev/null
+  recusa "moderar.sh respondida sem resposta de conta ativa" "responda com F1 ou F2." moderar_local respondida "$com_falta" "$OPERADOR_ID" sem_resposta_conta_excluida
+  # Quem anula ou encerra pelos roteiros SQL também é lembrado.
+  for par in "anular-falta:posicao_id=$pos:motivo=Falta anulada no ensaio:ocorrencia_origem_id=$com_falta" "encerrar-denuncia:ocorrencia_id=$com_falta:justificativa=Analisada no ensaio"; do
+    IFS=: read -ra partes <<<"$par"
+    vars=(); for v in "${partes[@]:1}"; do vars+=(-v "$v"); done
+    saida=$(psql_file "$DIR_OPERACAO/${partes[0]}.sql" "${vars[@]}" -v operador_id="$OPERADOR_ID" 2>&1) || falhou "${partes[0]}.sql falhou" "$saida"
+    grep -qF "FALTA RESPONDER a quem denunciou ($com_falta), até " <<<"$saida" || falhou "${partes[0]}.sql: não lembrou de responder a quem denunciou" "$saida"
+  done
+  saida=$(moderar_local respondida "$com_falta" "$OPERADOR_ID" F1 2>&1) || falhou "moderar.sh respondida falhou" "$saida"
+  grep -qF "Resposta registrada (F1)." <<<"$saida" || falhou "moderar.sh respondida: não disse o que gravou" "$saida"
+  saida=$(moderar_local respondida "$com_falta" "$OPERADOR_ID" F2 2>&1) || falhou "moderar.sh respondida de novo falhou" "$saida"
+  grep -qF "Já estava registrada (F1): nada mudou." <<<"$saida" || falhou "moderar.sh respondida de novo: não disse que já estava" "$saida"
+  saida=$(moderar_local a-responder 2>&1) || falhou "moderar.sh a-responder depois falhou" "$saida"
+  ! grep -qF "$com_falta" <<<"$saida" || falhou "moderar.sh a-responder: a respondida continua na lista" "$saida"
   saida=$(moderar_local encerrar "$com_falta" "$OPERADOR_ID" "Analisada, caso sintetico" 2>&1) || falhou "moderar.sh encerrar de novo falhou" "$saida"
+  ! grep -qF "FALTA RESPONDER" <<<"$saida" || falhou "moderar.sh encerrar: lembrou de responder o que já foi respondido" "$saida"
   ! grep -qF "voltar a contar" <<<"$saida" || falhou "moderar.sh encerrar de denúncia já encerrada avisou de falta" "$saida"
   psql_cmd -c "update privado.denuncia_urgente_chave set ligada = true where unica" >/dev/null
   saida=$(moderar_local ma-fe "$com_falta" "$OPERADOR_ID" "O relato descreve um fato que nao aconteceu" 2>&1) && falhou "moderar.sh ma-fe com a vaga oculta saiu como sucesso" "$saida"
@@ -966,7 +1026,9 @@ STUB
   psql_cmd -c "update privado.denuncia_urgente_chave set ligada = $ligada where unica;
     set privado.retencao = 'on';
     delete from public.ocorrencia where id = '$com_falta' or posicao_id = '$pos' or motivo like 'Encerramento da denúncia $com_falta%';
+    delete from privado.anulacao_falta where posicao_id = '$pos';
     delete from public.turno where id = '$turno'; delete from public.posicao where id = '$pos';" >/dev/null
+  echo "  ✓ moderar.sh a-responder e respondida: a lista, o registro e o lembrete"
   echo "  ✓ moderar.sh: ocultar não encerra e lista as abertas; encerrar avisa da falta; má-fé recusada com a vaga oculta"
 
   for estado_da_vaga in cancelada preenchida; do
@@ -982,14 +1044,14 @@ STUB
   # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
   MANUAL=supabase/operacao/equipe-frila.md
 
-  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local retiradas 2>&1) || falhou "moderar.sh retiradas: o comando falhou" "$saida"
+  saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local retiradas 2>&1) || falhou "moderar.sh retiradas: o comando falhou" "$saida"
   grep -qF "$MOTIVO_LIVRE" <<<"$saida" && grep -qF "texto da vaga" <<<"$saida" && grep -qF "vaga inteira" <<<"$saida" \
     || falhou "moderar.sh retiradas: falta o motivo ou do que se trata" "$saida"
   ! grep -qF "Relato teste denuncia operacao" <<<"$saida" || falhou "moderar.sh retiradas: mostrou o relato de quem denunciou" "$saida"
   echo "  ✓ moderar.sh retiradas: diz do que se trata e o motivo, sem o relato"
 
   retirada=$(psql_cmd -tAc "select retirada from privado.retiradas_para_a_equipe() where referencia = '$VAGA_ID' order by desde limit 1")
-  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local classificar "$retirada" "$OPERADOR_ID" ofensa 2>&1) || falhou "moderar.sh classificar: o comando falhou" "$saida"
+  saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local classificar "$retirada" "$OPERADOR_ID" ofensa 2>&1) || falhou "moderar.sh classificar: o comando falhou" "$saida"
   grep -qF "Retirada $retirada" <<<"$saida" && grep -qF "classificação ofensa; entra no arquivo" <<<"$saida" \
     || falhou "moderar.sh classificar: não respondeu o que gravou" "$saida"
   echo "  ✓ moderar.sh classificar: responde o que gravou"
@@ -1009,7 +1071,7 @@ PYTHON
   roda_do_manual() { do_manual "$@" | psql_cmd -tA; }
   fora_da_lista() {
     local saida
-    if saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" 2>&1); then
+    if saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" 2>&1); then
       falhou "moderar.sh ocultar: quem está fora da lista conseguiu" "$saida"
     fi
     grep -qF sem_permissao <<<"$saida" || falhou "moderar.sh ocultar: a recusa de fora da lista não é sem_permissao" "$saida"
@@ -1020,9 +1082,9 @@ PYTHON
   grep -qF "$ALVO_ID|ativa" <<<"$saida" || falhou "manual: a consulta do id de operador não achou a conta" "$saida"
   saida=$(roda_do_manual "insert into privado.conta_equipe" "$ALVO_ID" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de entrar na lista não confirmou a entrada" "$saida"
-  DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "manual: depois de entrar na lista, a conta continuou sem agir"
-  DB_CONTAINER="$DB" ./scripts/moderar.sh local reexibir "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local reexibir "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "moderar.sh reexibir pela conta que entrou na lista"
   saida=$(roda_do_manual "delete from privado.conta_equipe" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de sair da lista não disse quem saiu" "$saida"
@@ -1036,7 +1098,7 @@ PYTHON
     || falhou "manual: a consulta do reenvio não saiu no horário de Brasília" "$saida"
   echo "  ✓ manual: a consulta do reenvio sai no horário de Brasília"
 
-  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local marcar-suporte "$OC_SUPORTE_1" "$OPERADOR_ID" pedido_de_dados 2>&1) \
+  saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local marcar-suporte "$OC_SUPORTE_1" "$OPERADOR_ID" pedido_de_dados 2>&1) \
     || falhou "moderar.sh marcar-suporte falhou" "$saida"
   grep -qE "$OC_SUPORTE_1 +\| +pedido_de_dados +\| +[0-9]{2}/[0-9]{2}/[0-9]{4}" <<<"$saida" \
     || falhou "manual: marcar o suporte não mostrou o que gravou" "$saida"
@@ -1107,6 +1169,10 @@ $aberto|07/01/2027 09:00|nova análise no app|não" ] || falhou "manual: a lista
   [ "$regras" = "conteudo_intimo ofensa discriminacao violencia contato golpe dado_de_terceiro termos " ] \
     || falhou "manual: a tabela das regras está quebrada" "$regras"
   echo "  ✓ manual: a tabela das regras está inteira"
+
+  [ ! -s "$VIGIA" ] || falhou "moderar.sh escreveu na saída de erro o que não se esperava" "$(sort "$VIGIA" | uniq -c)"
+  rm -f "$VIGIA"
+  echo "  ✓ moderar.sh: nada inesperado na saída de erro"
 
   DB_CONTAINER="$DB" ./scripts/teste-contas-de-teste.sh
 fi

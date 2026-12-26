@@ -17,6 +17,8 @@
 #   ./scripts/moderar.sh <banco> classificar    <retirada> <operador> <regra|termos|fora>
 #   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh <banco> a-responder
+#   ./scripts/moderar.sh <banco> respondida     <protocolo da denúncia> <operador> <F1|F2|F3|automatico_a_mao|sem_resposta_conta_excluida>
 #   ./scripts/moderar.sh <banco> retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh <banco> manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh <banco> fora           <protocolo da denúncia> <operador> <justificativa…>
@@ -44,7 +46,7 @@
 #
 # Todo comando começa dizendo, na saída de erro, em qual banco está. `ocultar`, `reexibir`, os de texto, `suspender`, `reativar` e os
 # de foto mostram em seguida o que vai ser mexido (a vaga, a conta ou de quem é a foto), e id que não existe é recusado ali.
-# `vagas`, `pendentes`, `retiradas`, `textos-para-marcar`,
+# `vagas`, `pendentes`, `a-responder`, `retiradas`, `textos-para-marcar`,
 # `codigos-para-rever`, `volume` e `fotos` só leem. Os outros mudam dados: fora do `local`, pedem que se digite o nome do
 # serviço, e sem terminal interativo recusam.
 #
@@ -60,6 +62,13 @@
 # `encerrar` termina a análise de uma denúncia, também a da vaga que a equipe ocultou. Não avisa ninguém, e a falta que a denúncia
 # suspendia volta a contar: o script diz antes, aqui e em `retirar`, `manter` e `fora`. Para tirar a falta de vez, `privado.anular_falta`, que
 # também encerra a denúncia.
+#
+# `a-responder` lista as denúncias encerradas em que ninguém respondeu a quem denunciou, com o prazo de análise e o de resposta
+# (5 dias úteis), os dois contados do registro, e o e-mail. Primeiro risco, assédio, discriminação e os de prazo em lei. Ficam fora o
+# caso separado e quem já foi avisado: o e-mail automático saiu, ou o pedido ainda está na fila. Se ele não saiu, a lista marca e
+# mostra o texto: mande esse, e registre `automatico_a_mao`. Nos outros, os textos F1, F2 e F3 estão em equipe-frila.md, 7.
+# `respondida` grava quando a resposta saiu, depois de você enviar: o script não manda e-mail. F3 pede informação com o caso aberto,
+# e não conta como resposta.
 #
 # `retirar` e `manter` decidem o conteúdo de uma denúncia de imagem íntima ou de violência contra a mulher, e a foto de perfil denunciada
 # por qualquer motivo com o esconder ligado, e encerram a denúncia. O motivo vai por e-mail a
@@ -138,8 +147,8 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
-SO_LEEM=' vagas pendentes retiradas textos-para-marcar codigos-para-rever volume fotos '
-MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado '
+SO_LEEM=' vagas pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos '
+MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -213,10 +222,7 @@ fi
 # Antes de qualquer pergunta, o que vai ser mexido. Sai na tela de quem opera, para não errar a pessoa: não vai para arquivo.
 mostrar() { # <vaga|conta|casa|foto|pedido> <id>
   local linha
-  linha=$(psql -qtA -v id="$2" <<SQL
-$(sql_do_alvo "$1")
-SQL
-)
+  linha=$(psql -qtA -v id="$2" <<<"$(sql_do_alvo "$1")")
   [ -n "$linha" ] || { echo "Nada foi feito: não há $1 com esse id neste banco." >&2; exit 1; }
   printf '▸ %s\n' "$linha" >&2
 }
@@ -251,6 +257,17 @@ avisar_falta() { # <protocolo da denúncia>
   local linha
   linha=$(psql -qtA -v id="$1" <<<"$(sql_da_falta)")
   [ -z "$linha" ] || printf '▸ %s\n' "$linha" >&2
+}
+# Depois de encerrar: se quem denunciou ainda espera resposta, dizer agora, com o prazo.
+lembrar_da_resposta() { # <protocolo da denúncia>
+  psql -qtA -v id="$1" <<'SQL'
+select format('FALTA RESPONDER a quem denunciou (%s): ', ocorrencia_id)
+       || case when conta_excluida then 'a conta foi excluída. Dê baixa com respondida <protocolo> <operador> sem_resposta_conta_excluida.'
+               when automatico_nao_saiu then 'o e-mail automático não saiu. Veja o texto em a-responder.'
+               else format('até %s, com F1 ou F2 (equipe-frila.md, 7). Depois de enviar: respondida <protocolo> <operador> <F1|F2>.',
+                           to_char(responder_ate, 'DD/MM')) end
+  from privado.denuncias_a_responder() where ocorrencia_id = :'id'::uuid;
+SQL
 }
 case "$1" in
   encerrar) avisar_falta "${2:?protocolo}" ;;
@@ -299,11 +316,18 @@ recusa_do_banco() {
   case "$codigo/$detalhe" in
     */motivo_cita_denuncia) porque='o motivo cita denúncia, e a pessoa vai ler esse texto. Escreva a regra descumprida, sem citar denúncia nem outra pessoa.' ;;
     sem_permissao/*) porque='a conta de operador não pode fazer isto: precisa estar ativa, na lista da equipe, e não ser o alvo.' ;;
+    ja_avisada_por_email/*) porque='quem denunciou já recebeu o e-mail automático, ou ele ainda está na fila: não mande outro.' ;;
+    automatico_nao_saiu/*) porque='o e-mail automático desta denúncia não saiu: mande o texto dele, que o a-responder mostra, e registre automatico_a_mao.' ;;
+    sem_automatico/*) porque='não há e-mail automático pendente nesta denúncia: responda com F1 ou F2.' ;;
+    conta_ativa/*) porque='a conta de quem denunciou está ativa: responda com F1 ou F2.' ;;
+    denuncia_encerrada/*) porque='o caso já está encerrado: responda com F1 ou F2, e não com F3.' ;;
+    caso_separado/*) porque='é um caso separado: siga o roteiro próprio dele.' ;;
+    */modelo) porque='o modelo é F1, F2, F3, automatico_a_mao ou sem_resposta_conta_excluida.' ;;
     */vaga_nao_ocultada) porque='a vaga não foi ocultada pela equipe: não há o que reexibir.' ;;
     */texto_nao_ocultado) porque='o texto não foi ocultado pela equipe: não há o que reexibir.' ;;
     denuncia_confirmada/vaga_oculta) porque='o texto ou a vaga dessa denúncia está fora do ar.' ;;
     denuncia_confirmada/*) porque='a equipe agiu por causa desta denúncia (retirou o conteúdo, ocultou ou anulou a falta): ela se confirmou.' ;;
-    denuncia_aberta/*) porque='a denúncia ainda está aberta: a má-fé só vale depois da análise.' ;;
+    denuncia_aberta/*) porque='a denúncia ainda está aberta: isto só vale depois de encerrada.' ;;
     */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
     conteudo_em_denuncia/*) porque='o texto está fora do ar por uma denúncia ainda sem decisão: decida a denúncia primeiro.' ;;
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
@@ -320,9 +344,9 @@ recusa_do_banco() {
 # entrada padrão: com `-c`, o psql não troca a variável.
 acao_na_vaga() {
   local funcao="$1" vaga="$2" operador="$3" acao="$4" motivo="$5"
-  rodar -v vaga="$vaga" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" <<SQL
+  rodar -v funcao="$funcao" -v vaga="$vaga" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" <<'SQL'
 begin;
-select privado.$funcao(:'vaga'::uuid, :'acao', :'motivo', :'operador'::uuid) as r \gset
+select privado.:"funcao"(:'vaga'::uuid, :'acao', :'motivo', :'operador'::uuid) as r \gset
 -- A casa só é avisada quando o manual deixa: com caso separado, aviso segurado, criança ou adolescente, imagem íntima ou violência
 -- contra a mulher ligados à vaga, ou ainda em aberto na casa, o caminho é o do caso. Na dúvida, não se sugere o e-mail.
 with x as (select :'r'::jsonb as j,
@@ -348,7 +372,7 @@ select '=> ' || case
                    else format('Próximo passo: classifique a retirada (regra <ocorrência> <operador> <regra>) e envie o Modelo %s (equipe-frila.md, 7).',
                                case when j ? 'texto_oculto' then 'C2' else 'C1' end) end
            -- Ocultar não encerra nada: as abertas desta vaga ficam à vista, para decidir uma a uma. O caso de caminho próprio aparece sem protocolo.
-           -- Só as contra a casa: a da casa contra um profissional, ao lado desta vaga, diria em `pendentes` qual casa denunciou.
+           -- Só as contra a casa: a da casa contra um profissional, ao lado desta vaga, diria em pendentes qual casa denunciou.
            || coalesce((select E'\n=> Continuam abertas. Decida cada uma: encerrar <protocolo> <operador> <justificativa>'
                                || string_agg(E'\n=>   ' || case when privado.denuncia_separada(o.id) or privado.motivo_urgente(o.motivo) or d.parece_menor in ('sim', 'nao_sei')
                                                               or privado.aviso_segurado(d.escondido_id) or privado.denuncia_espera_decisao(o.id) then 'caso com caminho próprio'
@@ -516,6 +540,45 @@ SQL
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
 select jsonb_pretty(privado.operacao_encerrar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid));
 SQL
+    lembrar_da_resposta "$2"
+    ;;
+
+  a-responder)
+    VAZIA="ninguém esperando resposta"
+    lista <<'SQL'
+\pset border 2
+\pset expanded auto
+\pset title 'Denúncias encerradas sem resposta a quem denunciou (prazos contados do registro)'
+select ocorrencia_id as protocolo, motivo,
+       to_char(analise_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as analise_ate,
+       to_char(responder_ate, 'DD/MM') as responder_ate,
+       case when responder_ate < (privado.agora() at time zone 'America/Sao_Paulo')::date then 'VENCIDA' else 'no prazo' end as prazo,
+       case when conta_excluida then 'sem resposta: conta excluída' else para end as para,
+       to_char(informacao_pedida_em at time zone 'America/Sao_Paulo', 'DD/MM') as informacao_pedida,
+       case when automatico_nao_saiu then 'o e-mail automático não saiu' end as automatico
+  from privado.denuncias_a_responder();
+SQL
+    # O texto do automático que não saiu, com os mesmos modelos do servidor. Conta excluída não tem a quem mandar.
+    nao_sairam=$(psql -qtA <<<'select ocorrencia_id from privado.denuncias_a_responder() where automatico_nao_saiu and not conta_excluida')
+    for protocolo in $nao_sairam; do
+      printf '\nProtocolo %s: o e-mail automático não saiu. Mande este texto, sem trocar, e registre: respondida %s <operador> automatico_a_mao\n' "$protocolo" "$protocolo"
+      dados=$(psql -qtA -v id="$protocolo" <<<"select privado.email_que_nao_saiu(:'id'::uuid)")
+      if [ -n "$dados" ]; then
+        deno run --no-remote scripts/previa-da-decisao.ts <<<"$dados"
+      else
+        echo "Não há como refazer o texto: o banco tem este aviso como registrado, sem a data do envio. Confira se ele saiu."
+      fi
+    done
+    ;;
+
+  respondida)
+    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v modelo="${4:?F1, F2, F3, automatico_a_mao ou sem_resposta_conta_excluida}" <<'SQL'
+select privado.operacao_registrar_resposta_de_denuncia(:'denuncia'::uuid, :'modelo', :'operador'::uuid) as r \gset
+select '=> ' || case when (:'r'::jsonb ->> 'ja_estava_registrada')::boolean then format('Já estava registrada (%s): nada mudou.', :'r'::jsonb ->> 'modelo')
+         when :'r'::jsonb ->> 'modelo' = 'F3' then 'Pedido de informação registrado. O caso continua aberto: decida dentro do prazo de análise.'
+         when :'r'::jsonb ->> 'modelo' = 'sem_resposta_conta_excluida' then 'Baixa registrada: sem resposta, conta excluída.'
+         else format('Resposta registrada (%s).', :'r'::jsonb ->> 'modelo') end;
+SQL
     ;;
 
   retirar|manter|fora)
@@ -605,8 +668,8 @@ SQL
       read -r resposta
       [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     fi
-    psql -tA -v tipo="$tipo" -v mes="$mes" -v motivo="$motivo" -v operador="$operador" <<SQL
-select jsonb_pretty(privado.operacao_${acao}_codigos(:'tipo', :'mes', :'motivo', :'operador'::uuid));
+    psql -tA -v funcao="operacao_${acao}_codigos" -v tipo="$tipo" -v mes="$mes" -v motivo="$motivo" -v operador="$operador" <<'SQL'
+select jsonb_pretty(privado.:"funcao"(:'tipo', :'mes', :'motivo', :'operador'::uuid));
 SQL
     ;;
 
