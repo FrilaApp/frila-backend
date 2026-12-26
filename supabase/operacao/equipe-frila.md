@@ -72,6 +72,7 @@ psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -f supabase/operacao/consulta
 A consulta classifica por prioridade, destacando chamados com prazo crítico de 24h (Diretriz 1.2 e denúncia com foto ou de motivo `risco_seguranca`, `assedio` ou `discriminacao`) antes dos demais prazos regulamentares de 5 dias úteis (suporte, LGPD e denúncia de motivo `outro` sem foto). O `prioridade_sla` de denúncia usa a mesma regra do alerta `moderacao_vencida` e de `privado.moderacao_pendente` (`privado.denuncia_decidir_ate`).
 
 Campos retornados na consulta:
+- `vaga_id` e `vaga`: a vaga do caso (função e dia), que vem da denúncia, do turno ou da chamada. "não ligada a uma vaga" quando não há nenhuma das três.
 - `ocorrencia_id`: identificador UUID único da ocorrência no banco.
 - `protocolo_curto`: 8 primeiros caracteres hexadecimais em maiúsculas gerados a partir do UUID (`protocoloCurto(id)`), correspondente ao assunto do e-mail.
 - `tipo`: tipo da ocorrência (`suporte`, `denuncia`, `contestacao_suspensao`, `revisao_despacho`, `cancelamento`).
@@ -83,6 +84,14 @@ Campos retornados na consulta:
 - `prioridade_sla`: classificação visual de prazo.
 - `autor_nome`, `autor_perfil`: dados cadastrais do autor obtidos por join interno (`usuario`).
 - `relato`: texto livre da ocorrência (nulo para chamados de suporte, garantindo privacidade e LGPD).
+
+**Qual é o alvo.** `./scripts/moderar.sh <banco> pendentes` mostra, em cada denúncia, a vaga (id, função, dia e casa) e a conta. Quando a denúncia é da casa e não diz a vaga, ele diz quantas vagas publicadas ou futuras a casa tem, e `./scripts/moderar.sh <banco> vagas <casa_id>` as lista.
+
+Os blocos de SQL deste manual rodam no `psql` aberto no serviço:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>"
+```
 
 **Do protocolo curto ao `ocorrencia_id`.** O assunto do e-mail traz só os 8 primeiros caracteres, e os comandos pedem o `ocorrencia_id` inteiro (é o que eles chamam de `<protocolo>`). No e-mail de denúncia à equipe, o corpo já traz o id inteiro. Nos outros, ache por aqui:
 
@@ -465,6 +474,8 @@ Todos os scripts operacionais utilizam transações atômicas e gravam ocorrênc
 
 Todo comando que pede `<operador>` (`operador_id` nos `.sql`) quer o id em `public.usuario` da conta de quem executa. A conta precisa estar **ativa**, estar na **lista da equipe** (`privado.conta_equipe`) e não ser a do alvo. Fora da lista, o servidor recusa (`403 sem_permissao`, `operador_id`) e nada muda. Quem executa é o autor da ocorrência, nunca o alvo. Assim o motivo de uma suspensão não some quando a conta suspensa é excluída (a retenção apaga o relato das ocorrências de autoria da conta excluída), e a exportação de dados do alvo não lhe atribui o texto interno da equipe.
 
+Abra o `psql` no serviço (`psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>"`) e cole o SQL.
+
 **O seu id de operador**, pelo e-mail da sua conta no Frila:
 
 ```sql
@@ -490,7 +501,7 @@ delete from privado.conta_equipe where usuario_id = '<uuid>' returning usuario_i
 ```bash
 ./scripts/moderar.sh <banco> suspender <uuid-do-usuario> <uuid-do-operador> "Assédio verbal no turno, contra a seção 8 dos Termos de Uso."
 ```
-O comando mostra o texto que a pessoa vai ler e só suspende depois que você digita `CONFIRMO`.
+O comando mostra de quem é a conta, o texto que a pessoa vai ler e o que sai com a suspensão (turnos, vagas e candidaturas), e só suspende depois que você digita `CONFIRMO`. A pessoa não recebe e-mail sozinha: envie o Modelo A.
 
 **O motivo é lido pela pessoa suspensa**, no app e no arquivo de "Exportar meus dados". Escreva a regra descumprida, sem citar denúncia nem outra pessoa. O banco só reconhece a palavra: recusa todo motivo com "denúncia", "denunciou" e parecidas, com o detalhe `motivo_cita_denuncia`. Ele não reconhece nome de gente nem "queixa" ou "reclamação": isso é com quem confirma. Se a falta foi acusar alguém sem verdade, escreva "Acusação falsa contra outra pessoa".
 

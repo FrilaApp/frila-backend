@@ -2,6 +2,7 @@
 # Moderação de conteúdo denunciado — a porta da Equipe Frila para a diretriz 1.2.
 #
 #   ./scripts/moderar.sh <banco> pendentes [horas]
+#   ./scripts/moderar.sh <banco> vagas          <casa_id>
 #   ./scripts/moderar.sh <banco> suspender      <usuario_id> <operador> <motivo que a pessoa vai ler…>
 #   ./scripts/moderar.sh <banco> reativar       <usuario_id> <operador> <justificativa…>
 #   ./scripts/moderar.sh <banco> marcar-suporte <ocorrencia> <operador> <denuncia|pedido_de_dados>
@@ -41,7 +42,9 @@
 # (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
 # comando e não são impressos. Como criar o serviço: supabase/operacao/equipe-frila.md, 1.1.
 #
-# Todo comando começa dizendo, na saída de erro, em qual banco está. `pendentes`, `retiradas`, `textos-para-marcar`,
+# Todo comando começa dizendo, na saída de erro, em qual banco está. `ocultar`, `reexibir`, os de texto, `suspender`, `reativar` e os
+# de foto mostram em seguida o que vai ser mexido (a vaga, a conta ou de quem é a foto), e id que não existe é recusado ali.
+# `vagas`, `pendentes`, `retiradas`, `textos-para-marcar`,
 # `codigos-para-rever`, `volume` e `fotos` só leem. Os outros mudam dados: fora do `local`, pedem que se digite o nome do
 # serviço, e sem terminal interativo recusam.
 #
@@ -133,7 +136,7 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
-SO_LEEM=' pendentes retiradas textos-para-marcar codigos-para-rever volume fotos '
+SO_LEEM=' vagas pendentes retiradas textos-para-marcar codigos-para-rever volume fotos '
 MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -205,6 +208,41 @@ else
   echo "▸ Servidor (serviço $ALVO). Sem marca de teste: trate como servidor real." >&2
 fi
 
+# Antes de qualquer pergunta, o que vai ser mexido. Sai na tela de quem opera, para não errar a pessoa: não vai para arquivo.
+mostrar() { # <vaga|conta|casa|foto|pedido> <id>
+  local linha
+  linha=$(psql -qtA -v id="$2" <<SQL
+$(sql_do_alvo "$1")
+SQL
+)
+  [ -n "$linha" ] || { echo "Nada foi feito: não há $1 com esse id neste banco." >&2; exit 1; }
+  printf '▸ %s\n' "$linha" >&2
+}
+sql_do_alvo() {
+  # De quem é: a casa, ou a pessoa com o e-mail.
+  local dono="coalesce('casa ' || e.nome, u.nome || ' · ' || coalesce(u.email, 'sem e-mail'), 'conta excluída')"
+  case "$1" in
+    vaga) echo "select format('Vaga de %s · %s · casa %s · %s', f.nome, to_char(v.inicio_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI'), e.nome, v.estado)
+  from public.vaga v join public.funcao f on f.id = v.funcao_id join public.estabelecimento e on e.id = v.estabelecimento_id where v.id = :'id'::uuid;" ;;
+    conta) echo "select format('Conta de %s · %s · %s · %s%s', u.nome, coalesce(u.email, 'sem e-mail'), u.perfil, u.estado,
+         (select ' · casa ' || string_agg(c.nome, ', ' order by c.nome) from public.membro_estabelecimento m join public.estabelecimento c on c.id = m.estabelecimento_id where m.usuario_id = u.id))
+  from public.usuario u where u.id = :'id'::uuid;" ;;
+    casa) echo "select format('Casa %s', e.nome) from public.estabelecimento e where e.id = :'id'::uuid;" ;;
+    foto) echo "select format('Foto de %s', $dono) from privado.midia m
+  left join public.estabelecimento e on e.id = m.estabelecimento_id left join public.usuario u on u.id = m.dono_usuario_id where m.id = :'id'::uuid;" ;;
+    pedido) echo "select format('Pedido de foto de %s', $dono) from privado.revisao_de_foto r
+  left join public.estabelecimento e on e.id = r.estabelecimento_id left join public.usuario u on u.id = r.usuario_id where r.id = :'id'::uuid;" ;;
+  esac
+}
+case "$1" in
+  ocultar|reexibir|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
+  suspender|reativar) mostrar conta "${2:?usuario_id}" ;;
+  foto-ver|foto-aprovar|foto-recusar) mostrar foto "${2:?midia}" ;;
+  foto-pedido) mostrar conta "${2:?usuario_id}"; [ -z "${5:-}" ] || mostrar casa "$5" ;;
+  foto-respondida) mostrar pedido "${2:?pedido}" ;;
+  vagas) mostrar casa "${2:?casa_id}" ;;
+esac
+
 if [ "$ALVO" != local ] && [[ "$MUDAM" == *" $1 "* ]]; then
   [ -t 0 ] || { echo "Nada foi feito: mudar dados no servidor pede a confirmação num terminal." >&2; exit 1; }
   printf 'Isto muda dados no servidor %s. Para confirmar, digite %s: ' "$ALVO" "$ALVO" >&2
@@ -217,10 +255,39 @@ lista() {
   local saida
   saida=$(psql -q "$@")
   if grep -qE '^\(0 rows\)$' <<<"$saida"; then
-    echo "nenhuma pendência $ONDE"
+    echo "${VAZIA:-nenhuma pendência} $ONDE"
   else
     printf '%s\n' "$saida"
   fi
+}
+
+# Roda o SQL (pela entrada) e devolve a linha marcada com `=> `, que é a resposta para quem opera. Os avisos do banco podem
+# chegar antes ou depois dela (vêm pela saída de erro), e são repassados. Recusa do banco sai em português.
+rodar() {
+  local saida resposta
+  if ! saida=$(psql -qtA "$@" 2>&1); then recusa_do_banco "$saida"; return 1; fi
+  grep -v '^=> ' <<<"$saida" >&2 || true
+  resposta=$(grep '^=> ' <<<"$saida") || { echo "O banco não respondeu o que era esperado. Confira antes de repetir." >&2; return 1; }
+  printf '%s\n' "${resposta#=> }"
+}
+recusa_do_banco() {
+  local codigo detalhe porque
+  codigo=$(sed -n 's/.*ERROR: .*"code" : "\([a-z_]*\)".*/\1/p' <<<"$1" | head -1)
+  detalhe=$(sed -n 's/.*ERROR: .*"details" : "\([a-z_]*\)".*/\1/p' <<<"$1" | head -1)
+  case "$codigo/$detalhe" in
+    */motivo_cita_denuncia) porque='o motivo cita denúncia, e a pessoa vai ler esse texto. Escreva a regra descumprida, sem citar denúncia nem outra pessoa.' ;;
+    sem_permissao/*) porque='a conta de operador não pode fazer isto: precisa estar ativa, na lista da equipe, e não ser o alvo.' ;;
+    */vaga_nao_ocultada) porque='a vaga não foi ocultada pela equipe: não há o que reexibir.' ;;
+    */texto_nao_ocultado) porque='o texto não foi ocultado pela equipe: não há o que reexibir.' ;;
+    */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
+    conteudo_em_denuncia/*) porque='o texto está fora do ar por uma denúncia ainda sem decisão: decida a denúncia primeiro.' ;;
+    conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
+    nao_encontrado/*) porque='não há registro com esse id.' ;;
+    campo_obrigatorio/*) porque="falta preencher: $detalhe." ;;
+    /) printf '%s\n' "$1" >&2; return ;;
+    *) porque='ver o código acima.' ;;
+  esac
+  echo "O banco recusou ($codigo${detalhe:+ $detalhe}): $porque Nada mudou." >&2
 }
 
 # O motivo é texto de quem opera e vai para a `ocorrencia`. Entra por variável de ligação,
@@ -228,8 +295,89 @@ lista() {
 # entrada padrão: com `-c`, o psql não troca a variável.
 acao_na_vaga() {
   local funcao="$1" vaga="$2" operador="$3" acao="$4" motivo="$5"
-  psql -tA -v vaga="$vaga" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" <<SQL
-select jsonb_pretty(privado.$funcao(:'vaga'::uuid, :'acao', :'motivo', :'operador'::uuid));
+  rodar -v vaga="$vaga" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" <<SQL
+begin;
+select privado.$funcao(:'vaga'::uuid, :'acao', :'motivo', :'operador'::uuid) as r \gset
+-- A casa só é avisada quando o manual deixa: com caso separado, aviso segurado, criança ou adolescente, imagem íntima ou violência
+-- contra a mulher ligados à vaga, ou ainda em aberto na casa, o caminho é o do caso. Na dúvida, não se sugere o e-mail.
+with x as (select :'r'::jsonb as j,
+  exists (select 1 from public.ocorrencia o left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+           where o.tipo = 'denuncia'
+             and (coalesce(d.vaga_id,
+                    (select q.vaga_id from public.turno t join public.posicao q on q.id = t.posicao_id where t.id = o.turno_id),
+                    (select c.vaga_id from public.chamada c where c.id = o.chamada_id)) = :'vaga'::uuid
+                  or (o.estabelecimento_id = (select v.estabelecimento_id from public.vaga v where v.id = :'vaga'::uuid)
+                      and (o.resolvido_em is null or d.separada_em is not null)))
+             and (privado.denuncia_separada(o.id) or privado.motivo_urgente(o.motivo) or d.parece_menor in ('sim', 'nao_sei')
+                  or privado.aviso_segurado(d.escondido_id)))
+  or exists (select 1 from privado.conteudo_escondido e where e.conteudo = 'texto_vaga' and e.referencia = :'vaga'::uuid
+              and (e.classificacao = 'crianca' or e.regra_aplicada = 'crianca' or privado.aviso_segurado(e.id) or privado.conteudo_separado(e.id)))
+  as caminho_proprio)
+select '=> ' || case
+         when j ? 'ja_estava_oculta' then 'A vaga já estava oculta: nada mudou.'
+         when j ? 'ja_estava_oculto' then 'O texto já estava oculto: nada mudou.'
+         when :'acao' = 'ocultar' then
+           case when j ? 'texto_oculto' then 'Texto oculto: a vaga continua no ar sem ele.' else 'Vaga oculta: os turnos confirmados continuam.' end
+           || format(' Ocorrência: %s. ', j ->> 'ocorrencia_id')
+           || case when caminho_proprio then 'NÃO avise a casa: siga o caminho próprio deste caso, e confira o caso antes de classificar (equipe-frila.md, 5.3 e 7).'
+                   else format('Próximo passo: classifique a retirada (regra <ocorrência> <operador> <regra>) e envie o Modelo %s (equipe-frila.md, 7).',
+                               case when j ? 'texto_oculto' then 'C2' else 'C1' end) end
+           || case when j ? 'faltas_que_voltam_a_contar' then
+                (select format(' ATENÇÃO: %s falta(s) voltaram a contar; decida se anula (anular-falta.sql), posição: %s.', count(*), string_agg(f ->> 'posicao_id', ', '))
+                   from jsonb_array_elements(j -> 'faltas_que_voltam_a_contar') f) else '' end
+         else
+           case when j ? 'texto_oculto' then 'Texto de volta.' else 'A vaga deixou de estar oculta.' end
+           || case when not j ? 'texto_oculto' and exists (select 1 from public.vaga v where v.id = :'vaga'::uuid and v.estado = 'publicada' and v.inicio_em > privado.agora())
+                   then ' Ela volta a ser oferecida a quem ainda não recebeu.' else '' end
+           || ' Próximo passo: se a casa contestou, responda a ela.'
+       end
+  from x;
+commit;
+SQL
+}
+
+# A suspensão e o que ela leva: conta antes, suspende, conta de novo. Com `rollback`, é a prévia: os números e as recusas são os
+# do próprio banco, e nada fica gravado. A `marca` resume a conta e o que sairia (turnos, vagas e candidaturas, um a um); na
+# execução, se a de agora não é a que a pessoa confirmou, tudo é desfeito.
+suspensao() { # <commit|rollback> [marca confirmada]
+  rodar -v id="$usuario" -v operador="$operador" -v motivo="$motivo" -v fim="$1" -v esperado="${2:-}" <<'SQL'
+begin;
+set local lock_timeout = '5s';
+select u.estado as estado_antes from public.usuario u where u.id = :'id'::uuid \gset
+select coalesce(array_agg(v.id), '{}') as vagas from public.vaga v
+ where v.estabelecimento_id in (select m.estabelecimento_id from public.membro_estabelecimento m where m.usuario_id = :'id'::uuid) \gset
+select coalesce(array_agg(p.id), '{}') as confirmados from public.posicao p
+ where p.estado = 'confirmada' and p.inicio_em > privado.agora()
+   and (p.vaga_id = any (:'vagas'::uuid[]) or p.profissional_id = (select x.id from public.profissional x where x.usuario_id = :'id'::uuid)) \gset
+select (select count(*) from public.vaga where id = any (:'vagas'::uuid[]) and estado = 'cancelada') as vagas_antes,
+       (select count(*) from public.candidatura c join public.posicao p on p.id = c.posicao_id where c.estado = 'retirada'
+           and (p.vaga_id = any (:'vagas'::uuid[]) or c.profissional_id = (select x.id from public.profissional x where x.usuario_id = :'id'::uuid))) as retiradas_antes \gset
+select privado.suspender(:'id'::uuid, :'motivo', :'operador'::uuid) as r \gset
+with turnos as (select coalesce(string_agg(id::text, ',' order by id), '') as ids from public.posicao
+                 where id = any (:'confirmados'::uuid[]) and estado <> 'confirmada'),
+     fora as (select count(*) as n, coalesce(string_agg(id::text, ',' order by id), '') as ids from public.vaga
+               where id = any (:'vagas'::uuid[]) and estado = 'cancelada'),
+     retiradas as (select count(*) as n, coalesce(string_agg(c.id::text, ',' order by c.id), '') as ids
+                     from public.candidatura c join public.posicao p on p.id = c.posicao_id where c.estado = 'retirada'
+                      and (p.vaga_id = any (:'vagas'::uuid[]) or c.profissional_id = (select x.id from public.profissional x where x.usuario_id = :'id'::uuid)))
+select md5(concat_ws('/', :'estado_antes', :'r'::jsonb ->> 'turnos_cancelados', turnos.ids, fora.ids, retiradas.ids)) as marca,
+       fora.n - :vagas_antes as vagas_fora, retiradas.n - :retiradas_antes as retiradas_agora from turnos, fora, retiradas \gset
+select :'esperado' = '' or :'esperado' = :'marca' as confere \gset
+\if :confere
+  :fim;
+\else
+  rollback;
+\endif
+select format('=> %s|%s|%s|%s|%s', case when :'r'::jsonb ? 'ja_estava_suspensa' then 'sim' else 'nao' end,
+              :'r'::jsonb ->> 'turnos_cancelados', :vagas_fora, :retiradas_agora, :'marca');
+SQL
+}
+
+reativacao() {
+  rodar -v id="$1" -v operador="$2" -v justificativa="$3" <<'SQL'
+select privado.reativar(:'id'::uuid, :'justificativa', :'operador'::uuid) as r \gset
+select '=> ' || case when :'r'::jsonb ? 'ja_estava_ativa' then 'A conta já estava ativa: nada mudou.'
+            else 'Conta reativada. Turnos e vagas cancelados na suspensão não voltam sozinhos. Próximo passo: envie o Modelo B (equipe-frila.md, 7).' end;
 SQL
 }
 
@@ -237,15 +385,46 @@ case "$1" in
 
   pendentes)
     horas="${2:-24}"
-    lista -v horas="$horas" <<'SQL'
+    lista -v horas="$horas" -v banco="$ALVO" <<'SQL'
 \pset border 2
+\pset expanded auto
 \pset title 'Denúncias abertas e o prazo do tipo (24 h; 5 dias úteis só para outro sem foto)'
-select ocorrencia_id            as protocolo,
-       to_char(criada_em  at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as aberta,
-       to_char(tratar_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as tratar_ate,
-       case when vencida then 'VENCIDA' else 'no prazo' end as prazo,
-       motivo
-  from privado.moderacao_pendente((:'horas' || ' hours')::interval);
+-- O alvo de cada caso, sem quem denunciou e sem o relato. A vaga vem da denúncia, do turno ou da chamada.
+select p.ocorrencia_id          as protocolo,
+       to_char(p.criada_em  at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as aberta,
+       to_char(p.tratar_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as tratar_ate,
+       case when p.vencida then 'VENCIDA' else 'no prazo' end as prazo,
+       p.motivo,
+       case when v.id is not null then format('%s · %s · %s · casa %s', v.id, f.nome, to_char(v.inicio_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'), ev.nome)
+            when e.id is not null then format('não ligada a uma vaga · casa %s, %s vaga(s) publicada(s) ou futura(s): ./scripts/moderar.sh %s vagas %s', e.nome,
+                   (select count(*) from public.vaga x where x.estabelecimento_id = e.id and (x.estado = 'publicada' or x.inicio_em > privado.agora())), :'banco', e.id)
+            else 'não ligada a uma vaga' end as vaga,
+       case when u.id is not null then format('%s · %s', u.id, u.nome) end as conta
+  from privado.moderacao_pendente((:'horas' || ' hours')::interval) p
+  join public.ocorrencia o on o.id = p.ocorrencia_id
+  left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+  left join public.vaga v on v.id = coalesce(d.vaga_id,
+         (select q.vaga_id from public.turno t join public.posicao q on q.id = t.posicao_id where t.id = o.turno_id),
+         (select c.vaga_id from public.chamada c where c.id = o.chamada_id))
+  left join public.funcao f on f.id = v.funcao_id
+  left join public.estabelecimento ev on ev.id = v.estabelecimento_id
+  left join public.estabelecimento e on e.id = o.estabelecimento_id
+  left join public.usuario u on u.id = o.usuario_id
+ order by p.criada_em;
+SQL
+    ;;
+
+  # Por onde procurar quando a denúncia é da casa e não diz a vaga.
+  vagas)
+    VAZIA="nenhuma vaga publicada ou futura"
+    lista -v casa="${2:?casa_id}" <<'SQL'
+\pset border 2
+\pset title 'Vagas publicadas ou futuras da casa'
+select v.id as vaga, f.nome as funcao, to_char(v.inicio_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as dia, v.estado,
+       case when privado.vaga_oculta(v.id) then 'oculta' end as moderacao
+  from public.vaga v join public.funcao f on f.id = v.funcao_id
+ where v.estabelecimento_id = :'casa'::uuid and (v.estado = 'publicada' or v.inicio_em > privado.agora())
+ order by v.inicio_em;
 SQL
     ;;
 
@@ -502,18 +681,31 @@ select jsonb_pretty(privado.operacao_decidir_foto(:'midia'::uuid, :'decisao', :'
 SQL
     ;;
 
-  # Sem o CONFIRMO, o suspender-conta.sql só mostra o texto que a pessoa vai ler.
   suspender)
-    conta=(-v usuario_id="${2:?usuario_id}" -v operador_id="${3:?operador}" -v motivo="${*:4}")
-    psql -q "${conta[@]}" < supabase/operacao/suspender-conta.sql
-    printf '\nLeia o texto acima. Para suspender, digite CONFIRMO: '
-    read -r resposta
-    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    psql -q "${conta[@]}" -v confirmo=sim < supabase/operacao/suspender-conta.sql
+    usuario="${2:?usuario_id}" operador="${3:?operador}" motivo="${*:4}"
+    previa=$(suspensao rollback) || exit 1
+    IFS='|' read -r ja turnos vagas candidaturas marca <<<"$previa"
+    [ "$ja" != sim ] || { echo "A conta já está suspensa: nada a fazer."; exit 0; }
+    printf '\nO que a pessoa vai ler, no app e no arquivo dos dados dela:\n  "%s"\n' "$motivo"
+    while :; do
+      printf 'O que vai acontecer:\n  turnos futuros cancelados: %s\n  vagas que saem: %s\n  candidaturas retiradas: %s\n' "$turnos" "$vagas" "$candidaturas"
+      printf '  A pessoa recebe o aviso no app, sem o motivo, e NÃO recebe e-mail sozinha: o Modelo A é enviado à mão.\n'
+      printf '\nPara suspender, digite CONFIRMO: '
+      read -r resposta || resposta=""
+      [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+      confirmada=$marca
+      feito=$(suspensao commit "$confirmada") || exit 1
+      IFS='|' read -r ja turnos vagas candidaturas marca <<<"$feito"
+      [ "$ja" != sim ] || { echo "A conta já foi suspensa por outra pessoa: nada mudou."; exit 1; }
+      [ "$marca" != "$confirmada" ] || break
+      printf '\nA conta mudou desde a prévia: nada foi feito. Confira de novo e confirme outra vez.\n'
+    done
+    echo "Conta suspensa. Turnos cancelados: $turnos. Vagas que saíram: $vagas. Candidaturas retiradas: $candidaturas."
+    echo "Próximo passo: envie o Modelo A por e-mail (supabase/operacao/equipe-frila.md, 7)."
     ;;
 
   reativar)
-    psql -q -v usuario_id="${2:?usuario_id}" -v operador_id="${3:?operador}" -v justificativa="${*:4}" < supabase/operacao/reativar-conta.sql
+    reativacao "${2:?usuario_id}" "${3:?operador}" "${*:4}"
     ;;
 
   marcar-suporte)
