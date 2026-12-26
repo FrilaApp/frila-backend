@@ -959,7 +959,7 @@ returns jsonb language sql stable security definer set search_path to '' as $$
 $$;
 
 create function privado.equipe_exigir_operador(p_operador uuid, p_motivo text)
-returns void language plpgsql stable security definer set search_path to '' as $$
+returns void language plpgsql security definer set search_path to '' as $$
 begin
   if p_operador is null or not exists (select 1 from public.usuario u where u.id = p_operador and u.estado = 'ativa') then
     perform public.erro(403, 'sem_permissao', 'operador_id');
