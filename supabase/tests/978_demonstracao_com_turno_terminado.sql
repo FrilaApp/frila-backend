@@ -124,7 +124,10 @@ select privado.alertar_atrasos(), privado.alertar_fim_sem_checkout(), privado.al
 select is(pg_temp.avisos_da_revisao(), (select revisao from antes), 'C0 nenhum aviso novo para as contas de revisão');
 select is(pg_temp.filas(), (select filas from antes), 'C1 nenhum aviso, e-mail, push ou despacho, nem depois das tarefas de cada minuto');
 select ok((select count(*) from pg_class c where c.relnamespace = 'metrica'::regnamespace and c.relkind in ('v', 'm')) >= 8, 'C2 (as visões de uso foram lidas)');
+-- Na mesma hora do "antes": há visão de uso com janela que anda (os últimos 28 dias), e medir em outra hora move as linhas da semente.
+select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 select is(pg_temp.uso(), (select uso from antes), 'C3 os números de uso não mudam');
+select set_config('frila.agora', '2027-01-20 12:00:00+00', true);
 select is(pg_temp.dos_outros(), (select outros from antes), 'C4 nenhuma linha das outras contas muda');
 -- Sem a marca de revisão, a função não faz nada.
 select privado.renovar_turno_terminado_da_demonstracao(privado.agora(), pg_temp.id(1), pg_temp.id(111), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'));
