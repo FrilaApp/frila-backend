@@ -9,6 +9,9 @@
 begin;
 insert into privado.ambiente values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agora = '2027-01-11 09:00:00+00';
+-- B-111b: publicado_em nasce com o now() REAL e este teste congela frila.agora em 2027; sem isto a data fixa vence com o calendário.
+-- Prende a publicação ao relógio de teste só nesta transação (o rollback desfaz).
+alter table public.vaga alter column publicado_em set default privado.agora();
 set local frila.agendador_secret = 'segredo-de-teste-807';
 select no_plan();
 -- A F2 obedece à chave perfil_rico (RN46, contrato 0.2.60; 20261108086000), que nasce desligada.
@@ -132,7 +135,7 @@ select pg_temp.como('c8070000-0000-4000-8000-000000000003',
 
 -- Prof 1 se candidata à vaga da Casa 1 (criando o vínculo legítimo de leitura)
 select pg_temp.como('c8070000-0000-4000-8000-000000000001',
- format($$select public.candidatar((select id from public.vaga where local = 'CLS 405 Bloco A'))$$));
+ format('select public.candidatar(%L)', (select id from public.vaga where local = 'CLS 405 Bloco A')));
 
 -- ── 2. Testes de meu_perfil_detalhado (Critério 4 e autorização) ──────────────
 
@@ -368,8 +371,8 @@ create temp table turnos_antes as
     format($$select public.meus_turnos(null, null, %L)$$, (select id from public.estabelecimento where nome = 'Bar do Vinculo'))) as r;
 select is(
   ((select r from turnos_antes) -> 0 -> 'contraparte' ? 'apresentacao'),
-  true,
-  'Baseline com vinculo: contraparte no turno possui apresentacao F2'
+  false,
+  'Baseline com vinculo: contraparte no turno nao traz apresentacao F2 (0.2.134: sempre o cartao basico)'
 );
 
 -- Cenário A: Profissional bloqueia o estabelecimento

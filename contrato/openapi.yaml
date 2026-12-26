@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.142
+  version: 0.2.143
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -117,6 +117,8 @@ info:
 
     ## Estado
 
+    **Versão 0.2.143 deste repositório, de 26/12/2026.** Traz só parte das mudanças que o frila-docs publicou depois da 0.2.142 (notas 0.2.135, 0.2.134 e 0.2.132 abaixo); não é a 0.2.143 de lá.
+
     **Versão 0.2.142, de 24/12/2026.** Leitura nova `valores_para_comparar`: a tabela da convenção coletiva para dez funções, que a
     tela de publicar a vaga mostra como texto de apoio, até 30/04/2027. Recurso novo `RecursosDoApp.valor_sugerido`, desligado por
     padrão; desligado, o campo não vem, e a resposta de `configuracao_do_app` é a mesma de antes. O valor digitado pela casa continua
@@ -135,6 +137,22 @@ info:
     mais: `cancelar_posicao` responde `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, para o
     profissional e para a casa. A chegada que a casa ainda não confirmou continua cancelável. Nenhum campo e nenhum
     código de erro novos; o `details` é novo.
+
+    **Versão 0.2.135, de 24/12/2026.** A vaga que acabou só abre para quem tem ligação com ela. `detalhe_vaga` de vaga
+    `encerrada` ou `cancelada` responde `404 nao_encontrado` ao profissional que não se candidatou nem ocupou posição
+    nela. Quem se candidatou, em qualquer estado da candidatura, ou teve o turno recebe `200`, como antes. Nenhum campo
+    e nenhum código de erro novos.
+
+    **Versão 0.2.134, de 24/12/2026.** O cartão da pessoa em `meus_turnos` (`Turno.contraparte`, para a casa) e em
+    `painel_estabelecimento` (`profissional` de cada posição) traz sempre `id`, `tipo`, `nome`, `funcoes` e `reputacao`,
+    para qualquer leitor. Os campos do perfil completo, todos opcionais em `PerfilPublico`, deixam de vir nessas duas
+    respostas; continuam em `/rpc/perfil_publico`. Nenhum campo muda de tipo.
+    `vagas_abertas` passa a recusar `deslocamento` acima de 10.000, com o erro do deslocamento negativo.
+
+    **Versão 0.2.132, de 24/12/2026.** Os metros entre o profissional e o local são só do profissional. Para a casa,
+    `Turno.checkin_distancia_m`, `Turno.checkout_distancia_m` e o `distancia_m` de `confirmar_checkin_manual` vêm
+    sempre nulos; ela segue sabendo como está a presença por `checkin_tipo` e `verificacao`. Os campos continuam na
+    resposta e já aceitavam nulo: nada quebra. A 0.2.128 é a do chat do turno e tem o seu PR.
 
     **Versão 0.2.123, de 04/12/2026.** Cadastro sem telefone (`frila-backend` #396), só no contrato.
     Decisão do Cauê de 04/12/2026: "vamos parar de pedir o telefone no cadastro". Desde 04/11/2026 o
@@ -4599,10 +4617,12 @@ paths:
             maximum: 100
             default: 30
         - name: deslocamento
+          description: Acima de 10.000 (0.2.134), `422 campo_invalido`, `details` com `deslocamento`.
           in: query
           schema:
             type: integer
             minimum: 0
+            maximum: 10000
             default: 0
       responses:
         '200':
@@ -4645,9 +4665,13 @@ paths:
         **Depois do início**, o detalhe continua respondendo `200`, com o `estado` real (o início
         não muda o estado da vaga: a `publicada` segue `publicada` até o fim). `posicoes_abertas` conta só as posições reabertas por atraso
         (`reabrir_por_atraso`) ainda antes de `fim_em - 1 h` (decisão 8zLfn0mt, item 5); fora
-        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário: o toque numa notificação
-        antiga abre a vaga. A tela mostra o botão de candidatura só com `estado = publicada` e
+        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário. A tela mostra o botão de candidatura só com `estado = publicada` e
         `posicoes_abertas > 0`, nunca pelo relógio do aparelho.
+
+        **Vaga que acabou (0.2.135):** com `estado` `encerrada` ou `cancelada`, a vaga responde `200` só ao
+        profissional que se candidatou a ela, em qualquer estado da candidatura, ou que ocupa ou ocupou posição
+        nela. Aos outros, `404 nao_encontrado`: o toque numa notificação antiga mostra que a vaga não está mais
+        disponível.
       x-requisitos: [RF04, RF16, RN02, UC03]
       parameters:
         - name: vaga_id
@@ -10035,6 +10059,7 @@ components:
         registrado_em:
           $ref: '#/components/schemas/Instante'
         distancia_m:
+          description: Metros até o local. Em `confirmar_checkin_manual`, que é da casa, sempre nulo (0.2.132).
           oneOf:
             - type: integer
               minimum: 0
@@ -10098,6 +10123,9 @@ components:
         vaga:
           $ref: '#/components/schemas/VagaResumo'
         contraparte:
+          description: |
+            A outra parte. Quando é o profissional, só o cartão básico: `id`, `tipo`, `nome`, `funcoes` e
+            `reputacao` (0.2.134). O perfil completo está em `/rpc/perfil_publico`.
           $ref: '#/components/schemas/PerfilPublico'
         contato_visivel_ate:
           deprecated: true
@@ -10130,6 +10158,7 @@ components:
             - $ref: '#/components/schemas/TipoRegistro'
             - type: 'null'
         checkin_distancia_m:
+          description: Metros até o local na chegada. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         checkin_confirmado_em:
           oneOf:
@@ -10140,6 +10169,7 @@ components:
             - $ref: '#/components/schemas/Instante'
             - type: 'null'
         checkout_distancia_m:
+          description: Metros até o local na saída. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         verificacao:
           $ref: '#/components/schemas/Verificacao'
@@ -10327,6 +10357,9 @@ components:
         estado:
           $ref: '#/components/schemas/EstadoPosicao'
         profissional:
+          description: |
+            Quem ocupa ou ocupou o lugar, só com o cartão básico: `id`, `tipo`, `nome`, `funcoes` e
+            `reputacao` (0.2.134).
           oneOf:
             - $ref: '#/components/schemas/PerfilPublico'
             - type: 'null'
