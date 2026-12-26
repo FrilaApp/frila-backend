@@ -10,9 +10,10 @@ select plan(17);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('e1014000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
--- Registra o aparelho como o app faz, com o token da sessão `sessao`. Devolve 'ok' ou o código da recusa.
+-- Registra o aparelho como o app faz, com o token da sessão `sessao`. Devolve 'registrou' ou o código da recusa. Nunca 'ok': solto
+-- num select, o pg_prove contaria como um teste a mais.
 create function pg_temp.registrar(n int, aparelho text, sessao int) returns text language plpgsql as $$
-declare r text := 'ok'; msg text;
+declare r text := 'registrou'; msg text;
 begin
   perform set_config('request.jwt.claims',
     jsonb_strip_nulls(jsonb_build_object('sub', pg_temp.id(n), 'role', 'authenticated', 'session_id', pg_temp.id(sessao)))::text, true);
@@ -67,7 +68,7 @@ select is(pg_temp.aparelhos(1), 0, 'B2: e a conta segue sem aparelho');
 
 -- Entrar de novo: sessão nova.
 insert into auth.sessions (id, user_id, created_at, updated_at) values (pg_temp.id(111), pg_temp.id(1), now(), now());
-select is(pg_temp.registrar(1, 'um-da-conta-a', 111), 'ok', 'B3: a sessão nova registra');
+select is(pg_temp.registrar(1, 'um-da-conta-a', 111), 'registrou', 'B3: a sessão nova registra');
 select is(pg_temp.aparelhos(1) || ' ' || pg_temp.destinos(1), '1 1', 'B4: e o aviso volta a ter destino');
 select is(pg_temp.registrar(1, 'um-da-conta-a', null), 'nao_autenticado', 'B5: token sem sessão não registra');
 select is(pg_temp.registrar(1, 'um-da-conta-a', 102), 'nao_autenticado', 'B6: nem com a sessão de outra conta');
