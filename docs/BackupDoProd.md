@@ -119,6 +119,51 @@ crua, que pode conter conexão ou conteúdo de linhas. Depois confira contagens,
 hashes dos dados, constraints, índices, políticas RLS, sequências e permissões com
 consultas que não exponham dados pessoais. Remova o destino descartável ao concluir.
 
+### Quando uma trava recusa uma linha da cópia
+
+Uma trava `check` é conferida de novo na restauração, linha por linha. Se ela depende do relógio (por exemplo,
+`data >= current_date`), uma linha que era válida quando foi gravada pode não passar mais. Como o `pg_restore` roda com
+`--exit-on-error --single-transaction`, a consequência não é perder só aquela linha ou aquela tabela: **nada é restaurado**.
+
+Antes de contornar, confirme que o problema é a trava, não o dado: a linha era válida quando foi gravada e a trava compara
+com o momento da leitura. Se o dado estiver errado de verdade, pare e investigue.
+
+**Pelo roteiro** (`scripts/restauracao-real.sh`): quando isso acontece, ele diz o nome da trava e como rodar de novo,
+sem mostrar a linha:
+
+```bash
+SEM_TRAVA="esquema.tabela:nome_da_trava" ARQUIVO_CIFRADO=… CHAVE_PRIVADA=… SAIDA=… ./scripts/restauracao-real.sh
+```
+
+**À mão**, num destino novo e vazio (descarte o que falhou). Para achar o nome da trava, grave o erro num arquivo do
+temporário restrito e leia só o trecho dos nomes, porque as linhas seguintes trazem o conteúdo recusado:
+
+```bash
+pg_restore --exit-on-error --single-transaction --no-owner \
+  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>"$tmp_restore/erro" || true
+grep -oE 'relation "[^"]+" violates check constraint "[^"]+"' "$tmp_restore/erro"
+```
+
+Depois restaure em três seções, sem a trava enquanto os dados entram:
+
+```bash
+restaurar() { pg_restore --exit-on-error --single-transaction --no-owner --section="$1" \
+  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>&1; }
+sql() { psql -X --no-password --set ON_ERROR_STOP=1 --dbname "$RESTORE_DB_URL" -Atc "$1"; }
+
+restaurar pre-data
+# guarde a definição que sair daqui: é ela que volta no fim
+sql "select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'ESQUEMA.TABELA'::regclass and conname = 'TRAVA'"
+sql "alter table ESQUEMA.TABELA drop constraint TRAVA"
+restaurar data
+restaurar post-data
+sql "alter table ESQUEMA.TABELA add constraint TRAVA CHECK (…a definição guardada…) not valid"
+```
+
+Siga para o suplemento (`extensoes.sql`) como no roteiro acima. A trava volta `not valid`: ela não confere as linhas que
+já vieram, mas continua valendo para o que for gravado depois, **inclusive um `update` na linha antiga**. Se o banco
+restaurado for servir o app, conserte a trava por migração antes de liberar o acesso.
+
 O suplemento consulta `pg_depend`, `pg_extension.extconfig`, `pg_class` e
 `pg_attribute`: seleciona tabelas ordinárias pertencentes a extensões, fora de
 `extconfig`, com linhas, sem lista fixa de tabelas de filas. Usa `COPY TO STDOUT`
