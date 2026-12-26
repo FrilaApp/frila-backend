@@ -964,6 +964,14 @@ select pg_temp.guarda('promete:cadastrarEstabelecimento:409',
     $$ select public.cadastrar_estabelecimento('Outra Casa','29979036000140','food_service',
          'CLN 109','{"latitude":-15.7905,"longitude":-47.8855}') $$));
 
+-- 29b. cadastrarEstabelecimento: 429 limite_excedido (mais uma depois de 5 recusas por documento na hora)
+insert into privado.recusa_de_cadastro select 'ee000000-0000-4000-8000-000000000099', privado.agora() from generate_series(1, 5);
+select pg_temp.guarda('promete:cadastrarEstabelecimento:429',
+  pg_temp.observado('ee000000-0000-4000-8000-000000000099',
+    $$ select public.cadastrar_estabelecimento('Outra Casa','29979036000140','food_service',
+         'CLN 109','{"latitude":-15.7905,"longitude":-47.8855}') $$));
+delete from privado.recusa_de_cadastro where usuario_id = 'ee000000-0000-4000-8000-000000000099';
+
 -- 30. cadastrarEstabelecimento: 403 sem_permissao (conta suspensa)
 update public.usuario set estado = 'suspensa' where id = 'ee000000-0000-4000-8000-000000000099';
 select pg_temp.guarda('promete:cadastrarEstabelecimento:403',

@@ -115,6 +115,7 @@ VIGIADAS = {
     ("avaliar", "403"): "sem_permissao",
     ("avaliar", "409"): "avaliacao_ja_registrada",
     ("cadastrarEstabelecimento", "409"): "documento_ja_cadastrado",
+    ("cadastrarEstabelecimento", "429"): "limite_excedido",
     ("cadastrarEstabelecimento", "403"): "sem_permissao",
     ("bloquear", "404"): "nao_encontrado",
     ("denunciar", "404"): "nao_encontrado",

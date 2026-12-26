@@ -3,6 +3,8 @@
 #
 #   ./scripts/moderar.sh <banco> pendentes [horas]
 #   ./scripts/moderar.sh <banco> vagas          <casa_id>
+#   ./scripts/moderar.sh <banco> casas-sem-ninguem
+#   ./scripts/moderar.sh <banco> conferir-casa  <casa_id> <operador> <justificativa…>
 #   ./scripts/moderar.sh <banco> suspender      <usuario_id> <operador> <motivo que a pessoa vai ler…>
 #   ./scripts/moderar.sh <banco> reativar       <usuario_id> <operador> <justificativa…>
 #   ./scripts/moderar.sh <banco> marcar-suporte <ocorrencia> <operador> <denuncia|pedido_de_dados>
@@ -147,8 +149,8 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
-SO_LEEM=' vagas pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos '
-MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos '
+MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -279,7 +281,7 @@ case "$1" in
   foto-ver|foto-aprovar|foto-recusar) mostrar foto "${2:?midia}" ;;
   foto-pedido) mostrar conta "${2:?usuario_id}"; [ -z "${5:-}" ] || mostrar casa "$5" ;;
   foto-respondida) mostrar pedido "${2:?pedido}" ;;
-  vagas) mostrar casa "${2:?casa_id}" ;;
+  vagas|conferir-casa) mostrar casa "${2:?casa_id}" ;;
 esac
 
 if [ "$ALVO" != local ] && [[ "$MUDAM" == *" $1 "* ]]; then
@@ -331,6 +333,8 @@ recusa_do_banco() {
     */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
     conteudo_em_denuncia/*) porque='o texto está fora do ar por uma denúncia ainda sem decisão: decida a denúncia primeiro.' ;;
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
+    casa_com_equipe/*) porque='o estabelecimento tem gente na equipe: não há o que conferir.' ;;
+    justificativa_insuficiente/*) porque='escreva a justificativa com 10 letras ou mais.' ;;
     nao_encontrado/*) porque='não há registro com esse id.' ;;
     campo_obrigatorio/*) porque="falta preencher: $detalhe." ;;
     /) printf '%s\n' "$1" >&2; return ;;
@@ -488,6 +492,29 @@ select v.id as vaga, f.nome as funcao, to_char(v.inicio_em at time zone 'America
   from public.vaga v join public.funcao f on f.id = v.funcao_id
  where v.estabelecimento_id = :'casa'::uuid and (v.estado = 'publicada' or v.inicio_em > privado.agora())
  order by v.inicio_em;
+SQL
+    ;;
+
+  # Estabelecimentos sem ninguém na equipe. A lista não traz o documento.
+  casas-sem-ninguem)
+    VAZIA="nenhum estabelecimento sem ninguém"
+    lista <<'SQL'
+\pset border 2
+\pset title 'Estabelecimentos sem ninguém na equipe'
+select c.casa_id as casa, c.nome, to_char(c.desde at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as sem_equipe_desde, c.documento,
+       c.turnos_feitos, case when c.denuncia_aberta then 'sim' else '' end as denuncia_aberta,
+       case when c.conta_ja_suspensa then 'sim' else '' end as alguem_ja_suspenso,
+       to_char(c.conferida_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as conferida, c.situacao
+  from privado.casas_sem_ninguem() c;
+SQL
+    ;;
+
+  conferir-casa)
+    rodar -v casa="${2:?casa_id}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
+select privado.operacao_conferir_casa(:'casa'::uuid, :'justificativa', :'operador'::uuid) as r \gset
+select '=> ' || case :'r'::jsonb ->> 'situacao'
+         when 'liberada' then 'Conferido: o documento passa para o próximo cadastro que o pedir.'
+         else 'Conferido, mas segue travado: há denúncia em aberto ou suspensão posterior. Veja em casas-sem-ninguem.' end;
 SQL
     ;;
 

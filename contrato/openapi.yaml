@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.150
+  version: 0.2.151
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -120,6 +120,11 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.151, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`cadastrar_estabelecimento`, documento de estabelecimento sem ninguém na equipe:** o cadastro cria um estabelecimento
+      novo e vazio, em vez de `409 documento_ja_cadastrado`.
+    - **`cadastrar_estabelecimento`, limite:** depois de 5 recusas por documento na última hora, `429 limite_excedido`.
 
     **Versão 0.2.150, de 26/12/2026.** Dois campos opcionais, e nenhum app antigo precisa mudar.
     - **`MeusDados.ocorrencias`:** na denúncia que o próprio titular fez, `respondida_em` diz quando a equipe respondeu a ele, e
@@ -3686,6 +3691,18 @@ paths:
         `11222333000181`; se esse valor já estiver cadastrado, responde `409`, não `422`. Exemplo
         oficial de CNPJ alfanumérico: `12ABC34501DE35` (Manual de Cálculo do DV do CNPJ
         Alfanumérico, Receita Federal/Serpro: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf).
+
+        **Estabelecimento sem ninguém na equipe (0.2.151).** Quando o documento é de um estabelecimento sem
+        nenhum membro, o cadastro cria um estabelecimento novo, que começa vazio, e o número sai do antigo.
+        Turnos, avaliações, vagas, convites, foto e equipe não passam para o novo. A passagem não acontece
+        enquanto houver suspensão em vigor, ou denúncia em aberto, ligada ao estabelecimento ou a quem estava
+        na equipe. Toda recusa por documento é o mesmo `409 documento_ja_cadastrado`, com o mesmo corpo, e não
+        diz o motivo: o app mostra a mesma orientação em todos os casos (entrar com o e-mail daquele cadastro,
+        pedir convite a quem administra ou falar com o suporte).
+
+        **Limite (0.2.151).** Cada recusa por documento conta. Depois de 5 na última hora, a conta recebe
+        `429 limite_excedido`, no formato dos outros 429 e sem `Retry-After`. Repetir o cadastro do próprio
+        estabelecimento continua `200` e não conta.
       x-requisitos: [RF02, RF21, RN25, UC10]
       requestBody:
         required: true
@@ -3708,6 +3725,8 @@ paths:
           $ref: '#/components/responses/Conflito'
         '422':
           $ref: '#/components/responses/RegraRecusou'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
 
   /rpc/meus_estabelecimentos:
     get:

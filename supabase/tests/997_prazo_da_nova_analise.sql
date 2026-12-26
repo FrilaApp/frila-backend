@@ -4,6 +4,8 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-997';
+-- A limpeza da casa com CPF e caso aberto guarda o número embaralhado (20261225300000): precisa da chave.
+select vault.create_secret('chave-inventada-997', 'documento_pepper');
 select plan(69);
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('99700000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;

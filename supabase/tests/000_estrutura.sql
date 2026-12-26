@@ -105,8 +105,8 @@ select columns_are('public', 'avaliacao', array[
 
 select columns_are('public', 'estabelecimento', array[
   'id','nome','documento','tipo','endereco','ponto','criado_em','aval_positivas','aval_total','regiao_administrativa',
-  'sem_membros_em','anonimizado_em'
-], 'estabelecimento tem exatamente as colunas da Modelagem, mais regiao_administrativa, sem_membros_em e anonimizado_em');
+  'sem_membros_em','anonimizado_em','documento_liberado_em','documento_liberado_tipo'
+], 'estabelecimento tem exatamente as colunas da Modelagem, mais regiao_administrativa, sem_membros_em, anonimizado_em e as duas da troca do documento');
 
 -- ── O que NÃO pode existir ─────────────────────────────────────────────────────
 --

@@ -8,6 +8,8 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-990';
+-- A limpeza da casa com CPF e caso aberto guarda o número embaralhado (20261225300000): precisa da chave.
+select vault.create_secret('chave-inventada-990', 'documento_pepper');
 select plan(55);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
