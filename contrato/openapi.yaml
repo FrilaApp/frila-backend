@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.153
+  version: 0.2.154
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -127,6 +127,10 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.154, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`definir_preferencia_chamadas`:** na hora de gravar, uma pausa guardada cujo dia já passou vale como sem pausa, e "até
+      hoje" vale pelo dia de Brasília (America/Sao_Paulo). `pausado_ate: null` continua tirando a pausa, e o campo omitido a mantém.
 
     **Versão 0.2.153, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`registrar_dispositivo`:** só registra com a sessão do token ainda aberta. Sessão encerrada ou token sem sessão respondem
@@ -6066,6 +6070,9 @@ paths:
         caminho; `null` tira a pausa. Chamadas já recebidas continuam respondíveis. Sem nenhum campo,
         `422 campo_obrigatorio` (`nenhum_campo`); data no passado, `422 campo_invalido`
         (`pausado_ate`). Conta de contratante, `422 perfil_incompativel` (RN25).
+
+        0.2.154. Na hora de gravar, uma pausa guardada cujo dia já passou vale como sem pausa, e "até hoje" vale pelo dia de Brasília
+        (America/Sao_Paulo).
 
         **"Aceito chamadas diretas" (0.2.88, CD-P10 a CD-P12, RN40):** `aceita_chamadas: true` põe o
         profissional na busca e o deixa receber chamadas de qualquer contratante; o padrão é `false`.
