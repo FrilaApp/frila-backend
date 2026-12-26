@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.138
+  version: 0.2.142
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -116,6 +116,11 @@ info:
     | 429 | `limite_excedido` | Limite de requisições |
 
     ## Estado
+
+    **Versão 0.2.142, de 24/12/2026.** Leitura nova `valores_para_comparar`: a tabela da convenção coletiva para dez funções, que a
+    tela de publicar a vaga mostra como texto de apoio, até 30/04/2027. Recurso novo `RecursosDoApp.valor_sugerido`, desligado por
+    padrão; desligado, o campo não vem, e a resposta de `configuracao_do_app` é a mesma de antes. O valor digitado pela casa continua
+    livre, e nenhuma operação o compara com a tabela. Nenhum código de erro novo.
 
     **Versão 0.2.138, de 24/12/2026.** Operação nova `parar_de_procurar`: a casa fecha só os lugares vazios da vaga, com as
     candidaturas e as chamadas, antes ou depois do início. Quem já aceitou não muda, e nenhum lugar reabre depois. Com isso,
@@ -3913,6 +3918,107 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Funcao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+
+  /rpc/valores_para_comparar:
+    get:
+      tags: [Catálogo]
+      operationId: valoresParaComparar
+      summary: Tabela da convenção coletiva, para comparar ao publicar a vaga
+      description: |
+        O texto de apoio que a casa vê embaixo do campo de valor ao publicar uma vaga (0.2.142): os valores da convenção coletiva para
+        a função. A tela está em `design/valor-para-comparar-ao-publicar-a-vaga.md`.
+
+        **Uma leitura por abertura da tela**, com todas as funções da tabela de uma vez. Não há parâmetro: o app não manda a função
+        escolhida nem o valor digitado. Ligue cada linha à função por `funcao_id`.
+
+        A lista só traz o que pode aparecer hoje. Vem **vazia, com `200`**, quando o recurso `valor_sugerido` está desligado no servidor
+        ou quando a tabela venceu. Função sem linha não tem o que mostrar. Diferente dos outros recursos (RN46), desligado aqui não é
+        `403`: é só um texto de apoio, e a casa publica do mesmo jeito.
+
+        **É só leitura.** O valor da vaga continua livre. Nenhuma operação preenche, recusa, ordena, avisa ou registra nada por causa
+        desta tabela, e o servidor não guarda nem calcula quem ficou perto, acima ou abaixo dela.
+      responses:
+        '200':
+          description: As funções da tabela em vigor, em ordem de título. Vazia quando não há o que mostrar. No exemplo, os `funcao_id` são inventados; o resto é o da convenção.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ValorParaComparar'
+              example:
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000001
+                  titulo: "Para comparar: auxiliar de bar em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000002
+                  titulo: "Para comparar: auxiliar de cozinha em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000003
+                  titulo: "Para comparar: bartender em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000004
+                  titulo: "Para comparar: chapeiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000005
+                  titulo: "Para comparar: churrasqueiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 22000
+                  valor_fora_centavos: 30500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000006
+                  titulo: "Para comparar: copeiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000007
+                  titulo: "Para comparar: cozinheiro de festa em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 22000
+                  valor_fora_centavos: 30500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000008
+                  titulo: "Para comparar: garçom em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000009
+                  titulo: "Para comparar: garçonete em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000010
+                  titulo: "Para comparar: maître em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 26500
+                  valor_fora_centavos: 37500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
         '401':
           $ref: '#/components/responses/NaoAutenticado'
 
@@ -8708,6 +8814,12 @@ components:
             `chamar_profissional` aceita só quem tem vínculo de trabalho; e `perfil_publico` não
             conta a busca como vínculo de leitura. Ausente vale `false`.
           type: boolean
+        valor_sugerido:
+          description: |
+            0.2.142. O texto "Para comparar" ao publicar a vaga (`valores_para_comparar`). Segue a regra da 0.2.65 (chave e versão mínima
+            por plataforma). **Só vem quando está ligado:** desligado, o campo não aparece na resposta. Ausente vale `false`, e o app nem
+            pede a tabela.
+          type: boolean
     TipoMidia:
       type: string
       description: |
@@ -9067,6 +9179,37 @@ components:
           $ref: '#/components/schemas/Uuid'
         profissional_id:
           $ref: '#/components/schemas/Uuid'
+    ValorParaComparar:
+      type: object
+      description: |
+        0.2.142. Uma função da tabela da convenção coletiva. Se algum campo faltar ou vier fora do esperado, o app não mostra o bloco.
+      required: [funcao_id, titulo, valor_no_estabelecimento_centavos, valor_fora_centavos, horas_limite, fonte_url, valido_ate]
+      properties:
+        funcao_id:
+          $ref: '#/components/schemas/Uuid'
+        titulo:
+          type: string
+          description: O título pronto, como a tela o mostra.
+        valor_no_estabelecimento_centavos:
+          type: integer
+          minimum: 1
+          description: O valor da tabela para o serviço no próprio estabelecimento. Não é um mínimo.
+        valor_fora_centavos:
+          type: integer
+          minimum: 1
+          description: O valor da tabela para o serviço fora do estabelecimento. Não é um máximo.
+        horas_limite:
+          type: integer
+          minimum: 1
+          description: Até quantas horas de serviço a tabela vale.
+        fonte_url:
+          type: string
+          format: uri
+          description: O endereço da convenção, em `https`.
+        valido_ate:
+          type: string
+          format: date
+          description: O último dia em que a referência aparece, no horário de Brasília. O app também confere, para a tela que ficou aberta.
     Funcao:
       type: object
       required: [id, nome, categoria]
