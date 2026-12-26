@@ -13,7 +13,7 @@ falhar() { echo "FALHOU: $*" >&2; exit 1; }
 
 age-keygen -o "$tmp/chave" 2>/dev/null
 destinatario=$(age-keygen -y "$tmp/chave")
-docker run -d --name "$C" --network none -e POSTGRES_PASSWORD=sem-rede "$IMAGEM" >/dev/null
+docker run -d --name "$C" --network none -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" "$IMAGEM" >/dev/null
 until grep -q 'init process complete' < <(docker logs "$C" 2>&1); do sleep 1; done
 until docker exec "$C" pg_isready -q -h localhost -U supabase_admin; do sleep 1; done
 P() { docker exec -i "$C" psql -X -q -h localhost -U supabase_admin -v ON_ERROR_STOP=1 "$@"; }
