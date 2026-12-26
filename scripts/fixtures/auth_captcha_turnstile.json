@@ -11,5 +11,6 @@
   "mailer_templates_magic_link_content": "<h2>Seu código de entrada no Frila</h2><p>Use o código abaixo: <strong>{{ .Token }}</strong></p>",
   "rate_limit_email_sent": 30,
   "security_captcha_enabled": true,
-  "security_captcha_provider": "turnstile"
+  "security_captcha_provider": "turnstile",
+  "jwt_exp": 3600
 }

@@ -96,6 +96,22 @@ conferir "sem o campo da confirmação de e-mail, reprova com exit 1" \
   1 "confirmação de e-mail: mailer_autoconfirm ausente ou não booleano" \
   ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_confirmacao_de_email_ausente.json
 
+conferir "prazo do acesso (jwt_exp = 3600 s) passa" \
+  0 "prazo do acesso (jwt_exp): 3600 s (<= 3600 s)" \
+  ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_bom.json
+
+conferir "prazo do acesso (jwt_exp) ausente reprova com exit 1" \
+  1 "prazo do acesso (jwt_exp): ausente ou inválido" \
+  ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_jwt_exp_ausente.json
+
+conferir "prazo do acesso (jwt_exp) acima do teto reprova com exit 1" \
+  1 "prazo do acesso (jwt_exp): 7200 s (máximo 3600 s)" \
+  ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_jwt_exp_alto.json
+
+conferir "AUTH_JWT_EXP_MAX permite ajustar o teto (7200 passa)" \
+  0 "prazo do acesso (jwt_exp): 7200 s (<= 7200 s)" \
+  env AUTH_JWT_EXP_MAX=7200 ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_jwt_exp_alto.json
+
 conferir "o domínio do remetente sai, o endereço inteiro não" \
   0 "domínio do remetente: 'frilabr.com'" \
   ./scripts/conferir-auth-remoto.sh --fixture scripts/fixtures/auth_bom.json

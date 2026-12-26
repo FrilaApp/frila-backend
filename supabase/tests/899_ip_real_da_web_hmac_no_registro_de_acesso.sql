@@ -41,7 +41,15 @@ $$;
 -- Uma requisição do PostgREST, como o pre-request a vê.
 create function pg_temp.requisicao(p_conta text, p_cabecalhos json) returns void language plpgsql as $$
 begin
-  perform set_config('request.jwt.claims', json_build_object('sub', p_conta, 'role', 'authenticated')::text, true);
+  if p_conta is not null then
+    insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
+    values (p_conta::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', p_conta || '@frila.test', now(), now())
+    on conflict (id) do nothing;
+    insert into auth.sessions (id, user_id, created_at, updated_at)
+    values (p_conta::uuid, p_conta::uuid, now(), now())
+    on conflict (id) do nothing;
+  end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', p_conta, 'role', 'authenticated', 'session_id', p_conta)::text, true);
   perform set_config('request.headers', p_cabecalhos::text, true);
   perform set_config('request.method', 'GET', true);
   perform requisicao.conferir_limite();
