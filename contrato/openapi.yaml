@@ -8686,9 +8686,13 @@ paths:
       operationId: equipePedirCodigo
       summary: "Pedir o código de entrada por e-mail"
       description: |
-        Envia um código de 6 dígitos ao e-mail da conta. A resposta não mostra o e-mail. Só sai com o toque da pessoa. Antes de
-        `reenviar_em_segundos` chegar a zero, responde `200` com o tempo que falta e **não** envia outro. Pedidos em excesso:
-        `429 limite_excedido`.
+        Envia um código de 6 dígitos ao e-mail da conta. A resposta não mostra o e-mail. Só sai com o toque da pessoa. Cada código
+        vale 10 minutos, e o novo substitui o anterior.
+
+        **Os limites são por conta de usuário, nunca por endereço de internet.** Com um código ainda não usado, outro só sai depois de
+        60 segundos: antes disso, a resposta é `200` com o tempo que falta em `reenviar_em_segundos`, e **nada** é enviado. Código já
+        usado, morto por erros ou que não saiu não impõe essa espera. São até 5 códigos por hora, contada do primeiro deles (o que não
+        saiu também conta); o pedido seguinte responde `429 limite_excedido`.
       responses:
         '200':
           description: "Código pedido, ou ainda na espera."
@@ -8749,8 +8753,9 @@ paths:
       operationId: equipeConfirmarCodigo
       summary: "Entrar com o código"
       description: |
-        Libera a área para a sessão de quem chama por 12 horas. Cada erro conta, e a contagem não some com o erro: depois do limite,
-        `429 limite_excedido` por 1 minuto.
+        Libera a área para a sessão de quem chama por 12 horas. Cada erro conta, por conta de usuário, nunca por endereço de internet.
+        No 5º erro o código morre (essa chamada ainda responde `422 codigo_invalido`) e, por 1 minuto, confirmar responde
+        `429 limite_excedido`, mesmo com um código novo.
       requestBody:
         required: true
         content:
@@ -9375,6 +9380,9 @@ paths:
         decisão), também assume o caso que está com outra pessoa, que perde o acesso na hora ("Assumir no lugar de"). O caso volta para
         a fila no menor entre 4 horas parado e o maior entre 30 minutos parado e `decidir_ate` menos 4 horas; parado é sem ação enviada
         no caso, e voltar não reinicia o prazo.
+
+        Repetir com a mesma `chave` um pedido que deu certo, depois de ter perdido o caso, responde `409 caso_nao_esta_com_voce` com o
+        caso como a pessoa o vê agora, sem relato nem nome. Se o caso deixou de existir para ela, `404 nao_encontrado`.
       requestBody:
         required: true
         content:
@@ -9466,6 +9474,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/EquipeRecusaComCaso'
               examples:
+                caso_nao_esta_com_voce:
+                  summary: "Repetição depois de ter perdido o caso"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
                 caso_ja_assumido:
                   summary: "Outra pessoa foi mais rápida"
                   value:
