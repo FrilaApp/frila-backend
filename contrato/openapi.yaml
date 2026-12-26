@@ -8302,9 +8302,9 @@ paths:
         entradas de `privado.sessoes_verificadas` e encerra todas as sessões ativas no GoTrue
         (`scope=global`).
 
-        0.2.153. Tira também todos os aparelhos da conta da lista de avisos: nenhum deles recebe push até a pessoa entrar de
-        novo nele, quando o app volta a chamar `/rpc/registrar_dispositivo`. `dispositivos_revogados` continua contando só os
-        registros de confiança.
+        0.2.153. Tira também todos os aparelhos da conta da lista de avisos: os avisos novos não vão para nenhum deles até a pessoa
+        entrar de novo nele, quando o app volta a chamar `/rpc/registrar_dispositivo`. Um aviso que já estava sendo enviado ainda
+        pode chegar. `dispositivos_revogados` continua contando só os registros de confiança.
       security:
         - tokenDoUsuario: []
           chaveDoProjeto: []
