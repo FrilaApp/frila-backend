@@ -7,6 +7,38 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+> **Rascunho das notas da próxima tag de backend.** Ainda não é uma versão publicada: não há tag nem data, e o número (provável **1.2.0** — muitas funções novas, sem quebra para os apps já publicados) é decisão do empacotamento. Consolidado da `develop` desde a `backend-v1.1.1`: **497 commits**, **181 migrações novas** e **177 suítes pgTAP novas**, com o espelho do contrato indo de **0.2.50 a 0.2.138**. As frentes que dominam são **login e identidade** (entrada por CPF/CNPJ, senha e login social Apple/Google, com confirmação de dispositivo por OTP), **denúncia e moderação de conteúdo**, **LGPD** (exclusão como anonimização, retenção e expurgo em várias frentes) e **chamada direta** (profissional chamado por nome, inclusive no navegador).
+
+### Adicionado
+- **Login e identidade (várias PRs, contrato na faixa 0.2.9x–0.2.13x):** entrada por **CPF/CNPJ** com documento indexado e normalizado, inclusive **CNPJ alfanumérico/MEI** (#722, #725, #726); **login social Apple e Google** por Edge Function em Deno, com escolha de conta a cada login do Google e aviso por e-mail ao vincular nova identidade (#721, #727, #728, #729); **confirmação de dispositivo por OTP**, definição e troca de senha e revogação de dispositivos (Edge Functions `confirmar-dispositivo-otp`, `reenviar-dispositivo-otp`, `definir-senha`, `revogar-dispositivos`; #799).
+- **Denúncia e moderação de conteúdo:** a equipe **encerra uma denúncia analisada** (#818); prazo único por tipo de denúncia alimentando alerta, fila de plantão e console (#616, #618); **assunto neutro** no e-mail a quem denuncia (#830); a **falta de quem desistiu fica suspensa** enquanto a denúncia é analisada (#789).
+- **Chamada direta:** chamada direta **no navegador** e **código de chegada no Android** (#787); aviso à casa quando **ninguém vê a vaga direta** de quem saiu (#791); o painel da casa monta o cartão de cada pessoa **uma vez por chamada** (#832).
+- **Exportação e portabilidade (LGPD):** exportação dos próprios dados e dos turnos por Edge Function, incluindo **aparelhos lembrados e pedidos de confirmação** (#776); Auth fora do ar responde **502**, não 401 que deslogaria a pessoa (#692, #694).
+- **Web/painel:** lista de **membros do estabelecimento** só para o administrador e `vaga_publica` mostrando o nome só de casa com CNPJ e vaga aberta (#549, #552); página semanal de números, sem contas de teste (#813).
+
+### Alterado
+- **Espelho do contrato de 0.2.50 a 0.2.138** (`contrato/openapi.yaml`, com a soma regravada a cada passo). Mudanças compatíveis com os apps já publicados; superfície que quebraria app antigo entraria como operação `_v2`.
+- **Verificação progressiva de identidade (RN14) recuada para dormente:** a Edge Function `enviar-documento-verificacao` foi retirada (#578, #580) e a sobra da verificação saiu do servidor (#820). A estrutura permanece desligada.
+- **A moderação de fotos nasce parada e só é religada por decisão humana, com teste do provedor** (#751, #752).
+- **A API expõe só o schema `public`** (#839); textos de apoio atualizados: quadro do Trello, entrada por senha, frase de pagamento e chat (#777).
+
+### Corrigido
+- **Exclusão de conta mais robusta:** conclui dentro de um prazo único de 10 s (#775); conclui o pedido mesmo quando não há nada a anonimizar (#743); **revoga o Entrar com a Apple** ao excluir, inclusive em segundo plano e depois do teto da resposta (#732, #741, #780).
+- **`exportar-turnos`/`exportar-meus-dados`:** recusa hora 24 com `422 campo_invalido` (#691) e trata o Auth fora do ar como 502 (#692, #694).
+- **Conclui a troca de senha quando a resposta do Auth se perde** (#799); o aviso de vínculo social não presume que a conta tem senha (#727).
+
+### Segurança e LGPD
+- **Exclusão é anonimização, em várias frentes novas:** anonimização da **casa PF sem membros após 15 dias**, com backfill das órfãs anteriores (#769, #771; ver `docs/operacao/apagamento-de-estabelecimento.md`); apaga **registros de aparelho vencidos** sem reativar sessão; a **marca de sessão confirmada sai com a sessão** (#819, #836); guarda da apuração e inventário de leituras do registro de acesso sob a rotina diária de retenção.
+- **Endereço e ponto do turno:** guarda-se o endereço só do turno que aconteceu (#833) e o **ponto sai do mapa junto com o endereço** da vaga (#795).
+
+### Operação
+- **Jobs novos no `pg_cron`** para as frentes de LGPD e chamada direta: limpeza de contas órfãs, expurgo de mídia, e expiração/lembrete de chamadas diretas.
+- **Roteiros e voltas** acompanham cada migração destrutiva, em duas fases quando preciso.
+
+### Testes e CI
+- **177 suítes pgTAP novas** acompanham as migrações; a CI roda também os **testes Deno que precisam de banco** (#778).
+- **A suíte para os agendamentos enquanto roda** (nenhum disparo de `pg_cron` durante a bateria) (#827); a Entrega e o ensaio de restauração **reservam as portas** do Supabase local (#823, #834); a mutação completa roda em até 6 fatias por vez (#781).
+
 ## [1.1.1] - 2026-11-05
 
 Release de correção e de estrutura, consolidada do tronco `develop` em `78a03f3`. São **40 commits** desde a `backend-v1.1.0`, com **7 migrações novas** e **6 suítes pgTAP novas**. Duas frentes dominam: a estrutura da verificação progressiva de identidade (RN14), que nasce completa no banco mas **desligada** por falta de parecer jurídico, e o envio de push no `frila-prod`, que **não acontecia** porque nenhum job chamava a Edge Function.
