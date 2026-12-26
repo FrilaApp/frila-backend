@@ -81,8 +81,6 @@ limpa_e_copia() { printf '%s\nTRUNCATE ONLY %s; COPY %s (%s) FROM stdin;\n%s\n\\
 empacotar comum "$tmp/comum.dump" "$CAB"; empacotar trava "$tmp/trava.dump" "$CAB"; empacotar duas "$tmp/duas.dump" "$CAB"
 empacotar suplemento "$tmp/comum.dump" "$(limpa_e_copia public.nao_existe x 1)"
 empacotar fila "$tmp/comum.dump" "$(limpa_e_copia pgmq.meta queue_name fila_de_teste)"
-empacotar solto "$tmp/comum.dump" "$CAB
-drop table public.agenda_de_teste;"
 docker run -d --name "$D" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$PW" "$IMAGEM" >/dev/null
 until grep -q 'init process complete' < <(docker logs "$D" 2>&1); do sleep 1; done
 until docker exec "$D" pg_isready -q -h localhost -U supabase_admin; do sleep 1; done
@@ -103,20 +101,21 @@ destino comum d1 0 'OK: restaurado'
 destino trava d2 1 'SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check"'
 SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check" destino trava d2 0 'OK: restaurado'
 destino suplemento d3 1 'o suplemento falhou'
-destino comum d1 1 'o destino não está vazio'
+destino comum d1 1 'há linha em public.agenda_de_teste public.outra_de_teste'
 SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check" destino duas d4 1 \
   'SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check public.zz_de_teste:zz_de_teste_ate_check"'
 grep -q 'DESCARTE este destino' "$tmp/destino.log" || falhar "a segunda trava não mandou descartar o destino"
 DESCARTAVEL='' destino comum d5 1 'DESTINO_DESCARTAVEL'
 DESCARTAVEL=abcdefghijklmnopqrst destino comum d5 1 'não bate com a referência'
-destino solto d5 1 'não tem o formato'
-# extensão ligada e vazia é destino novo; uma linha só em pgmq.meta (nada em public nem em conta) já não é
-ligar_pgmq() { docker exec "$D" psql -X -q -h localhost -U supabase_admin -d "$1" -v ON_ERROR_STOP=1 -c 'create extension pgmq cascade' >/dev/null; }
-ligar_pgmq d6; destino comum d6 0 'OK: restaurado'
-ligar_pgmq d5
-docker exec "$D" psql -X -q -h localhost -U supabase_admin -d d5 -v ON_ERROR_STOP=1 -c "insert into pgmq.meta (queue_name, is_partitioned, is_unlogged) values ('fila_de_teste', false, false)" >/dev/null
-destino fila d5 1 'há linha em pgmq.meta'
-[ "$(docker exec "$D" psql -X -qAt -h localhost -U supabase_admin -d d5 -c "select count(*) from pgmq.meta")" = 1 ] || falhar "o destino recusado foi mexido"
+# o banco de um contêiner novo, com os esquemas da plataforma e as tabelas de controle preenchidas, é destino vazio
+destino comum postgres 0 'OK: restaurado'
+# uma linha só em tabela de extensão, ou numa tabela própria dentro de um esquema da plataforma, já não é
+sql() { docker exec "$D" psql -X -q -h localhost -U supabase_admin -v ON_ERROR_STOP=1 -d "$1" -c "$2" >/dev/null; }
+sql d5 'create extension pgmq cascade'
+sql d5 "insert into pgmq.meta (queue_name, is_partitioned, is_unlogged) values ('fila_de_teste', false, false)"
+destino comum d5 1 'há linha em pgmq.meta'
+sql d6 'create schema storage; create table storage.de_alguem (id int); insert into storage.de_alguem values (1)'
+destino comum d6 1 'há linha em storage.de_alguem'
 for ref in jcobftbhbqdikratzizz hbjkkcenbudiezmamiak; do
   saida=$(DESTINO_DESCARTAVEL="$ref" RESTORE_DB_URL="postgresql://postgres.$ref:x@127.0.0.1:1/postgres" ARQUIVO_CIFRADO="$tmp/comum.tar.age" CHAVE_PRIVADA="$tmp/chave" ./scripts/restaurar-em-destino.sh 2>&1) && falhar "aceitou o projeto $ref"
   grep -q 'projeto do time ou o de produção' <<<"$saida" || falhar "recusou o projeto por outro motivo"

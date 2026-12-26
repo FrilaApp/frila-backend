@@ -48,55 +48,26 @@ unset senha _PG_DECODIFICADA
 rc_restore() { pg_restore --exit-on-error --single-transaction --no-owner --dbname service=destino "$@" "$tmp/banco.dump" >/dev/null 2>"$tmp/erro"; }
 rc_sql() { psql -X -qAt -v ON_ERROR_STOP=1 -d service=destino -c "$1" 2>"$tmp/erro"; }
 rc_esquema() { pg_restore --schema-only -f - "$tmp/banco.dump" 2>/dev/null; }
-# As tabelas que o suplemento vai limpar, lidas dele mesmo. Linha fora do formato do backup-logico.sh: sai 1.
-tabelas_do_suplemento() {
-  awk -v q="'" '
-    dados { if ($0 == "\\.") dados = 0; next }
-    NR == 1 { if ($0 != "SET DateStyle = " q "ISO" q "; SET IntervalStyle = " q "postgres" q "; SET client_encoding = " q "UTF8" q ";") ruim = 1; next }
-    /^TRUNCATE ONLY [^;]+; COPY [^;]+ \(.*\) FROM stdin;$/ {
-      t = substr($0, 15, index($0, ";") - 15)
-      if (t !~ /^("([^"]|"")+"|[a-z_0-9]+)\.("([^"]|"")+"|[a-z_0-9]+)$/ || index($0, "; COPY " t " (") != 15 + length(t)) ruim = 1
-      else { print t; dados = 1 }
-      next }
-    { ruim = 1 }
-    END { exit (NR == 0 || ruim || dados) }' "$1"
-}
-
 age --decrypt --identity "$CHAVE_PRIVADA" --output "$tmp/pacote" "$ARQUIVO_CIFRADO" >/dev/null 2>&1 || falhar "age não decifrou (chave errada ou arquivo adulterado)"
 tar -xf "$tmp/pacote" -C "$tmp" formato.txt banco.dump extensoes.sql 2>/dev/null || falhar "o pacote não tem os três arquivos do formato v2"
 [ "$(cat "$tmp/formato.txt")" = frila-backup-v2 ] || falhar "o formato do pacote não é frila-backup-v2"
 rm -f -- "$tmp/pacote"
-# Nada de usuário além do que um projeto novo traz: só os esquemas da plataforma e os de extensão, sem tabela, visão,
-# sequência ou função própria fora dos esquemas da plataforma, e sem linha nas tabelas de dado dela nem em nenhuma que o
-# suplemento vá limpar. Na dúvida, recusa.
-limpar_tabelas=$(tabelas_do_suplemento "$tmp/extensoes.sql") || falhar "o suplemento não tem o formato do backup-logico.sh"
-alheio=$(rc_sql "with da_plataforma as (select unnest(string_to_array('information_schema,auth,storage,realtime,_realtime,graphql,graphql_public,vault,pgsodium,pgsodium_masks,pgbouncer,net,supabase_functions,_analytics,_supavisor', ',')) as nome),
-  meus as (select oid, nspname from pg_namespace where nspname !~ '^pg_' and nspname not in (select nome from da_plataforma))
-  select string_agg(o, ', ') from (
-    select 'o esquema ' || n.nspname as o from meus n
-     where n.nspname not in ('public', 'extensions')
-       and not exists (select 1 from pg_extension e where e.extnamespace = n.oid)
-       and not exists (select 1 from pg_depend d where d.classid = 'pg_namespace'::regclass and d.objid = n.oid and d.deptype = 'e')
-    union all select n.nspname || '.' || c.relname from pg_class c join meus n on n.oid = c.relnamespace
-     where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
-       and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype in ('e', 'a', 'i'))
-    union all select 'a função ' || n.nspname || '.' || p.proname from pg_proc p join meus n on n.oid = p.pronamespace
-     where not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
-  ) x") || { sem_o_texto "não li o destino"; exit 1; }
-[ -z "$alheio" ] || falhar "o destino não está vazio (há $(cut -c1-120 <<<"$alheio")); use um destino novo"
-while IFS= read -r t; do
-  [ -n "$t" ] || continue
-  lit=${t//\'/\'\'}
-  existe=$(rc_sql "select to_regclass('$lit') is not null") || { sem_o_texto "não li o destino"; exit 1; }
-  [ "$existe" = t ] || continue
-  tem=$(rc_sql "select exists (select 1 from $t)") || { sem_o_texto "não li o destino"; exit 1; }
-  [ "$tem" = f ] || falhar "o destino não está vazio (há linha em $t); use um destino novo"
-done <<<"auth.users
-storage.buckets
-storage.objects
-vault.secrets
-cron.job
-$limpar_tabelas"
+# Destino vazio = nenhuma tabela com linha, em esquema nenhum, fora pg_catalog e information_schema. As exceções são só as
+# tabelas de controle que a imagem oficial recém-criada já traz preenchidas. Só leitura; se uma política esconder linha,
+# row_security = off transforma isso em erro, e erro recusa.
+CONTROLE='auth.schema_migrations'
+cheias=$(psql -X -qAt -v ON_ERROR_STOP=1 -d service=destino 2>"$tmp/erro" <<'SQL'
+begin read only;
+set local row_security = off;
+select format('select %L where exists (select 1 from %I.%I)', n.nspname || '.' || c.relname, n.nspname, c.relname)
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+ where c.relkind in ('r', 'm') and c.relispopulated and n.nspname not in ('pg_catalog', 'information_schema')
+ order by 1 \gexec
+commit;
+SQL
+) || { sem_o_texto "não li o destino"; exit 1; }
+cheias=$(grep -vxF -f <(tr ' ' '\n' <<<"$CONTROLE") <<<"$cheias" | tr '\n' ' ') || true
+[ -z "${cheias// /}" ] || falhar "o destino não está vazio: há linha em ${cheias% }; use um destino novo"
 restaurar_com_travas
 psql -X -qAt -v ON_ERROR_STOP=1 --single-transaction -d service=destino -f "$tmp/extensoes.sql" >/dev/null 2>"$tmp/erro" \
   || { sem_o_texto "o suplemento falhou e o destino ficou incompleto (descarte-o)"; exit 1; }

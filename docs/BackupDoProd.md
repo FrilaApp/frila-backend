@@ -85,9 +85,12 @@ DESTINO_DESCARTAVEL=<referência do projeto de destino> ARQUIVO_CIFRADO=<pacote.
 ```
 
 `DESTINO_DESCARTAVEL` tem de ser a referência que aparece na própria conexão (o `postgres.<referência>` do pooler ou o
-`db.<referência>.supabase.co`); num banco na própria máquina, `local`. Antes de escrever qualquer coisa, o roteiro recusa o
-projeto do time e o de produção e todo destino com algo de usuário: esquema que não é da plataforma nem de extensão, objeto
-próprio em `public`, conta, arquivo, segredo do cofre, tarefa agendada ou linha em tabela que o suplemento vá limpar.
+`db.<referência>.supabase.co`); num banco na própria máquina, `local`. O projeto do time e o de produção são recusados.
+
+Antes de escrever qualquer coisa, o roteiro exige o destino vazio: **nenhuma tabela com linha, em esquema nenhum**, fora as
+de controle listadas no próprio roteiro (`CONTROLE`), tiradas de um contêiner recém-criado da imagem oficial. **Num projeto
+Supabase de verdade isso ainda não foi provado.** Se um projeto novo for recusado, a mensagem diz o nome da tabela: confira o
+que há nela antes de decidir, e não a acrescente à lista sem saber.
 Depois restaura o banco e o suplemento e só então escreve
 `OK: restaurado`. Qualquer outra saída é falha: descarte o destino. Ele não mostra o texto dos erros, que pode trazer linhas
 da cópia, e apaga a cópia aberta ao sair.
