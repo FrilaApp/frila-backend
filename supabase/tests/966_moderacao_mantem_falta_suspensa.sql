@@ -1,13 +1,14 @@
--- 966_moderacao_avisa_falta_suspensa.sql
+-- 966_moderacao_mantem_falta_suspensa.sql
 --
--- Ao ocultar a vaga ou o texto dela, a operação diz quais faltas suspensas voltam a contar (20261224253000).
+-- Ocultar a vaga ou o texto dela não encerra a denúncia, então a falta que ela suspende continua suspensa, e a resposta não
+-- anuncia volta. Quem a faz voltar a contar é o encerramento (20261225280000).
 --   Vagas amanhã: 31 e 32, cada uma com uma pessoa que desistiu e denunciou   33 com denúncia sem falta   34 sem denúncia
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-966';
-select plan(14);
+select plan(13);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -47,24 +48,22 @@ select ok(privado.falta_suspensa(pg_temp.id(310)) and privado.falta_suspensa(pg_
 
 -- ── A. Ocultar a vaga ──────────────────────────────────────────────────────────
 create temp table r as select 31 as n, privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Motivo sintético', pg_temp.id(2)) as r;
-select is((select r.r -> 'faltas_que_voltam_a_contar' from r where n = 31), (select jsonb_build_array(jsonb_build_object('posicao_id', pg_temp.id(310), 'ocorrencia_id', oc)) from d where n = 31), 'A1 a operação diz qual falta volta a contar, e o protocolo da denúncia');
-select ok((select r.r ->> 'aviso' like '%anular_falta%' from r where n = 31), 'A2 e como anular');
-select ok((select r.r ->> 'acao' = 'ocultar' and (r.r ->> 'oculta')::boolean from r where n = 31), 'A3 o resto da resposta é o de antes');
-select ok(not privado.falta_suspensa(pg_temp.id(310)) and (select falta from public.posicao where id = pg_temp.id(310)), 'A4 a falta voltou a contar: nada foi anulado sozinho');
-select ok(privado.falta_suspensa(pg_temp.id(320)), 'A5 a da outra vaga continua suspensa');
-select ok((privado.anular_falta(pg_temp.id(310), 'Denúncia procedente, caso sintético', pg_temp.id(2), (select oc from d where n = 31)) ->> 'falta_anulada')::boolean, 'A6 quem opera pode anular depois');
+select ok((select not r.r ?| array['aviso', 'faltas_que_voltam_a_contar'] from r where n = 31), 'A1 a operação não anuncia falta que volta a contar');
+select ok((select r.r ->> 'acao' = 'ocultar' and (r.r ->> 'oculta')::boolean from r where n = 31), 'A2 o resto da resposta é o de antes');
+select ok(privado.falta_suspensa(pg_temp.id(310)) and privado.falta_suspensa(pg_temp.id(320)), 'A3 as duas faltas seguem suspensas');
 
 -- ── B. Ocultar só o texto ──────────────────────────────────────────────────────
 insert into r select 32, privado.operacao_moderar_texto(pg_temp.id(32), 'ocultar', 'Motivo sintético', pg_temp.id(2));
-select is((select r.r #>> '{faltas_que_voltam_a_contar,0,posicao_id}' from r where n = 32), pg_temp.id(320)::text, 'B1 o mesmo aviso');
-select ok((select r.r ? 'aviso' and (r.r ->> 'texto_oculto')::boolean from r where n = 32), 'B2 junto da resposta de antes');
+select ok((select not r.r ?| array['aviso', 'faltas_que_voltam_a_contar'] and (r.r ->> 'texto_oculto')::boolean from r where n = 32), 'B1 idem, com a resposta de antes');
+select ok(privado.falta_suspensa(pg_temp.id(320)), 'B2 e a falta segue suspensa');
 
--- ── C. Sem falta suspensa ──────────────────────────────────────────────────────
-insert into r select n, privado.operacao_moderar_conteudo(pg_temp.id(n), 'ocultar', 'Motivo sintético', pg_temp.id(2)) from unnest(array[33, 34]) n;
-select is((select count(*)::int from r where n in (33, 34) and (r.r ? 'aviso' or r.r ? 'faltas_que_voltam_a_contar')), 0, 'C1 denúncia sem falta, ou nenhuma: a resposta não ganha campo');
-select ok(not (privado.operacao_moderar_conteudo(pg_temp.id(31), 'reexibir', 'Motivo sintético', pg_temp.id(2)) ? 'aviso'), 'C2 reexibir também não');
-select ok((privado.operacao_moderar_conteudo(pg_temp.id(33), 'ocultar', 'Motivo sintético', pg_temp.id(2)) ->> 'ja_estava_oculta')::boolean, 'C3 ocultar de novo responde como antes');
+-- ── C. Encerrar e anular ───────────────────────────────────────────────────────
+select ok((privado.operacao_encerrar_denuncia((select oc from d where n = 31), 'Analisada, caso sintético', pg_temp.id(2)) ->> 'ja_estava_encerrada') = 'false', 'C1 quem opera encerra a denúncia');
+select ok(not privado.falta_suspensa(pg_temp.id(310)) and (select falta from public.posicao where id = pg_temp.id(310)), 'C2 e só então a falta volta a contar, sem nada anulado sozinho');
+select ok((privado.anular_falta(pg_temp.id(310), 'Denúncia procedente, caso sintético', pg_temp.id(2), (select oc from d where n = 31)) ->> 'falta_anulada')::boolean, 'C3 e ainda se pode anular');
+select ok((privado.anular_falta(pg_temp.id(320), 'Denúncia procedente, caso sintético', pg_temp.id(2), (select oc from d where n = 32)) ->> 'falta_anulada')::boolean, 'C4 a suspensa se anula sem encerrar antes');
+select ok((privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Motivo sintético', pg_temp.id(2)) ->> 'ja_estava_oculta')::boolean, 'C5 ocultar de novo responde como antes');
 select ok(not exists (select 1 from pg_proc p cross join unnest(array['anon', 'authenticated']) x
-                       where p.pronamespace = 'privado'::regnamespace and p.proname in ('faltas_suspensas_da_vaga', 'aviso_de_faltas', 'operacao_moderar_conteudo', 'operacao_moderar_texto') and has_function_privilege(x, p.oid, 'execute')), 'C4 nenhuma é executável pelo app');
+                       where p.pronamespace = 'privado'::regnamespace and p.proname in ('operacao_moderar_conteudo', 'operacao_moderar_texto') and has_function_privilege(x, p.oid, 'execute')), 'C6 nenhuma é executável pelo app');
 select * from finish();
 rollback;

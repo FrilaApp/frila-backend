@@ -483,11 +483,11 @@ insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) 
 select pg_temp.denunciar(k, 15, pg_temp.casa(jsonb_build_object('motivo', 'outro', 'turno_id', pg_temp.id(417)))) from unnest(array['septurno', 'turnocomum']) k;
 select ok(pg_temp.separar('septurno') like '%tire à mão%', 'J17c denúncia comum de um turno: a resposta manda tirar à mão');
 select privado.operacao_moderar_texto(pg_temp.id(34), 'ocultar', 'Teste sintético', pg_temp.id(8));
-select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, false], 'J17d ocultar o texto encerra a denúncia comum do turno, e nunca a separada');
+select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, true], 'J17d ocultar o texto não encerra nem a denúncia comum do turno, nem a separada');
 select privado.operacao_moderar_texto(pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8));
 select pg_temp.denunciar('turnocomum3', 15, pg_temp.casa(jsonb_build_object('motivo', 'outro', 'turno_id', pg_temp.id(417))));
 select privado.operacao_moderar_conteudo(pg_temp.id(34), 'ocultar', 'Teste sintético', pg_temp.id(8));
-select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum3']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, false], 'J17e ocultar a vaga inteira também');
+select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum3']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, true], 'J17e ocultar a vaga inteira também não');
 select privado.operacao_moderar_conteudo(pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8));
 select is(pg_temp.encerrar('septurno'), 'caso_separado ocorrencia_id', 'J17f encerrar é recusado');
 select throws_like(format('update public.ocorrencia set resolvido_em = privado.agora() where id = %L', pg_temp.oc('septurno')), '%caso_separado%', 'J17g também direto na tabela');

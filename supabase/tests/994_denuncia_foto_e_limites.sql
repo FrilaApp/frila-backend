@@ -394,8 +394,9 @@ select is((pg_temp.ma_fe('nc45')::jsonb ->> 'sem_automatico_ate')::timestamptz, 
 -- Denúncia que levou a equipe a agir se confirmou, seja como for.
 select pg_temp.denunciar('g_vaga', 11, pg_temp.casa(jsonb_build_object('motivo', 'assedio', 'turno_id', pg_temp.id(411))));
 select privado.operacao_moderar_conteudo(pg_temp.id(31), 'ocultar', 'Teste sintético', pg_temp.id(8));
-select ok((select resolvido_em is not null from public.ocorrencia where id = pg_temp.oc('g_vaga')), 'G26 partida: ocultar a vaga encerrou a denúncia dela');
-select is(pg_temp.ma_fe('g_vaga'), 'denuncia_confirmada -', 'G27 e ela não vira má-fé');
+select ok((select resolvido_em is null from public.ocorrencia where id = pg_temp.oc('g_vaga')), 'G26 ocultar a vaga não encerra a denúncia dela');
+select pg_temp.encerrar('g_vaga');
+select is(pg_temp.ma_fe('g_vaga'), 'denuncia_confirmada vaga_oculta', 'G27 e mesmo encerrada ela não vira má-fé, com a vaga oculta');
 select pg_temp.denunciar('g_nada', 11, pg_temp.casa());
 select pg_temp.encerrar('g_nada');
 select ok(pg_temp.ma_fe('g_nada') like '%"confirmada": true%', 'G28 a que a equipe só encerrou pode');

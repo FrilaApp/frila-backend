@@ -326,6 +326,19 @@ Deno.test("7yq1flLG 5: os textos saem dos modelos, e não do consumidor", async 
   assertEquals(enviadoAutor.texto, autor.texto);
 });
 
+Deno.test("modelos: o e-mail interno diz a vaga, ou que não há, e o e-mail de quem denunciou não muda", () => {
+  const vaga = { id: "c0000000-0000-4000-8000-000000000040", funcao: "garçom", inicio_em: "2026-10-02T21:00:00+00:00", casa: "Casa\nSintética" };
+  const comVaga = denunciaParaEquipe(dados({ vaga }));
+  assertStringIncludes(comVaga.texto, "Vaga: garçom · 02/10/2026 às 18:00 · casa Casa Sintética\n");
+  assertStringIncludes(comVaga.texto, `Id da vaga: ${vaga.id}`);
+  assert(!comVaga.assunto.includes("Casa"), "a casa não vai no assunto");
+  const semVaga = denunciaParaEquipe(dados({ casa_id: "c0000000-0000-4000-8000-000000000030" }));
+  assertStringIncludes(semVaga.texto, "Não ligada a uma vaga.\nVagas da casa: ./scripts/moderar.sh <banco> vagas c0000000-0000-4000-8000-000000000030");
+  // Contra um profissional o banco não manda nem vaga nem casa.
+  assert(!/Vaga|vaga/.test(denunciaParaEquipe(dados({ alvo_tipo: "profissional" })).texto));
+  assertEquals(denunciaParaAutor(dados({ vaga })).texto, denunciaParaAutor(dados()).texto);
+});
+
 Deno.test("modelos: a categoria da denúncia vem do enum, e motivo fora dele não é interpolado", () => {
   assertEquals(categoria("assedio"), "Assédio");
   assertEquals(categoria("risco_seguranca"), "Risco à segurança");
