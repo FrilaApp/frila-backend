@@ -543,3 +543,9 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 
 [functions.autenticar-social]
 verify_jwt = false
+
+# A área da equipe, usada só pela web (contrato 0.2.152). verify_jwt fica desligado porque quem não está autorizado, com ou sem
+# sessão, tem de receber o 404 de uma função que não existe: o gateway responderia 401. O token é conferido na função.
+[functions.equipe]
+enabled = true
+verify_jwt = false
