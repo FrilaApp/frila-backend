@@ -168,6 +168,9 @@ novo_caso() {
   psql >/dev/null <<<"insert into public.ocorrencia (id, tipo, autor_id, motivo, relato) values ('$id', 'denuncia', '$C', 'risco_seguranca', 'Relato de prova da corrida.');"
   echo "$id"
 }
+# Um caso que já passou por alguém tem linha na área. É o que importa aqui: ao criar a linha, a chave estrangeira já trava a
+# ocorrência por conta própria, e um caso virgem esconderia a corrida.
+ja_teve_dono() { psql >/dev/null <<<"insert into privado.equipe_caso (ocorrencia_id) values ('$1') on conflict (ocorrencia_id) do nothing;"; }
 # Espera alguma conexão entrar na pausa.
 dormindo() {
   for _ in $(seq 1 60); do
@@ -220,7 +223,7 @@ viu=$(grep -E '^(comigo|antes_de_assumir) ' "$TMP/abrir")
   || falhou "campos de instantes diferentes: ${viu:-nada} (antes: comigo true $antes)"
 
 echo "▸ Assumir com o encerramento em andamento"
-caso=$(novo_caso 3); zerar; v=$(versao_de "$caso")
+caso=$(novo_caso 3); zerar; ja_teve_dono "$caso"; v=$(versao_de "$caso")
 printf 'begin;\n%s\nselect pg_sleep(1.5);\ncommit;\n' "$(encerrar "$caso")" | psql >"$TMP/enc" 2>&1 &
 p=$!
 dormindo
@@ -229,7 +232,7 @@ wait "$p" || falhou "encerrar: $(head -2 "$TMP/enc")"
 [ "$r" = "409 caso_encerrado -" ] && ok "quem assume espera o encerramento e recebe a recusa" || falhou "assumir respondeu: $r"
 
 echo "▸ O encerramento chegando no meio de um assumir"
-caso=$(novo_caso 4); zerar; v=$(versao_de "$caso")
+caso=$(novo_caso 4); zerar; ja_teve_dono "$caso"; v=$(versao_de "$caso")
 psql >/dev/null <<SQL
 alter function privado.equipe_versao(uuid) rename to equipe_versao_sem_pausa;
 create function privado.equipe_versao(p_oc uuid) returns text language plpgsql stable security definer set search_path to '' as \$f\$
