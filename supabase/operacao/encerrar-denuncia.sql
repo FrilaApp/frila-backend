@@ -28,3 +28,8 @@
 begin;
 select privado.operacao_encerrar_denuncia(:'ocorrencia_id'::uuid, :'justificativa', :'operador_id'::uuid);
 commit;
+-- Se quem denunciou ainda espera resposta, o prazo aparece aqui (moderar.sh a-responder).
+\pset tuples_only on
+select format('FALTA RESPONDER a quem denunciou (%s), até %s.', ocorrencia_id, to_char(responder_ate, 'DD/MM'))
+  from privado.denuncias_a_responder() where ocorrencia_id = :'ocorrencia_id'::uuid;
+\pset tuples_only off

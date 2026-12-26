@@ -36,3 +36,10 @@ begin;
   select privado.anular_falta(:'posicao_id'::uuid, :'motivo', :'operador_id'::uuid);
 \endif
 commit;
+\if :{?ocorrencia_origem_id}
+-- Se quem denunciou ainda espera resposta, o prazo aparece aqui (moderar.sh a-responder).
+\pset tuples_only on
+select format('FALTA RESPONDER a quem denunciou (%s), até %s.', ocorrencia_id, to_char(responder_ate, 'DD/MM'))
+  from privado.denuncias_a_responder() where ocorrencia_id = :'ocorrencia_origem_id'::uuid;
+\pset tuples_only off
+\endif
