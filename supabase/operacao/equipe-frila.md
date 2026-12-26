@@ -614,6 +614,23 @@ Se `ligacoes_das_ocorrencias` aparecer em `falhas`, as limpezas de chamadas, tur
 
 Pedido sem resposta de conta aberta, suspensão em vigor e denúncia aberta não têm data e nunca saem: responder e encerrar é o que faz o prazo correr. O registro que não se encaixa em nenhum tipo também nunca sai; a rotina conta esses em `sem_prazo`.
 
+### 5.7. Documento de estabelecimento sem ninguém na equipe
+
+Quem cadastra o CNPJ ou CPF de um estabelecimento sem ninguém na equipe recebe um estabelecimento novo, vazio, e o número sai do antigo. Não passa enquanto houver suspensão em vigor de quem estava na equipe (conta excluída suspensa: 5 anos da suspensão) ou denúncia em aberto contra o estabelecimento ou contra quem estava na equipe. A denúncia que eles fizeram não segura. Quem tenta recebe a mesma recusa de um documento em uso, sem o motivo.
+
+**Quem já estava sem ninguém quando a regra entrou não tem a marca de saída e fica preso até ser conferido.** No dia da publicação, confira todos, antes de correrem os 15 dias da limpeza.
+
+```bash
+./scripts/moderar.sh <banco> casas-sem-ninguem
+./scripts/moderar.sh <banco> conferir-casa <casa_id> <operador> "<como se conferiu>"
+```
+
+Antes de conferir, veja se houve suspensão de quem era da equipe (a coluna `alguem_ja_suspenso` olha quem publicou vaga ou chamou por lá; quem nunca publicou não aparece) ou denúncia (`denuncia_aberta`). **Houve suspensão que vale:** não confira; marque com `supabase/operacao/marcar-suspensao-na-casa.sql`, que segura o número por 5 anos da suspensão.
+
+**Troca indevida** (quem prova que o número é seu, e foi outra pessoa que o cadastrou): suspenda cada conta da equipe do estabelecimento novo (5.1) e rode `supabase/operacao/desfazer-troca-de-documento.sql`. Com duas contas ou mais, a suspensão não cancela as vagas, e o roteiro recusa até elas e os turnos confirmados terminarem, dizendo quantos e até quando. Feito, **o dono cadastra na hora**, antes que quem estava na equipe volte com outra conta. Nada do antigo passa para ele. Confirme a identidade por fora antes, e não escreva o documento na justificativa.
+
+A pessoa suspensa que procurar o suporte precisa saber da suspensão e de como contestar (Termos). Nunca diga quem denunciou.
+
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
 O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art. 6º, III; art. 18; RN15, RF25, D9, SU-RN11):

@@ -201,6 +201,14 @@ limpar() {
       delete from public.vaga where id = '$VAGA_ID';
       delete from public.membro_estabelecimento where estabelecimento_id = '$ESTAB_ID';
       delete from public.estabelecimento where id = '$ESTAB_ID';
+      delete from public.membro_estabelecimento where estabelecimento_id in ('$CASA_VAZIA_ID', '$CASA_TROCADA_ID', '$CASA_ANTIGA_ID');
+      delete from public.estabelecimento where id in ('$CASA_VAZIA_ID', '$CASA_TROCADA_ID', '$CASA_ANTIGA_ID');
+      delete from privado.documento_de_teste where documento = '99999999999902';
+      delete from privado.recusa_de_cadastro where usuario_id = '$DONO_TROCA_ID';
+      delete from public.usuario where id = '$DONO_ANTES_ID';
+      delete from public.ocorrencia where usuario_id = '$DONO_TROCA_ID' or autor_id = '$DONO_TROCA_ID';
+      delete from public.notificacao where usuario_id = '$DONO_TROCA_ID';
+      delete from public.usuario where id = '$DONO_TROCA_ID';
       delete from public.notificacao where usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID');
       delete from privado.conta_equipe where usuario_id in ('$OPERADOR_ID', '$ALVO_ID');
       delete from privado.revisao_de_foto where usuario_id = '$ALVO_ID' or estabelecimento_id = '$ESTAB_ID';
@@ -271,13 +279,14 @@ SUSP_ID=$(uuid_gen)
 PROTO_SUPORTE_2=$(printf '%s' "$OC_SUPORTE_2" | tr -d '-' | cut -c 1-8 | tr '[:lower:]' '[:upper:]')
 PROTO_DENUNCIA=$(printf '%s' "$OC_DENUNCIA" | tr -d '-' | cut -c 1-8 | tr '[:lower:]' '[:upper:]')
 
-# Gera um CNPJ válido aleatório
-DOC=$(psql_cmd -tAc "
-  select c from (select b || lpad(i::text, 2, '0') c
-                   from (select lpad((floor(random() * 1e12))::bigint::text, 12, '0') b) s,
-                        generate_series(0, 99) i) t
-   where privado.documento_valido(c) limit 1;")
-[ -n "$DOC" ] || { echo "✗ Não foi possível gerar CNPJ válido para o estabelecimento de teste." >&2; exit 1; }
+# O CNPJ reservado de noves, que não passa na validação e por isso não é de ninguém: o insert direto só confere o formato.
+DOC=99999999999900
+# Os estabelecimentos e a conta do bloco do documento sem ninguém (teste 6g).
+CASA_VAZIA_ID=$(uuid_gen)
+CASA_TROCADA_ID=$(uuid_gen)
+CASA_ANTIGA_ID=$(uuid_gen)
+DONO_TROCA_ID=$(uuid_gen)
+DONO_ANTES_ID=$(uuid_gen)
 
 RAND_SFX=$(python3 -c 'import secrets; print(secrets.token_hex(4))')
 
@@ -674,7 +683,7 @@ EOF
 
   # ── Teste 6c: recusa não sai como sucesso, e o dia a dia passa pelo moderar.sh ──
   for sql in anular-falta conta-do-documento encerrar-denuncia fechar-chamado-sem-email moderar-conteudo reativar-conta \
-             retirar-documento-da-conta suspender-conta; do
+             retirar-documento-da-conta suspender-conta desfazer-troca-de-documento marcar-suspensao-na-casa; do
     # Sem ON_ERROR_STOP na linha, de propósito: é o próprio arquivo que tem de sair com erro.
     if saida=$(docker exec -i "$DB" psql -U postgres -d postgres -X -q < "supabase/operacao/$sql.sql" 2>&1); then
       falhou "$sql.sql sem variável saiu como sucesso" "$saida"
@@ -1040,6 +1049,59 @@ STUB
     psql_cmd -c "update public.vaga set estado = 'publicada' where id = '$VAGA_ID'" >/dev/null
   done
   echo "  ✓ moderar.sh reexibir: só promete a oferta na vaga publicada e futura"
+
+  # ── Teste 6g: o documento de estabelecimento sem ninguém ────────────────────
+  # Um antigo, sem ninguém e sem a marca de saída; e uma troca de verdade: o único membro sai de outro, e outra conta cadastra
+  # o mesmo número.
+  psql_cmd -c "
+    insert into privado.documento_de_teste (documento) values ('99999999999902') on conflict do nothing;
+    insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa) values
+      ('$CASA_VAZIA_ID', 'Casa sem ninguém do teste', '99999999999901', 'food_service', 'Endereço inventado', 'POINT(-47.88 -15.79)'::extensions.geography, 'Plano Piloto'),
+      ('$CASA_ANTIGA_ID', 'Casa antiga do teste', '99999999999902', 'food_service', 'Endereço inventado', 'POINT(-47.88 -15.79)'::extensions.geography, 'Plano Piloto');
+    insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em) values
+      ('$DONO_TROCA_ID', 'contratante', 'Dono da troca do teste', 'troca-$RAND_SFX@frila.test', '1990-01-01', '2026-09-22', now()),
+      ('$DONO_ANTES_ID', 'contratante', 'Dono anterior do teste', 'antes-$RAND_SFX@frila.test', '1990-01-01', '2026-09-22', now());
+    insert into public.membro_estabelecimento (estabelecimento_id, usuario_id, papel) values ('$CASA_ANTIGA_ID', '$DONO_ANTES_ID', 'administrador');
+    delete from public.membro_estabelecimento where estabelecimento_id = '$CASA_ANTIGA_ID'" >/dev/null
+  CASA_TROCADA_ID=$(psql_cmd -tA <<SQL
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"$DONO_TROCA_ID","role":"authenticated"}', true) \g /dev/null
+select public.cadastrar_estabelecimento('Casa trocada do teste', '99999999999902', 'food_service', 'Endereço inventado',
+  '{"latitude":-15.79,"longitude":-47.88}') ->> 'id';
+commit;
+SQL
+)
+  [[ "$CASA_TROCADA_ID" =~ ^[0-9a-f-]{36}$ ]] || falhou "o cadastro da troca não devolveu o estabelecimento novo" "$CASA_TROCADA_ID"
+  justificativa="Conferencia sintetica do teste de operacao"
+  saida=$(moderar_local casas-sem-ninguem 2>&1) || falhou "moderar.sh casas-sem-ninguem falhou" "$saida"
+  linha=$(grep -F "$CASA_VAZIA_ID" <<<"$saida" || true)
+  grep -qF "falta conferir" <<<"$linha" || falhou "moderar.sh casas-sem-ninguem: não mostrou o que falta conferir" "$saida"
+  ! grep -qE '999999999' <<<"$saida" && ! grep -qF "$CASA_TROCADA_ID" <<<"$saida" \
+    || falhou "moderar.sh casas-sem-ninguem: trouxe o documento, ou um estabelecimento com equipe" "$saida"
+  if saida=$(moderar_local conferir-casa "$CASA_TROCADA_ID" "$OPERADOR_ID" "$justificativa" 2>&1); then falhou "moderar.sh conferir-casa com equipe saiu como sucesso" "$saida"; fi
+  grep -qF "tem gente na equipe" <<<"$saida" || falhou "moderar.sh conferir-casa: a recusa não veio em português" "$saida"
+  if saida=$(moderar_local conferir-casa "$CASA_VAZIA_ID" "$OPERADOR_ID" curta 2>&1); then falhou "moderar.sh conferir-casa sem justificativa saiu como sucesso" "$saida"; fi
+  grep -qF "10 letras ou mais" <<<"$saida" || falhou "moderar.sh conferir-casa: faltou dizer o que a justificativa precisa" "$saida"
+  saida=$(moderar_local conferir-casa "$CASA_VAZIA_ID" "$OPERADOR_ID" "$justificativa" 2>&1) || falhou "moderar.sh conferir-casa falhou" "$saida"
+  grep -qF "Conferido: o documento passa para o próximo cadastro" <<<"$saida" || falhou "moderar.sh conferir-casa: não disse o que aconteceu" "$saida"
+  # A conta do dono da troca suspensa: primeiro se desfaz a troca, depois a mesma conta serve para marcar o antigo.
+  if saida=$(psql_file supabase/operacao/desfazer-troca-de-documento.sql -v casa_id="$CASA_TROCADA_ID" -v justificativa="$justificativa" -v operador_id="$OPERADOR_ID" 2>&1); then
+    falhou "desfazer-troca-de-documento com a equipe ativa saiu como sucesso" "$saida"
+  fi
+  grep -qF "equipe_sem_suspensao" <<<"$saida" || falhou "desfazer-troca-de-documento: recusou por outro motivo" "$saida"
+  psql_cmd -c "select privado.operacao_suspender_conta('$DONO_TROCA_ID', 'Motivo sintético do teste', '$OPERADOR_ID')" >/dev/null
+  saida=$(psql_file supabase/operacao/desfazer-troca-de-documento.sql -v casa_id="$CASA_TROCADA_ID" -v justificativa="$justificativa" -v operador_id="$OPERADOR_ID" 2>&1) \
+    || falhou "desfazer-troca-de-documento falhou" "$saida"
+  [ "$(psql_cmd -tAc "select (documento is null)::text || ' ' || (select count(*) from public.membro_estabelecimento where estabelecimento_id = e.id) from public.estabelecimento e where id = '$CASA_TROCADA_ID'")" = "true 0" ] \
+    || falhou "desfazer-troca-de-documento: o número ou a equipe ficaram" "$saida"
+  saida=$(psql_file supabase/operacao/marcar-suspensao-na-casa.sql -v casa_id="$CASA_VAZIA_ID" -v usuario_id="$DONO_TROCA_ID" -v justificativa="$justificativa" -v operador_id="$OPERADOR_ID" 2>&1) \
+    || falhou "marcar-suspensao-na-casa falhou" "$saida"
+  grep -qF '"situacao": "travada"' <<<"$saida" || falhou "marcar-suspensao-na-casa: o estabelecimento não ficou travado" "$saida"
+  saida=$(moderar_local casas-sem-ninguem 2>&1) || falhou "moderar.sh casas-sem-ninguem depois da marca falhou" "$saida"
+  linha=$(grep -F "$CASA_VAZIA_ID" <<<"$saida" || true)
+  grep -qF "travada" <<<"$linha" || falhou "moderar.sh casas-sem-ninguem: não mostrou a trava" "$saida"
+  echo "  ✓ documento sem ninguém: lista sem o número, conferência, troca desfeita e suspensão marcada"
 
   # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
   MANUAL=supabase/operacao/equipe-frila.md

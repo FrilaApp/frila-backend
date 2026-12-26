@@ -155,10 +155,23 @@ select is(pg_temp.como('e0000000-0000-4000-8000-0000000000a1',
        'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $$)->>'id',
   (select j->>'id' from casa_alfa), 'repetição canônica do mesmo dono é idempotente');
 
-select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
-  $x$ select public.cadastrar_estabelecimento('Outra Casa','12.abc.345/01de-35',
-       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
-  'PGRST', '{"code" : "documento_ja_cadastrado", "message" : "documento_ja_cadastrado", "details" : null, "hint" : null}',
+-- A recusa por documento não levanta exceção (20261225300000): sai o status de response.status e o corpo de sempre.
+create function pg_temp.recusa_de_documento(conta uuid, comando text) returns text language plpgsql as $f$
+declare r jsonb;
+begin
+  perform set_config('response.status', '', true);
+  r := pg_temp.como(conta, comando);
+  return coalesce(nullif(current_setting('response.status', true), ''), '200') || ' ' || r::text;
+end $f$;
+create function pg_temp.corpo_409() returns text language sql as $f$
+  select '409 ' || '{"code":"documento_ja_cadastrado","message":"documento_ja_cadastrado","details":null,"hint":null}'::jsonb::text
+$f$;
+
+select is(
+  pg_temp.recusa_de_documento('e0000000-0000-4000-8000-0000000000a2',
+    $x$ select public.cadastrar_estabelecimento('Outra Casa','12.abc.345/01de-35',
+       'outro','Endereço sintético','{"latitude":-15.78,"longitude":-47.88}') $x$),
+  pg_temp.corpo_409(),
   'máscara/caixa não permitem duplicar documento de outro dono');
 
 select throws_ok($$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
