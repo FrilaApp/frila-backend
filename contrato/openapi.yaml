@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.152
+  version: 0.2.153
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -127,6 +127,12 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.153, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`registrar_dispositivo`:** só registra com a sessão do token ainda aberta. Sessão encerrada ou token sem sessão respondem
+      `401 nao_autenticado`, e o aparelho não entra na lista de avisos.
+    - **`revogar-dispositivos` (sair de todos):** tira também todos os aparelhos da conta da lista de avisos. O aparelho volta à
+      lista quando a pessoa entra de novo.
 
     **Versão 0.2.152, de 26/12/2026.** Só acréscimo: nenhuma operação, campo ou código existente muda.
     - **Área da equipe, parte 1** (`/equipe/...`, etiqueta `Equipe`): entrada com código próprio e termo, fila, caso só para leitura,
@@ -7598,6 +7604,10 @@ paths:
         **Conta suspensa registra normalmente** (`200`): RN15 não exige conta ativa para registrar o
         token do aparelho. Esta operação não responde `403`.
 
+        0.2.153. **Só registra com a sessão do token ainda aberta.** Sessão encerrada (sair, ou sair de todos os dispositivos)
+        ou vencida, e token sem sessão, respondem `401 nao_autenticado`, mesmo com o token de acesso ainda dentro do prazo, e o
+        aparelho não entra na lista de avisos.
+
         A resposta traz o `vinculo_id` deste token com a conta que chama. O mesmo id vem em todo
         push mandado a este aparelho para esta conta, e é por ele que o app sabe que o aviso é de
         quem está no aparelho: o token que era de outra conta passa para quem chama com um
@@ -8291,6 +8301,10 @@ paths:
         0.2.112. Revoga todos os registros em `privado.dispositivos_confiaveis`, remove todas as
         entradas de `privado.sessoes_verificadas` e encerra todas as sessões ativas no GoTrue
         (`scope=global`).
+
+        0.2.153. Tira também todos os aparelhos da conta da lista de avisos: nenhum deles recebe push até a pessoa entrar de
+        novo nele, quando o app volta a chamar `/rpc/registrar_dispositivo`. `dispositivos_revogados` continua contando só os
+        registros de confiança.
       security:
         - tokenDoUsuario: []
           chaveDoProjeto: []
