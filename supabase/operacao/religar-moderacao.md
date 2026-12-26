@@ -76,7 +76,7 @@ Sem decisão, o arquivo só é apagado se a própria pessoa apagar a foto ou man
 
 Excluída a conta, ou ficando a casa sem membros, o pedido que esperava se encerra sem decisão, a marca da próxima foto também, e o prazo da foto vence na hora. A equipe não abre nem decide mais (`conta_excluida`).
 
-Quem decide usa `./scripts/moderar.sh fotos`, `foto-ver`, `foto-aprovar` e `foto-recusar` (`equipe-frila.md`, seção 3.5). A fila da pessoa não usa o provedor: ela anda também com a moderação parada, desde que o agendamento `processar_fila_moderacao_midia` esteja ativo. Com a chave da denúncia urgente ligada, o mesmo vale para a fila que tira o código das fotos escondidas. Excluída a conta, a mensagem de quem esperava fica na fila até a foto ser apagada: não é falha. O encerramento em lote das fotos presas pula a que é de uma pessoa.
+Quem decide usa `./scripts/moderar.sh <banco> fotos`, `foto-ver`, `foto-aprovar` e `foto-recusar` (`equipe-frila.md`, seção 3.5). A fila da pessoa não usa o provedor: ela anda também com a moderação parada, desde que o agendamento `processar_fila_moderacao_midia` esteja ativo. Com a chave da denúncia urgente ligada, o mesmo vale para a fila que tira o código das fotos escondidas. Excluída a conta, a mensagem de quem esperava fica na fila até a foto ser apagada: não é falha. O encerramento em lote das fotos presas pula a que é de uma pessoa.
 
 **Os limites do reenvio.** A comparação de fotos e a de textos usam dois valores que não estão neste repositório: quem opera o servidor os recebe por fora e os grava à mão, uma vez em cada servidor. Sem o da foto, só o arquivo idêntico é barrado; sem o do texto, nenhum texto ganha código; sem os dois, a chave não liga.
 

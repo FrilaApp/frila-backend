@@ -1,37 +1,49 @@
 #!/usr/bin/env bash
 # Moderação de conteúdo denunciado — a porta da Equipe Frila para a diretriz 1.2.
 #
-#   ./scripts/moderar.sh pendentes [horas]
-#   ./scripts/moderar.sh ocultar        <vaga> <operador> <motivo…>
-#   ./scripts/moderar.sh reexibir       <vaga> <operador> <motivo…>
-#   ./scripts/moderar.sh ocultar-texto  <vaga> <operador> <motivo…>
-#   ./scripts/moderar.sh reexibir-texto <vaga> <operador> <motivo…>
-#   ./scripts/moderar.sh regra          <ocorrencia> <operador> <regra>
-#   ./scripts/moderar.sh tirar-do-arquivo <ocorrencia> <operador>
-#   ./scripts/moderar.sh retiradas
-#   ./scripts/moderar.sh classificar    <retirada> <operador> <regra|termos|fora>
-#   ./scripts/moderar.sh corrigir-classificacao <retirada> <operador> <regra> <motivo…>
-#   ./scripts/moderar.sh encerrar       <protocolo da denúncia> <operador> <justificativa…>
-#   ./scripts/moderar.sh retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
-#   ./scripts/moderar.sh manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
-#   ./scripts/moderar.sh fora           <protocolo da denúncia> <operador> <justificativa…>
-#   ./scripts/moderar.sh separar        <protocolo da denúncia> <operador> <justificativa…>
-#   ./scripts/moderar.sh liberar        <protocolo da denúncia> <operador> <regra|termos|sem-retirada> <justificativa…>
-#   ./scripts/moderar.sh ma-fe          <protocolo da denúncia> <operador> <motivo…>
-#   ./scripts/moderar.sh desfazer-ma-fe <protocolo da denúncia> <operador> <motivo…>
-#   ./scripts/moderar.sh textos-para-marcar
-#   ./scripts/moderar.sh marcar-texto   <retirada> <operador> [campo,campo…]
-#   ./scripts/moderar.sh revisar-texto  <operador> [liberar]      (o texto entra pela entrada padrão)
-#   ./scripts/moderar.sh codigos-para-rever
-#   ./scripts/moderar.sh manter-codigos <operador> <foto|texto> <MM/AAAA> <em_uso|caso_guardado>
-#   ./scripts/moderar.sh apagar-codigos <operador> <foto|texto> <MM/AAAA> <funcao_encerrada|calculo_mudou|criado_por_erro|ordem_ou_lei>
-#   ./scripts/moderar.sh volume
-#   ./scripts/moderar.sh fotos
-#   ./scripts/moderar.sh foto-pedido     <usuario_id> "<AAAA-MM-DD HH:MM em que o e-mail chegou>" <operador> [casa]
-#   ./scripts/moderar.sh foto-respondida <pedido> "<AAAA-MM-DD HH:MM em que a resposta saiu>" <operador>
-#   ./scripts/moderar.sh foto-ver        <midia> <operador>
-#   ./scripts/moderar.sh foto-aprovar    <midia> <operador> [nota…]
-#   ./scripts/moderar.sh foto-recusar    <midia> <operador> <foto_inadequada|texto_ou_dado_pessoal|nao_e_pessoa_ou_servico> [nota…]
+#   ./scripts/moderar.sh <banco> pendentes [horas]
+#   ./scripts/moderar.sh <banco> suspender      <usuario_id> <operador> <motivo que a pessoa vai ler…>
+#   ./scripts/moderar.sh <banco> reativar       <usuario_id> <operador> <justificativa…>
+#   ./scripts/moderar.sh <banco> marcar-suporte <ocorrencia> <operador> <denuncia|pedido_de_dados>
+#   ./scripts/moderar.sh <banco> fechar-chamado <ocorrencia|protocolo curto> [resultado…]
+#   ./scripts/moderar.sh <banco> ocultar        <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> reexibir       <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> ocultar-texto  <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> reexibir-texto <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> regra          <ocorrencia> <operador> <regra>
+#   ./scripts/moderar.sh <banco> tirar-do-arquivo <ocorrencia> <operador>
+#   ./scripts/moderar.sh <banco> retiradas
+#   ./scripts/moderar.sh <banco> classificar    <retirada> <operador> <regra|termos|fora>
+#   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> <motivo…>
+#   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh <banco> retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh <banco> manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
+#   ./scripts/moderar.sh <banco> fora           <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh <banco> separar        <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh <banco> liberar        <protocolo da denúncia> <operador> <regra|termos|sem-retirada> <justificativa…>
+#   ./scripts/moderar.sh <banco> ma-fe          <protocolo da denúncia> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> desfazer-ma-fe <protocolo da denúncia> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> textos-para-marcar
+#   ./scripts/moderar.sh <banco> marcar-texto   <retirada> <operador> [campo,campo…]
+#   ./scripts/moderar.sh <banco> revisar-texto  <operador> [liberar]      (o texto entra pela entrada padrão)
+#   ./scripts/moderar.sh <banco> codigos-para-rever
+#   ./scripts/moderar.sh <banco> manter-codigos <operador> <foto|texto> <MM/AAAA> <em_uso|caso_guardado>
+#   ./scripts/moderar.sh <banco> apagar-codigos <operador> <foto|texto> <MM/AAAA> <funcao_encerrada|calculo_mudou|criado_por_erro|ordem_ou_lei>
+#   ./scripts/moderar.sh <banco> volume
+#   ./scripts/moderar.sh <banco> fotos
+#   ./scripts/moderar.sh <banco> foto-pedido     <usuario_id> "<AAAA-MM-DD HH:MM em que o e-mail chegou>" <operador> [casa]
+#   ./scripts/moderar.sh <banco> foto-respondida <pedido> "<AAAA-MM-DD HH:MM em que a resposta saiu>" <operador>
+#   ./scripts/moderar.sh <banco> foto-ver        <midia> <operador>
+#   ./scripts/moderar.sh <banco> foto-aprovar    <midia> <operador> [nota…]
+#   ./scripts/moderar.sh <banco> foto-recusar    <midia> <operador> <foto_inadequada|texto_ou_dado_pessoal|nao_e_pessoa_ou_servico> [nota…]
+#
+# <banco> é `local` (o Supabase deste computador, `supabase start`) ou o nome de um serviço do psql que liga ao servidor
+# (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
+# comando e não são impressos. Como criar o serviço: supabase/operacao/equipe-frila.md, 1.1.
+#
+# Todo comando começa dizendo, na saída de erro, em qual banco está. `pendentes`, `retiradas`, `textos-para-marcar`,
+# `codigos-para-rever`, `volume` e `fotos` só leem. Os outros mudam dados: fora do `local`, pedem que se digite o nome do
+# serviço, e sem terminal interativo recusam.
 #
 # `ocultar` tira a vaga inteira da vitrine, do detalhe, da candidatura e do despacho, sem
 # cancelá-la: quem já tem turno confirmado continua com ele. `ocultar-texto` deixa a vaga
@@ -110,15 +122,106 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+qual_banco() {
+  cat >&2 <<'EOF'
+Diga em qual banco: ./scripts/moderar.sh <banco> <comando> …
+  local     o Supabase deste computador (supabase start)
+  <serviço> o serviço do psql que liga ao servidor (pg_service.conf; a senha fica no .pgpass)
+O script não escolhe sozinho. Como criar o serviço: supabase/operacao/equipe-frila.md, 1.1.
+EOF
+  exit 2
+}
+ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
-psql() { docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
+SO_LEEM=' pendentes retiradas textos-para-marcar codigos-para-rever volume fotos '
+MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado '
+
+# O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
+ALVO=${1:-}
+case "$ALVO" in
+  '') qual_banco ;;
+  -*|*[!A-Za-z0-9_-]*) echo "O banco é \"local\" ou o nome de um serviço do psql, só com letras, números, _ e -. Endereço e senha não vão na linha de comando." >&2; exit 2 ;;
+esac
+[[ "$SO_LEEM$MUDAM" != *" $ALVO "* ]] || { echo "Faltou dizer o banco antes do comando." >&2; qual_banco; }
+shift
+[[ "$SO_LEEM$MUDAM" == *" ${1:-nenhum} "* ]] || ajuda
+
+if [ "$ALVO" = local ]; then
+  DB=${DB_CONTAINER:-supabase_db_frila-backend}
+  cliente() { docker exec -i "$DB" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
+else
+  command -v psql >/dev/null || { echo "Falta o psql neste computador (supabase/operacao/equipe-frila.md, 1.1)." >&2; exit 2; }
+  # O destino vem só do serviço: sem isto, um serviço sem host herdaria o PGHOST, o PGPORT ou o PGDATABASE deste terminal.
+  unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE
+  # Só para o teste deste script, que faz as vezes de servidor com o banco daqui. Precisa da variável e do prefixo no nome.
+  ENSAIO=nao
+  if [[ "$ALVO" == ensaio_* && "${MODERAR_ENSAIO_NESTE_COMPUTADOR:-}" = 1 ]]; then
+    ENSAIO=sim
+    echo "▸ ENSAIO: a conferência de que o serviço é de outro computador está desligada." >&2
+  fi
+  # Roda em cada ligação, antes da consulta: tem de ter chegado pela rede a um servidor, e não a este computador.
+  guarda() {
+    cat <<'SQL'
+select :'ensaio' <> 'sim' and (inet_server_addr() is null or host(inet_server_addr()) ~ '^(127\.|::1$|::ffff:127\.)'
+         or :'HOST' ~* '^($|/|@|localhost$|127\.|::1$|0\.0\.0\.0$)') as neste_computador \gset
+\if :neste_computador
+  do $$ begin raise exception 'este serviço liga a este computador, e não a um servidor'; end $$;
+\endif
+SQL
+  }
+  # -w: não pergunta senha a cada consulta; ela vem do .pgpass, ou de onde o psql já a lê.
+  cliente() {
+    LC_MESSAGES=C PGCLIENTENCODING=UTF8 command psql -X -w -v ON_ERROR_STOP=1 -v ensaio="$ENSAIO" -d "service=$ALVO" -f <(guarda) "$@" -f -
+  }
+fi
+
+# A mensagem de falha de ligação do psql traz endereço e porta: ela não sai.
+psql() {
+  { cliente "$@" 2>&1 1>&3 |
+      sed -E 's/^.*(connection to (the )?server|could not translate host name|invalid (integer value|port number)).*$/Falha na ligação com o banco (o endereço não é mostrado)./' >&2; } 3>&1
+}
 
 # Sem fechar a entrada, este teste engoliria o que se digita mais adiante.
-if ! psql -tAc 'select 1' </dev/null >/dev/null 2>&1; then
-  echo "Banco '$DB' não responde. Suba com 'supabase start' ou aponte DB_CONTAINER." >&2
+if ! saida=$(psql -qtA <<<'select exists (select 1 from privado.ambiente where eh_teste)' 2>&1); then
+  if grep -qF 'liga a este computador' <<<"$saida"; then
+    echo "O serviço \"$ALVO\" liga a este computador, e não a um servidor. Para o Supabase daqui, use \"local\"; para o servidor, confira o host no pg_service.conf." >&2
+  elif [ "$ALVO" = local ]; then
+    echo "O banco local não responde. Suba com 'supabase start' ou aponte DB_CONTAINER." >&2
+  else
+    echo "Não consegui ler o banco pelo serviço \"$ALVO\". Confira o pg_service.conf e a senha no .pgpass, e se a conta lê o esquema privado." >&2
+  fi
   exit 2
 fi
+marca=${saida##*$'\n'}
+
+if [ "$ALVO" = local ]; then
+  ONDE="no banco local"
+  echo "▸ Banco local, o deste computador." >&2
+elif [ "$marca" = t ]; then
+  ONDE="no servidor de teste $ALVO"
+  echo "▸ Servidor de teste (serviço $ALVO)." >&2
+else
+  ONDE="no servidor $ALVO"
+  echo "▸ Servidor (serviço $ALVO). Sem marca de teste: trate como servidor real." >&2
+fi
+
+if [ "$ALVO" != local ] && [[ "$MUDAM" == *" $1 "* ]]; then
+  [ -t 0 ] || { echo "Nada foi feito: mudar dados no servidor pede a confirmação num terminal." >&2; exit 1; }
+  printf 'Isto muda dados no servidor %s. Para confirmar, digite %s: ' "$ALVO" "$ALVO" >&2
+  read -r resposta
+  [ "$resposta" = "$ALVO" ] || { echo "Nada foi feito." >&2; exit 1; }
+fi
+
+# Lista sem linha nenhuma diz de que banco ela é, para ninguém achar que a fila do servidor está vazia olhando outro.
+lista() {
+  local saida
+  saida=$(psql -q "$@")
+  if grep -qE '^\(0 rows\)$' <<<"$saida"; then
+    echo "nenhuma pendência $ONDE"
+  else
+    printf '%s\n' "$saida"
+  fi
+}
 
 # O motivo é texto de quem opera e vai para a `ocorrencia`. Entra por variável de ligação,
 # e nunca interpolado no SQL: um apóstrofo no motivo não pode virar sintaxe. O SQL vai pela
@@ -130,11 +233,11 @@ select jsonb_pretty(privado.$funcao(:'vaga'::uuid, :'acao', :'motivo', :'operado
 SQL
 }
 
-case "${1:?uso: moderar.sh <comando> …}" in
+case "$1" in
 
   pendentes)
     horas="${2:-24}"
-    psql -v horas="$horas" <<'SQL'
+    lista -v horas="$horas" <<'SQL'
 \pset border 2
 \pset title 'Denúncias abertas e o prazo do tipo (24 h; 5 dias úteis só para outro sem foto)'
 select ocorrencia_id            as protocolo,
@@ -168,7 +271,7 @@ SQL
     ;;
 
   retiradas)
-    psql <<'SQL'
+    lista <<'SQL'
 \pset border 2
 \pset title 'Retiradas sem classificação e marcas que esperam a próxima'
 select retirada, situacao, sobre, motivo, referencia, to_char(desde at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as desde
@@ -233,7 +336,7 @@ SQL
     ;;
 
   textos-para-marcar)
-    psql <<'SQL'
+    lista <<'SQL'
 \pset border 2
 \pset title 'Textos retirados sem os campos marcados'
 select retirada, conteudo, array_to_string(campos, ',') as campos, to_char(retirada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as desde
@@ -266,7 +369,7 @@ SQL
 
   # A revisão anual, por lote. A lista não mostra conta, conteúdo nem número de código.
   codigos-para-rever)
-    psql <<'SQL'
+    lista <<'SQL'
 \pset border 2
 \pset title 'Lotes de códigos para rever (tipo e mês de criação)'
 select * from privado.lotes_para_rever();
@@ -320,7 +423,7 @@ SQL
     ;;
 
   volume)
-    psql <<'SQL'
+    lista <<'SQL'
 \pset border 2
 \pset title 'Conteúdos que saíram do ar hoje por denúncia, por conta, e denúncias de foto acima do limite'
 select o.autor_id as conta,
@@ -338,7 +441,7 @@ SQL
     ;;
 
   fotos)
-    psql <<'SQL'
+    lista <<'SQL'
 \pset border 2
 \pset title 'Fotos que esperam a decisão de uma pessoa (horário de Brasília)'
 select midia_id as midia,
@@ -352,7 +455,7 @@ SQL
     ;;
 
   foto-pedido)
-    psql -qtA -v usuario="${2:?usuario_id}" -v chegou="${3:?data e hora em que o e-mail chegou}" -v operador="${4:?operador}" -v casa="${5:-}" <<'SQL'
+    psql -qtA -v usuario="${2:?usuario_id}" -v chegou="${3:?data e hora em que o e-mail chegou}" -v operador="${4:?operador}" -v casa="${5:-}" -v banco="$ALVO" <<'SQL'
 with r as materialized (
   select privado.operacao_registrar_pedido_de_foto(:'usuario'::uuid, (:'chegou')::timestamp at time zone 'America/Sao_Paulo', :'operador'::uuid, nullif(:'casa', '')::uuid) as j
 )
@@ -360,7 +463,7 @@ select jsonb_pretty(j - 'responda_assim')
        || coalesce(E'\n\nResponda ao e-mail exatamente assim:\n\n' || (j ->> 'responda_assim'), '')
        -- Com `prazo_ate` a resposta já tinha sido registrada: não há hora nova a anotar.
        || case when j ? 'prazo_ate' then '' else
-            coalesce(E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>', '') end
+            coalesce(E'\n\nDepois de enviar, registre a hora: ./scripts/moderar.sh ' || :'banco' || ' foto-respondida ' || (j ->> 'pedido_id') || ' "AAAA-MM-DD HH:MM" <operador>', '') end
        -- Sem registro (a barrada que já saiu), não há hora a anotar: guarda-se o e-mail e a resposta.
        || case when j ->> 'resultado' = 'barrada_sem_arquivo' then E'\n\nGuarde o e-mail e a resposta por 5 anos: este pedido não cria registro.' else '' end
   from r;
@@ -399,5 +502,35 @@ select jsonb_pretty(privado.operacao_decidir_foto(:'midia'::uuid, :'decisao', :'
 SQL
     ;;
 
-  *) sed -n '2,/^set -euo/{/^#/p;}' "$0"; exit 2 ;;
+  # Sem o CONFIRMO, o suspender-conta.sql só mostra o texto que a pessoa vai ler.
+  suspender)
+    conta=(-v usuario_id="${2:?usuario_id}" -v operador_id="${3:?operador}" -v motivo="${*:4}")
+    psql -q "${conta[@]}" < supabase/operacao/suspender-conta.sql
+    printf '\nLeia o texto acima. Para suspender, digite CONFIRMO: '
+    read -r resposta
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    psql -q "${conta[@]}" -v confirmo=sim < supabase/operacao/suspender-conta.sql
+    ;;
+
+  reativar)
+    psql -q -v usuario_id="${2:?usuario_id}" -v operador_id="${3:?operador}" -v justificativa="${*:4}" < supabase/operacao/reativar-conta.sql
+    ;;
+
+  marcar-suporte)
+    psql -q -v ocorrencia="${2:?ocorrencia}" -v operador="${3:?operador}" -v motivo="${4:?denuncia ou pedido_de_dados}" <<'SQL'
+select privado.operacao_marcar_suporte(:'ocorrencia'::uuid, :'motivo', :'operador'::uuid) as gravou \gset
+select ocorrencia_id, motivo, to_char(marcada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as marcada_em
+  from privado.suporte_guarda_longa where ocorrencia_id = :'ocorrencia'::uuid;
+SQL
+    ;;
+
+  fechar-chamado)
+    chave=ocorrencia_id
+    [[ "${2:?ocorrencia ou protocolo curto}" =~ ^[0-9A-Fa-f]{8}$ ]] && chave=protocolo_curto
+    chamado=(-v "$chave=$2")
+    [ -z "${3:-}" ] || chamado+=(-v resultado="${*:3}")
+    psql "${chamado[@]}" < supabase/operacao/fechar-chamado-sem-email.sql
+    ;;
+
+  *) ajuda ;;
 esac

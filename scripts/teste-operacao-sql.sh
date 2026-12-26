@@ -101,7 +101,7 @@ executar_mutacoes() {
     "fechar-chamado-sem-email.sql" \
     "and tipo = 'suporte'" \
     "and tipo = 'denuncia'" \
-    "fechar-chamado-sem-email.sql (por ID): chamado não foi marcado como resolvido"
+    "nenhum chamado de suporte aberto"
 
   # Mutação 2: consultar-ocorrencias.sql alterando filtro de resolvidas
   rodar_mutacao \
@@ -159,6 +159,8 @@ fi
 CONFIGUROU_AGENDADOR=0
 VALOR_PREVIO_AGENDADOR=""
 CRIOU_FIXTURES=0
+PASTA_DO_BANCO=""
+POS_MARCA_DE_TESTE=0
 
 OPERADOR_ID=""
 ALVO_ID=""
@@ -175,14 +177,20 @@ limpar() {
   local code=$?
   local erro_limpeza=0
 
+  [ -z "$PASTA_DO_BANCO" ] || rm -rf "$PASTA_DO_BANCO"
+  if [ "$POS_MARCA_DE_TESTE" -eq 1 ] && ! psql_cmd -c "delete from privado.ambiente" >/dev/null; then
+    echo "✗ Falha ao tirar a marca de teste do banco: delete from privado.ambiente;" >&2
+    erro_limpeza=1
+  fi
+
   if [ "$CRIOU_FIXTURES" -eq 1 ]; then
     if ! psql_cmd -c "
       begin;
       set local privado.retencao = 'on';
       delete from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA_ID';
       delete from privado.vaga_ocultada where vaga_id = '$VAGA_ID';
-      delete from public.ocorrencia where autor_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID')
-         or usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID')
+      delete from public.ocorrencia where autor_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID')
+         or usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID')
          or estabelecimento_id = '$ESTAB_ID'
          or id in ('$OC_SUPORTE_1', '$OC_SUPORTE_2', '$OC_DENUNCIA');
       delete from public.chamada where id = '$CHAMADA_ID';
@@ -191,11 +199,11 @@ limpar() {
       delete from public.vaga where id = '$VAGA_ID';
       delete from public.membro_estabelecimento where estabelecimento_id = '$ESTAB_ID';
       delete from public.estabelecimento where id = '$ESTAB_ID';
-      delete from public.notificacao where usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID');
+      delete from public.notificacao where usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID');
       delete from privado.conta_equipe where usuario_id in ('$OPERADOR_ID', '$ALVO_ID');
       delete from privado.revisao_de_foto where usuario_id = '$ALVO_ID' or estabelecimento_id = '$ESTAB_ID';
       delete from public.profissional where id = '$PROF_ID';
-      delete from public.usuario where id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID');
+      delete from public.usuario where id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID');
       commit;
     " >/dev/null; then
       echo "✗ Falha ao limpar fixtures de teste no banco." >&2
@@ -255,6 +263,7 @@ CHAVE_CHAMADA=$(uuid_gen)
 OC_SUPORTE_1=$(uuid_gen)
 OC_SUPORTE_2=$(uuid_gen)
 OC_DENUNCIA=$(uuid_gen)
+SUSP_ID=$(uuid_gen)
 
 PROTO_SUPORTE_2=$(printf '%s' "$OC_SUPORTE_2" | tr -d '-' | cut -c 1-8 | tr '[:lower:]' '[:upper:]')
 PROTO_DENUNCIA=$(printf '%s' "$OC_DENUNCIA" | tr -d '-' | cut -c 1-8 | tr '[:lower:]' '[:upper:]')
@@ -460,6 +469,8 @@ echo "✓ Todos os 5 scripts de supabase/operacao/ foram testados com sucesso."
 # As contas de teste usam arquivos .sql que leem outros arquivos, e o psql delas roda na máquina.
 # Na mutação deste teste (--sem-mutar) não entram: ela mede só as ferramentas de cima.
 if [ "${1:-}" != "--sem-mutar" ]; then
+  falhou() { echo "✗ $1" >&2; printf '%s\n' "${2:-}" | sed 's/^/      /' >&2; exit 1; }
+
   # ── Teste 6: os comandos de vaga do moderar.sh ──────────────────────────────
   # O motivo é texto livre de quem opera: vai com apóstrofo, aspas e espaço em dobro, e tem de chegar igual à ocorrência.
   MOTIVO_LIVRE="Anúncio d'um \"bico\"  com espaço em dobro"
@@ -472,7 +483,7 @@ SQL
   moderar_vaga() {
     local comando="$1" conferencia="$2" esperado="$3" antes saida obtido
     antes=$(motivo_gravado)
-    if ! saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1); then
+    if ! saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1); then
       echo "✗ moderar.sh $comando: o comando falhou" >&2
       printf '%s\n' "$saida" | sed 's/^/      /' >&2
       exit 1
@@ -487,18 +498,215 @@ SQL
   moderar_vaga ocultar-texto  "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)" t
   moderar_vaga reexibir-texto "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)" f
 
+  # ── Teste 6b: quem roda o moderar.sh diz em qual banco ──────────────────────
+  # O serviço do psql aponta para este mesmo banco, por TCP: para o script, é um servidor. Endereços e senhas daqui são falsos.
+  PASTA_DO_BANCO=$(mktemp -d "${TMPDIR:-/tmp}/frila-teste-banco.XXXXXX")
+  porta=$(docker port "$DB" 5432/tcp | head -1 | sed 's/.*://')
+  cat > "$PASTA_DO_BANCO/pg_service.conf" <<EOF
+[ensaio_local]
+host=127.0.0.1
+port=$porta
+dbname=postgres
+user=postgres
+
+[aqui]
+host=127.0.0.1
+port=$porta
+dbname=postgres
+user=postgres
+
+[ensaio_sem_host]
+dbname=postgres
+user=postgres
+
+[sem_resposta]
+host=127.0.0.1
+port=1
+dbname=postgres
+user=postgres
+password=senha-de-exemplo
+
+[sem_nome]
+host=db.exemplo.invalid
+dbname=postgres
+user=postgres
+password=senha-de-exemplo
+EOF
+  # O terminal de mentira: responde à confirmação e devolve o que saiu.
+  cat > "$PASTA_DO_BANCO/terminal.py" <<'PYTHON'
+import os, pty, sys
+respostas, comando = sys.argv[1].split(','), sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(comando[0], comando)
+saida, respondidas = b'', 0
+while True:
+    try:
+        parte = os.read(fd, 4096)
+    except OSError:
+        break
+    if not parte:
+        break
+    saida += parte
+    if respondidas < len(respostas) and saida.count(b', digite ') > respondidas:
+        os.write(fd, (respostas[respondidas] + '\n').encode())
+        respondidas += 1
+sys.stdout.write(saida.decode('utf-8', 'replace'))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PYTHON
+  ensaio() { env PGSERVICEFILE="$PASTA_DO_BANCO/pg_service.conf" PGPASSWORD=postgres MODERAR_ENSAIO_NESTE_COMPUTADOR=1 "$@"; }
+  no_servico() { ensaio ./scripts/moderar.sh "$@" </dev/null; }
+  no_terminal() {
+    local resposta="$1"; shift
+    ensaio python3 -I "$PASTA_DO_BANCO/terminal.py" "$resposta" ./scripts/moderar.sh "$@"
+  }
+  recusa() { # recusa <nome> <trecho esperado> <comando…>
+    local nome="$1" trecho="$2" saida; shift 2
+    if saida=$("$@" 2>&1); then falhou "$nome: saiu como sucesso" "$saida"; fi
+    grep -qF "$trecho" <<<"$saida" || falhou "$nome: não explicou (esperava '$trecho')" "$saida"
+    ! grep -qE 'senha-de-exemplo|exemplo\.invalid|127\.0\.0\.1' <<<"$saida" || falhou "$nome: imprimiu endereço ou senha" "$saida"
+  }
+  oculta() { psql_cmd -tAc "select privado.vaga_oculta('$VAGA_ID'::uuid)"; }
+  moderar_local() { DB_CONTAINER="$DB" ./scripts/moderar.sh local "$@" </dev/null; }
+
+  recusa "moderar.sh sem banco" "Diga em qual banco" ./scripts/moderar.sh
+  recusa "moderar.sh pendentes sem banco" "Faltou dizer o banco" ./scripts/moderar.sh pendentes
+  recusa "moderar.sh com endereço no lugar do banco" "não vão na linha de comando" \
+    ./scripts/moderar.sh "postgresql://postgres:senha-de-exemplo@db.exemplo.invalid:5432/postgres" pendentes
+  recusa "moderar.sh local parado" "supabase start" env DB_CONTAINER=nao-existe-este-conteiner ./scripts/moderar.sh local pendentes
+  for servico in sem_resposta sem_nome nao_existe; do
+    recusa "moderar.sh pelo serviço $servico" "Não consegui ler o banco pelo serviço" no_servico "$servico" pendentes
+    # A saída vai para uma variável: num cano com pipefail, a recusa do script faria a condição passar sempre.
+    saida=$(no_servico "$servico" pendentes 2>&1 || true)
+    ! grep -qF "supabase start" <<<"$saida" || falhou "moderar.sh pelo serviço $servico: mandou subir o banco local" "$saida"
+  done
+  # A ligação que cai depois da primeira consulta: o psql de mentira responde à marca e falha como o de verdade, com o endereço.
+  mkdir "$PASTA_DO_BANCO/falso"
+  cat > "$PASTA_DO_BANCO/falso/psql" <<'EOF'
+#!/bin/sh
+conferencia=nao anterior=
+for a in "$@"; do
+  if [ "$anterior" = -f ] && [ "$a" != - ] && grep -q inet_server_addr "$a"; then conferencia=sim; fi
+  anterior=$a
+done
+echo "$conferencia" >> "$0.ligacoes"
+case "$(cat)" in *privado.ambiente*) echo f; exit 0 ;; esac
+echo 'psql: error: connection to server at "db.exemplo.invalid" (127.0.0.1), port 5432 failed: Connection refused' >&2
+exit 2
+EOF
+  chmod +x "$PASTA_DO_BANCO/falso/psql"
+  recusa "moderar.sh com a ligação caindo no meio" "o endereço não é mostrado" env PATH="$PASTA_DO_BANCO/falso:$PATH" ./scripts/moderar.sh ensaio_local pendentes
+  [ "$(tr '\n' ' ' < "$PASTA_DO_BANCO/falso/psql.ligacoes")" = "sim sim " ] \
+    || falhou "moderar.sh: houve ligação por serviço sem a conferência de que não é este computador" "$(cat "$PASTA_DO_BANCO/falso/psql.ligacoes")"
+
+  recusa "moderar.sh por serviço que aponta para este computador" "liga a este computador" no_servico aqui pendentes
+  recusa "moderar.sh pelo ensaio sem a variável" "liga a este computador" \
+    env PGSERVICEFILE="$PASTA_DO_BANCO/pg_service.conf" PGPASSWORD=postgres ./scripts/moderar.sh ensaio_local pendentes
+  # Com o PGHOST e o PGPORT do terminal apontando para o banco daqui, o serviço sem host não pode herdá-los.
+  recusa "moderar.sh por serviço sem host" "ensaio_sem_host" env PGHOST=127.0.0.1 PGPORT="$porta" \
+    PGSERVICEFILE="$PASTA_DO_BANCO/pg_service.conf" PGPASSWORD=postgres MODERAR_ENSAIO_NESTE_COMPUTADOR=1 ./scripts/moderar.sh ensaio_sem_host pendentes
+  echo "  ✓ moderar.sh: sem banco recusa, e recusa nenhuma imprime endereço ou senha"
+
+  saida=$(moderar_local codigos-para-rever 2>"$PASTA_DO_BANCO/erro") || falhou "moderar.sh local codigos-para-rever falhou" "$saida"
+  [ "$saida" = "nenhuma pendência no banco local" ] && grep -qF "Banco local" "$PASTA_DO_BANCO/erro" \
+    || falhou "moderar.sh: a lista vazia do local não disse que é a do local" "$saida"
+  saida=$(no_servico ensaio_local codigos-para-rever 2>"$PASTA_DO_BANCO/erro") || falhou "moderar.sh: leitura pelo serviço pediu confirmação ou falhou" "$saida"
+  [ "$saida" = "nenhuma pendência no servidor ensaio_local" ] && grep -qF "Sem marca de teste: trate como servidor real." "$PASTA_DO_BANCO/erro" \
+    || falhou "moderar.sh: pelo serviço, faltou dizer o banco" "$saida $(cat "$PASTA_DO_BANCO/erro")"
+  echo "  ✓ moderar.sh: diz em qual banco está, e a lista vazia também"
+
+  recusa "moderar.sh: mudar no servidor sem terminal" "pede a confirmação num terminal" \
+    no_servico ensaio_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
+  [ "$(oculta)" = f ] || falhou "moderar.sh: sem terminal, ocultou mesmo assim"
+  if saida=$(no_terminal REAL ensaio_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"); then
+    falhou "moderar.sh: aceitou outra palavra no lugar do nome do serviço" "$saida"
+  fi
+  grep -qF "Isto muda dados no servidor ensaio_local. Para confirmar, digite ensaio_local:" <<<"$saida" && [ "$(oculta)" = f ] \
+    || falhou "moderar.sh: a confirmação não disse onde, ou mudou sem ela" "$saida"
+  saida=$(no_terminal ensaio_local ensaio_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE") \
+    || falhou "moderar.sh: com o nome do serviço digitado, não fez" "$saida"
+  [ "$(oculta)" = t ] || falhou "moderar.sh: confirmado, e a vaga não ficou oculta" "$saida"
+  saida=$(moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1) || falhou "moderar.sh: no local, mudar pediu confirmação" "$saida"
+  echo "  ✓ moderar.sh: fora do local, mudar pede o nome do serviço digitado num terminal"
+
+  if [ "$(psql_cmd -tAc 'select count(*) from privado.ambiente')" = 0 ]; then
+    psql_cmd -c "insert into privado.ambiente (id, eh_teste) values (true, true)" >/dev/null
+    POS_MARCA_DE_TESTE=1
+    saida=$(no_servico ensaio_local codigos-para-rever 2>&1) || falhou "moderar.sh: leitura no banco marcado falhou" "$saida"
+    grep -qF "Servidor de teste (serviço ensaio_local)." <<<"$saida" && grep -qF "nenhuma pendência no servidor de teste ensaio_local" <<<"$saida" \
+      || falhou "moderar.sh: não leu a marca de teste do banco" "$saida"
+    recusa "moderar.sh: mudar no servidor de teste sem terminal" "pede a confirmação num terminal" \
+      no_servico ensaio_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
+    psql_cmd -c "delete from privado.ambiente" >/dev/null
+    POS_MARCA_DE_TESTE=0
+    echo "  ✓ moderar.sh: a marca de teste vem do banco, e o teste também pede o nome"
+  fi
+
+  # ── Teste 6c: recusa não sai como sucesso, e o dia a dia passa pelo moderar.sh ──
+  for sql in anular-falta conta-do-documento encerrar-denuncia fechar-chamado-sem-email moderar-conteudo reativar-conta \
+             retirar-documento-da-conta suspender-conta; do
+    # Sem ON_ERROR_STOP na linha, de propósito: é o próprio arquivo que tem de sair com erro.
+    if saida=$(docker exec -i "$DB" psql -U postgres -d postgres -X -q < "supabase/operacao/$sql.sql" 2>&1); then
+      falhou "$sql.sql sem variável saiu como sucesso" "$saida"
+    fi
+    grep -qE 'ERROR: +(variável|Falta|informe) ' <<<"$saida" || falhou "$sql.sql sem variável: a recusa não disse o que falta" "$saida"
+  done
+  echo "  ✓ os .sql de operação: variável faltando sai com erro"
+
+  psql_cmd -c "insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+    values ('$SUSP_ID', 'profissional', 'Conta sintética a suspender', 'susp-$RAND_SFX@frila.test', '1990-01-01', '2026-09-22', now())" >/dev/null
+  estado() { psql_cmd -tAc "select estado from public.usuario where id = '$SUSP_ID'"; }
+  MOTIVO_DA_CONTA="Falta de respeito no turno, contra a seção 8 dos Termos de Uso."
+  recusa "moderar.sh suspender no servidor sem terminal" "pede a confirmação num terminal" \
+    no_servico ensaio_local suspender "$SUSP_ID" "$OPERADOR_ID" "$MOTIVO_DA_CONTA"
+  if saida=$(no_terminal ensaio_local,nao ensaio_local suspender "$SUSP_ID" "$OPERADOR_ID" "$MOTIVO_DA_CONTA"); then
+    falhou "moderar.sh suspender sem CONFIRMO saiu como sucesso" "$saida"
+  fi
+  grep -qF "$MOTIVO_DA_CONTA" <<<"$saida" && [ "$(estado)" = ativa ] || falhou "moderar.sh suspender: faltou mostrar o texto, ou mudou sem CONFIRMO" "$saida"
+  saida=$(no_terminal ensaio_local,CONFIRMO ensaio_local suspender "$SUSP_ID" "$OPERADOR_ID" "$MOTIVO_DA_CONTA") \
+    || falhou "moderar.sh suspender falhou" "$saida"
+  [ "$(estado)" = suspensa ] || falhou "moderar.sh suspender: confirmado, e a conta não ficou suspensa" "$saida"
+  recusa "moderar.sh reativar no servidor sem terminal" "pede a confirmação num terminal" \
+    no_servico ensaio_local reativar "$SUSP_ID" "$OPERADOR_ID" "Contestação aceita."
+  saida=$(no_terminal ensaio_local ensaio_local reativar "$SUSP_ID" "$OPERADOR_ID" "Contestação aceita.") || falhou "moderar.sh reativar falhou" "$saida"
+  [ "$(estado)" = ativa ] || falhou "moderar.sh reativar: a conta não voltou" "$saida"
+  echo "  ✓ moderar.sh suspender e reativar: confirmação no servidor, e sem terminal recusam"
+
+  um=$(uuid_gen) outro=$(uuid_gen)
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem) values
+    ('$um', 'suporte', '$ALVO_ID', '$ALVO_ID', 'outro', 'app'), ('$outro', 'suporte', '$ALVO_ID', '$ALVO_ID', 'outro', 'app')" >/dev/null
+  resultado() { psql_cmd -tAc "select coalesce(resultado, '-') from public.ocorrencia where id = '$1'"; }
+  moderar_local fechar-chamado "$um" "Orientado por e-mail, d'uma vez." >/dev/null 2>&1 || falhou "moderar.sh fechar-chamado pelo id falhou"
+  moderar_local fechar-chamado "$(printf '%s' "$outro" | tr -d '-' | cut -c 1-8)" >/dev/null 2>&1 || falhou "moderar.sh fechar-chamado pelo protocolo falhou"
+  [ "$(resultado "$um")" = "Orientado por e-mail, d'uma vez." ] && [ "$(resultado "$outro")" = sem_email_recebido ] \
+    || falhou "moderar.sh fechar-chamado não gravou o resultado" "$(resultado "$um") | $(resultado "$outro")"
+  echo "  ✓ moderar.sh fechar-chamado: pelo id e pelo protocolo curto"
+
+  # Dois chamados abertos com os mesmos 8 caracteres, e um protocolo que não é de ninguém.
+  gemeo=$(uuid_gen)
+  outro_gemeo="${gemeo:0:8}$(uuid_gen | cut -c 9-)"
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem) values
+    ('$gemeo', 'suporte', '$ALVO_ID', '$ALVO_ID', 'outro', 'app'), ('$outro_gemeo', 'suporte', '$ALVO_ID', '$ALVO_ID', 'outro', 'app')" >/dev/null
+  recusa "fechar-chamado com o protocolo de dois" "Use o ocorrencia_id inteiro" moderar_local fechar-chamado "${gemeo:0:8}"
+  [ "$(resultado "$gemeo")$(resultado "$outro_gemeo")" = "--" ] || falhou "moderar.sh fechar-chamado: recusou o protocolo de dois, e mudou"
+  moderar_local fechar-chamado "$gemeo" >/dev/null 2>&1 || falhou "moderar.sh fechar-chamado pelo id inteiro de um dos dois falhou"
+  [ "$(resultado "$gemeo") $(resultado "$outro_gemeo")" = "sem_email_recebido -" ] || falhou "moderar.sh fechar-chamado pelo id mexeu no outro"
+  for chave in 00000000 "$(uuid_gen)" "$gemeo"; do
+    recusa "fechar-chamado sem chamado aberto ($chave)" "nenhum chamado de suporte aberto" moderar_local fechar-chamado "$chave"
+  done
+  echo "  ✓ moderar.sh fechar-chamado: protocolo de dois e chamado que não há saem com erro, sem mudar nada"
+
   # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
   MANUAL=supabase/operacao/equipe-frila.md
-  falhou() { echo "✗ $1" >&2; printf '%s\n' "${2:-}" | sed 's/^/      /' >&2; exit 1; }
 
-  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh retiradas 2>&1) || falhou "moderar.sh retiradas: o comando falhou" "$saida"
+  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local retiradas 2>&1) || falhou "moderar.sh retiradas: o comando falhou" "$saida"
   grep -qF "$MOTIVO_LIVRE" <<<"$saida" && grep -qF "texto da vaga" <<<"$saida" && grep -qF "vaga inteira" <<<"$saida" \
     || falhou "moderar.sh retiradas: falta o motivo ou do que se trata" "$saida"
   ! grep -qF "Relato teste denuncia operacao" <<<"$saida" || falhou "moderar.sh retiradas: mostrou o relato de quem denunciou" "$saida"
   echo "  ✓ moderar.sh retiradas: diz do que se trata e o motivo, sem o relato"
 
   retirada=$(psql_cmd -tAc "select retirada from privado.retiradas_para_a_equipe() where referencia = '$VAGA_ID' order by desde limit 1")
-  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh classificar "$retirada" "$OPERADOR_ID" ofensa 2>&1) || falhou "moderar.sh classificar: o comando falhou" "$saida"
+  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local classificar "$retirada" "$OPERADOR_ID" ofensa 2>&1) || falhou "moderar.sh classificar: o comando falhou" "$saida"
   grep -qF "Retirada $retirada" <<<"$saida" && grep -qF "classificação ofensa; entra no arquivo" <<<"$saida" \
     || falhou "moderar.sh classificar: não respondeu o que gravou" "$saida"
   echo "  ✓ moderar.sh classificar: responde o que gravou"
@@ -518,7 +726,7 @@ PYTHON
   roda_do_manual() { do_manual "$@" | psql_cmd -tA; }
   fora_da_lista() {
     local saida
-    if saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" 2>&1); then
+    if saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" 2>&1); then
       falhou "moderar.sh ocultar: quem está fora da lista conseguiu" "$saida"
     fi
     grep -qF sem_permissao <<<"$saida" || falhou "moderar.sh ocultar: a recusa de fora da lista não é sem_permissao" "$saida"
@@ -529,9 +737,9 @@ PYTHON
   grep -qF "$ALVO_ID|ativa" <<<"$saida" || falhou "manual: a consulta do id de operador não achou a conta" "$saida"
   saida=$(roda_do_manual "insert into privado.conta_equipe" "$ALVO_ID" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de entrar na lista não confirmou a entrada" "$saida"
-  DB_CONTAINER="$DB" ./scripts/moderar.sh ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "manual: depois de entrar na lista, a conta continuou sem agir"
-  DB_CONTAINER="$DB" ./scripts/moderar.sh reexibir "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  DB_CONTAINER="$DB" ./scripts/moderar.sh local reexibir "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "moderar.sh reexibir pela conta que entrou na lista"
   saida=$(roda_do_manual "delete from privado.conta_equipe" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de sair da lista não disse quem saiu" "$saida"
@@ -545,9 +753,9 @@ PYTHON
     || falhou "manual: a consulta do reenvio não saiu no horário de Brasília" "$saida"
   echo "  ✓ manual: a consulta do reenvio sai no horário de Brasília"
 
-  saida=$(awk '/^select privado.operacao_marcar_suporte/ {d=1} /^SQL$/ {d=0} d' "$MANUAL" \
-    | psql_cmd -tA -v ocorrencia_id="$OC_SUPORTE_1" -v motivo="pedido_de_dados" -v operador_id="$OPERADOR_ID")
-  grep -qE "^$OC_SUPORTE_1\|pedido_de_dados\|[0-9]{2}/[0-9]{2}/[0-9]{4} [0-9]{2}:[0-9]{2}\$" <<<"$saida" \
+  saida=$(DB_CONTAINER="$DB" ./scripts/moderar.sh local marcar-suporte "$OC_SUPORTE_1" "$OPERADOR_ID" pedido_de_dados 2>&1) \
+    || falhou "moderar.sh marcar-suporte falhou" "$saida"
+  grep -qE "$OC_SUPORTE_1 +\| +pedido_de_dados +\| +[0-9]{2}/[0-9]{2}/[0-9]{4}" <<<"$saida" \
     || falhou "manual: marcar o suporte não mostrou o que gravou" "$saida"
   echo "  ✓ manual: marcar o suporte mostra o que gravou"
 

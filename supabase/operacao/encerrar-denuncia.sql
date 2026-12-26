@@ -7,24 +7,22 @@
 -- denunciado nem alguém das casas envolvidas, inclusive a que denunciou (privado.tem_relacao_com_a_denuncia).
 --
 -- Uso no psql:
---   psql -v ocorrencia_id="<protocolo>" -v justificativa="<por que se encerra>" -v operador_id="<uuid-do-operador>" -f supabase/operacao/encerrar-denuncia.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v ocorrencia_id="<protocolo>" -v justificativa="<por que se encerra>" -v operador_id="<uuid-do-operador>" -f supabase/operacao/encerrar-denuncia.sql
 
+\set ON_ERROR_STOP on
 \if :{?ocorrencia_id}
 \else
-  \echo 'Erro: variável ocorrencia_id ausente. Uso: -v ocorrencia_id="<protocolo>"'
-  \q
+  do $recusa$ begin raise exception 'variável ocorrencia_id ausente. Uso: -v ocorrencia_id="<protocolo>"'; end $recusa$;
 \endif
 
 \if :{?justificativa}
 \else
-  \echo 'Erro: variável justificativa ausente. Uso: -v justificativa="<por que se encerra>"'
-  \q
+  do $recusa$ begin raise exception 'variável justificativa ausente. Uso: -v justificativa="<por que se encerra>"'; end $recusa$;
 \endif
 
 \if :{?operador_id}
 \else
-  \echo 'Erro: variável operador_id ausente (uuid da conta do membro da Equipe Frila que executa). Uso: -v operador_id="<uuid>"'
-  \q
+  do $recusa$ begin raise exception 'variável operador_id ausente (uuid da conta do membro da Equipe Frila que executa). Uso: -v operador_id="<uuid>"'; end $recusa$;
 \endif
 
 begin;

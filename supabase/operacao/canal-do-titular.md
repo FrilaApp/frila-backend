@@ -6,6 +6,7 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
 
 ## 1. Regras de uso
 
+- Os comandos ligam ao servidor pelo serviço do psql (`<serviço>`): [`equipe-frila.md`](equipe-frila.md), 1.1.
 - Só responde se o pedido veio do e-mail cadastrado na conta. Se veio de outro endereço, pede que a pessoa escreva do e-mail da conta, e não manda nenhum dado.
 - **Prazos:** triagem em até 5 dias úteis. O acesso completo sai em até 15 dias corridos, contados do pedido (LGPD, art. 19, II). Correção e exclusão também saem em até 15 dias corridos, pelo SLA do Frila.
 - O anexo de acesso é gerado pela `exportar-meus-dados` da própria conta. Nunca copiar dado à mão para o corpo do e-mail.
@@ -22,7 +23,7 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
 
 1. Ache a conta pelo e-mail do remetente (só leitura):
    ```bash
-   psql -v email="<e-mail do remetente>" <<'SQL'
+   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v email="<e-mail do remetente>" <<'SQL'
    begin read only;
    select id, estado, demonstracao from public.usuario where email = :'email';
    rollback;
@@ -34,10 +35,10 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
 
 ## 3. Acesso (cópia dos dados)
 
-- **Pelo app** (o caminho normal): o titular toca em "Perfil → Exportar meus dados". A Edge Function `exportar-meus-dados` devolve o arquivo no corpo da resposta, com `Cache-Control: no-store`, e não guarda cópia.
+- **Pelo app** (o caminho normal): o titular toca em "aba Conta → Exportar meus dados". A Edge Function `exportar-meus-dados` devolve o arquivo no corpo da resposta, com `Cache-Control: no-store`, e não guarda cópia.
 - **Pelo e-mail:** o anexo é o mesmo JSON. Ele sai de `privado.meus_dados(<uuid>)`, a função que a `exportar-meus-dados` chama (`supabase/functions/exportar-meus-dados/index.ts`):
   ```bash
-  psql -q -At -v uid="<uuid da conta>" > "<pasta fora do repositório>/frila-dados-<protocolo>.json" <<'SQL'
+  psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -q -At -v uid="<uuid da conta>" > "<pasta fora do repositório>/frila-dados-<protocolo>.json" <<'SQL'
   begin read only;
   select privado.meus_dados(:'uid'::uuid);
   rollback;
@@ -52,7 +53,7 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
   ```bash
   # 1 e 2, cada um na sua transação (como a Edge Function): o registro do pedido fica mesmo se a exclusão falhar,
   # e o ON_ERROR_STOP para tudo se o registro falhar (a exclusão não roda sem o registro).
-  psql -v ON_ERROR_STOP=1 -v uid="<uuid da conta>" <<'SQL'
+  psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v uid="<uuid da conta>" <<'SQL'
   select privado.registrar_pedido_de_exclusao(:'uid'::uuid);
   select privado.excluir_conta(:'uid'::uuid);
   SQL
@@ -65,7 +66,7 @@ Como a Equipe Frila atende o pedido de um titular sobre os próprios dados: aces
 ## 5. Conferir a anonimização (só leitura)
 
 ```bash
-psql -v uid="<uuid da conta>" <<'SQL'
+psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v uid="<uuid da conta>" <<'SQL'
 begin read only;
 select u.estado, u.nome = 'Conta encerrada' as nome_trocado, u.email is null as email_apagado,
          u.anonimizado_em,
@@ -83,7 +84,7 @@ Esperado: `anonimizada | t | t | <data> | f | concluido`.
 A exclusão apaga na hora o nome, o e-mail e os aparelhos. O resto (nascimento, ponto base, disponibilidade, funções, regiões, serviços, fotos e outras mídias da pessoa) sai na rotina diária `retencao_e_limpeza_diaria` (pg_cron, `30 6 * * *`, UTC), quando `anonimizado_em` fica 15 dias para trás. A primeira rodada que limpa é a primeira execução do job em ou depois de `anonimizado_em + 15 dias`.
 
 ```bash
-psql -v uid="<uuid da conta>" <<'SQL'
+psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v uid="<uuid da conta>" <<'SQL'
 begin read only;
 select u.anonimizado_em, u.anonimizado_em::date + 15 as dados_apagados_ate,
          u.anonimizado_em + interval '15 days' as limpeza_liberada_em,
