@@ -1044,16 +1044,18 @@ begin
   return n;
 end $$;
 
+-- No fim da lista: os outros passos entram "antes de" um passo que já está lá, então este fica por último em qualquer ordem em que
+-- as migrações cheguem ao banco, sem se meter entre dois passos que andam juntos (20261224302000).
 do $rotina$
 declare
-  c_antes constant text := E'\n    [''ocorrencias_vencidas'',';
-  v_def   text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+  c_fim  constant text := E'\n  ];';
+  v_def  text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
 begin
-  if (length(v_def) - length(replace(v_def, c_antes, ''))) <> length(c_antes) then
-    raise exception 'executar_retencao_diaria: o passo ocorrencias_vencidas não está como esperado';
+  if (length(v_def) - length(replace(v_def, c_fim, ''))) <> length(c_fim) then
+    raise exception 'executar_retencao_diaria: o fim da lista de passos não está como esperado';
   end if;
-  execute replace(v_def, c_antes,
-    E'\n    [''area_da_equipe_vencida'',          ''privado.equipe_apagar_vencidos(500)''],' || c_antes);
+  execute replace(v_def, c_fim,
+    E',\n    [''area_da_equipe_vencida'',          ''privado.equipe_apagar_vencidos(500)'']' || c_fim);
 end $rotina$;
 
 -- ── 6. Permissões ──────────────────────────────────────────────────────────────
