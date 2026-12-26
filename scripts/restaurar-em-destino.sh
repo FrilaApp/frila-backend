@@ -66,18 +66,22 @@ age --decrypt --identity "$CHAVE_PRIVADA" --output "$tmp/pacote" "$ARQUIVO_CIFRA
 tar -xf "$tmp/pacote" -C "$tmp" formato.txt banco.dump extensoes.sql 2>/dev/null || falhar "o pacote não tem os três arquivos do formato v2"
 [ "$(cat "$tmp/formato.txt")" = frila-backup-v2 ] || falhar "o formato do pacote não é frila-backup-v2"
 rm -f -- "$tmp/pacote"
-# Nada de usuário além do que um projeto novo traz: só os esquemas da plataforma e os de extensão, `public` sem objeto
-# próprio, e sem linha nas tabelas de dado da plataforma nem em nenhuma que o suplemento vá limpar. Na dúvida, recusa.
+# Nada de usuário além do que um projeto novo traz: só os esquemas da plataforma e os de extensão, sem tabela, visão,
+# sequência ou função própria fora dos esquemas da plataforma, e sem linha nas tabelas de dado dela nem em nenhuma que o
+# suplemento vá limpar. Na dúvida, recusa.
 limpar_tabelas=$(tabelas_do_suplemento "$tmp/extensoes.sql") || falhar "o suplemento não tem o formato do backup-logico.sh"
-alheio=$(rc_sql "select string_agg(o, ', ') from (
-    select 'o esquema ' || n.nspname as o from pg_namespace n
-     where n.nspname !~ '^pg_' and n.nspname not in ('information_schema', 'public', 'auth', 'storage', 'realtime', '_realtime',
-           'extensions', 'graphql', 'graphql_public', 'vault', 'pgsodium', 'pgsodium_masks', 'pgbouncer', 'net', 'supabase_functions', '_analytics', '_supavisor')
+alheio=$(rc_sql "with da_plataforma as (select unnest(string_to_array('information_schema,auth,storage,realtime,_realtime,graphql,graphql_public,vault,pgsodium,pgsodium_masks,pgbouncer,net,supabase_functions,_analytics,_supavisor', ',')) as nome),
+  meus as (select oid, nspname from pg_namespace where nspname !~ '^pg_' and nspname not in (select nome from da_plataforma))
+  select string_agg(o, ', ') from (
+    select 'o esquema ' || n.nspname as o from meus n
+     where n.nspname not in ('public', 'extensions')
+       and not exists (select 1 from pg_extension e where e.extnamespace = n.oid)
        and not exists (select 1 from pg_depend d where d.classid = 'pg_namespace'::regclass and d.objid = n.oid and d.deptype = 'e')
-    union all select 'public.' || c.relname from pg_class c where c.relnamespace = 'public'::regnamespace
-       and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
-    union all select 'a função public.' || p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace
-       and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+    union all select n.nspname || '.' || c.relname from pg_class c join meus n on n.oid = c.relnamespace
+     where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+       and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype in ('e', 'a', 'i'))
+    union all select 'a função ' || n.nspname || '.' || p.proname from pg_proc p join meus n on n.oid = p.pronamespace
+     where not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
   ) x") || { sem_o_texto "não li o destino"; exit 1; }
 [ -z "$alheio" ] || falhar "o destino não está vazio (há $(cut -c1-120 <<<"$alheio")); use um destino novo"
 while IFS= read -r t; do

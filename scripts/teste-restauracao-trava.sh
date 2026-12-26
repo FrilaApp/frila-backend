@@ -87,7 +87,7 @@ docker run -d --name "$D" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$PW" "$IMAGEM
 until grep -q 'init process complete' < <(docker logs "$D" 2>&1); do sleep 1; done
 until docker exec "$D" pg_isready -q -h localhost -U supabase_admin; do sleep 1; done
 porta=$(docker port "$D" 5432 | head -1); porta=${porta##*:}
-for b in d1 d2 d3 d4 d5; do docker exec "$D" psql -X -q -h localhost -U supabase_admin -d postgres -c "create database $b template template0" >/dev/null; done
+for b in d1 d2 d3 d4 d5 d6; do docker exec "$D" psql -X -q -h localhost -U supabase_admin -d postgres -c "create database $b template template0" >/dev/null; done
 destino() { # $1 pacote, $2 banco, $3 código esperado (0 ou outro), $4 trecho que tem de aparecer
   local codigo=0
   DESTINO_DESCARTAVEL="${DESCARTAVEL-local}" RESTORE_DB_URL="postgresql://supabase_admin:${PW}@127.0.0.1:${porta}/$2" ARQUIVO_CIFRADO="$tmp/$1.tar.age" CHAVE_PRIVADA="$tmp/chave" \
@@ -110,8 +110,11 @@ grep -q 'DESCARTE este destino' "$tmp/destino.log" || falhar "a segunda trava n�
 DESCARTAVEL='' destino comum d5 1 'DESTINO_DESCARTAVEL'
 DESCARTAVEL=abcdefghijklmnopqrst destino comum d5 1 'não bate com a referência'
 destino solto d5 1 'não tem o formato'
-# um destino usado só numa tabela de extensão: nada em public nem em conta, só uma fila no pgmq
-docker exec "$D" psql -X -q -h localhost -U supabase_admin -d d5 -v ON_ERROR_STOP=1 -c 'create extension pgmq cascade' -c "select pgmq.create('fila_de_teste')" >/dev/null
+# extensão ligada e vazia é destino novo; uma linha só em pgmq.meta (nada em public nem em conta) já não é
+ligar_pgmq() { docker exec "$D" psql -X -q -h localhost -U supabase_admin -d "$1" -v ON_ERROR_STOP=1 -c 'create extension pgmq cascade' >/dev/null; }
+ligar_pgmq d6; destino comum d6 0 'OK: restaurado'
+ligar_pgmq d5
+docker exec "$D" psql -X -q -h localhost -U supabase_admin -d d5 -v ON_ERROR_STOP=1 -c "insert into pgmq.meta (queue_name, is_partitioned, is_unlogged) values ('fila_de_teste', false, false)" >/dev/null
 destino fila d5 1 'há linha em pgmq.meta'
 [ "$(docker exec "$D" psql -X -qAt -h localhost -U supabase_admin -d d5 -c "select count(*) from pgmq.meta")" = 1 ] || falhar "o destino recusado foi mexido"
 for ref in jcobftbhbqdikratzizz hbjkkcenbudiezmamiak; do
