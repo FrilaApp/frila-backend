@@ -35,6 +35,10 @@
 #   ./scripts/moderar.sh <banco> manter-codigos <operador> <foto|texto> <MM/AAAA> <em_uso|caso_guardado>
 #   ./scripts/moderar.sh <banco> apagar-codigos <operador> <foto|texto> <MM/AAAA> <funcao_encerrada|calculo_mudou|criado_por_erro|ordem_ou_lei>
 #   ./scripts/moderar.sh <banco> volume
+#   ./scripts/moderar.sh <banco> equipe-listar
+#   ./scripts/moderar.sh <banco> equipe-conferir                      (o e-mail se digita na hora, ou entra pela entrada padrão)
+#   ./scripts/moderar.sh <banco> equipe-por     <usuario_id> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> equipe-tirar   <usuario_id> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> fotos
 #   ./scripts/moderar.sh <banco> foto-pedido     <usuario_id> "<AAAA-MM-DD HH:MM em que o e-mail chegou>" <operador> [casa]
 #   ./scripts/moderar.sh <banco> foto-respondida <pedido> "<AAAA-MM-DD HH:MM em que a resposta saiu>" <operador>
@@ -149,8 +153,8 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
-SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos '
-MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
+MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -277,7 +281,7 @@ case "$1" in
     IFS=, read -ra protocolos <<<"${2:?protocolo}"
     for protocolo in "${protocolos[@]}"; do avisar_falta "${protocolo// /}"; done ;;
   ocultar|reexibir|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
-  suspender|reativar) mostrar conta "${2:?usuario_id}" ;;
+  suspender|reativar|equipe-por|equipe-tirar) mostrar conta "${2:?usuario_id}" ;;
   foto-ver|foto-aprovar|foto-recusar) mostrar foto "${2:?midia}" ;;
   foto-pedido) mostrar conta "${2:?usuario_id}"; [ -z "${5:-}" ] || mostrar casa "$5" ;;
   foto-respondida) mostrar pedido "${2:?pedido}" ;;
@@ -729,6 +733,30 @@ SQL
     read -r resposta
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     ma_fe "$2" "$3" "${*:4}" "$codigo"
+    ;;
+
+  # Quem entra na área da equipe da web. A lista é própria (não é a conta_equipe) e nasce vazia.
+  equipe-listar)
+    psql -tA <<<'select jsonb_pretty(privado.equipe_listar());'
+    ;;
+  equipe-conferir)
+    [ ! -t 0 ] || printf 'E-mail da conta (não fica gravado): ' >&2
+    IFS= read -r email || true
+    [ -n "${email:-}" ] || { echo "Faltou o e-mail." >&2; exit 2; }
+    printf '%s' "$email" | base64 | tr -d '\n' | {
+      read -r codificado || true
+      psql -tA <<SQL
+select jsonb_pretty(privado.equipe_conferir(convert_from(decode('$codificado', 'base64'), 'UTF8')));
+SQL
+    }
+    ;;
+  equipe-por|equipe-tirar)
+    usuario="${2:?usuario_id}" operador="${3:?operador}" motivo="${*:4}"
+    funcao=equipe_por
+    [ "$1" = equipe-por ] || funcao=equipe_tirar
+    psql -tA -v usuario="$usuario" -v operador="$operador" -v motivo="$motivo" <<SQL
+select jsonb_pretty(privado.$funcao(:'usuario'::uuid, :'operador'::uuid, :'motivo'));
+SQL
     ;;
 
   volume)
