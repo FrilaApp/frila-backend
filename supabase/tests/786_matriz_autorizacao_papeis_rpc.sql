@@ -191,9 +191,14 @@ begin
     execute 'reset "request.jwt.claims"';
     return v_res;
   else
+    -- A sessão que o registro de aparelho confere. O id dela é o da conta.
+    if p_sql like '%registrar_dispositivo%' then
+      insert into auth.sessions (id, user_id, created_at, updated_at)
+      select u.id, u.id, now(), now() from auth.users u where u.id = p_uid on conflict (id) do nothing;
+    end if;
     execute 'set local role authenticated';
     execute format('set local "request.jwt.claims" = %L',
-                   json_build_object('sub', p_uid::text, 'role', 'authenticated')::text);
+                   json_build_object('sub', p_uid::text, 'role', 'authenticated', 'session_id', p_uid::text)::text);
     execute format('set local "request.jwt.claim.sub" = %L', p_uid::text);
     begin
       execute p_sql;

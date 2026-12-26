@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.151
+  version: 0.2.153
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -116,10 +116,30 @@ info:
     | 422 | `reabertura_antes_da_tolerancia` | Reabrir por atraso antes dos 15 minutos (D06) |
     | 422 | `sem_suspensao_ativa` | Contestação sem suspensão em vigor (RF24) |
     | 422 | `evidencia_incompleta` | `confirmar_envio_verificacao` sem todas as partes no bucket; `details`: `frente`, `verso` ou `selfie`, a primeira que falta (RN14) |
+    | 403 | `sem_permissao` + `precisa_codigo` ou `termo_pendente` | Área da equipe (0.2.152): falta o código de entrada, ele venceu ou a área fechou por inatividade; ou falta aceitar o termo |
+    | 409 | `caso_ja_assumido` | Área da equipe (0.2.152): outra pessoa está com o caso e ainda não é a última hora |
+    | 409 | `caso_mudou` | Área da equipe (0.2.152): a `versao` enviada é antiga. Nada foi feito, e `caso` traz como está agora |
+    | 409 | `caso_nao_esta_com_voce` | Área da equipe (0.2.152): a ação é de quem está com o caso |
+    | 409 | `caso_encerrado` | Área da equipe (0.2.152): o caso já foi encerrado |
+    | 409 | `suspensao_decidida_por_voce` | Área da equipe (0.2.152): quem decidiu a suspensão não decide a contestação |
+    | 422 | `codigo_invalido` | Área da equipe (0.2.152), em `/equipe/codigo/confirmar`: código de entrada errado ou vencido. O mesmo `code` do check-in, noutra operação |
     | 429 | `limite_excedido` | Limite de requisições |
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.153, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`registrar_dispositivo`:** só registra com a sessão do token ainda aberta. Sessão encerrada ou token sem sessão respondem
+      `401 nao_autenticado`, e o aparelho não entra na lista de avisos.
+    - **`revogar-dispositivos` (sair de todos):** tira também todos os aparelhos da conta da lista de avisos. O aparelho volta à
+      lista quando a pessoa entra de novo.
+
+    **Versão 0.2.152, de 26/12/2026.** Só acréscimo: nenhuma operação, campo ou código existente muda.
+    - **Área da equipe, parte 1** (`/equipe/...`, etiqueta `Equipe`): entrada com código próprio e termo, fila, caso só para leitura,
+      assumir, passar e mostrar quem denunciou. Não é usada pelos apps. Ocultar, encerrar, responder e suspender vêm em versões
+      seguintes.
+    - **Códigos novos:** `409 caso_ja_assumido`, `caso_mudou`, `caso_nao_esta_com_voce`, `caso_encerrado` e
+      `suspensao_decidida_por_voce`; `403 sem_permissao` com `details: precisa_codigo` ou `termo_pendente`.
 
     **Versão 0.2.151, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`cadastrar_estabelecimento`, documento de estabelecimento sem ninguém na equipe:** o cadastro cria um estabelecimento
@@ -2463,6 +2483,33 @@ tags:
     description: Configuração que o app precisa antes de ter sessão — versão mínima e aviso de atualização.
   - name: Telemetria
     description: Eventos do dicionário de métricas, só com identificadores (RN15).
+  - name: Equipe
+    description: |
+      0.2.152. Operações internas da Equipe Frila, usadas só pela web. Valem para todas as operações desta etiqueta.
+
+      **Quem não pode ver.** Quem não está autorizado, quem não tem sessão e quem manda sessão vencida recebem o mesmo `404` de
+      uma rota que não existe (`RotaInexistente`): mesmo status, mesmo corpo, mesmos cabeçalhos e tempo de resposta equivalente,
+      qualquer que seja o método, o caminho abaixo de `/equipe` ou o corpo enviado. Nunca `401` nem `403` para essa pessoa. Por
+      isso o cliente renova a sessão antes de chamar, e mostra "Página não encontrada" no `404` de rota.
+
+      **Ordem das conferências, em toda chamada:** autorização, código de entrada, termo, se a pessoa é parte do caso e, por fim,
+      o estado do caso. O código de entrada é próprio desta área, vale 12 horas para aquela sessão e a área fecha depois de 30
+      minutos sem chamada. A sessão comum e o aparelho lembrado não bastam. Toda chamada autorizada conta como atividade: o cliente
+      não consulta sozinho, em segundo plano.
+
+      **Parte** é quem denunciou, quem foi denunciado e quem é da equipe do estabelecimento envolvido, inclusive quem entrou nela
+      depois. Para essa pessoa o caso não existe: some da fila e dos sinais dela, e responde `404 nao_encontrado`. O mesmo vale
+      para quem passou o caso por conhecer alguém. Caso com criança ou adolescente não aparece para ninguém.
+
+      **Dado.** Relato, conteúdo e nomes só vão para quem está com o caso; quem o perdeu deixa de recebê-los na mesma hora. Nunca
+      saem, em resposta nenhuma: e-mail, telefone, CPF, CNPJ, data de nascimento ou endereço. Toda entrega de relato, de conteúdo
+      ou do nome de quem denunciou fica num registro com pessoa, caso, hora, ação e motivo, sem o relato, guardado por 5 anos, que
+      ninguém desta área apaga e que continua dizendo quem foi se a conta for excluída.
+
+      **Forma.** Tudo é `POST` com corpo JSON, para nada ir no endereço. Toda resposta vai com `Cache-Control: no-store`. As
+      ações sobre um caso levam `versao` (a que a tela mostrou) e `chave` (uma por envio): com versão antiga nada é feito e volta o
+      caso atual; com a mesma chave volta o resultado da primeira vez, **mas o caso que vai junto obedece à permissão de agora**.
+      O relato nunca vai para registro de erro, alerta ou e-mail interno.
   - name: Catálogo
     description: Dados de referência lidos direto da tabela.
 
@@ -7557,6 +7604,10 @@ paths:
         **Conta suspensa registra normalmente** (`200`): RN15 não exige conta ativa para registrar o
         token do aparelho. Esta operação não responde `403`.
 
+        0.2.153. **Só registra com a sessão do token ainda aberta.** Sessão encerrada (sair, ou sair de todos os dispositivos)
+        ou vencida, e token sem sessão, respondem `401 nao_autenticado`, mesmo com o token de acesso ainda dentro do prazo, e o
+        aparelho não entra na lista de avisos.
+
         A resposta traz o `vinculo_id` deste token com a conta que chama. O mesmo id vem em todo
         push mandado a este aparelho para esta conta, e é por ele que o app sabe que o aviso é de
         quem está no aparelho: o token que era de outra conta passa para quem chama com um
@@ -8250,6 +8301,10 @@ paths:
         0.2.112. Revoga todos os registros em `privado.dispositivos_confiaveis`, remove todas as
         entradas de `privado.sessoes_verificadas` e encerra todas as sessões ativas no GoTrue
         (`scope=global`).
+
+        0.2.153. Tira também todos os aparelhos da conta da lista de avisos: os avisos novos não vão para nenhum deles até a pessoa
+        entrar de novo nele, quando o app volta a chamar `/rpc/registrar_dispositivo`. Um aviso que já estava sendo enviado ainda
+        pode chegar. `dispositivos_revogados` continua contando só os registros de confiança.
       security:
         - tokenDoUsuario: []
           chaveDoProjeto: []
@@ -8581,6 +8636,1419 @@ paths:
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
+  # ───────────────────────────────────────────── Equipe (0.2.152)
+
+  /equipe/entrada:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeEntrada
+      summary: "Saber o que falta para entrar, e manter a área aberta"
+      description: |
+        A primeira chamada da tela, e também o "Continuar aqui" do aviso de 5 minutos: conta como atividade.
+        `precisa_codigo` é `true` sem código nas últimas 12 horas ou depois de 30 minutos sem chamada.
+      responses:
+        '200':
+          description: "O que falta."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                precisa_de_codigo:
+                  summary: "Primeira entrada"
+                  value:
+                    {
+                      "precisa_codigo": true,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": false,
+                      "termo_versao": "2026-12-26"
+                    }
+                dentro:
+                  summary: "Já entrou"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": true,
+                      "termo_versao": "2026-12-26"
+                    }
+                texto_novo:
+                  summary: "Saiu um texto novo do termo: pede aceite de novo"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": false,
+                      "termo_versao": "2027-01-15"
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/codigo:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipePedirCodigo
+      summary: "Pedir o código de entrada por e-mail"
+      description: |
+        Envia um código de 6 dígitos ao e-mail da conta. A resposta não mostra o e-mail. Só sai com o toque da pessoa. Cada código
+        vale 10 minutos, e o novo substitui o anterior.
+
+        **Os limites são por conta de usuário, nunca por endereço de internet.** Com um código ainda não usado, outro só sai depois de
+        60 segundos: antes disso, a resposta é `200` com o tempo que falta em `reenviar_em_segundos`, e **nada** é enviado. Código já
+        usado, morto por erros ou que não saiu não impõe essa espera. São até 5 códigos por hora, contada do primeiro deles (o que não
+        saiu também conta); o pedido seguinte responde `429 limite_excedido`.
+      responses:
+        '200':
+          description: "Código pedido, ou ainda na espera."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeCodigoPedido'
+              examples:
+                enviado:
+                  summary: "Código a caminho"
+                  value:
+                    {
+                      "reenviar_em_segundos": 60
+                    }
+        '429':
+          description: "Pedidos em excesso."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                limite_excedido:
+                  summary: "Muitos pedidos"
+                  value:
+                    {
+                      "code": "limite_excedido",
+                      "message": "limite_excedido",
+                      "details": null,
+                      "hint": null
+                    }
+        '503':
+          description: "O e-mail não saiu."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                indisponivel:
+                  summary: "Envio indisponível"
+                  value:
+                    {
+                      "code": "indisponivel",
+                      "message": "indisponivel",
+                      "details": null,
+                      "hint": null
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/codigo/confirmar:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeConfirmarCodigo
+      summary: "Entrar com o código"
+      description: |
+        Libera a área para a sessão de quem chama por 12 horas. Cada erro conta, por conta de usuário, nunca por endereço de internet.
+        No 5º erro o código morre (essa chamada ainda responde `422 codigo_invalido`) e, por 1 minuto, confirmar responde
+        `429 limite_excedido`, mesmo com um código novo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [codigo]
+              additionalProperties: false
+              properties:
+                codigo:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+            examples:
+              codigo:
+                value:
+                  {
+                    "codigo": "000000"
+                  }
+      responses:
+        '200':
+          description: "Entrou."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                entrou:
+                  summary: "Falta aceitar o termo"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": false,
+                      "termo_versao": "2026-12-26"
+                    }
+        '422':
+          description: "Código recusado."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                codigo_invalido:
+                  summary: "Errado ou vencido"
+                  value:
+                    {
+                      "code": "codigo_invalido",
+                      "message": "codigo_invalido",
+                      "details": null,
+                      "hint": null
+                    }
+                campo_obrigatorio:
+                  summary: "Sem o código"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "codigo",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Fora do formato"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "codigo",
+                      "hint": null
+                    }
+        '429':
+          description: "Muitas tentativas."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                limite_excedido:
+                  summary: "Espere 1 minuto"
+                  value:
+                    {
+                      "code": "limite_excedido",
+                      "message": "limite_excedido",
+                      "details": null,
+                      "hint": null
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/termo:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeAceitarTermo
+      summary: "Aceitar o termo de sigilo"
+      description: |
+        Aceite por versão: a tela mostra o texto e manda a `termo_versao` que veio em `/equipe/entrada`. Texto novo pede aceite novo, e
+        até lá as outras operações respondem `403 sem_permissao` (`termo_pendente`). Repetir a mesma versão não muda nada. Versão que
+        não é a que vale é `422 campo_invalido` (`termo_versao`): a tela lê a entrada de novo e mostra o texto atual.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termo_versao]
+              additionalProperties: false
+              properties:
+                termo_versao:
+                  type: string
+                  pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+            examples:
+              aceito:
+                value:
+                  {
+                    "termo_versao": "2026-12-26"
+                  }
+      responses:
+        '200':
+          description: "Aceito."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                aceito:
+                  summary: "Termo registrado"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": true,
+                      "termo_versao": "2026-12-26"
+                    }
+        '422':
+          description: "Versão ausente ou diferente da que vale."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem a versão"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "termo_versao",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Não é a versão que vale"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "termo_versao",
+                      "hint": null
+                    }
+        '403':
+          description: "Falta o código."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                precisa_codigo:
+                  summary: "Código ausente ou vencido"
+                  value:
+                    {
+                      "code": "sem_permissao",
+                      "message": "sem_permissao",
+                      "details": "precisa_codigo",
+                      "hint": null
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/sair:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeSair
+      summary: "Sair da área"
+      description: |
+        Encerra a entrada desta sessão na área, sem sair da conta. O caso assumido continua com a pessoa até o prazo de volta à fila.
+      responses:
+        '200':
+          description: "Saiu."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                saiu:
+                  summary: "Vai pedir código de novo"
+                  value:
+                    {
+                      "precisa_codigo": true,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": true,
+                      "termo_versao": "2026-12-26"
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/fila:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeFila
+      summary: "Os casos que esperam decisão"
+      description: |
+        Só o que a pessoa pode ver: os casos de que ela é parte ou que passou por conhecer alguém não aparecem. Ordenados por
+        `decidir_ate`, o que vence antes primeiro. Sem relato, nome ou estabelecimento. Os grupos da tela saem dos campos, nesta ordem:
+        "Prazo no fim" (`ultima_hora` sem `com_voce`), "Com você" (`com_voce`), "Sem ninguém" (`assumido_por` nulo) e "Com
+        outra pessoa".
+      responses:
+        '200':
+          description: "A fila."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeFila'
+              examples:
+                com_casos:
+                  summary: "Três casos"
+                  value:
+                    {
+                      "atualizado_em": "2026-12-26T17:30:00Z",
+                      "existe_caso_com_roteiro_proprio": false,
+                      "casos": [
+                        {
+                          "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                          "protocolo_curto": "3E94A1B6",
+                          "motivo": "risco_seguranca",
+                          "tipo": "denuncia",
+                          "decidir_ate": "2026-12-26T18:20:00Z",
+                          "vencido": false,
+                          "prazo_por_lei_horas": null,
+                          "com_voce": false,
+                          "assumido_por": "Davi",
+                          "assumido_em": "2026-12-26T16:20:00Z",
+                          "posso_assumir": true,
+                          "ultima_hora": true,
+                          "decidido_por_mim": false
+                        },
+                        {
+                          "id": "4f0d22b8-1a9c-4c33-8f10-6b7e5d2a9c40",
+                          "protocolo_curto": "4F0D22B8",
+                          "motivo": "discriminacao",
+                          "tipo": "denuncia",
+                          "decidir_ate": "2026-12-27T11:05:00Z",
+                          "vencido": false,
+                          "prazo_por_lei_horas": null,
+                          "com_voce": false,
+                          "assumido_por": null,
+                          "assumido_em": null,
+                          "posso_assumir": true,
+                          "ultima_hora": false,
+                          "decidido_por_mim": false
+                        },
+                        {
+                          "id": "5d09e3c6-2b7f-4a15-9c02-8e4d1f6a3b27",
+                          "protocolo_curto": "5D09E3C6",
+                          "motivo": null,
+                          "tipo": "contestacao",
+                          "decidir_ate": "2026-12-30",
+                          "vencido": false,
+                          "prazo_por_lei_horas": null,
+                          "com_voce": false,
+                          "assumido_por": null,
+                          "assumido_em": null,
+                          "posso_assumir": false,
+                          "ultima_hora": false,
+                          "decidido_por_mim": true
+                        }
+                      ]
+                    }
+                vazia:
+                  summary: "Nenhum caso"
+                  value:
+                    {
+                      "atualizado_em": "2026-12-26T17:30:00Z",
+                      "existe_caso_com_roteiro_proprio": false,
+                      "casos": []
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/caso:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeCaso
+      summary: "Abrir um caso para leitura"
+      description: |
+        A resposta depende de quem está com o caso (`situacao`):
+
+        - `antes_de_assumir`: ninguém, ou outra pessoa. Só os dados da fila, a `versao` e quando o caso volta para a fila (se já tem
+          dono, a hora dele; se não, a de quem assumisse agora). Sem relato nem nome.
+        - `comigo`: tudo o que a parte 1 mostra. Cada resposta destas fica no registro de abertura.
+        - `encerrado`: quem encerrou e quando.
+
+        O cliente que perdeu o caso compara com o que tinha: `assumido_por` diz quem está com ele agora, e a última
+        `volta_para_a_fila_em` que mostrou diz quando ele voltou para a fila. Caso de foto não traz a imagem nesta versão.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+            examples:
+              caso:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1"
+                  }
+      responses:
+        '200':
+          description: "O caso, conforme quem está com ele."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeVisaoDoCaso'
+              examples:
+                livre:
+                  summary: "Antes de assumir"
+                  value:
+                    {
+                      "situacao": "antes_de_assumir",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": false,
+                      "assumido_por": null,
+                      "assumido_em": null,
+                      "posso_assumir": true,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "7",
+                      "volta_para_a_fila_em": "2026-12-26T18:30:00Z"
+                    }
+                com_outra_pessoa:
+                  summary: "Com outra pessoa"
+                  value:
+                    {
+                      "situacao": "antes_de_assumir",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": false,
+                      "assumido_por": "Bruno",
+                      "assumido_em": "2026-12-26T15:10:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                    }
+                comigo_de_turno:
+                  summary: "Comigo, sobre um turno"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "comum",
+                      "relato": "Relato de exemplo: a escada do depósito está quebrada e mandaram subir com caixa pesada.",
+                      "conteudo": {
+                        "de_que_se_trata": null,
+                        "campos": [],
+                        "no_ar": null,
+                        "vaga": null,
+                        "turno": {
+                          "funcao": "Auxiliar de cozinha",
+                          "inicio": "2026-12-24T19:00:00Z",
+                          "fim": "2026-12-25T01:00:00Z"
+                        }
+                      },
+                      "denunciado": {
+                        "nome": "Buffet de Faz de Conta",
+                        "papel": "estabelecimento",
+                        "conta_estado": "ativa",
+                        "publicada_por": "Ivo Encenado"
+                      },
+                      "contestacao": null,
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+                comigo_de_vaga:
+                  summary: "Comigo, sobre o texto de uma vaga"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "4f0d22b8-1a9c-4c33-8f10-6b7e5d2a9c40",
+                      "protocolo_curto": "4F0D22B8",
+                      "motivo": "discriminacao",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "conteudo",
+                      "relato": "Relato de exemplo: a vaga diz que só aceita homem jovem.",
+                      "conteudo": {
+                        "de_que_se_trata": "texto_vaga",
+                        "campos": [
+                          {
+                            "rotulo": "Observações",
+                            "texto": "Texto de exemplo da vaga."
+                          }
+                        ],
+                        "no_ar": true,
+                        "turno": null,
+                        "vaga": {
+                          "funcao": "Garçom",
+                          "inicio": "2026-12-27T21:00:00Z",
+                          "fim": "2026-12-28T03:00:00Z",
+                          "casa": "Bar Exemplo da Esquina",
+                          "estado": "publicada",
+                          "confirmados": 2,
+                          "candidaturas_pendentes": 3
+                        }
+                      },
+                      "denunciado": {
+                        "nome": "Bar Exemplo da Esquina",
+                        "papel": "estabelecimento",
+                        "conta_estado": "ativa",
+                        "publicada_por": "Hugo Simulado"
+                      },
+                      "contestacao": null,
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+                comigo_contestacao:
+                  summary: "Comigo, contestação de suspensão"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "5D09E3C6",
+                      "motivo": null,
+                      "tipo": "contestacao",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "contestacao",
+                      "relato": null,
+                      "conteudo": null,
+                      "denunciado": null,
+                      "contestacao": {
+                        "texto": "Texto de exemplo da contestação.",
+                        "suspensa_em": "2026-12-19T15:00:00Z",
+                        "suspensa_por": "Carla",
+                        "motivo_lido_pela_pessoa": "Agressão verbal durante um turno, contra a seção 8 dos Termos de Uso.",
+                        "houve_cancelamento": true,
+                        "suspensa_ate": null
+                      },
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+                encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "situacao": "encerrado",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "encerrado_por": "Bruno",
+                      "encerrado_por_mim": false,
+                      "encerrado_em": "2026-12-26T17:12:00Z"
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o id"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "id",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Id fora do formato"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "id",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/assumir:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeAssumir
+      summary: "Assumir e abrir o caso"
+      description: |
+        Se duas pessoas tentam ao mesmo tempo, só uma consegue. Na última hora (`decidir_ate` em 1 hora ou menos, ou vencido, sem
+        decisão), também assume o caso que está com outra pessoa, que perde o acesso na hora ("Assumir no lugar de"). O caso volta para
+        a fila no menor entre 4 horas parado e o maior entre 30 minutos parado e `decidir_ate` menos 4 horas; parado é sem ação enviada
+        no caso, e voltar não reinicia o prazo.
+
+        Repetir com a mesma `chave` um pedido que deu certo, depois de ter perdido o caso, responde `409 caso_nao_esta_com_voce` com o
+        caso como a pessoa o vê agora, sem relato nem nome. Se o caso deixou de existir para ela, `404 nao_encontrado`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, versao, chave]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+                versao:
+                  type: string
+                  description: A `versao` que a tela mostrou.
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+            examples:
+              assumir:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "7",
+                    "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                  }
+      responses:
+        '200':
+          description: "O caso é da pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeCasoAberto'
+              examples:
+                assumido:
+                  summary: "Assumido"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "comum",
+                      "relato": "Relato de exemplo: a escada do depósito está quebrada e mandaram subir com caixa pesada.",
+                      "conteudo": {
+                        "de_que_se_trata": null,
+                        "campos": [],
+                        "no_ar": null,
+                        "vaga": null,
+                        "turno": {
+                          "funcao": "Auxiliar de cozinha",
+                          "inicio": "2026-12-24T19:00:00Z",
+                          "fim": "2026-12-25T01:00:00Z"
+                        }
+                      },
+                      "denunciado": {
+                        "nome": "Buffet de Faz de Conta",
+                        "papel": "estabelecimento",
+                        "conta_estado": "ativa",
+                        "publicada_por": "Ivo Encenado"
+                      },
+                      "contestacao": null,
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Repetição depois de ter perdido o caso"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_ja_assumido:
+                  summary: "Outra pessoa foi mais rápida"
+                  value:
+                    {
+                      "code": "caso_ja_assumido",
+                      "message": "caso_ja_assumido",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": null,
+                        "assumido_em": null,
+                        "posso_assumir": true,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "7",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z"
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                suspensao_decidida_por_voce:
+                  summary: "Quem suspendeu não decide a contestação"
+                  value:
+                    {
+                      "code": "suspensao_decidida_por_voce",
+                      "message": "suspensao_decidida_por_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": null,
+                        "tipo": "contestacao",
+                        "decidir_ate": "2026-12-30",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": null,
+                        "assumido_em": null,
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": true,
+                        "versao": "2",
+                        "volta_para_a_fila_em": "2026-12-26T20:00:00Z"
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Falta um campo"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "chave",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Campo fora do formato"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "id",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/passar:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipePassar
+      summary: "Passar o caso"
+      description: |
+        Só quem está com o caso. Ele volta para a fila e a equipe é avisada; o que já foi feito continua valendo. Com
+        `por_que: conheco`, o caso deixa de existir para a pessoa. `texto` é obrigatório com `outro` e só a equipe lê.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, versao, chave, por_que]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+                versao:
+                  type: string
+                  description: A `versao` que a tela mostrou.
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+
+                por_que:
+                  type: string
+                  enum: [conheco, sem_tempo, outro]
+                texto:
+                  type: [string, 'null']
+                  maxLength: 500
+            examples:
+              conhece_alguem:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11",
+                    "por_que": "conheco"
+                  }
+              outro_motivo:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11",
+                    "por_que": "outro",
+                    "texto": "Texto de exemplo."
+                  }
+      responses:
+        '200':
+          description: "Passado."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeCasoPassado'
+              examples:
+                passado:
+                  summary: "Voltou para a fila"
+                  value:
+                    {
+                      "passado": true
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Outra pessoa assumiu, ou voltou para a fila"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                        "criada_em": "2026-12-25T18:20:00Z",
+                        "caminho": "comum",
+                        "relato": "Relato de exemplo: a escada do depósito está quebrada e mandaram subir com caixa pesada.",
+                        "conteudo": {
+                          "de_que_se_trata": null,
+                          "campos": [],
+                          "no_ar": null,
+                          "vaga": null,
+                          "turno": {
+                            "funcao": "Auxiliar de cozinha",
+                            "inicio": "2026-12-24T19:00:00Z",
+                            "fim": "2026-12-25T01:00:00Z"
+                          }
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o motivo, ou sem o texto em `outro`"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "por_que",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Valor fora da lista"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "por_que",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/mostrar-quem-denunciou:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeMostrarQuemDenunciou
+      summary: "Mostrar o nome de quem denunciou"
+      description: |
+        Só quem está com o caso. Devolve só o nome, e fica registrado quem viu e por quê, a cada chamada. O cliente não guarda o nome
+        depois de sair do caso. Não se aplica à contestação.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, motivo]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+
+                motivo:
+                  type: string
+                  enum: [entender_relato, saber_se_repete, outro]
+            examples:
+              entender:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "motivo": "entender_relato"
+                  }
+      responses:
+        '200':
+          description: "O nome."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeQuemDenunciou'
+              examples:
+                com_nome:
+                  summary: "Conta ativa"
+                  value:
+                    {
+                      "nome": "Vera Fantasia"
+                    }
+                conta_excluida:
+                  summary: "A conta foi excluída"
+                  value:
+                    {
+                      "nome": null
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "O caso não é desta pessoa"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o motivo"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "motivo",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Contestação não tem quem denunciou"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "id",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
 components:
 
   securitySchemes:
@@ -8865,6 +10333,41 @@ components:
             details: null
             hint: null
 
+    RotaInexistente:
+      description: A rota não existe. Nada no corpo depende de quem chamou nem do que foi pedido.
+      headers:
+        sb-error-code:
+          schema:
+            type: string
+          example: NOT_FOUND
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            code: NOT_FOUND
+            message: Requested function was not found
+    EquipeSemEntrada:
+      description: Autorizada, mas falta o código de entrada ou o termo.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          examples:
+            precisa_codigo:
+              summary: Sem código, código vencido ou área fechada por inatividade
+              value:
+                code: sem_permissao
+                message: sem_permissao
+                details: precisa_codigo
+                hint: null
+            termo_pendente:
+              summary: Falta aceitar o termo, ou saiu um texto novo
+              value:
+                code: sem_permissao
+                message: sem_permissao
+                details: termo_pendente
+                hint: null
   schemas:
 
     # ── Tipos base
@@ -12060,3 +13563,377 @@ components:
           type: integer
           minimum: 0
           example: 2
+    EquipePrazo:
+      description: Instante; ou só o dia, quando o prazo é contado em dias (vale o fim do dia em America/Sao_Paulo).
+      anyOf:
+        - $ref: '#/components/schemas/Instante'
+        - type: string
+          format: date
+    EquipeEntrada:
+      type: object
+      required: [precisa_codigo, reenviar_em_segundos, termo_aceito, termo_versao]
+      properties:
+        precisa_codigo:
+          type: boolean
+        reenviar_em_segundos:
+          type: integer
+          minimum: 0
+        termo_aceito:
+          type: boolean
+          description: A pessoa aceitou a versão de `termo_versao`.
+        termo_versao:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: A versão do termo que vale agora, e que a tela deve mostrar.
+    EquipeCodigoPedido:
+      type: object
+      required: [reenviar_em_segundos]
+      properties:
+        reenviar_em_segundos:
+          type: integer
+          minimum: 0
+    EquipeCasoNaFila:
+      type: object
+      required: [id, protocolo_curto, motivo, tipo, decidir_ate, vencido, prazo_por_lei_horas, com_voce, assumido_por, assumido_em, posso_assumir, ultima_hora, decidido_por_mim]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+          pattern: '^[0-9A-F]{8}$'
+        motivo:
+          description: Nulo em foto e contestação.
+          oneOf:
+            - $ref: '#/components/schemas/MotivoDenuncia'
+            - type: 'null'
+        tipo:
+          type: string
+          enum: [denuncia, foto, contestacao]
+        decidir_ate:
+          $ref: '#/components/schemas/EquipePrazo'
+        vencido:
+          type: boolean
+        prazo_por_lei_horas:
+          type: [integer, 'null']
+          description: 2 ou 6, o prazo da lei em horas; nulo nos demais.
+        com_voce:
+          type: boolean
+          description: O caso está com quem chama.
+        assumido_por:
+          type: [string, 'null']
+          description: Primeiro nome de quem está com o caso, inclusive o de quem chama. Nulo sem ninguém.
+        assumido_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        posso_assumir:
+          type: boolean
+        ultima_hora:
+          type: boolean
+          description: Falta 1 hora ou menos, ou venceu, e não há decisão.
+        decidido_por_mim:
+          type: boolean
+          description: Contestação de uma suspensão que a própria pessoa decidiu.
+    EquipeFila:
+      type: object
+      required: [atualizado_em, existe_caso_com_roteiro_proprio, casos]
+      properties:
+        atualizado_em:
+          $ref: '#/components/schemas/Instante'
+        existe_caso_com_roteiro_proprio:
+          type: boolean
+          description: Só sim ou não, sem número, prazo ou protocolo.
+        casos:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquipeCasoNaFila'
+    EquipeCasoAntes:
+      type: object
+      required: [situacao, id, protocolo_curto, motivo, tipo, decidir_ate, vencido, prazo_por_lei_horas, com_voce, assumido_por, assumido_em, posso_assumir, ultima_hora, decidido_por_mim, versao, volta_para_a_fila_em]
+      properties:
+        situacao:
+          type: string
+          const: antes_de_assumir
+
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+          pattern: '^[0-9A-F]{8}$'
+        motivo:
+          description: Nulo em foto e contestação.
+          oneOf:
+            - $ref: '#/components/schemas/MotivoDenuncia'
+            - type: 'null'
+        tipo:
+          type: string
+          enum: [denuncia, foto, contestacao]
+        decidir_ate:
+          $ref: '#/components/schemas/EquipePrazo'
+        vencido:
+          type: boolean
+        prazo_por_lei_horas:
+          type: [integer, 'null']
+          description: 2 ou 6, o prazo da lei em horas; nulo nos demais.
+        com_voce:
+          type: boolean
+          description: O caso está com quem chama.
+        assumido_por:
+          type: [string, 'null']
+          description: Primeiro nome de quem está com o caso, inclusive o de quem chama. Nulo sem ninguém.
+        assumido_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        posso_assumir:
+          type: boolean
+        ultima_hora:
+          type: boolean
+          description: Falta 1 hora ou menos, ou venceu, e não há decisão.
+        decidido_por_mim:
+          type: boolean
+          description: Contestação de uma suspensão que a própria pessoa decidiu.
+
+        versao:
+          type: string
+        volta_para_a_fila_em:
+          $ref: '#/components/schemas/Instante'
+    EquipeCasoAberto:
+      type: object
+      required: [situacao, id, protocolo_curto, motivo, tipo, decidir_ate, vencido, prazo_por_lei_horas, com_voce, assumido_por, assumido_em, posso_assumir, ultima_hora, decidido_por_mim, versao, volta_para_a_fila_em, criada_em, caminho, relato, conteudo, denunciado, contestacao, tem_foto, falta_parada, houve_medida, feito_por_mim]
+      properties:
+        situacao:
+          type: string
+          const: comigo
+
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+          pattern: '^[0-9A-F]{8}$'
+        motivo:
+          description: Nulo em foto e contestação.
+          oneOf:
+            - $ref: '#/components/schemas/MotivoDenuncia'
+            - type: 'null'
+        tipo:
+          type: string
+          enum: [denuncia, foto, contestacao]
+        decidir_ate:
+          $ref: '#/components/schemas/EquipePrazo'
+        vencido:
+          type: boolean
+        prazo_por_lei_horas:
+          type: [integer, 'null']
+          description: 2 ou 6, o prazo da lei em horas; nulo nos demais.
+        com_voce:
+          type: boolean
+          description: O caso está com quem chama.
+        assumido_por:
+          type: [string, 'null']
+          description: Primeiro nome de quem está com o caso, inclusive o de quem chama. Nulo sem ninguém.
+        assumido_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        posso_assumir:
+          type: boolean
+        ultima_hora:
+          type: boolean
+          description: Falta 1 hora ou menos, ou venceu, e não há decisão.
+        decidido_por_mim:
+          type: boolean
+          description: Contestação de uma suspensão que a própria pessoa decidiu.
+
+        versao:
+          type: string
+          description: Muda a cada ação no caso e a cada mudança no que ele mostra. Opaca.
+        volta_para_a_fila_em:
+          $ref: '#/components/schemas/Instante'
+        criada_em:
+          $ref: '#/components/schemas/Instante'
+        caminho:
+          type: string
+          enum: [comum, conteudo, foto, contestacao]
+        relato:
+          type: [string, 'null']
+          description: Nulo na contestação e na foto.
+        conteudo:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeConteudo'
+            - type: 'null'
+        denunciado:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeDenunciado'
+            - type: 'null'
+        contestacao:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeContestacao'
+            - type: 'null'
+        tem_foto:
+          type: boolean
+        falta_parada:
+          type: boolean
+          description: Há uma falta suspensa enquanto este caso está aberto.
+        houve_medida:
+          type: boolean
+        feito_por_mim:
+          type: array
+          description: O que esta pessoa já fez no caso. É por aqui que o cliente descobre se um envio sem resposta foi feito.
+          items:
+            $ref: '#/components/schemas/EquipeAcaoFeita'
+    EquipeCasoEncerrado:
+      type: object
+      required: [situacao, id, protocolo_curto, encerrado_por, encerrado_por_mim, encerrado_em]
+      properties:
+        situacao:
+          type: string
+          const: encerrado
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+        encerrado_por:
+          type: string
+          description: Primeiro nome de quem encerrou.
+        encerrado_por_mim:
+          type: boolean
+        encerrado_em:
+          $ref: '#/components/schemas/Instante'
+    EquipeVisaoDoCaso:
+      oneOf:
+        - $ref: '#/components/schemas/EquipeCasoAntes'
+        - $ref: '#/components/schemas/EquipeCasoAberto'
+        - $ref: '#/components/schemas/EquipeCasoEncerrado'
+      discriminator:
+        propertyName: situacao
+        mapping:
+          antes_de_assumir: '#/components/schemas/EquipeCasoAntes'
+          comigo: '#/components/schemas/EquipeCasoAberto'
+          encerrado: '#/components/schemas/EquipeCasoEncerrado'
+    EquipeConteudo:
+      type: object
+      required: [de_que_se_trata, campos, no_ar, vaga, turno]
+      properties:
+        de_que_se_trata:
+          description: Nulo quando a denúncia é sobre o turno ou a conduta.
+          oneOf:
+              - $ref: '#/components/schemas/ConteudoDenunciado'
+              - type: 'null'
+        campos:
+          type: array
+          items:
+            type: object
+            required: [rotulo, texto]
+            properties:
+              rotulo:
+                type: string
+              texto:
+                type: string
+        no_ar:
+          type: [boolean, 'null']
+        vaga:
+          oneOf:
+              - $ref: '#/components/schemas/EquipeVaga'
+              - type: 'null'
+        turno:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeTurno'
+            - type: 'null'
+    EquipeVaga:
+      type: object
+      required: [funcao, inicio, fim, casa, estado, confirmados, candidaturas_pendentes]
+      properties:
+        funcao:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/Instante'
+        fim:
+          $ref: '#/components/schemas/Instante'
+        casa:
+          type: string
+        estado:
+          type: string
+          description: Estado da vaga, como no painel.
+        confirmados:
+          type: integer
+          minimum: 0
+        candidaturas_pendentes:
+          type: integer
+          minimum: 0
+    EquipeTurno:
+      type: object
+      required: [funcao, inicio, fim]
+      properties:
+        funcao:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/Instante'
+        fim:
+          $ref: '#/components/schemas/Instante'
+    EquipeDenunciado:
+      type: object
+      required: [nome, papel, conta_estado, publicada_por]
+      properties:
+        nome:
+          type: [string, 'null']
+          description: Nulo se a conta foi excluída.
+        papel:
+          $ref: '#/components/schemas/TipoDeAlvo'
+        conta_estado:
+          type: string
+          enum: [ativa, suspensa, anonimizada]
+        publicada_por:
+          type: [string, 'null']
+          description: No estabelecimento, o nome de quem publicou a vaga.
+    EquipeContestacao:
+      type: object
+      required: [texto, suspensa_em, suspensa_por, motivo_lido_pela_pessoa, houve_cancelamento, suspensa_ate]
+      properties:
+        texto:
+          type: string
+        suspensa_em:
+          $ref: '#/components/schemas/Instante'
+        suspensa_por:
+          type: string
+        motivo_lido_pela_pessoa:
+          type: string
+        houve_cancelamento:
+          type: boolean
+        suspensa_ate:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+    EquipeAcaoFeita:
+      type: object
+      required: [em, acao, chave]
+      properties:
+        em:
+          $ref: '#/components/schemas/Instante'
+        acao:
+          type: string
+          description: "Nesta versão: `assumir`, `passar` ou `mostrar_quem_denunciou`. A lista cresce; o cliente tolera valor novo."
+        chave:
+          type: [string, 'null']
+          description: Nula em `mostrar_quem_denunciou`.
+    EquipeCasoPassado:
+      type: object
+      required: [passado]
+      properties:
+        passado:
+          type: boolean
+    EquipeQuemDenunciou:
+      type: object
+      required: [nome]
+      properties:
+        nome:
+          type: [string, 'null']
+    EquipeRecusaComCaso:
+      description: A recusa de regra, mais o caso como está agora para quem chamou.
+      allOf:
+        - $ref: '#/components/schemas/Erro'
+        - type: object
+          required: [caso]
+          properties:
+            caso:
+              $ref: '#/components/schemas/EquipeVisaoDoCaso'
