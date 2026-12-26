@@ -6,7 +6,7 @@
 -- (sessão removida de auth.sessions), ou quando session_id está ausente/inválido/de outra conta/expirado.
 -- Só dados sintéticos.
 begin;
-select plan(16);
+select plan(17);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10090000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -74,17 +74,22 @@ select is(pg_temp.chamar(pg_temp.id(1), pg_temp.id(101)::text, 'authenticated', 
 select is(pg_temp.chamar(pg_temp.id(1), pg_temp.id(102)::text, 'authenticated', 'GET'), null,
   'outro aparelho da mesma conta com sessão viva continua passando');
 
--- 3) Sair de todos os aparelhos / trocar a senha (todas as sessões da conta 1 removidas): aparelho B também cai na hora.
+-- 3) Sessão ainda presente em auth.sessions, porém vencida por not_after <= now(): recusada com 401.
+-- Exercitada antes do DELETE global para garantir que a recusa vem de not_after, não de ausência da linha.
+select ok(
+  exists (select 1 from auth.sessions where id = pg_temp.id(103) and user_id = pg_temp.id(1) and not_after <= now()),
+  'sessão 103 existe em auth.sessions com not_after vencido no momento da asserção'
+);
+select is(pg_temp.chamar(pg_temp.id(1), pg_temp.id(103)::text, 'authenticated', 'GET') -> 'detail' ->> 'status', '401',
+  'sessão existente com not_after vencido devolve 401');
+
+-- 4) Sair de todos os aparelhos / trocar a senha (todas as sessões da conta 1 removidas): aparelho B também cai na hora.
 delete from auth.sessions where user_id = pg_temp.id(1);
 
 select is(pg_temp.chamar(pg_temp.id(1), pg_temp.id(102)::text, 'authenticated', 'GET') -> 'detail' ->> 'status', '401',
   'após sair de todos os aparelhos/trocar senha: leitura (GET) do aparelho B devolve 401');
 select is(pg_temp.chamar(pg_temp.id(1), pg_temp.id(102)::text, 'authenticated', 'POST') -> 'detail' ->> 'status', '401',
   'após sair de todos os aparelhos/trocar senha: escrita (POST) do aparelho B devolve 401');
-
--- 4) Sessão vencida por not_after <= now(): recusada com 401.
-select is(pg_temp.chamar(pg_temp.id(1), pg_temp.id(103)::text, 'authenticated', 'GET') -> 'detail' ->> 'status', '401',
-  'sessão com not_after vencido devolve 401');
 
 -- 5) Fail-closed: session_id ausente, malformado ou pertencente a outra conta (201 é da conta 2).
 select is(pg_temp.chamar(pg_temp.id(1), null, 'authenticated', 'GET') -> 'detail' ->> 'status', '401',
