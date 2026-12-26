@@ -77,6 +77,35 @@ Cauê deve conferir também os privilégios padrão do destino antes de restaura
 `ARQUIVO_CIFRADO`, `CHAVE_PRIVADA` e `CERTIFICADO_PUBLICO` abaixo são caminhos locais;
 `RESTORE_DB_URL` é a conexão do destino descartável carregada somente no ambiente.
 
+### Pacote atual (`.tar.age`): um comando
+
+```bash
+read -rsp 'Conexão do destino (postgresql://usuario:senha@host:porta/banco): ' RESTORE_DB_URL; echo; export RESTORE_DB_URL
+ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
+```
+
+O roteiro recusa o projeto do time e o de produção, exige o destino vazio, restaura o banco e o suplemento e só então escreve
+`OK: restaurado`. Qualquer outra saída é falha: descarte o destino. Ele não mostra o texto dos erros, que pode trazer linhas
+da cópia, e apaga a cópia aberta ao sair.
+
+### Quando uma trava recusa uma linha da cópia
+
+Uma trava `check` é conferida de novo na restauração. Se ela depende do relógio (por exemplo, `data >= current_date`), uma
+linha que era válida quando foi gravada pode não passar mais, e **nada** é restaurado. O roteiro diz o nome da trava. Confirme
+que o problema é a trava e não o dado, e rode o mesmo comando com ela:
+
+```bash
+SEM_TRAVA="esquema.tabela:nome_da_trava" ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
+```
+
+A trava volta `not valid`: não confere as linhas que já vieram, mas vale para o que for gravado depois, **inclusive um
+`update` na linha antiga**. Se o banco restaurado for servir o app, conserte a trava por migração antes de liberar o acesso.
+No ensaio em contêiner, `scripts/restauracao-real.sh` aceita o mesmo `SEM_TRAVA`.
+
+### Formatos antigos (`.dump.age` e `.cms`)
+
+O roteiro acima não os abre. Seguem como antes, sem contorno pronto para trava.
+
 Execute em Bash. Decifre para temporário restrito e valide o código de saída antes
 de chamar `pg_restore`: uma cifra autenticada pode produzir bytes antes de detectar
 adulteração, por isso não use pipe direto para o banco.
@@ -104,11 +133,7 @@ case "$ARQUIVO_CIFRADO" in
   *.dump.age|*.dump.cms) mv "$tmp_restore/pacote" "$tmp_restore/banco.dump" ;;
   *) exit 1 ;;
 esac
-```
 
-Depois restaure, no mesmo terminal:
-
-```bash
 pg_restore --exit-on-error --single-transaction --no-owner \
   --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>&1
 if [[ -f "$tmp_restore/extensoes.sql" ]]; then
@@ -122,76 +147,6 @@ Se algum comando falhar, encerre a sessão de ensaio e investigue sem publicar s
 crua, que pode conter conexão ou conteúdo de linhas. Depois confira contagens,
 hashes dos dados, constraints, índices, políticas RLS, sequências e permissões com
 consultas que não exponham dados pessoais. Remova o destino descartável ao concluir.
-
-### Quando uma trava recusa uma linha da cópia
-
-Uma trava `check` é conferida de novo na restauração, linha por linha. Se ela depende do relógio (por exemplo,
-`data >= current_date`), uma linha que era válida quando foi gravada pode não passar mais. Como o `pg_restore` roda com
-`--exit-on-error --single-transaction`, a consequência não é perder só aquela linha ou aquela tabela: **nada é restaurado**.
-
-Antes de contornar, confirme que o problema é a trava, não o dado: a linha era válida quando foi gravada e a trava compara
-com o momento da leitura. Se o dado estiver errado de verdade, pare e investigue.
-
-**Pelo roteiro** (`scripts/restauracao-real.sh`): quando isso acontece, ele diz o nome da trava e como rodar de novo,
-sem mostrar a linha:
-
-```bash
-SEM_TRAVA="esquema.tabela:nome_da_trava" ARQUIVO_CIFRADO=… CHAVE_PRIVADA=… SAIDA=… ./scripts/restauracao-real.sh
-```
-
-**À mão.** O bloco de restauração acima fecha o terminal e apaga a cópia aberta no primeiro erro (`set -e` e `trap`).
-Abra um terminal novo, **rode de novo o primeiro bloco, o de preparação** (decifrar e extrair, até o `esac`) e siga, um bloco
-de cada vez.
-
-1. Desligue a saída no primeiro erro, repita a restauração inteira guardando o erro e confirme que é uma trava. O erro tem
-   linhas da cópia: não abra o arquivo nem cole em lugar nenhum; o comando mostra só os nomes.
-
-```bash
-set +eu
-pg_restore --exit-on-error --single-transaction --no-owner \
-  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>"$tmp_restore/erro"
-grep -m1 '^pg_restore: error: COPY failed for table' "$tmp_restore/erro" | grep -oE 'relation "[a-z_0-9]+" violates check constraint "[a-z_0-9]+"'
-```
-
-**Só siga se aparecer a linha `relation "…" violates check constraint "…"`.** Sem ela o problema é outro: pare.
-
-2. Confirme que o destino continua vazio (a restauração inteira foi desfeita). Tem de sair `0`:
-
-```bash
-sql() { psql -X --no-password --set ON_ERROR_STOP=1 --dbname "$RESTORE_DB_URL" -Atc "$1"; }
-sql "select count(*) from pg_tables where schemaname in ('public', 'privado')"
-```
-
-3. Preencha com os nomes do passo 1 (o esquema quase sempre é `public` ou `privado`):
-
-```bash
-ESQUEMA=public
-TABELA=nome_da_tabela
-TRAVA=nome_da_trava
-```
-
-4. Restaure em três seções, sem a trava enquanto os dados entram. A definição que o banco devolve já vem com `CHECK (…)`:
-   ela volta inteira, uma vez, seguida de um só `not valid`.
-
-```bash
-restaurar() { pg_restore --exit-on-error --single-transaction --no-owner --section="$1" \
-  --dbname "$RESTORE_DB_URL" "$tmp_restore/banco.dump" >/dev/null 2>"$tmp_restore/erro" || { echo "a seção $1 falhou"; return 1; }; }
-ALVO="\"$ESQUEMA\".\"$TABELA\""
-restaurar pre-data &&
-  definicao=$(sql "select pg_get_constraintdef(oid) from pg_constraint where contype = 'c' and conrelid = '$ALVO'::regclass and conname = '$TRAVA'") &&
-  [ -n "$definicao" ] &&
-  sql "alter table $ALVO drop constraint \"$TRAVA\"" &&
-  restaurar data &&
-  restaurar post-data &&
-  sql "alter table $ALVO add constraint \"$TRAVA\" ${definicao% NOT VALID} not valid" &&
-  echo "restaurado, com a trava de volta"
-```
-
-**Só siga se sair `restaurado, com a trava de volta`.** Se não sair, descarte o destino e comece de novo.
-
-Siga para o suplemento (`extensoes.sql`) como no roteiro acima. A trava volta `not valid`: ela não confere as linhas que
-já vieram, mas continua valendo para o que for gravado depois, **inclusive um `update` na linha antiga**. Se o banco
-restaurado for servir o app, conserte a trava por migração antes de liberar o acesso.
 
 O suplemento consulta `pg_depend`, `pg_extension.extconfig`, `pg_class` e
 `pg_attribute`: seleciona tabelas ordinárias pertencentes a extensões, fora de

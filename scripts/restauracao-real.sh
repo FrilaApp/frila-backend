@@ -51,23 +51,8 @@ agora() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 TEMPOS="$SAIDA/tempos.tsv"
 : > "$TEMPOS"
 marcar() { awk -v a="$2" -v b="$3" -v e="$1" 'BEGIN { printf "%s\t%.3f\n", e, b - a }' >> "$TEMPOS"; }
-# O texto de erro do pg_restore e do psql pode trazer linhas da cópia (uma linha de DETAIL com a palavra ERROR, por
-# exemplo). Nada dele é mostrado: só um diagnóstico fixo, pela classe do erro.
-classe_do_erro() {
-  local par
-  for par in 'violates check constraint|uma linha não passa numa trava check' \
-             'violates foreign key constraint|chave estrangeira sem a linha apontada' \
-             'violates unique constraint|valor repetido numa chave única' \
-             'violates not-null constraint|campo obrigatório vazio' \
-             'permission denied|falta permissão no destino' \
-             'already exists|o destino já tem o objeto (não está vazio)' \
-             'does not exist|falta um objeto ou um papel no destino' \
-             'No space left|sem espaço em disco'; do
-    if grep -qF "${par%%|*}" "$1"; then echo "${par#*|}"; return; fi
-  done
-  echo "erro não classificado"
-}
-sem_o_texto() { echo "ERRO: $1: $(classe_do_erro "$tmp/erro"). O texto do erro não é mostrado, porque pode trazer dados da cópia." >&2; }
+# shellcheck source=/dev/null
+. "$(dirname -- "${BASH_SOURCE[0]}")/restauracao-comum.sh"
 
 tmp=""
 criou_conteiner=0
@@ -161,48 +146,13 @@ docker cp "$tmp/extensoes.sql" "$C:/tmp/restauracao/extensoes.sql" >/dev/null
 rm -f -- "$tmp/banco.dump" "$tmp/extensoes.sql"
 t1=$(agora); marcar copiar_para_destino "$t0" "$t1"
 t0=$(agora)
-restaurar() {
+rc_restore() {
   docker exec "$C" pg_restore -h localhost -U supabase_admin -d "$BANCO" --exit-on-error --single-transaction --no-owner \
-    "$@" /tmp/restauracao/banco.dump >/dev/null 2>"$tmp/erro" || falhou_o_restore
+    "$@" /tmp/restauracao/banco.dump >/dev/null 2>"$tmp/erro"
 }
-falhou_o_restore() {
-  local linha tabela trava esquema
-  sem_o_texto "pg_restore falhou"
-  # Só nomes de tabela e de trava, tirados da linha de erro do próprio pg_restore e conferidos contra a cópia.
-  linha=$({ grep -m1 -E '^pg_restore: error: COPY failed for table "[a-z_0-9]+": ERROR:  new row for relation "[a-z_0-9]+" violates check constraint "[a-z_0-9]+"$' "$tmp/erro" || true; })
-  if [ -n "$linha" ]; then
-    tabela=$(cut -d'"' -f4 <<<"$linha"); trava=$(cut -d'"' -f6 <<<"$linha")
-    esquema=$(awk -v t="$tabela" '/ TABLE DATA / && $(NF-1) == t { print $(NF-2); exit }' "$tmp/toc")
-    if [ -n "$esquema" ] && grep -qE "CONSTRAINT $trava CHECK" < <(docker exec "$C" pg_restore --schema-only -f - /tmp/restauracao/banco.dump 2>/dev/null); then
-      echo "Uma linha da cópia não passa na trava $trava, da tabela $esquema.$tabela. Nada foi restaurado. Leia docs/BackupDoProd.md" >&2
-      echo "e, se for o caso, rode de novo com SEM_TRAVA=\"$esquema.$tabela:$trava\" (outras travas entram separadas por espaço)" >&2
-    fi
-  fi
-  exit 1
-}
-if [ -z "${SEM_TRAVA:-}" ]; then
-  restaurar
-else
-  restaurar --section=pre-data
-  recriar=""
-  read -r -a travas <<<"$SEM_TRAVA"   # separa por espaço, sem expandir * nem ?
-  for item in "${travas[@]}"; do
-    tabela=${item%%:*}; trava=${item#*:}
-    [[ "$tabela" =~ ^[a-z_0-9]+\.[a-z_0-9]+$ && "$trava" =~ ^[a-z_0-9]+$ ]] \
-      || { echo "ERRO: SEM_TRAVA pede esquema.tabela:trava" >&2; exit 2; }
-    alvo="\"${tabela%%.*}\".\"${tabela#*.}\""
-    definicao=$(psql_c -d "$BANCO" -At -c "select pg_get_constraintdef(oid) from pg_constraint
-      where contype = 'c' and conrelid = to_regclass('$alvo') and conname = '$trava'" 2>"$tmp/erro") \
-      || { sem_o_texto "não li a trava"; exit 1; }
-    [ -n "$definicao" ] || { echo "ERRO: não há a trava check $trava em $tabela" >&2; exit 1; }
-    psql_c -d "$BANCO" -c "alter table $alvo drop constraint \"$trava\"" >/dev/null 2>"$tmp/erro" || { sem_o_texto "não tirei a trava"; exit 1; }
-    recriar+="alter table $alvo add constraint \"$trava\" ${definicao% NOT VALID} not valid;"
-  done
-  restaurar --section=data
-  restaurar --section=post-data
-  psql_c -d "$BANCO" --single-transaction -c "$recriar" >/dev/null 2>"$tmp/erro" || { sem_o_texto "não recriei a trava"; exit 1; }
-  echo "travas recriadas sem conferir as linhas que já vieram (not valid): $SEM_TRAVA"
-fi
+rc_sql() { psql_c -d "$BANCO" -At -c "$1" 2>"$tmp/erro"; }
+rc_esquema() { docker exec "$C" pg_restore --schema-only -f - /tmp/restauracao/banco.dump 2>/dev/null; }
+restaurar_com_travas
 t1=$(agora); marcar pg_restore "$t0" "$t1"
 t0=$(agora)
 psql_c -d "$BANCO" --single-transaction -f /tmp/restauracao/extensoes.sql >/dev/null 2>"$tmp/erro" \
