@@ -81,10 +81,14 @@ Cauê deve conferir também os privilégios padrão do destino antes de restaura
 
 ```bash
 read -rsp 'Conexão do destino (postgresql://usuario:senha@host:porta/banco): ' RESTORE_DB_URL; echo; export RESTORE_DB_URL
-ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
+DESTINO_DESCARTAVEL=<referência do projeto de destino> ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
 ```
 
-O roteiro recusa o projeto do time e o de produção, exige o destino vazio, restaura o banco e o suplemento e só então escreve
+`DESTINO_DESCARTAVEL` tem de ser a referência que aparece na própria conexão (o `postgres.<referência>` do pooler ou o
+`db.<referência>.supabase.co`); num banco na própria máquina, `local`. Antes de escrever qualquer coisa, o roteiro recusa o
+projeto do time e o de produção e todo destino com algo de usuário: esquema que não é da plataforma nem de extensão, objeto
+próprio em `public`, conta, arquivo, segredo do cofre, tarefa agendada ou linha em tabela que o suplemento vá limpar.
+Depois restaura o banco e o suplemento e só então escreve
 `OK: restaurado`. Qualquer outra saída é falha: descarte o destino. Ele não mostra o texto dos erros, que pode trazer linhas
 da cópia, e apaga a cópia aberta ao sair.
 
@@ -95,8 +99,11 @@ linha que era válida quando foi gravada pode não passar mais, e **nada** é re
 que o problema é a trava e não o dado, e rode o mesmo comando com ela:
 
 ```bash
-SEM_TRAVA="esquema.tabela:nome_da_trava" ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
+SEM_TRAVA="esquema.tabela:nome_da_trava" DESTINO_DESCARTAVEL=<referência> ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
 ```
+
+Se uma segunda trava só aparecer na hora dos dados, a estrutura já estará no destino: o roteiro manda descartá-lo e mostra
+a lista com as duas para rodar num destino novo.
 
 A trava volta `not valid`: não confere as linhas que já vieram, mas vale para o que for gravado depois, **inclusive um
 `update` na linha antiga**. Se o banco restaurado for servir o app, conserte a trava por migração antes de liberar o acesso.
