@@ -4,7 +4,8 @@
 #   2. o mesmo envio repetido ao mesmo tempo (mesma chave): as duas respostas são a mesma, e a ação acontece uma vez;
 #   3. dois pedidos de código ao mesmo tempo: sai um código só;
 #   4. quem abre o caso enquanto outra pessoa o toma recebe todos os campos do mesmo instante;
-#   5. o encerramento da equipe e a ação na área não se atravessam: assumir, passar e mostrar quem denunciou.
+#   5. o encerramento da equipe e a ação na área não se atravessam: assumir, passar e mostrar quem denunciou;
+#   6. ocultar: o mesmo envio repetido, outra pessoa tomando o caso no mesmo instante, e o comando de operação na mesma vaga.
 # As cenas 4 e 5 abrem a janela da corrida de propósito: uma função de leitura ganha uma pausa, ligada só na conexão que sofre a
 # corrida, e volta ao que era no fim.
 #
@@ -28,6 +29,8 @@ A=e1013900-0000-4000-8000-000000000001
 B=e1013900-0000-4000-8000-000000000002
 C=e1013900-0000-4000-8000-000000000003
 OP=e1013900-0000-4000-8000-000000000004
+D=e1013900-0000-4000-8000-000000000005
+CASA=e1013900-0000-4000-8000-000000000101
 SA=e1013900-0000-4000-9000-000000000001
 SB=e1013900-0000-4000-9000-000000000002
 CASO=e1013900-0000-4000-8000-000000000401
@@ -67,11 +70,16 @@ alter table privado.equipe_registro disable trigger equipe_registro_so_vence;
 delete from privado.equipe_registro where $DA_CORRIDA;
 alter table privado.equipe_registro enable trigger equipe_registro_so_vence;
 delete from public.ocorrencia where tipo = 'suporte' and motivo like 'Encerramento da denúncia e1013900-%';
+delete from privado.vaga_ocultada where vaga_id::text like 'e1013900-%';
+delete from public.ocorrencia where tipo = 'suporte' and usuario_id = '$D';
 delete from public.ocorrencia where id::text like 'e1013900-%';
+delete from public.vaga where id::text like 'e1013900-%';
+delete from public.membro_estabelecimento where usuario_id = '$D';
+delete from public.estabelecimento where id::text like 'e1013900-%';
 delete from privado.sessoes_verificadas where usuario_id in ('$A', '$B');
 delete from privado.conta_equipe where usuario_id = '$OP';
-delete from public.usuario where id in ('$A', '$B', '$C', '$OP');
-delete from auth.users where id in ('$A', '$B', '$C', '$OP');
+delete from public.usuario where id in ('$A', '$B', '$C', '$OP', '$D');
+delete from auth.users where id in ('$A', '$B', '$C', '$OP', '$D');
 commit;
 SQL
   rm -rf "$TMP"
@@ -280,5 +288,82 @@ for cena in 5 6; do
     && ok "$([ "$cena" = 5 ] && echo passar || echo 'mostrar quem denunciou') em caso que se encerra: recusado, e nada é feito" \
     || falhou "cena $cena respondeu: $r; feito: $feito"
 done
+
+echo "▸ Ocultar: chave repetida, outra pessoa no mesmo instante e o comando de operação"
+psql >/dev/null <<SQL || { echo "✗ não montou a casa da cena de ocultar" >&2; exit 1; }
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+values ('00000000-0000-0000-0000-000000000000', '$D', 'authenticated', 'authenticated', 'ca5@corrida.invalid', now(), now(), false, false);
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+values ('$D', 'contratante', 'Cinco Corrida', 'ca5@corrida.invalid', '+5561988880135', '1990-01-01', '2026-09-22', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values ('$CASA', 'Casa da Corrida', '99999999999900', 'food_service', 'Quadra Inventada 13',
+        'POINT(-47.8822 -15.7942)'::extensions.geography, 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values ('$D', '$CASA', 'administrador');
+SQL
+
+# novo_ocultar <n>: uma vaga publicada e uma denúncia do texto dela, já com Ana. Deixa em `caso`, `vaga` e `corpo` o pedido conferido.
+novo_ocultar() {
+  caso=$(printf 'e1013900-0000-4000-8000-000000000%03d' "$((500 + $1))")
+  vaga=$(printf 'e1013900-0000-4000-8000-000000000%03d' "$((300 + $1))")
+  psql >/dev/null <<SQL || { echo "✗ não montou a cena $1 de ocultar" >&2; exit 1; }
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, valor_centavos, posicoes, inclui_refeicao,
+                         inclui_transporte, exige_material_proprio, responsavel_local, estado, modo, publicado_em, chave_cliente, publicado_por)
+values ('$vaga', '$CASA', (select id from public.funcao where nome = 'garçom'), now() + interval '3 days', now() + interval '3 days 5 hours',
+        'Quadra Inventada 13', 'POINT(-47.8822 -15.7942)'::extensions.geography, 15000, 1, true, false, false, 'Carlos', 'publicada',
+        'urgencia', now(), gen_random_uuid(), '$D');
+insert into public.ocorrencia (id, tipo, estabelecimento_id, autor_id, motivo, relato)
+values ('$caso', 'denuncia', '$CASA', '$C', 'discriminacao', 'Relato de prova da corrida.');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id) values ('$caso', 'texto_vaga', '$vaga');
+SQL
+  zerar
+  psql >/dev/null <<<"$(assumir_de "$A" "$SA" "$caso" "$(versao_de "$caso")")"
+  local versao_lida pedido confirmacao
+  versao_lida=$(versao_de "$caso")
+  pedido="jsonb_build_object('id', '$caso', 'versao', '$versao_lida', 'o_que', 'vaga', 'regra', 'discriminacao', 'frase', 'o texto pede so homens de ate trinta anos')"
+  confirmacao=$(psql <<<"select privado.equipe_ocultar_conferir('$A', '$SA', $pedido) #>> '{corpo,confirmacao}';")
+  [ -n "$confirmacao" ] || { echo "✗ a cena $1 não conferiu" >&2; exit 1; }
+  corpo="$pedido || jsonb_build_object('chave', gen_random_uuid(), 'confirmacao', '$confirmacao')"
+}
+retiradas() { psql <<<"select count(*) from public.ocorrencia where tipo = 'suporte' and usuario_id = '$D' and motivo like 'Moderação Diretriz 1.2%' and motivo not like '%(texto)%' and criada_em >= '$1' and criada_em < '$1'::timestamptz + interval '1 hour';"; }
+
+novo_ocultar 1
+desde=$(psql <<<"select privado.agora();")
+chave_fixa="'e1013900-0000-4000-8000-000000000778'"
+envio=$(acao "$A" "$SA" equipe_ocultar "${corpo/gen_random_uuid()/$chave_fixa}")
+em_paralelo ocultar "$envio" "$envio"
+juntos=$(cat "$TMP/ocultar.1" "$TMP/ocultar.2" | grep -E '^[0-9]{3} ' | tr '\n' ';')
+[ "$juntos" = "200 ok -;200 ok -;" ] && [ "$(retiradas "$desde")" = 1 ] && ok "o mesmo envio duas vezes: as duas respostas dão certo e sai uma retirada só" \
+  || falhou "ocultar repetido: $juntos, retiradas $(retiradas "$desde")"
+
+# Na última hora, Bruno pode tomar o caso: ou ele toma e Ana é recusada, ou Ana oculta e o pedido dele chega velho.
+novo_ocultar 2
+psql >/dev/null <<<"update privado.equipe_caso set parado_desde = privado.agora() where ocorrencia_id = '$caso';"
+ultima=$(psql <<<"select decidir_ate - interval '30 minutes' from privado.equipe_dados_do_caso('$caso');")
+psql >/dev/null <<<"set frila.agora = '$ultima'; update privado.equipe_sessao set confirmada_em = privado.agora(), ultima_em = privado.agora() where usuario_id in ('$A', '$B'); update privado.equipe_caso set assumido_em = privado.agora(), parado_desde = privado.agora() where ocorrencia_id = '$caso';"
+v=$(psql <<<"set frila.agora = '$ultima'; select privado.equipe_versao('$caso');")
+pedido="jsonb_build_object('id', '$caso', 'versao', '$v', 'o_que', 'vaga', 'regra', 'discriminacao', 'frase', 'o texto pede so homens de ate trinta anos')"
+confirmacao=$(psql <<<"set frila.agora = '$ultima'; select privado.equipe_ocultar_conferir('$A', '$SA', $pedido) #>> '{corpo,confirmacao}';")
+desde=$ultima
+em_paralelo duas \
+  "set local frila.agora = '$ultima';$(acao "$A" "$SA" equipe_ocultar "$pedido || jsonb_build_object('chave', gen_random_uuid(), 'confirmacao', '$confirmacao')")" \
+  "set local frila.agora = '$ultima';$(assumir_de "$B" "$SB" "$caso" "$v")"
+a=$(grep -E '^[0-9]{3} ' "$TMP/duas.1"); b=$(grep -E '^[0-9]{3} ' "$TMP/duas.2")
+feitas=$(retiradas "$desde")
+case "$a|$b|$feitas" in
+  "200 ok -|409 caso_mudou -|1" | "409 caso_nao_esta_com_voce -|200 ok comigo|0") ok "duas pessoas no mesmo instante: só uma age sobre o caso" ;;
+  *) falhou "duas pessoas: ocultar «${a}», assumir «${b}», retiradas ${feitas}" ;;
+esac
+
+# O comando de operação oculta a mesma vaga enquanto a área confere e age: nunca saem duas retiradas, nem há impasse.
+novo_ocultar 3
+desde=$(psql <<<"select privado.agora();")
+em_paralelo comando \
+  "select privado.operacao_moderar_conteudo('$vaga', 'ocultar', 'Prova da corrida pelo comando.', '$OP') ->> 'oculta';" \
+  "$(acao "$A" "$SA" equipe_ocultar "$corpo")"
+a=$(grep -E '^[0-9]{3} ' "$TMP/comando.2")
+case "$a|$(retiradas "$desde")" in
+  "409 ja_oculto -|1" | "409 caso_mudou -|1") ok "o comando de operação chega primeiro: a área é recusada e fica uma retirada só" ;;
+  *) falhou "comando e área: «${a}», retiradas $(retiradas "$desde")" ;;
+esac
 
 [ "$falha" = 0 ] && echo "✓ corrida da área da equipe" || { echo "✗ corrida da área da equipe" >&2; exit 1; }
