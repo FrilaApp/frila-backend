@@ -311,13 +311,15 @@ jobs:
           docker ps -a || true
 
   # A mutação COMPLETA, em fatias (B-117). Derruba cada restrição, trigger e política e roda
-  # a suíte inteira contra cada queda, exigindo vermelho: 263 alvos × ~5 min. Em série são
-  # ~21 h, e o job tem 6, então nenhuma rodada completa terminou jamais (schedule de 22/11,
-  # main de 23/11 e de 24/11). Cada fatia é um job com banco próprio e mede 1/N dos alvos
-  # (`mutacao.sh --fatia K/N`, revezamento), com ~17 alvos ≈ 85 min + subida e folga até os
-  # 150 min do `timeout-minutes`. O veredito de cada fatia é o de sempre: mutante vivo, alvo
-  # não medido ou lista `estruturais` velha reprova. `fail-fast: false` deixa todas as
-  # fatias dizerem o seu, em vez de a primeira vermelha cancelar as outras.
+  # a suíte inteira contra cada queda, exigindo vermelho. Cada fatia é um job com banco próprio e
+  # mede 1/N dos alvos (`mutacao.sh --fatia K/N`, revezamento).
+  #
+  # A conta das 48 (26/12/2026): até ~445 alvos dão 10 por fatia; a ~10 min por alvo (o pior medido,
+  # ~8 min, mais o que a suíte cresceu desde então) e ~8 min de subida, a pior fatia fica em ~110 min
+  # dos 150 do `timeout-minutes`. Com 16 seriam ~28 por fatia, e a `main` já estourava com ~18.
+  # Quando a pior fatia passar de ~120 min, aumente o número de fatias.
+  # O veredito de cada fatia é o de sempre: mutante vivo, alvo não medido ou lista `estruturais`
+  # velha reprova. `fail-fast: false` deixa todas as fatias dizerem o seu.
   #
   # MUTACAO_FATIAS e a lista da matrix andam juntas: `teste-mutacao-fatias.sh` reprova a CI
   # se divergirem (uma fatia a menos na lista deixaria 1/N dos alvos sem medir, em silêncio).
@@ -329,13 +331,15 @@ jobs:
     strategy:
       fail-fast: false
       # No máximo 6 fatias ao mesmo tempo. O plano grátis dá 20 jobs simultâneos para a organização
-      # inteira: as 16 juntas (push na main de 24/12/2026) deixaram 4 vagas para todos os PRs dos
-      # outros repositórios por mais de 2 h. Com 6, a rodada leva 3 levas (~5 a 7 h) e sobram 14.
+      # inteira: 16 fatias juntas (push na main de 24/12/2026) deixaram 4 vagas para todos os PRs dos
+      # outros repositórios por mais de 2 h. Com 6 sobram 14, e a rodada inteira leva de ~7 a ~14 h.
       max-parallel: 6
       matrix:
-        fatia: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        fatia: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
     env:
-      MUTACAO_FATIAS: 16
+      MUTACAO_FATIAS: 48
+      # Limite de cada rodada da suíte, por alvo. O padrão (600 s) fica rente ao pior esperado por alvo.
+      MUTACAO_TIMEOUT_SUITE: 900
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
