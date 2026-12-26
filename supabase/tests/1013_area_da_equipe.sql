@@ -10,6 +10,7 @@
 --   F  relato e nomes só para quem está com o caso; assumir, versão velha, chave repetida e posse que vence
 --   G  o registro de abertura não muda nem se apaga por 5 anos, e diz quem foi depois da exclusão
 --   H  nenhuma resposta leva e-mail, telefone, documento, nascimento ou endereço
+--   P  quem saiu da conta, deve a senha ou não confirmou o aparelho está fora
 -- Ids próprios (`e1013000`). Só dados sintéticos.
 
 begin;
@@ -17,7 +18,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2026-12-28 12:00:00+00', true);
 
-select plan(107);
+select plan(125);
 
 -- ── Ajudantes ─────────────────────────────────────────────────────────────────
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -64,6 +65,12 @@ select pg_temp.id(n), case when n in (3, 5) then 'contratante' else 'profissiona
        case when n = 7 then 'suspensa' else 'ativa' end::public.estado_conta
   from generate_series(1, 9) n;
 insert into public.entrada_demonstracao (email, aceita) values ('p8@t1013.invalid', true);
+
+insert into auth.sessions (id, user_id, created_at, updated_at)
+select pg_temp.sessao(n), pg_temp.id(n), now(), now() from generate_series(1, 9) n
+union all select pg_temp.sessao(99), pg_temp.id(1), now(), now();
+insert into privado.sessoes_verificadas (session_id, usuario_id, verificada_em)
+select s.id, s.user_id, privado.agora() from auth.sessions s where s.user_id in (select pg_temp.id(n) from generate_series(1, 9) n);
 
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
 values (pg_temp.id(101), 'Bar de Faz de Conta', '99999999999900', 'food_service', 'Quadra Inventada 13',
@@ -293,6 +300,23 @@ select ok(privado.equipe_e_parte(pg_temp.id(404), pg_temp.id(3)) and not privado
   'M14: quem é da casa da vaga é parte, mesmo sem a casa no registro');
 delete from public.membro_estabelecimento where usuario_id = pg_temp.id(3);
 
+-- Quem publicou a vaga é parte, mesmo fora da casa: pela vaga da denúncia (404), do turno (401) e da chamada (407).
+insert into public.chamada (id, vaga_id, profissional_id, estabelecimento_id, criada_por, expira_em, chave)
+values (pg_temp.id(304), pg_temp.id(301), pg_temp.id(204), pg_temp.id(101), pg_temp.id(5), privado.agora() + interval '1 day', gen_random_uuid());
+insert into public.ocorrencia (id, tipo, chamada_id, usuario_id, autor_id, motivo, relato, criada_em)
+values (pg_temp.id(407), 'denuncia', pg_temp.id(304), pg_temp.id(6), pg_temp.id(4), 'outro', 'Relato de exemplo ligado à chamada.', privado.agora());
+select ok(not privado.equipe_e_parte(pg_temp.id(401), pg_temp.id(3)) and not privado.equipe_e_parte(pg_temp.id(407), pg_temp.id(3)),
+  'M14a: sem ser da casa nem ter publicado, não é parte');
+update public.vaga set publicado_por = pg_temp.id(3) where id = pg_temp.id(301);
+select ok(privado.equipe_e_parte(pg_temp.id(404), pg_temp.id(3)), 'M14b: quem publicou a vaga da denúncia é parte');
+select ok(privado.equipe_e_parte(pg_temp.id(401), pg_temp.id(3)), 'M14c: quem publicou a vaga do turno é parte');
+select ok(privado.equipe_e_parte(pg_temp.id(407), pg_temp.id(3)), 'M14d: quem publicou a vaga da chamada é parte');
+select is(pg_temp.entrar(3), '200', 'M14e: entra');
+select is(pg_temp.s(pg_temp.eq('equipe_caso_abrir', 3, jsonb_build_object('id', pg_temp.id(401)))), '404 nao_encontrado',
+  'M14f: e o caso não existe para ela');
+update public.vaga set publicado_por = pg_temp.id(5) where id = pg_temp.id(301);
+delete from public.ocorrencia where id = pg_temp.id(407);
+
 -- Contestação: quem suspendeu não decide.
 select privado.operacao_suspender_conta(pg_temp.id(6), 'Motivo de prova da suspensão', pg_temp.id(1));
 insert into public.ocorrencia (id, tipo, usuario_id, autor_id, motivo, relato, criada_em)
@@ -310,6 +334,14 @@ select is((pg_temp.eq('equipe_caso_abrir', 2, jsonb_build_object('id', pg_temp.i
   'M18: o caso de contestação não leva relato, conteúdo nem denunciado');
 select is(pg_temp.s(pg_temp.eq('equipe_mostrar_quem_denunciou', 2, jsonb_build_object('id', pg_temp.id(406), 'motivo', 'outro'))),
   '422 campo_invalido:id', 'M19: contestação não tem quem denunciou');
+
+-- Contestação fechada pela reativação: quem reativou aparece, e sabe que foi ela.
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(2)) on conflict do nothing;
+select privado.operacao_reativar_conta(pg_temp.id(6), 'Motivo de prova da reativação', pg_temp.id(2));
+select is((pg_temp.eq('equipe_caso_abrir', 2, jsonb_build_object('id', pg_temp.id(406))) -> 'corpo') - '{id,protocolo_curto,encerrado_em}'::text[],
+  '{"situacao":"encerrado","encerrado_por":"Bruno","encerrado_por_mim":true}'::jsonb, 'M19a: quem reativou vê que encerrou');
+select is((pg_temp.eq('equipe_caso_abrir', 1, jsonb_build_object('id', pg_temp.id(406))) -> 'corpo') - '{id,protocolo_curto,encerrado_em}'::text[],
+  '{"situacao":"encerrado","encerrado_por":"Bruno","encerrado_por_mim":false}'::jsonb, 'M19b: os outros veem o nome de quem reativou');
 
 -- Caso encerrado.
 update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.id(402);
@@ -352,6 +384,30 @@ select ok((select com is null from privado.equipe_caso where ocorrencia_id = pg_
 select is(pg_temp.s(pg_temp.eq('equipe_fila', 3)), '404 fora', 'K3: a chamada seguinte é a de quem está fora');
 select ok((select saiu_em is not null from privado.equipe_area where usuario_id = pg_temp.id(3)), 'K4: a linha fica, com a saída');
 
+-- ── P. A porta confere o que o PostgREST conferiria ───────────────────────────
+select is(pg_temp.entrar(2), '200', 'P0: entra');
+select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '200', 'P1: dentro');
+delete from auth.sessions where id = pg_temp.sessao(2);
+select is((select string_agg(distinct pg_temp.s(pg_temp.eq(f, 2, c)), '; ')
+             from (values ('equipe_entrada', '{}'::jsonb), ('equipe_pedir_codigo', '{}'), ('equipe_confirmar_codigo', '{"codigo":"000000"}'),
+                          ('equipe_aceitar_termo', '{"termo_versao":"2026-12-26"}'), ('equipe_sair', '{}'), ('equipe_fila', '{}'),
+                          ('equipe_caso_abrir', '{"id":"e1013000-0000-4000-8000-000000000401"}'), ('equipe_assumir', '{}'),
+                          ('equipe_passar', '{}'), ('equipe_mostrar_quem_denunciou', '{}')) t (f, c)),
+  '404 fora', 'P2: quem saiu da conta, ou trocou a senha noutro aparelho, está fora na chamada seguinte, em toda rota');
+insert into auth.sessions (id, user_id, created_at, updated_at, not_after)
+values (pg_temp.sessao(2), pg_temp.id(2), now(), now(), now() - interval '1 minute');
+select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '404 fora', 'P3: sessão vencida no Auth');
+update auth.sessions set not_after = null where id = pg_temp.sessao(2);
+select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '200', 'P4: com a sessão aberta, a entrada continua valendo');
+update auth.sessions set user_id = pg_temp.id(1) where id = pg_temp.sessao(2);
+select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '404 fora', 'P5: a sessão é de outra conta');
+update auth.sessions set user_id = pg_temp.id(2) where id = pg_temp.sessao(2);
+insert into privado.contas_senha_pendente (usuario_id, motivo) values (pg_temp.id(2), 'recuperacao');
+select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '404 fora', 'P6: quem deve a senha está fora');
+delete from privado.contas_senha_pendente where usuario_id = pg_temp.id(2);
+delete from privado.sessoes_verificadas where session_id = pg_temp.sessao(2);
+select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '404 fora', 'P7: aparelho não confirmado');
+
 -- ── N. As restrições valem também para quem escreve direto na tabela ──────────
 select throws_ok($$ insert into privado.equipe_area (usuario_id, quem, posto_por, motivo_entrada) values (pg_temp.id(6), 'x', pg_temp.id(9), 'a') $$,
   '23514', null, 'N1: entrada sem motivo de verdade');
@@ -374,9 +430,15 @@ select throws_ok($$ update privado.equipe_caso set assumido_em = null, parado_de
 -- ── L. Rotina e permissões ────────────────────────────────────────────────────
 select ok(pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure) like '%equipe_apagar_vencidos%',
   'L1: a rotina diária apaga o que venceu');
+select pg_temp.agora('2031-12-29 11:00:00+00');
+select privado.equipe_apagar_vencidos(500);
+select ok(exists (select 1 from privado.equipe_area where usuario_id = pg_temp.id(3)), 'L1a: antes de 5 anos da saída, a linha fica');
 select pg_temp.agora('2032-01-01 00:00:00+00');
 create temp table apagados as select privado.equipe_apagar_vencidos(500) as n;
 select ok((select n from apagados) > 0 and not exists (select 1 from privado.equipe_registro), 'L2: passados 5 anos, o registro sai');
+select ok(not exists (select 1 from privado.equipe_area where usuario_id = pg_temp.id(3))
+          and (select count(*) from privado.equipe_area where saiu_em is null) = 2,
+  'L2a: passados 5 anos da saída, a linha sai com o nome; quem está na lista fica');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'privado' and p.proname like 'equipe\_%'
               and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')

@@ -85,9 +85,27 @@ export function sessaoDoToken(token: string): string | null {
   try {
     const meio = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     const dados = JSON.parse(atob(meio + "=".repeat((4 - (meio.length % 4)) % 4)));
-    return typeof dados.session_id === "string" && /^[0-9a-f-]{36}$/i.test(dados.session_id) ? dados.session_id : null;
+    return typeof dados.session_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(dados.session_id) ? dados.session_id : null;
   } catch {
     return null;
+  }
+}
+
+// O `jsonb` do banco não aceita NUL nem meio par substituto, e a conversão falha antes de a porta conferir a lista.
+function recusadoPeloBanco(texto: string): boolean {
+  return texto.includes("\0") || /\p{Surrogate}/u.test(texto);
+}
+
+/** O corpo que segue para o banco: o JSON de volta em texto, ou `null` quando não é JSON que o banco aceite. */
+export function corpoParaOBanco(texto: string): string {
+  if (texto.length > 4_000) return "null";
+  try {
+    return JSON.stringify(JSON.parse(texto === "" ? "{}" : texto, (chave, valor) => {
+      if (recusadoPeloBanco(chave) || (typeof valor === "string" && recusadoPeloBanco(valor))) throw new SyntaxError("texto");
+      return valor;
+    }));
+  } catch {
+    return "null";
   }
 }
 
@@ -169,11 +187,10 @@ export async function handler(req: Request, deps: HandlerDeps = {}): Promise<Res
   const sessao = sessaoDoToken(token);
   if (typeof conta !== "string" || !sessao) return rotaInexistente();
 
-  // Corpo que não é JSON segue como `null`: o banco confere primeiro quem chama, e só então o que veio.
+  // Corpo que o banco não leria segue como `null`: o banco confere primeiro quem chama, e só então o que veio.
   let corpo = "null";
   try {
-    const texto = await req.text();
-    if (texto.length <= 4_000) corpo = JSON.stringify(JSON.parse(texto === "" ? "{}" : texto));
+    corpo = corpoParaOBanco(await req.text());
   } catch {
     corpo = "null";
   }

@@ -105,6 +105,33 @@ Deno.test("equipe: corpo que não é JSON, ou grande demais, chega ao banco como
   assertEquals(vazio.chamadas[0].corpo, "{}");
 });
 
+Deno.test("equipe: texto que o jsonb recusa (NUL ou meio par substituto) segue como null, e quem está fora recebe o 404 de sempre", async () => {
+  const corpos = [
+    '{"codigo":"\\u0000"}',
+    '{"texto":"\\udc00"}',
+    '{"texto":"\\ud800 solto"}',
+    '{"a\\u0000b":1}',
+    '{"\\udfff":1}',
+    '{"lista":[{"x":"\\u0000"}]}',
+    '"\\u0000"',
+  ];
+  for (const corpo of corpos) {
+    // Como o banco: o `::jsonb` estoura antes de a porta conferir a lista.
+    const a = ambiente((c) => {
+      if (/\\u(0000|d[89a-f][0-9a-f]{2})/i.test(c.corpo)) throw Object.assign(new Error("jsonb"), { code: "22P05" });
+      return { status: 404, fora: true };
+    });
+    assertEquals(await retrato(await handler(pedido("caso", corpo), a.deps)), FORA, corpo);
+    assertEquals(a.chamadas.map((c) => c.corpo), ["null"], corpo);
+  }
+  // Par substituto inteiro e barra escrita por extenso são texto comum.
+  for (const corpo of ['{"texto":"\\ud83d\\ude00"}', '{"texto":"\\\\u0000"}']) {
+    const a = ambiente({ status: 200, corpo: {} });
+    await handler(pedido("caso/passar", corpo), a.deps);
+    assertEquals(a.chamadas[0].corpo, JSON.stringify(JSON.parse(corpo)), corpo);
+  }
+});
+
 Deno.test("equipe: recusa de estado leva o caso como está agora, e caso inexistente é 404 de regra", async () => {
   const caso = { situacao: "antes_de_assumir", id: "x" };
   const a = ambiente({ status: 409, code: "caso_mudou", details: null, caso });

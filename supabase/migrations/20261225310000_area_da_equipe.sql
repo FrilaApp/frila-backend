@@ -3,8 +3,8 @@
 --
 -- Regras:
 -- - a lista é própria (não é privado.conta_equipe) e nasce vazia; quem entra e sai dela, por supabase/operacao;
--- - cada chamada confere: lista, conta ativa e que não seja de demonstração, código de menos de 12 h, chamada há menos de 30 min,
---   termo da versão que vale, e se a pessoa é parte do caso;
+-- - cada chamada confere: lista, conta ativa e que não seja de demonstração, sessão ainda aberta no Auth, aparelho confirmado,
+--   senha definida, código de menos de 12 h, chamada há menos de 30 min, termo da versão que vale, e se a pessoa é parte do caso;
 -- - relato, conteúdo e nomes só para quem está com o caso; e-mail, telefone, CPF, CNPJ, nascimento e endereço não saem nunca;
 -- - cada entrega de relato, de conteúdo ou do nome de quem denunciou fica num registro que a área não apaga, por 5 anos;
 -- - nenhuma recusa levanta exceção: a contagem de tentativas e o registro têm de sobreviver a ela.
@@ -30,7 +30,7 @@ create table privado.equipe_area (
 );
 create unique index equipe_area_uma_ativa on privado.equipe_area (usuario_id) where saiu_em is null;
 comment on table privado.equipe_area is
-  'Quem entra na área da equipe. Nasce vazia; entra e sai pelos comandos de operação. Sair marca saiu_em, sem apagar a linha, e o nome fica.';
+  'Quem entra na área da equipe. Nasce vazia; entra e sai pelos comandos de operação. Sair marca saiu_em; a linha, com o nome, sai 5 anos depois da saída.';
 
 create table privado.equipe_codigo (
   usuario_id    uuid primary key,
@@ -171,7 +171,13 @@ returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_vale boolean;
 begin
-  if p_conta is null or p_sessao is null or not privado.equipe_na_area(p_conta) then
+  -- A função fala direto com o banco, sem a guarda que o PostgREST põe em toda requisição. A mesma conferência é feita aqui, e
+  -- quem falha nela está fora: saiu da conta ou trocou a senha (a sessão some do Auth), não confirmou o aparelho ou deve a senha.
+  if p_conta is null or p_sessao is null or not privado.equipe_na_area(p_conta)
+     or not exists (select 1 from auth.sessions s
+                     where s.id = p_sessao and s.user_id = p_conta and (s.not_after is null or s.not_after > now()))
+     or not privado.sessao_tem_dispositivo_verificado(p_sessao, p_conta)
+     or privado.usuario_precisa_definir_senha(p_conta, p_sessao) then
     return jsonb_build_object('status', 404, 'fora', true);
   end if;
   v_vale := privado.equipe_sessao_valida(p_conta, p_sessao);
@@ -374,7 +380,8 @@ language sql stable security definer set search_path to '' as $$
    where o.id = p_oc and o.tipo in ('denuncia', 'contestacao')
 $$;
 
--- Parte: quem denunciou, quem foi denunciado e quem é da equipe da casa envolvida, inclusive quem entrou nela depois.
+-- Parte: quem denunciou, quem foi denunciado, quem é da equipe da casa envolvida (inclusive quem entrou nela depois) e quem
+-- publicou a vaga da denúncia, do turno ou da chamada, mesmo que já tenha saído da casa.
 create function privado.equipe_e_parte(p_oc uuid, p_conta uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select privado.tem_relacao_com_a_denuncia(p_oc, p_conta)
@@ -382,6 +389,13 @@ returns boolean language sql stable security definer set search_path to '' as $$
                    join public.vaga v on v.id = d.vaga_id
                    join public.membro_estabelecimento m on m.estabelecimento_id = v.estabelecimento_id
                   where d.ocorrencia_id = p_oc and m.usuario_id = p_conta)
+      or exists (select 1 from public.ocorrencia o
+                   left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+                   join public.vaga v on v.id = any (array[
+                          d.vaga_id,
+                          (select p.vaga_id from public.turno t join public.posicao p on p.id = t.posicao_id where t.id = o.turno_id),
+                          (select c.vaga_id from public.chamada c where c.id = o.chamada_id)])
+                  where o.id = p_oc and v.publicado_por = p_conta)
 $$;
 
 -- Para quem não pode ver, o caso não existe: parte, passado por conhecer alguém, ou separado.
@@ -644,38 +658,58 @@ returns jsonb language sql stable security definer set search_path to '' as $$
            where r.ocorrencia_id = p_oc and r.usuario_id = p_conta and r.acao = 'mostrar_quem_denunciou') x
 $$;
 
--- O caso como a pessoa pode vê-lo agora. Quem está com ele recebe tudo, e a entrega fica registrada com `p_registro`.
-create function privado.equipe_visao(p_oc uuid, p_conta uuid, p_registro text default 'abrir')
-returns jsonb language plpgsql security definer set search_path to '' as $$
+-- O que a pessoa pode ver de um caso, lido inteiro numa fotografia só do banco: a função é STABLE, e tudo o que ela chama também,
+-- então todos os campos valem para o mesmo instante. Quem assume no meio da leitura aparece inteiro ou não aparece.
+create function privado.equipe_foto(p_oc uuid, p_conta uuid)
+returns jsonb language plpgsql stable security definer set search_path to '' as $$
 declare
-  v_linha jsonb := privado.equipe_linha(p_oc, p_conta);
   d       record;
-  v_fim   record;
   v_dono  record;
+  v_linha jsonb;
+  v_autor uuid;
 begin
   select * into d from privado.equipe_dados_do_caso(p_oc);
   if d.encerrado_em is not null then
-    select s.autor_id into v_fim from public.ocorrencia s
-     where s.tipo = 'suporte' and s.motivo like 'Encerramento da denúncia ' || p_oc || ':%'
-     order by s.criada_em desc limit 1;
+    -- A denúncia se encerra com um registro que leva o número dela; a contestação, com a reativação da conta, no mesmo instante.
+    if d.tipo = 'denuncia' then
+      select s.autor_id into v_autor from public.ocorrencia s
+       where s.tipo = 'suporte' and s.motivo like 'Encerramento da denúncia ' || p_oc || ':%'
+       order by s.criada_em desc limit 1;
+    else
+      select s.autor_id into v_autor from public.ocorrencia c
+        join public.ocorrencia s on s.tipo = 'suporte' and s.usuario_id = c.usuario_id and s.criada_em = c.resolvido_em
+                                and s.motivo like 'Reativação de conta:%'
+       where c.id = p_oc limit 1;
+    end if;
     return jsonb_build_object('situacao', 'encerrado', 'id', p_oc, 'protocolo_curto', upper(left(p_oc::text, 8)),
-                              'encerrado_por', coalesce(privado.equipe_nome(v_fim.autor_id), 'Equipe Frila'),
-                              'encerrado_por_mim', coalesce(v_fim.autor_id = p_conta, false),
+                              'encerrado_por', coalesce(privado.equipe_nome(v_autor), 'Equipe Frila'),
+                              'encerrado_por_mim', coalesce(v_autor = p_conta, false),
                               'encerrado_em', d.encerrado_em);
   end if;
+  v_linha := privado.equipe_linha(p_oc, p_conta);
   select * into v_dono from privado.equipe_dono(p_oc);
   if v_dono.com is distinct from p_conta then
     return jsonb_build_object('situacao', 'antes_de_assumir') || v_linha
            || jsonb_build_object('versao', privado.equipe_versao(p_oc),
                                  'volta_para_a_fila_em', coalesce(v_dono.volta, privado.equipe_volta(privado.agora(), d.decidir_ate)));
   end if;
-  if p_registro is not null then
-    perform privado.equipe_registrar(p_oc, p_conta, p_registro);
-  end if;
   return jsonb_build_object('situacao', 'comigo') || v_linha
          || jsonb_build_object('versao', privado.equipe_versao(p_oc), 'volta_para_a_fila_em', v_dono.volta)
          || privado.equipe_miolo(p_oc)
          || jsonb_build_object('feito_por_mim', privado.equipe_feito(p_oc, p_conta));
+end $$;
+
+-- A fotografia do caso, e o registro de quem a recebeu inteira.
+create function privado.equipe_visao(p_oc uuid, p_conta uuid, p_registro text default 'abrir')
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v jsonb;
+begin
+  v := privado.equipe_foto(p_oc, p_conta);
+  if v ->> 'situacao' = 'comigo' and p_registro is not null then
+    perform privado.equipe_registrar(p_oc, p_conta, p_registro);
+  end if;
+  return v;
 end $$;
 
 create function privado.equipe_fila(p_conta uuid, p_sessao uuid, p_corpo jsonb)
@@ -774,7 +808,9 @@ begin
   v_oc := (p_corpo ->> 'id')::uuid;
   v_chave := (p_corpo ->> 'chave')::uuid;
 
-  -- A linha do caso é a trava: quem chega junto espera aqui e lê o que a outra pessoa gravou.
+  -- Trava o caso antes de conferir qualquer coisa. Primeiro a ocorrência, que é o que quem encerra trava: o encerramento espera a
+  -- ação terminar, ou a ação espera por ele e já lê o caso encerrado. Depois a linha da área, para quem chega junto.
+  perform 1 from public.ocorrencia o where o.id = v_oc for no key update;
   insert into privado.equipe_caso (ocorrencia_id) values (v_oc) on conflict (ocorrencia_id) do nothing;
   perform 1 from privado.equipe_caso c where c.ocorrencia_id = v_oc for update;
 
@@ -836,6 +872,7 @@ begin
     return privado.equipe_recusa(422, 'campo_invalido', 'texto');
   end if;
 
+  perform 1 from public.ocorrencia o where o.id = v_oc for no key update;
   insert into privado.equipe_caso (ocorrencia_id) values (v_oc) on conflict (ocorrencia_id) do nothing;
   perform 1 from privado.equipe_caso c where c.ocorrencia_id = v_oc for update;
 
@@ -874,7 +911,7 @@ begin
   if p_corpo ->> 'motivo' not in ('entender_relato', 'saber_se_repete', 'outro') then
     return privado.equipe_recusa(422, 'campo_invalido', 'motivo');
   end if;
-  select * into o from public.ocorrencia x where x.id = v_oc;
+  select * into o from public.ocorrencia x where x.id = v_oc for no key update;
   -- Na contestação quem pediu é a própria pessoa: não há quem denunciou.
   if o.tipo <> 'denuncia' then
     return privado.equipe_recusa(422, 'campo_invalido', 'id');
@@ -966,10 +1003,11 @@ begin
   if not found then
     perform public.erro(404, 'nao_encontrado', 'conta');
   end if;
-  update privado.equipe_caso c set com = null, assumido_em = null, parado_desde = null, contador = c.contador + 1 where c.com = p_conta;
-  get diagnostics v_casos = row_count;
+  -- A sessão antes do caso, na ordem das rotas: quem sai no meio de uma ação espera, em vez de travar as duas.
   delete from privado.equipe_sessao s where s.usuario_id = p_conta;
   delete from privado.equipe_codigo k where k.usuario_id = p_conta;
+  update privado.equipe_caso c set com = null, assumido_em = null, parado_desde = null, contador = c.contador + 1 where c.com = p_conta;
+  get diagnostics v_casos = row_count;
   select count(*) into v_resto from privado.equipe_area a where a.saiu_em is null and privado.equipe_na_area(a.usuario_id);
   return privado.equipe_listar() || jsonb_build_object(
     'casos_devolvidos', v_casos,
@@ -987,6 +1025,10 @@ declare
 begin
   delete from privado.equipe_registro r
    where r.id in (select x.id from privado.equipe_registro x where x.em < privado.agora() - interval '5 years' limit p_limite);
+  get diagnostics k = row_count; n := n + k;
+  -- Quem saiu da lista há mais de 5 anos: a linha sai, com o nome.
+  delete from privado.equipe_area a
+   where a.id in (select x.id from privado.equipe_area x where x.saiu_em < privado.agora() - interval '5 years' limit p_limite);
   get diagnostics k = row_count; n := n + k;
   delete from privado.equipe_sessao s
    where (s.usuario_id, s.sessao_id) in (select x.usuario_id, x.sessao_id from privado.equipe_sessao x

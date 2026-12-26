@@ -15,5 +15,9 @@ por estes comandos. Para quem está fora, a área responde como uma rota que nã
 - **Tirar** marca a saída sem apagar a linha, devolve na hora o caso que estava com a pessoa e encerra a entrada dela. A saída
   mostra quantos casos voltaram e avisa quando sobram menos de duas pessoas com caso aberto.
 - **Desfazer:** não se apaga a saída. Ponha de novo, com o motivo.
+- **Guarda:** a linha de quem saiu, com o nome, o motivo e quem pôs e tirou, é apagada pela rotina diária 5 anos depois da saída.
+  O registro de abertura também fica 5 anos.
+- **Quem entra:** além de estar na lista, a pessoa precisa de sessão aberta, aparelho confirmado e senha definida. Sair da conta,
+  trocar a senha noutro aparelho ou perder a confirmação corta o acesso na chamada seguinte.
 - Antes de tirar, rode `equipe-listar`: o prazo de um caso pode ser de 2 horas, e alguém precisa estar de sobreaviso. Com conta
   invadida ou perda de confiança, tire primeiro e avise depois; o registro de abertura mostra o que a conta abriu.
