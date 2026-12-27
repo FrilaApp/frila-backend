@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1037';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(33);
+select plan(35);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -208,6 +208,12 @@ select ok(not exists (select 1 from unnest(array['anon', 'authenticated']) r,
     unnest(array['privado.parecidas_sem_comparar()', 'privado.operacao_abrir_parecida(uuid,uuid)', 'privado.operacao_comparar_parecida(uuid,text,text,uuid)',
                  'privado.vigiar_parecidas()', 'privado.aviso_de_apagamento(uuid)', 'privado.anotar_leitura_da_equipe(uuid,text)']) f
     where has_function_privilege(r, f, 'execute')), 'G1: as funções novas não se chamam de fora');
+
+-- As duas colunas só aceitam os valores conhecidos (a mutação tira cada restrição e roda este arquivo).
+select throws_ok($$ insert into privado.comparacao_de_parecida (midia_id, acao) values (pg_temp.id(511), 'talvez') $$, '23514',
+  'new row for relation "comparacao_de_parecida" violates check constraint "comparacao_de_parecida_acao"', 'R1: a comparação só anota as ações conhecidas');
+select throws_ok($$ update privado.foto_barrada set comparada = 'talvez' $$, '23514',
+  'new row for relation "foto_barrada" violates check constraint "foto_barrada_comparada"', 'R2: a resposta da comparação é do caso ou fora');
 
 select * from finish();
 rollback;
