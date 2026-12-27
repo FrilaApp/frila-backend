@@ -116,7 +116,7 @@ select ok(bool_and(pg_temp.bloquear(p, 'estabelecimento', 21) ? 'criado_em'), 'a
 select is((select count(*)::int from unnest(array[11, 12, 13]) n where pg_temp.detalhe(n, 31)->>'code' = 'nao_encontrado'), 3,
   '01 desligado, a vaga do turno confirmado não abre para quem está bloqueado');
 select is((select string_agg(pg_temp.como(1, format('select public.gerar_codigo_checkin(%L)', pg_temp.id(300 + n)))->>'code', ' ' order by n)
-             from unnest(array[11, 12, 13, 16]) n), 'nao_encontrado nao_encontrado nao_encontrado checkin_pendente',
+             from unnest(array[11, 12, 13, 16]) n), 'nao_encontrado nao_encontrado nao_encontrado fora_da_janela',
   '02 desligado, a casa não gera o código; sem bloqueio, a recusa é a de sempre');
 select is((select count(*)::int from unnest(array[11, 12, 13]) n
             where pg_temp.como(n, format('select public.validar_codigo_checkin(%L, %L, 30)', pg_temp.id(300 + n), '000000'))->>'code' = 'nao_encontrado'), 3,

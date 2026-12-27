@@ -2,6 +2,7 @@
 -- registro fechado, exportação e exclusão de conta. O aceite nunca impede o bloqueio.
 
 begin;
+set local frila.agendador_secret = 'segredo-de-teste-1033';
 select plan(21);
 
 create function pg_temp.autenticar(conta uuid, email text) returns void

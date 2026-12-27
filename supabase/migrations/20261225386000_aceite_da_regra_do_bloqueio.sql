@@ -17,6 +17,7 @@ create table privado.aceite_regra_bloqueio (
 );
 comment on table privado.aceite_regra_bloqueio is
   'Versão da regra do bloqueio que a conta aceitou na tela de bloquear, e a primeira vez. Só o servidor grava; o app não lê.';
+alter table privado.aceite_regra_bloqueio enable row level security;
 revoke all on table privado.aceite_regra_bloqueio from public, anon, authenticated, service_role;
 grant select on table privado.aceite_regra_bloqueio to service_role;
 
@@ -41,11 +42,16 @@ begin
 
   if bloquear.regra_do_bloqueio = '2026-12-27' then
     begin
-      insert into privado.aceite_regra_bloqueio (usuario_id, versao, aceito_em)
-      select u.id, bloquear.regra_do_bloqueio, privado.agora()
-        from public.usuario u
-       where u.id = (select auth.uid()) and u.estado <> 'anonimizada'
-      on conflict (usuario_id, versao) do nothing;
+      -- A exclusão de conta trava a linha (FOR UPDATE). Repetir um bloqueio antigo não grava nada que espere por ela, e sem
+      -- esta trava o aceite entraria na conta já anonimizada. NOWAIT: quem não consegue a trava fica sem registro, não sem bloqueio.
+      perform 1 from public.usuario u
+        where u.id = (select auth.uid()) and u.estado <> 'anonimizada'
+          for key share nowait;
+      if found then
+        insert into privado.aceite_regra_bloqueio (usuario_id, versao, aceito_em)
+        values ((select auth.uid()), bloquear.regra_do_bloqueio, privado.agora())
+        on conflict (usuario_id, versao) do nothing;
+      end if;
     exception when others then
       raise warning 'bloquear: o aceite da regra não foi registrado (%)', sqlstate;
     end;
