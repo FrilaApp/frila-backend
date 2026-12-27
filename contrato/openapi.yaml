@@ -131,6 +131,10 @@ info:
     **Versão 0.2.156, de 27/12/2026.** Aceite da regra do bloqueio na tela de bloquear. Um parâmetro opcional, um recurso novo e
     uma coleção na exportação; nenhum app antigo precisa mudar, e nenhum código de erro novo.
     - **`RecursosDoApp.aceite_do_bloqueio`:** desligado por padrão e, desligado, o campo não vem. Sem versão mínima por plataforma.
+    - **Turno confirmado e bloqueio:** a regra da 0.2.133 (o turno segue, com o código de chegada e a vaga acessíveis) passa a
+      valer só com `recursos.aceite_do_bloqueio` ligado. Desligado ou ausente, `gerar_codigo_checkin`, `validar_codigo_checkin`
+      e `detalhe_vaga` voltam a responder `404 nao_encontrado` por causa do bloqueio. O bloqueio não cancela o turno em nenhum
+      dos dois casos.
     - **`bloquear`** ganha `regra_do_bloqueio`, opcional: a versão da frase que a tela mostrou (hoje `2026-12-27`). O bloqueio
       nunca deixa de acontecer por causa dela.
     - **`MeusDados.aceites_do_bloqueio`:** as versões aceitas e a hora de cada uma.
@@ -260,7 +264,7 @@ info:
     existe: `422 campo_invalido`, `details: nome`.
     `vagas_abertas` passa a recusar `deslocamento` acima de 10.000, com o erro do deslocamento negativo.
 
-    **Versão 0.2.133, de 24/12/2026.** O bloqueio não mexe no turno já confirmado; vale dali em diante. Nenhum campo e
+    **Versão 0.2.133, de 24/12/2026** (desde a 0.2.156, vale com `recursos.aceite_do_bloqueio` ligado)**.** O bloqueio não mexe no turno já confirmado; vale dali em diante. Nenhum campo e
     nenhum código de erro novos: três operações deixam de responder `404 nao_encontrado` por causa do bloqueio.
     - **`gerar_codigo_checkin` e `validar_codigo_checkin`:** funcionam no turno confirmado, com bloqueio de qualquer
       lado. Chegada, saída, confirmação à mão, avaliação e cancelamento já funcionavam.
@@ -5062,9 +5066,10 @@ paths:
         ocupa posição ou tem candidatura na vaga ocultada recebe `200` com `oculta: true`, o mesmo
         que já vê em `minhas_candidaturas` ou `meus_turnos`.
 
-        **Turno confirmado e bloqueio (0.2.133):** o bloqueio não esconde a vaga do profissional que já
-        tem o turno confirmado nela: ele a abre como antes, até 60 minutos depois do fim (o limite de
-        `fazer_checkout`) ou até o turno ser cancelado.
+        **Turno confirmado e bloqueio (0.2.133):** com `recursos.aceite_do_bloqueio` ligado (0.2.156), o bloqueio não esconde a
+        vaga do profissional que já tem o turno confirmado nela: ele a abre como antes, até 60 minutos depois do fim (o limite de
+        `fazer_checkout`) ou até o turno ser cancelado. Desligado ou ausente, o bloqueio vale também para essa vaga:
+        `404 nao_encontrado`.
 
         **Depois do início**, o detalhe continua respondendo `200`, com o `estado` real (o início
         não muda o estado da vaga: a `publicada` segue `publicada` até o fim). `posicoes_abertas` conta só as posições reabertas por atraso
@@ -6453,8 +6458,8 @@ paths:
         desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem tocar em
         dado. Conta excluída (token de conta já anonimizada, RF25): `401 nao_autenticado`. Conta
         suspensa: `403 sem_permissao` (`conta_suspensa`). Turno que não existe:
-        `404 nao_encontrado`. O bloqueio entre as partes não impede o código do turno já confirmado
-        (0.2.133). Sem check-in, com chegada a mais de 50 m (raio
+        `404 nao_encontrado`. Com `recursos.aceite_do_bloqueio` ligado (0.2.156), o bloqueio entre as partes não impede o código
+        do turno já confirmado (0.2.133); desligado ou ausente, o bloqueio responde `404 nao_encontrado`. Sem check-in, com chegada a mais de 50 m (raio
         provisório de proximidade) ou toque recebido há mais de 900 s (15 minutos provisórios) pelo
         relógio do servidor: `409 checkin_pendente`. Presença já verificada: `409 checkin_ja_confirmado`. Caminho do código encerrado no turno
         (2 bloqueios): `409 codigo_bloqueado` (`encerrado`), e vale a confirmação manual. Fora da
@@ -6534,8 +6539,9 @@ paths:
         `409 checkin_ja_confirmado`, como toda leitura que chega com a presença já verificada por
         qualquer caminho; o app trata como presença verificada e relê o turno. Sem check-in:
         `409 checkin_pendente`. Fora da janela do check-in: `422 fora_da_janela`. Turno que não
-        existe ou que não é de quem chama: `404 nao_encontrado`. O bloqueio entre as partes não impede
-        a leitura no turno já confirmado (0.2.133). Chave desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
+        existe ou que não é de quem chama: `404 nao_encontrado`. Com `recursos.aceite_do_bloqueio` ligado (0.2.156),
+        o bloqueio entre as partes não impede a leitura no turno já confirmado (0.2.133); desligado ou ausente, o bloqueio responde
+        `404 nao_encontrado`. Chave desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
         tocar em dado nem no contador. Conta excluída (token de conta já anonimizada, RF25):
         `401 nao_autenticado`. Conta suspensa: `403 sem_permissao` (`conta_suspensa`). Conta de
         contratante: `422 perfil_incompativel` (RN25). `codigo` fora do formato de 6 dígitos é
@@ -7270,9 +7276,11 @@ paths:
         voltam a se cruzar em notificação, lista ou candidatura. Quando uma delas é membro de
         estabelecimento, vale para as vagas do estabelecimento inteiro. Idempotente.
 
-        **Turno já confirmado (0.2.133):** o bloqueio não o cancela nem o altera. Ele segue até o fim, com
-        o código de chegada e a avaliação, e quem não o quer mais cancela por `/rpc/cancelar_posicao`, com
-        as regras de sempre. O perfil da outra parte continua escondido.
+        **Turno já confirmado:** o bloqueio não o cancela, e o perfil da outra parte continua escondido. **Com
+        `recursos.aceite_do_bloqueio` ligado** (0.2.156), o turno segue até o fim, com o código de chegada e a avaliação, e quem
+        não o quer mais cancela por `/rpc/cancelar_posicao`, com as regras de sempre (0.2.133). **Desligado ou ausente,** vale o
+        comportamento anterior à 0.2.133: por causa do bloqueio, `gerar_codigo_checkin`, `validar_codigo_checkin` e
+        `detalhe_vaga` respondem `404 nao_encontrado`; chegada, saída, confirmação à mão, avaliação e cancelamento continuam.
 
         **Aceite da regra (0.2.156):** com `recursos.aceite_do_bloqueio` ligado, a tela mostra a frase da regra acima do botão e
         manda `regra_do_bloqueio`. O servidor guarda conta, versão e hora, à parte do aceite dos Termos (não muda
@@ -11178,8 +11186,10 @@ components:
           type: boolean
         aceite_do_bloqueio:
           description: |
-            0.2.156. A tela de bloquear mostra a frase da regra e `bloquear` leva `regra_do_bloqueio`. Segue só a chave do
-            servidor, sem versão mínima. **Só vem quando está ligado.** Ausente vale `false`.
+            0.2.156. A tela de bloquear mostra a frase da regra e `bloquear` leva `regra_do_bloqueio`. Ligado, o turno já
+            confirmado segue depois do bloqueio, com o código de chegada e a vaga acessíveis (0.2.133); desligado ou ausente, vale
+            o comportamento anterior à 0.2.133 (ver `bloquear`). Segue só a chave do servidor, sem versão mínima. **Só vem quando
+            está ligado.** Ausente vale `false`.
           type: boolean
     TipoMidia:
       type: string
