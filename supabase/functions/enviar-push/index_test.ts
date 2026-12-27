@@ -4816,9 +4816,9 @@ Deno.test("Envio: aviso que só um lado recebe não lê a conta", async () => {
   }
 });
 
-// Um lote de duas confirmações em que a leitura do perfil da primeira conta trava. O `fetch` de verdade, contra um servidor local,
+// Um lote de duas confirmações em que uma leitura da primeira conta trava. O `fetch` de verdade, contra um servidor local,
 // é o que prova que o prazo cobre a chegada da resposta e a leitura do corpo.
-async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo") {
+async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo", tabela: "usuario" | "dispositivo" = "usuario") {
   const PRESA = "e8b00000-0000-4000-8000-0000000000a1";
   const CASA = "e8b00000-0000-4000-8000-0000000000a2";
   const sa = await gerarContaDeServicoTeste();
@@ -4844,6 +4844,7 @@ async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo") {
     );
   });
   const enviados: { token: string; title?: string }[] = [];
+  const falhas: GravarFalhaPushParams[] = [];
   const json = (corpo: unknown) => Promise.resolve(new Response(JSON.stringify(corpo)));
   const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input.toString();
@@ -4859,7 +4860,7 @@ async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo") {
         estado_entrega: "pendente",
       })));
     }
-    if (url.includes(`/rest/v1/usuario?id=eq.${PRESA}`)) {
+    if (url.includes(`/rest/v1/${tabela}?`) && url.includes(`eq.${PRESA}`)) {
       return fetch(`http://127.0.0.1:${servidor.addr.port}/`, { signal: init?.signal });
     }
     if (url.includes("/rest/v1/usuario?")) return json([{ perfil: "contratante" }]);
@@ -4891,7 +4892,7 @@ async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo") {
         serviceAccount: sa,
         fetchFn: mockFetch,
         fcmApiUrl: "http://mock-fcm/messages:send",
-        sqlClient: criarMockSqlClient({ notificacaoExpirada: false }),
+        sqlClient: criarMockSqlClient({ notificacaoExpirada: false, chamadasFalha: falhas }),
         prazoLeituraMs: 100,
       },
     );
@@ -4903,7 +4904,7 @@ async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo") {
       throw new Error("o lote ficou preso na leitura que não termina");
     }
     await fim.body?.cancel();
-    return enviados;
+    return { enviados, falhas };
   } finally {
     clearTimeout(vigia);
     soltar();
@@ -4913,10 +4914,20 @@ async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo") {
 
 for (const oQueTrava of ["a resposta", "o corpo"] as const) {
   Deno.test(`Envio: leitura em que ${oQueTrava} nunca termina não segura o lote`, async () => {
-    const enviados = await loteComLeituraPresa(oQueTrava);
+    const { enviados } = await loteComLeituraPresa(oQueTrava);
     assertEquals(enviados.map((e) => e.token), ["token-presa", "token-casa"]);
     assert(enviados[0].title !== "Profissional confirmado", "sem a leitura, o texto de sempre");
     assertEquals(enviados[1].title, "Profissional confirmado");
+  });
+}
+
+for (const oQueTrava of ["a resposta", "o corpo"] as const) {
+  Deno.test(`Envio: leitura de aparelhos em que ${oQueTrava} nunca termina volta à fila e não segura o lote`, async () => {
+    const { enviados, falhas } = await loteComLeituraPresa(oQueTrava, "dispositivo");
+    assertEquals(enviados.map((e) => e.token), ["token-casa"]);
+    assertEquals(falhas.map((f) => [f.notificacaoId, f.motivo, f.permanente]), [
+      ["e8b00000-0000-4000-8000-000000000001", "erro_transitorio: leitura_de_aparelho", false],
+    ]);
   });
 }
 

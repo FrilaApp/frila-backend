@@ -971,7 +971,8 @@ export async function processarEnvioPush(
     try {
       const dispRes = await fetchFn(
         `${supabaseUrl}/rest/v1/dispositivo?usuario_id=eq.${n.usuario_id}&select=id,token_fcm,plataforma,vinculo_id,versao_app`,
-        { headers: dbHeaders },
+        // Com prazo, inclusive o do corpo: pendurada, esta leitura seguraria o lote. Vencido, cai no catch e volta à fila.
+        { headers: dbHeaders, signal: AbortSignal.timeout(prazoLeituraMs) },
       );
       if (!dispRes.ok) throw new Error(`dispositivo_http_${dispRes.status}`);
       const lidos = await dispRes.json();
