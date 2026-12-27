@@ -301,6 +301,12 @@ select to_char(r.registrada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH2
 ./scripts/moderar.sh <banco> foto-recusar <midia> <operador> <motivo> [nota]
 ```
 
+Para olhar a foto de um caso de denúncia, diga o motivo. O link vale 10 minutos, cada abertura fica anotada com quem, quando e por quê, e caso separado ou com criança não se abre por aqui.
+
+```bash
+./scripts/moderar.sh <banco> denuncia-foto <protocolo> <operador> <motivo…>
+```
+
 - Só abra a foto se for decidir. Cada abertura fica registrada.
 - Motivos da recusa: `foto_inadequada`, `texto_ou_dado_pessoal` e `nao_e_pessoa_ou_servico`. A recusa é final, e o arquivo é apagado 24 horas depois.
 - A nota é curta (até 200 caracteres), não cita pessoa, caso nem protocolo e não traz motivo diferente do escolhido.
