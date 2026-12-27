@@ -13,10 +13,16 @@ insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, 
 values ('10420000-0000-4000-8000-000000000003', 'contratante', 'Conta sintética 1042', 'c1042@frila.test', '1990-01-01', '2026-11-13', now());
 insert into privado.conta_equipe (usuario_id) values ('10420000-0000-4000-8000-000000000003');
 delete from vault.secrets where name in ('toque_function_url', 'edge_function_url', 'agendador_secret');
+-- O banco pode ter o segredo e o endereço gravados na configuração dele: aqui começa sem nenhum dos dois.
+set local frila.agendador_secret = '';
+set local frila.toque_function_url = '';
 delete from pgmq.q_email;
 delete from privado.alerta_emitido;
 delete from privado.toque_destino;
-update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada no teste' where resolvido_em is null and tipo = 'denuncia';
+-- Só os casos deste arquivo entram na conta: o que houver de outro fica assumido por muito tempo.
+insert into privado.toque_posse (ocorrencia_id, com, assumido_em)
+select c.ocorrencia_id, '10420000-0000-4000-8000-000000000003', '2030-01-01' from privado.toque_casos() c
+on conflict (ocorrencia_id) do update set assumido_em = excluded.assumido_em;
 insert into privado.toque_destino (membro) values ('U0000000001');
 update privado.toque set canal = 'C0000000001', tocado_em = null, resultado = null, pedido = null, falhas = 0;
 create function pg_temp.marca() returns boolean language sql as $$ select cumprida_em is not null from privado.denuncia_urgente_condicao where codigo = 'toque' $$;
