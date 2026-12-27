@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Corrida do nome que não voltou à tela (20261225389100): a limpeza diária contra a contestação de quem denunciou. O pgTAP roda
+# numa sessão só e não vê uma transação esperar pela outra.
+#
+# A. A contestação entra primeiro e segura a linha: a limpeza não espera nem apaga, e o original fica.
+# B. A limpeza entra primeiro: a contestação espera, é recusada (sem_retirada_para_contestar) e o original saiu.
+#
+# A limpeza é a do banco inteiro: só no banco LOCAL. No fim apaga o que criou, as mensagens das filas e os alertas novos, e deixa
+# a chave da denúncia urgente como estava.
+#
+# Uso: ./scripts/corrida-nome-contestacao.sh        SEGURA_S=4
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+
+DB=${DB_CONTAINER:-supabase_db_frila-backend}
+SEGURA_S=${SEGURA_S:-4}
+psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
+
+TMP=$(mktemp -d)
+falha=0
+exigir() {  # exigir <obtido> <esperado> <o quê>
+  if [ "$1" = "$2" ]; then printf '  ✓ %s\n' "$3"; else printf '  ✗ %s: esperado "%s", veio "%s"\n' "$3" "$2" "$1" >&2; falha=1; fi
+}
+
+RUN=$(( (RANDOM % 90000) + 10000 ))   # marca desta execução
+id() { printf 'df%06d-0000-4000-8000-%012d' "$RUN" "$1"; }
+ALVO=$(id 1) QUEM=$(id 2) EQUIPE=$(id 3)
+PESSOAS="'$ALVO', '$QUEM', '$EQUIPE'"
+
+chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; exit 1; }
+email_antes=$(psql -c "select coalesce(max(msg_id), 0) from pgmq.q_email" </dev/null) || exit 1
+alertas_antes=$(psql -c "select coalesce(string_agg(quote_literal(codigo), ','), '''''') from privado.alerta_emitido" </dev/null) || exit 1
+
+limpar() {
+  wait 2>/dev/null
+  psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
+begin;
+set local session_replication_role = 'replica';  -- sem as travas de registro, e sem as cascatas: cada filha sai à mão
+create temp table casos on commit drop as select id from public.ocorrencia where autor_id = '$QUEM' or usuario_id = '$ALVO';
+create temp table guardas on commit drop as select id from privado.conteudo_escondido where referencia = '$ALVO';
+delete from privado.contestacao_da_retirada where escondido_id in (select id from guardas);
+delete from privado.troca_de_nome where escondido_id in (select id from guardas);
+delete from privado.conteudo_escondido where id in (select id from guardas);
+delete from privado.equipe_registro where ocorrencia_id in (select id from casos);
+delete from privado.denuncia_detalhe where ocorrencia_id in (select id from casos);
+delete from public.ocorrencia where id in (select id from casos);
+delete from pgmq.q_email where msg_id > $email_antes;
+delete from privado.alerta_emitido where codigo not in ($alertas_antes);
+delete from privado.conta_equipe where usuario_id = '$EQUIPE';
+delete from public.profissional where usuario_id in ($PESSOAS);
+delete from public.usuario where id in ($PESSOAS);
+update privado.denuncia_urgente_chave set ligada = '${chave_antes:-f}';
+commit;
+SQL
+  rm -rf "$TMP"
+}
+trap limpar EXIT
+
+psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select x.id::uuid, 'profissional', 'Pessoa Sintética', 'corrida-nome-$RUN-' || x.n || '@frila.test', '1990-01-01', '2026-11-13', now()
+  from (values ('$ALVO', 1), ('$QUEM', 2), ('$EQUIPE', 3)) x (id, n);
+insert into public.profissional (id, usuario_id, ponto_base)
+select id, id, 'POINT(-47.8822 -15.7852)' from public.usuario where id in ('$ALVO', '$QUEM');
+insert into privado.conta_equipe (usuario_id) values ('$EQUIPE');
+update privado.denuncia_urgente_chave set ligada = true;
+select set_config('request.jwt.claims', '{"sub":"$QUEM","role":"authenticated"}', false) is null;
+set role authenticated;
+select public.denunciar(alvo_tipo => 'profissional', alvo_id => '$ALVO', motivo => 'violencia_mulher', relato => 'Relato sintético da corrida',
+  chave => gen_random_uuid(), conteudo => 'nome', parece_menor => 'nao', papel => 'outra_pessoa');
+SQL
+caso=$(psql -c "select id from public.ocorrencia where autor_id = '$QUEM' and tipo = 'denuncia'" </dev/null)
+
+# Nome trocado, nome novo gravado no meio e devolvido: o original fica na guarda, sem nada que o segure.
+preparar() {
+  psql >/dev/null <<SQL || { echo "não preparei a rodada" >&2; exit 1; }
+delete from privado.contestacao_da_retirada where escondido_id in (select id from privado.conteudo_escondido where referencia = '$ALVO');
+delete from privado.conteudo_escondido where referencia = '$ALVO';
+update public.usuario set nome = 'Pessoa Sintética' where id = '$ALVO';
+select privado.operacao_trocar_nome('$caso', '$EQUIPE', 'trocar', 'motivo sintético');
+update public.usuario set nome = 'Nome Novo Sintético' where id = '$ALVO';
+select privado.operacao_trocar_nome('$caso', '$EQUIPE', 'devolver', 'motivo sintético');
+SQL
+}
+CONTESTAR="select privado.operacao_marcar_contestacao('$caso', 'em_analise', 'contestação sintética', '$EQUIPE')"
+LIMPAR="select privado.apagar_conteudo_retirado_vencido()"
+original() { psql -c "select coalesce(original ->> 'nome', 'apagado') from privado.conteudo_escondido where referencia = '$ALVO'" </dev/null; }
+
+# A primeira conexão faz o seu passo e segura a transação; a segunda só entra quando a primeira já está no pg_sleep.
+corrida() {  # corrida <primeiro> <segundo>
+  preparar
+  psql > "$TMP/primeiro" 2>&1 <<SQL &
+set application_name = 'corrida-nome-$RUN';
+begin;
+$1;
+select pg_sleep($SEGURA_S);
+commit;
+SQL
+  outra=$!
+  dormindo=0
+  for _ in $(seq 1 50); do
+    dormindo=$(psql -c "select count(*) from pg_stat_activity where application_name = 'corrida-nome-$RUN' and wait_event = 'PgSleep'" </dev/null)
+    [ "$dormindo" = 1 ] && break
+    sleep 0.1
+  done
+  [ "$dormindo" = 1 ] || { echo "✗ não medi: a primeira conexão não chegou a segurar a linha" >&2; cat "$TMP/primeiro" >&2; exit 2; }
+  segundo=$(psql -c "$2" </dev/null 2>&1)
+  wait "$outra" || { echo "  ✗ a primeira conexão falhou" >&2; cat "$TMP/primeiro" >&2; falha=1; }
+}
+
+echo "▸ A. contestação primeiro"
+corrida "$CONTESTAR" "$LIMPAR"
+psql -c "$LIMPAR" </dev/null >/dev/null   # a rodada seguinte, já com a contestação à vista
+exigir "$(original)" "Pessoa Sintética" "o original fica"
+
+echo "▸ B. limpeza primeiro"
+corrida "$LIMPAR" "$CONTESTAR"
+exigir "$(grep -c 'sem_retirada_para_contestar' <<<"$segundo")" 1 "a contestação é recusada"
+exigir "$(original)" apagado "o original saiu"
+
+[ "$falha" = 0 ] && echo "✓ corrida do nome: limpeza e contestação" || echo "✗ a corrida falhou" >&2
+exit "$falha"
