@@ -335,7 +335,7 @@ recusa_do_banco() {
     denuncia_confirmada/*) porque='a equipe agiu por causa desta denúncia (retirou o conteúdo, ocultou ou anulou a falta): ela se confirmou.' ;;
     denuncia_aberta/*) porque='a denúncia ainda está aberta: isto só vale depois de encerrada.' ;;
     */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
-    conteudo_em_denuncia/*) porque='o texto está fora do ar por uma denúncia ainda sem decisão: decida a denúncia primeiro.' ;;
+    conteudo_em_denuncia/*) porque='há uma denúncia ainda sem decisão ligada a este conteúdo: ele não volta ao ar antes dela.' ;;
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
     casa_com_equipe/*) porque='o estabelecimento tem gente na equipe: não há o que conferir.' ;;
     justificativa_insuficiente/*) porque='escreva a justificativa com 10 letras ou mais.' ;;
