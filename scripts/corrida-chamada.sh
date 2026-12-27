@@ -70,6 +70,8 @@
 #      separação primeiro, b: o aceite primeiro), dez rodadas: nenhum 40P01, a chamada aceita e o recado fora do ar.
 #  32. Seis denúncias ao mesmo tempo em vagas diferentes de uma escala de dez, todas cópias umas das outras, soltas juntas
 #      por uma terceira conexão: nenhum 40P01, as dez fora do ar e um registro por texto guardado.
+#  35. Denúncia comum da foto no ar enquanto outra foto entra no lugar (conclusão automática e decisão de pessoa): a troca
+#      termina, a denúncia é registrada sem 40P01, e duas conclusões da mesma foto continuam uma esperando a outra.
 #  34. Duas denúncias ao mesmo tempo em vagas do mesmo evento, com o mesmo endereço e textos diferentes, soltas juntas por uma
 #      terceira conexão: nenhum 40P01, e as três vagas do endereço ficam sem ele.
 #  33. Separar a denúncia de uma vaga espera também a republicação dela com o mesmo texto: com uma terceira conexão
@@ -2208,5 +2210,77 @@ delete from public.evento where id = '$evento';
 SQL
 done
 [ "$erros" = 0 ] && ok "em $RODADAS de $RODADAS rodadas, as duas denúncias terminam sem 40P01 e as três vagas ficam sem o endereço"
+
+# ── 35. A denúncia de uma foto e a troca dela ────────────────────────────────
+echo "▸ 35. denúncia comum da foto no ar enquanto outra foto entra no lugar"
+erros=0
+m=790
+montar_mundo "$m"
+prof1=$(id "$m" 2); prof2=$(id "$m" 3); perfil=$(prof_id "$prof1")
+for caminho in concluir publicar; do
+  velha=$(id "$m" 60); nova=$(id "$m" 61); n="cc-$RUN-$m-$caminho"
+  revisao=""
+  if [ "$caminho" = concluir ]; then troca="select privado.concluir_foto(-1, '$nova', true)"
+  else
+    troca="select privado.publicar_foto_decidida('$nova')"
+    revisao="insert into privado.revisao_de_foto (midia_id, usuario_id, origem, pedida_em, decisao, motivo, decidida_por, decidida_em)
+             values ('$nova', '$prof1', 'suporte', now(), 'aprovada', 'sem_problema', '$prof2', now());"
+  fi
+  psql >/dev/null <<SQL
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values
+  ('$velha', '$prof1', 'profissional', 'foto_perfil', 'perfil/$velha.jpg', 'image/jpeg', 1000, 'aprovada'),
+  ('$nova',  '$prof1', 'profissional', 'foto_perfil', 'perfil/$nova.jpg',  'image/jpeg', 1000, 'em_analise');
+$revisao
+SQL
+  # A troca pega a trava do dono; a denúncia chega, referencia a foto velha e espera; só então a troca mexe nela.
+  ( psql <<SQL > "$TMP/$n-troca" 2>&1
+set application_name = '$n-troca';
+begin;
+select privado.travar_dono_da_foto('$prof1');
+select pg_sleep(2);
+$troca;
+commit;
+SQL
+  ) &
+  aguardar "$n-troca" segurando || { falhou "35 $caminho: não segurei a trava do dono"; soltar "$n-%"; }
+  lado_nomeado "$n-denuncia" "$prof2" "select public.denunciar(alvo_tipo => 'profissional', alvo_id => '$perfil', motivo => 'outro', relato => 'Relato sintético', chave => gen_random_uuid(), midia_id => '$velha')"
+  aguardar "$n-denuncia" travado || falhou "35 $caminho: a denúncia não esperou a troca"
+  wait
+  denuncia=$(resultado "$TMP/$n-denuncia"); saiu=$(grep -E '^(publicada|mudou|espera|.*ERROR.*)' "$TMP/$n-troca" | head -1)
+  estados=$(psql -c "select string_agg(estado::text, ',' order by id) from privado.midia where id in ('$velha', '$nova');")
+  [ "$denuncia" = ok ] && [ "$saiu" = publicada ] && [ "$estados" = "removida,aprovada" ] \
+    || { falhou "35 $caminho: denúncia '$denuncia', troca '$saiu', fotos '$estados'"; erros=$((erros + 1)); }
+
+  # Duas conclusões da mesma foto: a segunda espera a primeira e não publica de novo.
+  psql >/dev/null -c "update privado.midia set estado = 'em_analise' where id = '$nova';" \
+    -c "update privado.revisao_de_foto set publicada_em = null, encerrada_em = null where midia_id = '$nova';"
+  ( psql <<SQL > "$TMP/$n-um" 2>&1
+set application_name = '$n-um';
+begin;
+$troca;
+select pg_sleep(2);
+commit;
+SQL
+  ) &
+  aguardar "$n-um" segurando || { falhou "35 $caminho: a primeira conclusão não segurou"; soltar "$n-%"; }
+  lado_nomeado "$n-dois" "" "$troca"
+  aguardar "$n-dois" travado || { falhou "35 $caminho: a segunda conclusão não esperou"; erros=$((erros + 1)); }
+  wait
+  [ "$(resultado "$TMP/$n-dois")" = ok ] && [ "$(psql -c "select estado from privado.midia where id = '$nova';")" = aprovada ] \
+    || { falhou "35 $caminho: a segunda conclusão '$(resultado "$TMP/$n-dois")'"; erros=$((erros + 1)); }
+
+  psql >/dev/null <<SQL
+set session_replication_role = 'replica';
+create temp table denuncias as select id from public.ocorrencia where midia_id in ('$velha', '$nova');
+delete from pgmq.q_email where message ->> 'ocorrencia_id' in (select id::text from denuncias);
+delete from privado.denuncia_detalhe where ocorrencia_id in (select id from denuncias);
+delete from public.ocorrencia where id in (select id from denuncias);
+delete from pgmq.q_moderacao_midia where message ->> 'midia_id' in ('$velha', '$nova');
+delete from privado.revisao_de_foto where midia_id in ('$velha', '$nova');
+delete from privado.decisao_da_foto where midia_id in ('$velha', '$nova');
+delete from privado.midia where id in ('$velha', '$nova');
+SQL
+done
+[ "$erros" = 0 ] && ok "nos dois caminhos, a troca termina, a denúncia é registrada sem 40P01 e a segunda conclusão espera"
 
 exit "$falha"
