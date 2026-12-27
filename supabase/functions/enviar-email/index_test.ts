@@ -2625,6 +2625,21 @@ Deno.test("alerta: o teto de recibos cheio diz o que muda para quem avisa", () =
   assert(!alertaParaEquipe("avisos_sem_conta", 30).texto.includes(frase));
 });
 
+Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no texto", () => {
+  const prazo = alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "14/02 09:00" });
+  assertStringIncludes(prazo.texto, "Caso separado esperando decisão. Prazo: 14/02 09:00.");
+  const comunicar = alertaParaEquipe("caso_separado_comunicar_0123abcd", undefined, null, { prazo: "14/02 09:00" });
+  assertStringIncludes(comunicar.texto, "Caso separado esperando comunicação. Prazo: 14/02 09:00.");
+  const semMarca = alertaParaEquipe("caso_separado_sem_marca", 2);
+  assertStringIncludes(semMarca.texto, "Há caso separado sem marca. Uma pessoa precisa olhar.");
+  const baixado = alertaParaEquipe("caso_separado_baixado_0123abcd", 1);
+  assertStringIncludes(baixado.texto, "Caso separado: a marca de indício foi baixada. Confira.");
+  const falhou = alertaParaEquipe("caso_separado_guarda_falhou", 1);
+  assertStringIncludes(falhou.texto, "A guarda do caso separado falhou na rotina. Olhe hoje.");
+  for (const m of [prazo, comunicar, semMarca, baixado, falhou]) assert(!/crian|adolescente|menor/i.test(m.assunto + m.texto), m.texto);
+  assert(!alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "texto livre" }).texto.includes("Prazo:"));
+});
+
 Deno.test("alerta: o junto diz quantos, quantos no ar e o prazo mais próximo, e não aceita texto livre", () => {
   const texto = (detalhes: Record<string, unknown>) => alertaParaEquipe("avisos_sem_conta", 5, null, detalhes).texto;
   const cheio = texto({ valor: 5, no_ar: 2, prazo: "11/02 14:00" });

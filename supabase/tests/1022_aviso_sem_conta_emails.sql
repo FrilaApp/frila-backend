@@ -1,13 +1,13 @@
 -- 1022_aviso_sem_conta_emails.sql
 --
--- Os e-mails do aviso de quem não tem conta, os prazos de guarda dele (20261225365000) e a equipe dizendo o perfil (20261225368000).
---   Conta 3: operação da equipe. 11 a 24: profissionais, um por conteúdo, cada um com a sua foto.
+-- Os e-mails do aviso de quem não tem conta, os prazos de guarda dele (20261225365000) e a equipe dizendo o perfil (20261225368000 e 20261225369000).
+--   Conta 3: operação da equipe. 11 a 26: profissionais, um por conteúdo, cada um com a sua foto.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1022';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(81);
+select plan(92);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -16,7 +16,7 @@ create function pg_temp.agora(em text) returns void language sql as $$ select se
 select pg_temp.agora('2027-02-11 12:00:00');
 
 create function pg_temp.nome(n int) returns text language sql immutable as
-  $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta', 'Quilo', 'Lima', 'Mike', 'Novembro'])[n - 10] || ' Sintetico' $$;
+  $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta', 'Quilo', 'Lima', 'Mike', 'Novembro', 'Oscar', 'Papa'])[n - 10] || ' Sintetico' $$;
 create temp table aviso (k int primary key, r jsonb);
 create function pg_temp.avisar(k int, alvo int, extra jsonb default '{}', ip text default '189.6.9.9') returns text language plpgsql as $$
 declare r jsonb;
@@ -55,17 +55,17 @@ end $$;
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1022.invalid',
        now(), now(), false, false
-  from unnest(array[3] || array(select generate_series(11, 24))) n;
+  from unnest(array[3] || array(select generate_series(11, 26))) n;
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1022.invalid',
        '1990-01-01', '2026-11-13', now()
-  from unnest(array[3] || array(select generate_series(11, 24))) n;
+  from unnest(array[3] || array(select generate_series(11, 26))) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 24) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 26) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1022-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
-  from generate_series(11, 24) n;
+  from generate_series(11, 26) n;
 update privado.denuncia_urgente_chave set ligada = true;
 select privado.mudar_limite_do_aviso(100, 100, 100, 100, 100, 100, 100, pg_temp.id(3), 'valores de teste');
 -- por endereço, por origem, total por hora
@@ -288,7 +288,6 @@ select is(pg_temp.pedir(100), 'dado_ja_pedido_hoje -', 'M2: uma vez por dia');
 select is(pg_temp.pedir(102), 'caso_separado -', 'M3: nunca no caso separado');
 select pg_temp.agora('2029-03-02 12:00:00');
 select ok(pg_temp.pedir(100) like '%"pedido": true%', 'M4: no outro dia, pode');
-select is(pg_temp.dizer(102, 23), 'caso_separado -', 'M5: o caso separado não passa por aqui');
 select is(pg_temp.dizer(100, null) || ' | ' || pg_temp.dizer(100, 23, 70), 'campo_invalido usuario_id | campo_invalido usuario_id', 'M6: um perfil, nem nenhum nem dois');
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(24));
 select is(pg_temp.dizer(100, 24, null, null, 24), 'sem_permissao operador_id', 'M7: ninguém diz o próprio perfil');
@@ -302,7 +301,9 @@ select ok(pg_temp.dizer(100, 23) like '%"conteudo": "foto_perfil"%', 'M12: o per
 select ok((select a.fila = pg_temp.fila() and a.escondidos = (select count(*) from privado.conteudo_escondido) from antes a), 'M13: sem esconder e sem e-mail');
 select ok((select s.perfil_dito_por = pg_temp.id(3) and s.perfil_dito_em = privado.agora() and s.perfil_dito_motivo = 'Respondeu com o link'
                   and s.identidade not like '?|%' from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(100)), 'M14: quem, quando e por quê');
-select is(pg_temp.dizer(100, 23), 'caso_ja_tem_perfil -', 'M15: não se troca o perfil');
+-- O perfil que o servidor achou (e não escondeu, sem origem) não se troca por aqui.
+select pg_temp.avisar(108, 22, '{}', null);
+select is(pg_temp.dizer(108, 23), 'caso_ja_tem_perfil -', 'M15: o perfil achado não se troca');
 select pg_temp.decidir(100, 'retirar');
 select ok((select k.decisao = 'retirar' from privado.conteudo_escondido k where k.id = pg_temp.escondido(100))
           and (select m.estado <> 'aprovada' from privado.midia m where m.id = pg_temp.id(523)), 'M16: e a equipe retira');
@@ -330,8 +331,41 @@ select pg_temp.avisar(107, null);
 select is(pg_temp.cheios(), 'codigo,tipo,valor', 'M22: no máximo um por hora');
 select pg_temp.agora('2030-06-01 12:00:00');
 select privado.expurgar_avisos_sem_conta();
-select ok((select s.perfil_dito_motivo is null and s.perfil_dito_por is not null from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(100)),
+select ok((select s.perfil_dito_motivo is null and s.perfil_dito_historico = '[]' and s.perfil_dito_por is not null from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(100)),
           'M23: o que a equipe escreveu sai com os outros dados');
+
+-- ── N. Trocar e limpar o perfil dito; o caso separado; o conteúdo que acompanha ──
+select pg_temp.agora('2031-03-01 12:00:00');
+select pg_temp.tetos(100, 100, 1000);
+create function pg_temp.dono(k int) returns uuid language sql stable as $$ select usuario_id from public.ocorrencia where id = pg_temp.oc(k) $$;
+create function pg_temp.aviso(k int) returns privado.aviso_sem_conta language sql stable as
+  $$ select s from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(k) $$;
+select pg_temp.avisar(110, null, '{"parece_menor":"sim"}');
+create temp table antes_n as select (select count(*) from privado.conteudo_escondido) as escondidos;
+select ok(pg_temp.dizer(110, 25) like '%foto_perfil%', 'N1: o caso separado aceita o perfil');
+select ok((select a.escondidos = (select count(*) from privado.conteudo_escondido) from antes_n a), 'N2: e nada sai do ar sozinho');
+select privado.operacao_separar_denuncia(pg_temp.oc(110), 'Aviso com criança: esconder', pg_temp.id(3));
+select isnt(pg_temp.escondido(110), null::uuid, 'N3: o "separar" esconde pelo caso');
+-- O pedido de e-mail que o esconder enfileira não vira e-mail no caso separado.
+select is(privado.dados_do_email_da_decisao('conteudo_escondido', pg_temp.escondido(110)), null::jsonb, 'N3b: sem avisar quem publicou');
+select is(pg_temp.dizer(110, 26), 'conteudo_ja_escondido -', 'N4: com conteúdo escondido, o perfil não se troca');
+select pg_temp.avisar(111, null);
+create temp table original as select (pg_temp.aviso(111)).identidade as identidade;
+select is(pg_temp.dizer(111, null), 'campo_invalido usuario_id', 'N5: sem perfil dito, não há o que limpar');
+select pg_temp.dizer(111, 25);
+select pg_temp.dizer(111, 26);
+select is(pg_temp.dono(111), pg_temp.id(26), 'N6: perfil errado se troca');
+select pg_temp.dizer(111, null);
+select is(pg_temp.dono(111), null::uuid, 'N7: e se limpa');
+select ok((pg_temp.aviso(111)).identidade = (select identidade from original)
+          and jsonb_array_length((pg_temp.aviso(111)).perfil_dito_historico) = 3, 'N8: limpo, o aviso volta como chegou, com o histórico');
+select pg_temp.avisar(113, null, '{"conteudo":"nenhum"}');
+select ok(not privado.aviso_no_ar(pg_temp.oc(113)), 'N9: "não está no Frila" não conta como no ar');
+select pg_temp.dizer(113, 26, null, 'foto_perfil');
+select ok(privado.aviso_no_ar(pg_temp.oc(113)), 'N10: dito o que é, o alerta junto passa a contar');
+select pg_temp.dizer(113, null);
+select ok((pg_temp.aviso(113)).conteudo = 'nenhum'
+          and (select d.conteudo = 'nenhum' from privado.denuncia_detalhe d where d.ocorrencia_id = pg_temp.oc(113)), 'N11: limpo, o conteúdo volta');
 
 select * from finish();
 rollback;
