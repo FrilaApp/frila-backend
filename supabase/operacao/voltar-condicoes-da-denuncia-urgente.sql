@@ -40,10 +40,11 @@ begin
   execute 'alter table privado.recurso_versao_minima add constraint recurso_versao_minima_recurso ' || replace(v_check, c_check, '');
 end $recurso$;
 
+-- Todos os trechos de uma vez: no meio do caminho a função não compila.
 do $chave$
 declare
   r     record;
-  v_def text;
+  v_def text := pg_get_functiondef('privado.mudar_denuncia_urgente(boolean,text)'::regprocedure);
 begin
   for r in select * from (values
     ('v_falta text[] := privado.falta_para_ligar_denuncia_urgente();', E'v_falta text[];\n  v_antes xid;'),
@@ -62,12 +63,12 @@ begin
     ('where unica;', E'where unica and xmin = v_antes;\n  if not found then\n    raise exception ''chave_mudou'' using errcode = ''55000'',\n      hint = ''Enquanto este comando esperava, alguém ligou ou desligou, ou a limpeza rodou. Confira a chave e rode de novo se ainda for o caso.'';\n  end if;'),
     (E'perform privado.repor_preparo();\n  else\n    perform privado.zerar_reenvio();\n  end if;', E'perform privado.repor_preparo();\n  end if;')
   ) x (antes, depois) loop
-    v_def := pg_get_functiondef('privado.mudar_denuncia_urgente(boolean,text)'::regprocedure);
     if length(v_def) - length(replace(v_def, r.depois, '')) <> length(r.depois) then
       raise exception 'mudar_denuncia_urgente mudou: confira o trecho "%"', left(r.depois, 60);
     end if;
-    execute replace(v_def, r.depois, r.antes);
+    v_def := replace(v_def, r.depois, r.antes);
   end loop;
+  execute v_def;
 end $chave$;
 comment on function privado.mudar_denuncia_urgente(boolean, text) is
   'Liga ou desliga o esconder na hora da denúncia urgente. Não liga enquanto faltar condição em privado.denuncia_urgente_condicao; desliga sempre. Desligar não devolve o que já saiu do ar. Só o service_role executa.';
