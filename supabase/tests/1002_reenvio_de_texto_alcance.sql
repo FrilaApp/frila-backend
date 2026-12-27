@@ -97,9 +97,10 @@ create function pg_temp.alcance(t text) returns text language sql as $$
 $$;
 create function pg_temp.ligar() returns void language sql as
   $$ select privado.chave_do_reenvio(); select privado.mudar_denuncia_urgente(true, 'teste sintetico'); $$;
-create function pg_temp.desligar() returns void language sql as $$ select privado.mudar_denuncia_urgente(false, 'teste sintetico'); $$;
+create function pg_temp.desligar() returns void language sql as $$ select privado.mudar_denuncia_urgente(false, 'teste sintetico'); select privado.limpar_depois_de_desligar(); $$;
 
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'reenvio';
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.chave_do_reenvio() \g /dev/null
 -- Valores de teste, que não são os do servidor.
 insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20);

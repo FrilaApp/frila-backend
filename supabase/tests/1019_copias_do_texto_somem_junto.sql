@@ -162,7 +162,7 @@ select is((select e.nome || ' / ' || e.local from public.evento e where e.id = p
 select is((select count(*)::int from public.vaga v where v.id in (select pg_temp.id(n) from unnest(array[31, 32, 33, 35, 36]) n)
              and v.ponto is not null and v.regiao_administrativa = 'Plano Piloto' and v.inicio_em > now() and v.local is not null), 5,
   'A5: ponto, região e horário ficam, e o endereço nunca é nulo');
-select is((select cumprida_em is not null from privado.denuncia_urgente_condicao where codigo = 'copias'), true, 'A6: a condição fica marcada');
+select is((select bool_and(cumprida) from privado.condicoes_da_denuncia_urgente() where codigo = 'copias'), true, 'A6: a condição está cumprida');
 select is(pg_temp.tenta(format('select privado.operacao_moderar_texto(%L, %L, %L, %L)', pg_temp.id(32), 'reexibir', 'ensaio da prova', pg_temp.id(3))),
   'conteudo_em_denuncia vaga_id', 'A7: a cópia não volta pelo comando antes da decisão');
 select is((select x ->> 'texto' from jsonb_array_elements(privado.equipe_conteudo(pg_temp.oc(31)) -> 'campos') x where x ->> 'rotulo' = 'Endereço escrito'),
