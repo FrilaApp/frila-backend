@@ -1,4 +1,4 @@
--- Caso separado: o que precisa estar no servidor antes de o caso separado ir ao real.
+-- Caso separado: denúncia repetida, correção da data e avisos à equipe.
 --   * "Não comunicar" não solta caso separado do mesmo conteúdo que ninguém olhou.
 --   * Denúncia repetida sobre conteúdo já decidido se liga ao caso decidido e se encerra, sem marcar indício de novo.
 --     A de imagem íntima não se liga a caso "sem indício": é mais grave, e segue como "indício".

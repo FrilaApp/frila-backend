@@ -330,7 +330,7 @@ select ok(pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L,
 select ok(pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', (select caso from v3), 'Liberado pela equipe', pg_temp.id(3), 'ofensa'))
           like '%"separada": false%', 'I33: e o "liberar" com a regra solta');
 
--- ── Antes do real (20261225380000) ───────────────────────────────────────────
+-- ── Denúncia repetida, correção e avisos (20261225380000) ─────────────────────
 create function pg_temp.repetido(k int, c int) returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_encerrar_repetido(%L, %L, %L, %L)', pg_temp.oc(k), pg_temp.oc(c), 'Mesmo conteúdo, caso sintético', pg_temp.id(3))) $$;
 create function pg_temp.comunicar(k int) returns text language sql as
