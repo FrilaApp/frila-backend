@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1017';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(74);
+select plan(78);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -287,6 +287,24 @@ select is(pg_temp.eq('equipe_mostrar_quem_denunciou', 4, jsonb_build_object('id'
 select lives_ok(format('select privado.excluir_conta(%L)', pg_temp.id(13)), 'K1: a conta com avisos sem autor se exclui');
 select is((select count(*)::int from privado.aviso_sem_conta a join public.ocorrencia o on o.id = a.ocorrencia_id where o.usuario_id = pg_temp.id(13)) > 0,
           true, 'K2: e os avisos sobre ela continuam');
+
+-- ── L. O que a tabela recusa, mesmo por gravação direta ───────────────────────
+create temp table solta as
+with o as (
+  insert into public.ocorrencia (tipo, motivo, relato, chave_cliente, criada_em)
+  values ('denuncia', 'conteudo_intimo', 'Ocorrência sintética sem aviso', gen_random_uuid(), privado.agora()) returning id)
+select id from o;
+-- Grava um aviso na ocorrência solta, com um campo trocado.
+create function pg_temp.gravar(achados int default 0, conteudo text default 'nenhum', perfil_tipo text default null,
+                               chave uuid default gen_random_uuid()) returns text language sql as $$
+  select format('insert into privado.aviso_sem_conta (ocorrencia_id, chave, nome, email, conteudo, perfil_tipo, achados)
+                 values (%L, %L, %L, %L, %L, %L, %L)',
+                (select id from solta), chave, 'Quiteria Avisante', 'quiteria@aviso.invalid', conteudo, perfil_tipo, achados)
+$$;
+select throws_ok(pg_temp.gravar(achados => -1), '23514', null, 'L1: não há menos de zero perfis achados');
+select throws_ok(pg_temp.gravar(conteudo => 'outro'), '23514', null, 'L2: o conteúdo é um dos que o aviso conhece');
+select throws_ok(pg_temp.gravar(perfil_tipo => 'vaga'), '23514', null, 'L3: o tipo de perfil é profissional ou estabelecimento');
+select throws_ok(pg_temp.gravar(chave => pg_temp.id(9001)), '23505', null, 'L4: dois avisos não têm a mesma chave');
 
 select * from finish();
 rollback;

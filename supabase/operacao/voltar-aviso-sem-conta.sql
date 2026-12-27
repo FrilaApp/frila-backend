@@ -9,7 +9,7 @@
 -- denúncia fica. Repor o NOT NULL exigiria apagar avisos, o que a volta não faz. Sem nenhum, a coluna volta a ser obrigatória.
 -- O que fica de propósito: privado.aviso_sem_conta e as funções que passaram a tratar o autor nulo, porque os avisos recebidos
 -- continuam na fila, na decisão e na resposta.
--- Religar: grant execute on function privado.notificar_conteudo(jsonb, text) to service_role; e publicar a função de borda.
+-- Religar: supabase/operacao/religar-aviso-sem-conta.sql (repõe o que a volta tirou) e publicar a função de borda.
 --
 -- Sem BEGIN nem COMMIT aqui: quem roda abre a transação (-1), e o ensaio (scripts/ensaio-voltar-aviso-sem-conta.sh) desfaz a dele.
 
