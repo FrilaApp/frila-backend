@@ -27,7 +27,8 @@ declare
   v_casa       record;
   v_a_comecar  integer;
   v_andamento  integer;
-  v_cancelados integer := 0;
+  v_canceladas uuid[] := '{}';
+  v_cancelados integer;
   v_separado   boolean;
   v_cancela    boolean;
   v_o_que      text[] := '{}';
@@ -62,7 +63,7 @@ begin
     loop
       -- Avisa o profissional. Sem reabrir, e sem falta: quem cancela não é ele.
       if privado.cancelar_uma_posicao(v_pos.id, p_operador, c_motivo, false) is not null then
-        v_cancelados := v_cancelados + 1;
+        v_canceladas := v_canceladas || v_pos.id;
       end if;
     end loop;
 
@@ -71,9 +72,7 @@ begin
       select distinct on (g.estabelecimento_id, p.inicio_em) g.estabelecimento_id, p.id as posicao_id, p.vaga_id
         from public.posicao p
         join public.vaga g on g.id = p.vaga_id
-       where p.vaga_id = any (v_vagas) and p.inicio_em > v_agora
-         and exists (select 1 from public.ocorrencia o
-                      where o.posicao_id = p.id and o.tipo = 'cancelamento' and o.motivo = c_motivo and o.criada_em >= v_agora)
+       where p.id = any (v_canceladas)
        order by g.estabelecimento_id, p.inicio_em, p.id
     loop
       perform privado.notificar_membros(v_casa.estabelecimento_id, 'cancelamento', v_casa.posicao_id,
@@ -96,15 +95,17 @@ begin
     update public.vaga g set estado = 'cancelada' where g.id = any (v_recolhidas);
     perform set_config('frila.autor_da_exclusao', '', true);
 
-    update privado.conteudo_escondido e set turnos_cancelados = v_cancelados where e.id = p_escondido and v_cancelados > 0;
+    update privado.conteudo_escondido e set turnos_cancelados = cardinality(v_canceladas)
+     where e.id = p_escondido and cardinality(v_canceladas) > 0;
     v_a_comecar := 0;
   end if;
 
+  v_cancelados := cardinality(v_canceladas);
   if v_cancelados + v_a_comecar + v_andamento = 0 then
     return '{}'::jsonb;
   end if;
   if v_andamento > 0 then
-    v_o_que := v_o_que || 'Turno em andamento não é cancelado: fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. Depois do turno, confira se ficou falta e anule à mão.';
+    v_o_que := array_append(v_o_que, 'Turno em andamento não é cancelado: fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. Depois do turno, confira se ficou falta e anule à mão.');
   end if;
   if v_a_comecar > 0 then
     v_o_que := v_o_que || case when v_separado

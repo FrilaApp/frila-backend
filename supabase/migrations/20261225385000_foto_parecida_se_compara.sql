@@ -98,6 +98,9 @@ begin
   if v_motivo is null or length(v_motivo) < 10 then
     perform public.erro(422, 'justificativa_insuficiente');
   end if;
+  if not exists (select 1 from privado.conta_equipe c where c.usuario_id = v_op) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
   select * into v_b from privado.foto_barrada b where b.midia_id = v_midia for no key update;
   if v_b.comparada is not null then
     return jsonb_build_object('midia_id', v_midia, 'ja_estava_comparada', true, 'comparada', v_b.comparada);
