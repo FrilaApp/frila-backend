@@ -37,6 +37,10 @@ begin;
 set local session_replication_role = 'replica';
 create temp table avisos on commit drop as select a.ocorrencia_id as id from privado.aviso_sem_conta a where a.email like 'corrida-$RUN-%';
 create temp table fotos on commit drop as select id from privado.midia where dono_usuario_id::text like '$MARCA-%';
+-- O que os gatilhos gravam por conta, foto, vaga e ocorrência criadas aqui.
+delete from privado.auditoria_ciclo where entidade_id in (select id from avisos) or entidade_id::text like '$MARCA-%' or autor_id::text like '$MARCA-%';
+delete from privado.termos_aceite where usuario_id::text like '$MARCA-%';
+delete from pgmq.q_codigo_de_foto where message ->> 'midia_id' like '$MARCA-%';
 delete from pgmq.q_email where message ->> 'ocorrencia_id' in (select id::text from avisos);
 delete from pgmq.q_email where message ->> 'codigo' in (select x || left(replace(id::text, '-', ''), 8) from avisos, unnest(array['aviso_segue_no_ar_', 'aviso_um_perfil_', 'aviso_fato_novo_', 'denuncia_urgente_']) x);
 delete from privado.alerta_emitido where codigo in (select x || left(replace(id::text, '-', ''), 8) from avisos, unnest(array['aviso_segue_no_ar_', 'aviso_um_perfil_', 'aviso_fato_novo_', 'denuncia_urgente_']) x);
@@ -201,7 +205,8 @@ juntos=$(psql -c "select string_agg(juntado::text, ' ' order by juntado) from pr
 troca=$((RODADAS * 2 + 10))
 psql >/dev/null <<SQL
 update privado.denuncia_urgente_chave set ligada = true;
-update privado.aviso_sem_conta_limite set por_origem = 100000;
+-- O teto de alertas volta a ter folga: o cenário de cima o encheu.
+update privado.aviso_sem_conta_limite set por_origem = 100000, proprios_por_hora = 100000;
 update public.profissional set apresentacao = 'Texto sintético de antes' where usuario_id = '$(id "$troca")';
 SQL
 segurar "select pg_advisory_xact_lock(hashtextextended('aviso sem conta: limite', 0));" 1.4 & trava=$!
