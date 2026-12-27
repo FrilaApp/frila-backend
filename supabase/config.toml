@@ -549,3 +549,9 @@ verify_jwt = false
 [functions.equipe]
 enabled = true
 verify_jwt = false
+
+# Aviso de quem não tem conta (contrato 0.2.155). Só a chave publicável: não há token de usuário para o gateway conferir. A origem
+# vem assinada pelo Worker da web e é conferida na função, que nunca recusa por isso.
+[functions.notificar-conteudo]
+enabled = true
+verify_jwt = false
