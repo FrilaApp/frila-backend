@@ -610,7 +610,7 @@ PYTHON
 
   recusa "moderar.sh sem banco" "Diga em qual banco" ./scripts/moderar.sh
   # Comando fora das listas do moderar.sh só mostra a ajuda: chegar à recusa do banco prova que ele é reconhecido.
-  recusa "moderar.sh assumir com protocolo inválido" "campo_invalido" moderar_local assumir zzz "$OPERADOR_ID"
+  recusa "moderar.sh assumir com protocolo inválido" "não é um protocolo" moderar_local assumir zzz "$OPERADOR_ID"
   recusa "moderar.sh pendentes sem banco" "Faltou dizer o banco" ./scripts/moderar.sh pendentes
   recusa "moderar.sh com endereço no lugar do banco" "não vão na linha de comando" \
     ./scripts/moderar.sh "postgresql://postgres:senha-de-exemplo@db.exemplo.invalid:5432/postgres" pendentes
@@ -1113,6 +1113,25 @@ SQL
   linha=$(grep -F "$CASA_VAZIA_ID" <<<"$saida" || true)
   grep -qF "travada" <<<"$linha" || falhou "moderar.sh casas-sem-ninguem: não mostrou a trava" "$saida"
   echo "  ✓ documento sem ninguém: lista sem o número, conferência, troca desfeita e suspensão marcada"
+
+  # ── Teste 6h: o protocolo curto, o do e-mail e do alerta, nos comandos de denúncia ──
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, origem) values
+    ('bbbbbbbb-0000-4000-8000-000000000001', 'denuncia', '$ALVO_ID', '$ESTAB_ID', 'outro', 'relato sintetico', 'app'),
+    ('bbbbbbbb-0000-4000-8000-000000000002', 'denuncia', '$ALVO_ID', '$ESTAB_ID', 'outro', 'relato sintetico', 'app'),
+    ('cccccccc-0000-4000-8000-000000000001', 'denuncia', '$ALVO_ID', '$ESTAB_ID', 'outro', 'relato sintetico', 'app')" >/dev/null
+  das_curtas() { psql_cmd -tAc "select count(*) from public.ocorrencia where id::text ~ '^(bbbbbbbb|cccccccc)-' and resolvido_em is null"; }
+  local_por_que="motivo sintetico de teste"
+  recusa "protocolo curto de ninguém" "nenhuma denúncia" moderar_local encerrar ffffffff "$OPERADOR_ID" "$local_por_que"
+  recusa "protocolo curto de duas" "mais de uma" moderar_local encerrar bbbbbbbb "$OPERADOR_ID" "$local_por_que"
+  recusa "protocolo com 7 letras" "não é um protocolo" moderar_local encerrar ccccccc "$OPERADOR_ID" "$local_por_que"
+  recusa "segundo protocolo ambíguo" "mais de uma" moderar_local encerrar-repetido cccccccc "$OPERADOR_ID" bbbbbbbb "$local_por_que"
+  recusa "ambíguo no meio da lista" "mais de uma" moderar_local manter cccccccc,bbbbbbbb "$OPERADOR_ID" "$local_por_que"
+  [ "$(das_curtas)" = 3 ] || falhou "protocolo curto: uma recusa gravou" "abertas: $(das_curtas)"
+  saida=$(moderar_local encerrar CCCCCCCC "$OPERADOR_ID" "$local_por_que" 2>&1) || falhou "encerrar pelo protocolo curto" "$saida"
+  grep -qF "cccccccc-0000-4000-8000-000000000001" <<<"$saida" || falhou "protocolo curto: não mostrou o inteiro" "$saida"
+  [ "$(das_curtas)" = 2 ] || falhou "protocolo curto: não encerrou só o caso dele" "abertas: $(das_curtas)"
+  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id::text ~ '^(bbbbbbbb|cccccccc)-'; commit" >/dev/null
+  echo "  ✓ moderar.sh: o protocolo curto vale como o inteiro, e o que serve a duas ou a nenhuma não grava nada"
 
   # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
   MANUAL=supabase/operacao/equipe-frila.md

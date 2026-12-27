@@ -96,7 +96,7 @@ Os blocos de SQL deste manual rodam no `psql` aberto no serviço:
 psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>"
 ```
 
-**Do protocolo curto ao `ocorrencia_id`.** O assunto do e-mail traz só os 8 primeiros caracteres, e os comandos pedem o `ocorrencia_id` inteiro (é o que eles chamam de `<protocolo>`). No e-mail de denúncia à equipe, o corpo já traz o id inteiro. Nos outros, ache por aqui:
+**O protocolo curto.** Nos comandos de denúncia do `moderar.sh`, `<protocolo>` pode ser o `ocorrencia_id` inteiro ou o começo dele, com 8 letras ou mais, como vem no assunto do e-mail e no alerta. O script mostra o inteiro que usou, e recusa sem gravar nada quando o começo serve a mais de uma denúncia ou a nenhuma. O `regra`, o `tirar-do-arquivo`, o `marcar-suporte` e o SQL pedem o `ocorrencia_id` inteiro; para achá-lo:
 
 ```sql
 select o.id as ocorrencia_id, o.tipo, o.motivo, to_char(o.criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as aberta,
