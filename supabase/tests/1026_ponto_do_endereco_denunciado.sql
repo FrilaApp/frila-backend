@@ -79,6 +79,9 @@ select pg_temp.decide('retirar', 'sim');
 select is(split_part(pg_temp.ponto(), '/', 1), 'centro', 'B7: região sem centro não deixa o ponto exato');
 rollback to savepoint decidir;
 select pg_temp.decide('retirar', 'sim');
+-- O apagamento só vem com o aviso feito há 7 dias.
+select set_config('frila.agora', '2027-07-04 12:00:00+00', true);
+select privado.vigiar_contestacoes();
 select set_config('frila.agora', '2027-07-12 12:00:00+00', true);
 select privado.apagar_conteudo_retirado_vencido();
 select is((select concat_ws(' · ', (t.ponto is null)::text, (t.local is null)::text, pg_temp.ponto())

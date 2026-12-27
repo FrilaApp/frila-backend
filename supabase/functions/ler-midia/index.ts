@@ -10,6 +10,8 @@
 //      mídia, validade, teto de 120 usos, leitor ativo, foto aprovada, titular ativo, recurso
 //      ligado, casa atual, bloqueio e vínculo. Devolve o caminho da miniatura, ou nulo. Toda
 //      recusa é o mesmo 404: quem adivinha não aprende nada.
+//      Link da equipe que serviu o arquivo é anotado depois (`privado.anotar_leitura_da_equipe`): quem compara uma foto só
+//      responde depois de ela ter carregado.
 //   3. Baixa a miniatura do Storage com a credencial de serviço (só no ambiente desta função) e
 //      SERVE OS BYTES (`image/jpeg`). Sem redirecionamento: nem o caminho nem um link assinado
 //      saem, e a CDN não entra (parecer do Lince Codex, B-020). Bucket e caminho vêm do banco.
@@ -37,6 +39,8 @@ export const LIMITE_ENVIADO_BYTES = 5_242_880;
 export interface HandlerDeps {
   /** Resolve o link (e conta o uso); devolve o caminho da miniatura, ou null. Padrão: SQL em SUPABASE_DB_URL. */
   resolverLink?: (midiaId: string, token: string) => Promise<string | null>;
+  /** Anota que o arquivo de um link da equipe carregou. Padrão: SQL em SUPABASE_DB_URL. */
+  anotarLeitura?: (midiaId: string, token: string) => Promise<void>;
   fetchFn?: typeof fetch;
   supabaseUrl?: string;
   serviceRoleKey?: string;
@@ -143,6 +147,20 @@ export function resolverPadrao(deps?: HandlerDeps) {
   };
 }
 
+/** A anotação real, por SQL; exportada para o teste de integração com Postgres. */
+export function anotarPadrao(deps?: HandlerDeps) {
+  return async (midiaId: string, token: string): Promise<void> => {
+    const dbUrl = obterVariavel("SUPABASE_DB_URL", deps?.dbUrl);
+    const sql = clienteDoModulo(dbUrl);
+    try {
+      await sql`select privado.anotar_leitura_da_equipe(${midiaId}::uuid, ${token})`;
+    } catch (err) {
+      descartarCliente(dbUrl, sql);
+      throw err;
+    }
+  };
+}
+
 export async function handler(req: Request, deps?: HandlerDeps): Promise<Response> {
   const registrar = deps?.registrar ?? registrarPadrao;
 
@@ -224,6 +242,12 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
       return resposta(404, "nao_encontrado");
     }
     corpo = limpo.sanitizado;
+    // Sem a anotação a foto sai do mesmo jeito; quem compara abre de novo.
+    try {
+      await (deps?.anotarLeitura ?? anotarPadrao(deps))(midiaId, token);
+    } catch (_err) {
+      registrar({ evento: "ler_midia_anotacao_falhou", midia_id: midiaId });
+    }
   }
 
   registrar({ evento: "ler_midia_servida", midia_id: midiaId, bytes: corpo.byteLength });
