@@ -2,7 +2,7 @@
 --
 -- Contas de demonstração só enxergam contas de demonstração (20261225393000). Ids `10460000`, só dados sintéticos.
 begin;
-select plan(22);
+select plan(26);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10460000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -10,19 +10,20 @@ create function pg_temp.id(n int) returns uuid language sql immutable as
 -- 1, 3 e 5 são contratantes; 11, 12 e 14 são profissionais. De demonstração: 3, 5, 12 e 14.
 insert into auth.users (instance_id, id, aud, role, email, email_confirmed_at, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1046.invalid', now(), now(), now(), false, false
-  from unnest(array[1, 3, 4, 5, 11, 12, 14]) n;
+  from unnest(array[1, 3, 4, 5, 7, 8, 11, 12, 14]) n;
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em, demonstracao)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Conta Sintética',
-       'p' || n || '@t1046.invalid', '+55619990046' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now(), n in (3, 5, 12, 14)
-  from unnest(array[1, 3, 4, 5, 11, 12, 14]) n;
+       'p' || n || '@t1046.invalid', '+55619990046' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now(), n in (3, 5, 8, 12, 14)
+  from unnest(array[1, 3, 4, 5, 7, 8, 11, 12, 14]) n;
 insert into public.profissional (id, usuario_id, ponto_base)
 select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[11, 12, 14]) n;
--- 21 é a casa comum (do 1); 23 é a casa de demonstração (do 3).
+-- 21 é a casa comum (do 1); 23 é a casa de demonstração (do 3); 25 tem um membro de cada (7 e 8).
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
 select pg_temp.id(20 + n), 'Casa Sintética 1046', '999999999999' || lpad(n::text, 2, '0'), 'food_service', 'Rua Sintética 1046',
-       'POINT(-47.8822 -15.7942)', 'Plano Piloto' from unnest(array[1, 3]) n;
+       'POINT(-47.8822 -15.7942)', 'Plano Piloto' from unnest(array[1, 3, 5]) n;
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel)
-values (pg_temp.id(1), pg_temp.id(21), 'administrador'), (pg_temp.id(3), pg_temp.id(23), 'administrador');
+values (pg_temp.id(1), pg_temp.id(21), 'administrador'), (pg_temp.id(3), pg_temp.id(23), 'administrador'),
+       (pg_temp.id(7), pg_temp.id(25), 'administrador'), (pg_temp.id(8), pg_temp.id(25), 'operador');
 
 create function pg_temp.como(conta int) returns void language plpgsql as $$
 begin
@@ -102,6 +103,14 @@ select throws_like($$ select pg_temp.denuncia(11, 'profissional', 112) $$, '%nao
   'C6: conta comum não denuncia profissional de demonstração');
 reset role;
 select throws_like($$ select pg_temp.denuncia(11, 'estabelecimento', 23) $$, '%nao_encontrado%', 'C7: nem estabelecimento de demonstração');
+reset role;
+
+-- ── E. Estabelecimento com membro dos dois tipos ─────────────────────────────
+select ok(pg_temp.perfil(11, 25) is not null, 'E1: com um membro de fora, o estabelecimento abre para quem é de fora');
+select ok(pg_temp.denuncia(11, 'estabelecimento', 25) ? 'ocorrencia_id', 'E2: e pode ser denunciado');
+select throws_like($$ select pg_temp.perfil(12, 25) $$, '%nao_encontrado%', 'E3: demonstração não o abre');
+reset role;
+select throws_like($$ select pg_temp.denuncia(14, 'estabelecimento', 25) $$, '%nao_encontrado%', 'E4: nem o denuncia');
 reset role;
 
 -- ── D. Permissões ────────────────────────────────────────────────────────────

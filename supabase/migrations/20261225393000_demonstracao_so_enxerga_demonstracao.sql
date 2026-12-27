@@ -1,5 +1,6 @@
 -- Contas de demonstração só enxergam contas de demonstração: a regra de privado.mesma_populacao passa a valer também no
--- perfil, no aceite de convite de membro e na denúncia. A população de um estabelecimento é a dos membros dele.
+-- perfil, no aceite de convite de membro e na denúncia. Um estabelecimento é de demonstração só quando todos os membros são; com um membro de fora, ou sem
+-- membro nenhum, não é.
 --
 -- Volta: supabase/operacao/voltar-demonstracao-so-enxerga-demonstracao.sql.
 
@@ -7,7 +8,7 @@ select set_config('lock_timeout', '2s', true);
 
 create function privado.casa_da_mesma_populacao(p_estabelecimento uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
-  select coalesce((select bool_or(u.demonstracao) from public.membro_estabelecimento m join public.usuario u on u.id = m.usuario_id
+  select coalesce((select bool_and(u.demonstracao) from public.membro_estabelecimento m join public.usuario u on u.id = m.usuario_id
                     where m.estabelecimento_id = p_estabelecimento), false)
        = privado.conta_de_demonstracao()
 $$;
