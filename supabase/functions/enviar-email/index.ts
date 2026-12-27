@@ -67,6 +67,7 @@ const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
   decisao_conteudo: "escondido_id",
   decisao_denuncia: "ocorrencia_id",
   ma_fe: "ocorrencia_id",
+  pedido_de_dado: "ocorrencia_id",
 };
 
 export interface SqlClient {
@@ -74,7 +75,7 @@ export interface SqlClient {
   emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
   registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
   // Nulo: nada a enviar. `aguardar`: o primeiro aviso ainda está a caminho.
-  dadosDaDecisao: (tipo: string, id: string) => Promise<DadosDaDecisao | { aguardar: true } | null>;
+  dadosDaDecisao: (tipo: string, id: string) => Promise<DadosDaDecisao | { aguardar: true } | { ja_enviada: true } | null>;
   registrarDecisaoEnviada: (tipo: string, id: string) => Promise<void>;
   // Diz ao banco que esta versão sabe mandar as decisões: é uma das condições para ligar a denúncia urgente.
   confirmarDecisoes: () => Promise<void>;
@@ -435,6 +436,12 @@ async function processarDecisao(
       : await arquivar("teto_de_leituras_excedido");
   }
 
+  // Outro aviso do mesmo conteúdo já levou a decisão a este endereço hoje: este fica como avisado, sem e-mail repetido.
+  if ("ja_enviada" in dados) {
+    await sql.registrarDecisaoEnviada(tipo, id);
+    return await arquivar("ja_avisado");
+  }
+
   const modelo = decisaoSobreConteudo(dados);
   if (!modelo) return await arquivar("modelo_incompleto", "modelo_incompleto");
   if (!validarDestinatario(dados.para) || !validarDestinatario(responderPara) || !validarTextoCabecalhoSmtp(modelo.assunto)) {
@@ -480,6 +487,9 @@ async function processarOcorrencia(
   if (dados.autor_pendente && dados.autor_email) {
     destinos.push({ destino: "autor", para: dados.autor_email });
   }
+
+  // A quem não tem conta o recibo sai antes: a hora dele não muda conforme a equipe também receba este caso, ou não.
+  if (dados.sem_conta) destinos.reverse();
 
   if (destinos.length === 0) {
     await sql.concluir(pedido.msg_id);

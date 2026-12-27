@@ -223,7 +223,7 @@ update privado.denuncia_urgente_chave set ligada = true;
 select ok((select count(*) from privado.moderacao_pendente() m where m.ocorrencia_id in (pg_temp.oc(1), pg_temp.oc(2))) = 2,
           'G1: a fila mostra o aviso achado e o não achado');
 select is((select (d ->> 'autor_pendente') || ' ' || coalesce(d ->> 'autor_email', 'sem') || ' ' || (d ->> 'equipe_pendente')
-             from privado.dados_do_email(pg_temp.oc(2)) d), 'false sem true', 'G2: o e-mail da equipe sai, sem autor');
+             from privado.dados_do_email(pg_temp.oc(2)) d), 'true quiteria@aviso.invalid true', 'G2: o e-mail da equipe sai, e o de quem avisou vai ao endereço do aviso');
 select is((select d ->> 'equipe_pendente' from privado.dados_do_email(pg_temp.oc(1)) d), 'false', 'G2a: o que já saiu do ar não tem e-mail próprio');
 select ok((select privado.meus_dados_sem_documento(pg_temp.id(13))::text !~* 'quiteria|aviso\.invalid'),
           'G3: o arquivo de dados de quem foi denunciado não traz quem avisou');

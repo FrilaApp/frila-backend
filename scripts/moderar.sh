@@ -19,6 +19,7 @@
 #   ./scripts/moderar.sh <banco> classificar    <retirada> <operador> <regra|termos|fora>
 #   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh <banco> pedir-dado     <protocolo do aviso sem conta> <operador>
 #   ./scripts/moderar.sh <banco> a-responder
 #   ./scripts/moderar.sh <banco> respondida     <protocolo da denúncia> <operador> <F1|F2|F3|automatico_a_mao|sem_resposta_conta_excluida>
 #   ./scripts/moderar.sh <banco> retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -154,7 +155,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
-MUDAM=' ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
+MUDAM=' pedir-dado ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -600,6 +601,13 @@ SQL
         echo "Não há como refazer o texto: o banco tem este aviso como registrado, sem a data do envio. Confira se ele saiu."
       fi
     done
+    ;;
+
+  pedir-dado)
+    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" <<'SQL'
+select privado.operacao_pedir_dado_do_aviso(:'denuncia'::uuid, :'operador'::uuid) as r \gset
+select '=> pedido do dado na fila de e-mail. O caso continua aberto, com o mesmo prazo.';
+SQL
     ;;
 
   respondida)

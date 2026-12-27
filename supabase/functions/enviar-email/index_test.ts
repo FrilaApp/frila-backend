@@ -878,7 +878,7 @@ Deno.test("denúncia com prazo em lei: categoria, horas certas e o que saiu do a
         (c.oculto
           ? "O conteúdo já saiu do ar, e uma pessoa da equipe decide em até 24 horas."
           : `A equipe já foi avisada e responde em até ${c.horas} horas.`) +
-        " Não contamos a quem publicou quem fez a denúncia.",
+        " Não contamos a quem publicou quem fez a denúncia. Para saber do caso, responda a este e-mail, sem mandar a imagem.",
     );
     assertStringIncludes(autor.texto, "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.");
     for (const m of [equipe, autor]) {
@@ -2261,7 +2261,7 @@ Deno.test("aviso social descarta erros brutos no relatório, na sonda e nos logs
 
 const ESCONDIDO = "7a2a1b9c-1111-4000-8000-000000000009";
 const FIM = "\n\nEquipe Frila\nfrilabr.com";
-const REGRA_INTIMO = "proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização";
+const REGRA_INTIMO = "proíbem publicar nudez, conteúdo sexual e imagem de outra pessoa sem autorização";
 const REGRA_VIOLENCIA = "proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa";
 
 Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => {
@@ -2274,18 +2274,18 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
     [
       { modelo: "escondido", para, conteudo: "foto_perfil", regra: "conteudo_intimo" },
       EM_ANALISE,
-      `Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_INTIMO}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste aqui: suporte@frilabr.com. Até lá, uma foto nova também não aparece.`,
+      `Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_INTIMO}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas. Até lá, uma foto nova também não aparece.`,
     ],
     [
       // 22h de 12/01 em Brasília: a data é a de quem lê.
       { modelo: "escondido", para, conteudo: "texto_vaga", regra: "violencia_mulher", inicio_em: "2027-01-13T01:00:00+00:00" },
       EM_ANALISE,
-      `Escondemos o texto da sua vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste aqui: suporte@frilabr.com.`,
+      `Escondemos o texto da sua vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas.`,
     ],
     [
       { modelo: "retirado", para, conteudo: "foto_perfil", regra: "conteudo_intimo", motivo },
       DECISAO,
-      `A equipe analisou e retirou do ar a sua foto de perfil. Motivo: ${motivo}. Regra: ${REGRA_INTIMO}. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+      `A equipe analisou e retirou do ar a sua foto de perfil. Motivo: ${motivo}. Pelas Regras da Comunidade, é proibido publicar nudez, conteúdo sexual e imagem de outra pessoa sem autorização. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
     ],
     [
       { modelo: "voltou", para, conteudo: "texto_perfil", regra: "violencia_mulher" },
@@ -2305,17 +2305,17 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
     [
       { modelo: "denuncia_retirado", para, protocolo: OCORRENCIA, motivo },
       PROTOCOLO,
-      `A equipe analisou a denúncia de protocolo 3F2A1B9C e retirou o conteúdo do ar. Motivo: ${motivo}. Se você discorda de algo nesta decisão, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+      `A equipe analisou a denúncia de protocolo 3F2A1B9C e retirou o conteúdo do ar. Motivo: ${motivo}. Se você discorda de algo nesta decisão, conteste em até 5 dias úteis, respondendo a este e-mail.`,
     ],
     [
       { modelo: "denuncia_mantido", para, protocolo: OCORRENCIA, motivo },
       PROTOCOLO,
-      `A equipe analisou a denúncia de protocolo 3F2A1B9C e manteve o conteúdo no ar. Motivo: ${motivo}. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+      `A equipe analisou a denúncia de protocolo 3F2A1B9C e manteve o conteúdo no ar. Motivo: ${motivo}. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
     ],
     [
       { modelo: "denuncia_apagado", para, protocolo: OCORRENCIA, motivo },
       PROTOCOLO,
-      `A equipe terminou a análise do protocolo 3F2A1B9C e não encontrou descumprimento das Regras da Comunidade. Motivo: ${motivo}. O conteúdo que você apontou não está mais no Frila. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+      `A equipe terminou a análise do protocolo 3F2A1B9C e não encontrou descumprimento das Regras da Comunidade. Motivo: ${motivo}. O conteúdo que você apontou não está mais no Frila. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
     ],
     [
       { modelo: "denuncia_fora", para, protocolo: OCORRENCIA },
@@ -2337,10 +2337,10 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
     assertEquals(decisaoSobreConteudo(d), { assunto, texto: `${abertura}\n\n${corpo}${FIM}` }, d.modelo);
   }
 
-  assertEquals(avisoSemIdentificacao(OCORRENCIA, "frilabr.com/exemplo"), {
+  assertEquals(avisoSemIdentificacao(OCORRENCIA), {
     assunto: "Falta um dado no seu aviso, protocolo 3F2A1B9C",
     texto:
-      `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C, mas ainda não conseguimos saber qual é o conteúdo. Diga o nome como aparece no Frila, a região ou o link em frilabr.com/exemplo. Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`,
+      `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C, mas ele ainda não permite identificar o conteúdo. Responda a este e-mail, sem mandar a imagem, com o link ou mais detalhes: em que parte do Frila você viu, quando e qual é o conteúdo. Assim que ele for identificado, começa a contar o prazo para sair do ar ou para explicarmos a decisão. Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`,
   });
 });
 
@@ -2351,11 +2351,11 @@ Deno.test("caso separado: quem denunciou recebe só o recibo, em qualquer motivo
       assunto: "Recebemos o seu aviso, protocolo 3F2A1B9C",
       texto: `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C. Uma pessoa da equipe vai olhar com prioridade. Guarde este número.${FIM}`,
     });
-    assertStringIncludes(denunciaParaEquipe(d).texto, "Chame agora o Jurídico e o Cauê.");
+    assertStringIncludes(denunciaParaEquipe(d).texto, "Chame agora o Jurídico e um dos sócios.");
   }
   assertStringIncludes(denunciaParaEquipe(dados({ aviso_segurado: true })).texto, "Quem publicou ainda não foi avisado");
   assert(!denunciaParaEquipe(dados()).texto.includes("Jurídico"));
-  assertStringIncludes(alertaParaEquipe("caso_separado_3f2a1b9c", 1).texto, "Chame agora o Jurídico e o Cauê.");
+  assertStringIncludes(alertaParaEquipe("caso_separado_3f2a1b9c", 1).texto, "Chame agora o Jurídico e um dos sócios.");
   assert(!alertaParaEquipe("moderacao_vencida", 1).texto.includes("Jurídico"));
 });
 
@@ -2371,7 +2371,7 @@ Deno.test("foto por motivo comum: os mesmos e-mails, e o primeiro aviso é um te
       assunto: "Um conteúdo seu está em análise no Frila",
       texto: `${ABERTURA_PUBLICOU}
 
-Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se ela está de acordo com as Regras da Comunidade. Ainda não há decisão. Em foto, as Regras proíbem, por exemplo, ofensa, discriminação, nudez, conteúdo sexual, violência e imagem de outra pessoa sem autorização: https://frilabr.com/comunidade. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Até lá, uma foto nova também não aparece. Se você discorda, conteste aqui: suporte@frilabr.com.${FIM}`,
+Escondemos a sua foto de perfil no Frila, de forma automática e provisória, enquanto a equipe analisa se ela está de acordo com as Regras da Comunidade. Ainda não há decisão. Em foto, as Regras proíbem, por exemplo, ofensa, discriminação, nudez, conteúdo sexual, violência e imagem de outra pessoa sem autorização: https://frilabr.com/comunidade. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Até lá, uma foto nova também não aparece. Se você discorda, conteste respondendo a este e-mail.${FIM}`,
     }, motivo);
     assertEquals(decisaoSobreConteudo({ modelo: "escondido", para: "x@frila.test", conteudo: "texto_vaga", regra: motivo }), null, "o texto é só da foto");
   }
@@ -2430,7 +2430,7 @@ Motivo da decisão: A foto mostra o salão vazio.
 
 Uma pessoa da equipe também vai ler o que você escreveu, em até 24 horas. Se a decisão mudar, ou se você trouxe algo novo, você recebe outro e-mail.
 
-Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.
+Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.
 
 Não contamos a quem publicou quem fez a denúncia.
 
@@ -2494,7 +2494,7 @@ Deno.test("decisão: a função diz ao banco que sabe mandar, e segue se o banco
 Deno.test("retirada: a regra é um item das Regras da Comunidade, e o banco aceita os mesmos", () => {
   for (const [regra, frase] of Object.entries(REGRAS_DA_COMUNIDADE)) {
     const m = decisaoSobreConteudo({ modelo: "retirado", para: "x@frila.test", conteudo: "foto_perfil", regra, motivo: "A foto mostra o salão" })!;
-    assertStringIncludes(m.texto, `Motivo: A foto mostra o salão. Regra: ${frase}. Se você discorda`);
+    assertStringIncludes(m.texto, `Motivo: A foto mostra o salão. Pelas Regras da Comunidade, é proibido ${frase.replace("proíbem ", "")}. Se você discorda`);
   }
   // O item das Regras publicadas em frilabr.com/comunidade, seção 1: "Publicar [...] qualquer conteúdo envolvendo crianças e adolescentes".
   assertEquals(REGRAS_DA_COMUNIDADE.crianca, "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes");
@@ -2639,4 +2639,102 @@ Deno.test("alerta: os avisos de vítima que passam do teto dizem quantos e o pra
 Deno.test("alerta: o junto diz quantos são de vítima", () => {
   const texto = alertaParaEquipe("avisos_sem_conta", 5, null, { valor: 5, no_ar: 2, vitimas: 1 }).texto;
   assert(texto.includes("De quem é a vítima ou a representa, no ar: 1."), texto);
+});
+
+Deno.test("decisão: quando uma pessoa escondeu, o primeiro aviso não diz que foi automático", () => {
+  for (const regra of ["conteudo_intimo", "outro"]) {
+    const texto = (por_pessoa?: boolean) => decisaoSobreConteudo({ modelo: "escondido", para: "x@frila.test", conteudo: "foto_perfil", regra, por_pessoa })!.texto;
+    assertStringIncludes(texto(true), "Escondemos a sua foto de perfil no Frila, de forma provisória, enquanto");
+    assert(!texto(true).includes("automática"), regra);
+    assertStringIncludes(texto(), "de forma automática e provisória");
+  }
+});
+
+
+Deno.test("alerta: o junto diz quantos são de criança e traz o roteiro do caso separado", () => {
+  for (const codigo of ["avisos_sem_conta", "avisos_de_vitimas"]) {
+    const texto = (criancas: unknown) => alertaParaEquipe(codigo, 3, null, { valor: 3, criancas }).texto;
+    assertStringIncludes(texto(2), "De criança ou adolescente: 2.");
+    assertStringIncludes(texto(2), "Este caso segue o roteiro próprio. Chame agora o Jurídico e um dos sócios.");
+    for (const nenhum of [0, undefined, "um"]) assert(!texto(nenhum).includes("Jurídico"), `${codigo} ${nenhum}`);
+  }
+});
+
+// O que o servidor achou muda estes campos; o que a pessoa escolheu, não.
+const SEM_CONTA = { motivo: "conteudo_intimo", sem_conta: { falta_dado: false, recibo: true, menor: false } };
+const RESULTADOS: Array<[string, Record<string, unknown>]> = [
+  ["achado e escondido", { alvo_tipo: "profissional", decidir_ate: "2026-09-30T14:00:00+00:00", conteudo_oculto: true }],
+  ["não existe", { alvo_tipo: null, decidir_ate: "2026-09-29T16:00:00+00:00", conteudo_oculto: false, sem_conta: { falta_dado: true, recibo: true, menor: false } }],
+  ["ambíguo", { alvo_tipo: null, conteudo_oculto: false, sem_conta: { falta_dado: true, recibo: true, menor: false } }],
+  ["já mantido antes", { alvo_tipo: "profissional", conteudo_oculto: false, mantido_antes: true, resposta_pronta: null }],
+  ["já mantido, com motivo", { mantido_antes: true, resposta_pronta: "A foto mostra o salão vazio" }],
+  ["separado pela equipe", { separada: true }],
+  ["casa com vaga", { alvo_tipo: "estabelecimento", casa_id: "c0000000-0000-4000-8000-000000000030" }],
+];
+
+Deno.test("aviso sem conta: o recibo é o mesmo e-mail, letra por letra, ache o servidor o que achar", () => {
+  for (const motivo of ["conteudo_intimo", "violencia_mulher"]) {
+    const base = denunciaParaAutor(dados({ ...SEM_CONTA, motivo }));
+    assertEquals(base.assunto, "Recebemos o seu aviso, protocolo 3F2A1B9C");
+    for (const [caso, extra] of RESULTADOS) assertEquals(denunciaParaAutor(dados({ ...SEM_CONTA, motivo, ...extra })), base, `${motivo}: ${caso}`);
+    assert(!/já saiu do ar|já tinha analisado|não conseguimos saber/.test(base.texto), base.texto);
+  }
+});
+
+Deno.test("aviso sem conta: o texto aprovado do recibo, com o prazo de cada motivo, e o da criança", () => {
+  const corpo = (prazo: string) =>
+    `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C. Por segurança, este e-mail não diz se o conteúdo foi localizado.\n\n${prazo}\n\nPara saber do caso, mandar o link ou contar outro detalhe que ajude a achar o conteúdo, responda a este e-mail, sem mandar a imagem.\n\nNão contamos a quem publicou quem fez o aviso.\n\nEm perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`;
+  assertEquals(
+    denunciaParaAutor(dados(SEM_CONTA)).texto,
+    corpo("Conteúdo íntimo publicado sem autorização sai do ar em até 2 horas, contadas do aviso que permita identificá-lo. Em até 24 horas, você recebe por e-mail a decisão ou o pedido do dado que falta."),
+  );
+  assertEquals(
+    denunciaParaAutor(dados({ ...SEM_CONTA, motivo: "violencia_mulher" })).texto,
+    corpo("Quando o aviso permite identificar o conteúdo, ele sai do ar, ou explicamos por que fica, em até 6 horas se a ilegalidade for evidente e em até 24 horas nos demais casos. Se faltar algum dado, pedimos por e-mail em até 24 horas."),
+  );
+  assertEquals(
+    denunciaParaAutor(dados({ ...SEM_CONTA, sem_conta: { recibo: true, menor: true } })).texto,
+    `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C. Uma pessoa da equipe vai olhar com prioridade. Guarde este número.${FIM}`,
+  );
+});
+
+Deno.test("aviso sem conta: a equipe lê que não localizou, que o recibo não saiu e que já houve decisão", () => {
+  const equipe = denunciaParaEquipe(dados({ ...SEM_CONTA, alvo_tipo: null, mantido_antes: true, resposta_pronta: null, sem_conta: { falta_dado: true, recibo: false } })).texto;
+  assertStringIncludes(equipe, "Um aviso de quem não tem conta foi registrado contra um perfil não localizado.");
+  assertStringIncludes(equipe, "Não deu para saber qual é o conteúdo com o que foi informado.");
+  assertStringIncludes(equipe, "O recibo por e-mail não saiu para quem avisou.");
+  assertStringIncludes(equipe, "quem denunciou ainda não recebeu resposta");
+  assert(!denunciaParaEquipe(dados(SEM_CONTA)).texto.includes("não saiu para quem avisou"));
+  assert(!denunciaParaEquipe(dados()).texto.includes("não tem conta"));
+  assertStringIncludes(alertaParaEquipe("avisos_sem_conta", 3, null, { valor: 3, sem_recibo: 2 }).texto, "Sem recibo por e-mail: 2.");
+});
+
+Deno.test("aviso sem conta: o recibo sai antes do e-mail da equipe, para a hora dele não depender do caso", async () => {
+  for (const equipe_pendente of [true, false]) {
+    const e = espiao([pedido()], dados({ ...SEM_CONTA, equipe_pendente }));
+    assertEquals((await chamar(e, sucesso)).status, 200);
+    assertEquals(e.enviados[0].assunto, "Recebemos o seu aviso, protocolo 3F2A1B9C");
+    assertEquals(e.enviados.length, equipe_pendente ? 2 : 1);
+  }
+});
+
+Deno.test("pedido do dado: só quando a equipe manda, pela fila, o T14 para quem avisou", async () => {
+  const e = espiao([pedido({ mensagem: { tipo: "pedido_de_dado", ocorrencia_id: OCORRENCIA } })]);
+  e.sql.dadosDaDecisao = (t, i) => {
+    assertEquals([t, i], ["pedido_de_dado", OCORRENCIA]);
+    return Promise.resolve({ modelo: "pedido_de_dado", para: "avisa@frila.test", protocolo: OCORRENCIA });
+  };
+  assertEquals((await (await chamar(e, sucesso, { caixaResponderPara: RESPONDER })).json()).relatorio, [{ msg_id: 1, status: "enviado" }]);
+  assertEquals(e.enviados.map((m) => [m.para, m.responderPara, m.assunto]), [["avisa@frila.test", RESPONDER, "Falta um dado no seu aviso, protocolo 3F2A1B9C"]]);
+});
+
+Deno.test("decisão já avisada ao mesmo endereço: registra e arquiva, sem segundo e-mail", async () => {
+  const e = espiao([pedido({ mensagem: { tipo: "decisao_denuncia", ocorrencia_id: OCORRENCIA } })]);
+  e.sql.dadosDaDecisao = () => Promise.resolve({ ja_enviada: true });
+  e.sql.registrarDecisaoEnviada = (t, i) => {
+    e.ordem.push(`registrar:${t}:${i}`);
+    return Promise.resolve();
+  };
+  assertEquals((await (await chamar(e, sucesso)).json()).relatorio[0].detalhe, "ja_avisado");
+  assertEquals([e.enviados.length, e.ordem], [0, [`registrar:decisao_denuncia:${OCORRENCIA}`, "concluir:1"]]);
 });
