@@ -1,12 +1,13 @@
 -- 1023_guarda_de_caso_com_menor.sql
 --
--- A marca do caso com criança ou adolescente e a espera pela decisão sobre o aviso a quem publicou (20261225370000 e 20261225370500).
+-- A marca do caso com criança ou adolescente e a espera pela decisão sobre o aviso a quem publicou (20261225370000 e 20261225370500), e a guarda dos registros de quem publicou (20261225372000).
+-- Nenhum registro de acesso é lido: só a guarda.
 --   Conta 3: operação da equipe. 11 a 18: profissionais, cada um com a sua foto. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(40);
+select plan(48);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -179,6 +180,34 @@ select ok((select s.email is null from privado.aviso_sem_conta s where s.ocorren
 select ok(not has_function_privilege('authenticated', 'privado.operacao_registrar_comunicacao(uuid, date, text, uuid)', 'execute')
           and not has_function_privilege('authenticated', 'privado.operacao_registrar_validacao(uuid, date, uuid)', 'execute'), 'G15: o app não registra');
 select is(pg_temp.validado(9, '2027-03-02'), 'sem_comunicacao_a_validar -', 'G16: validado não se valida de novo');
+
+-- ── H. A guarda dos registros de quem publicou ────────────────────────────────
+select pg_temp.agora('2028-05-01 12:00:00');
+select privado.vigiar_guarda_menor();
+create function pg_temp.guarda(conta int) returns text language sql as $$
+  select coalesce(string_agg(to_char(g.ate at time zone 'America/Sao_Paulo', 'YYYY-MM-DD'), ',' order by g.id), '-')
+    from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(conta) and g.so_registros
+$$;
+select is(pg_temp.guarda(17), '2029-05-01', 'H1: sem validação, a guarda é renovada');
+select ok((select count(*) = 1 and bool_and(g.referencia = pg_temp.oc(7)::text) from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(17)),
+          'H2: uma só, e a referência é só o protocolo');
+select is(pg_temp.guarda(16), '2027-09-03', 'H3: validado, vai até o fim da guarda do caso');
+select is(pg_temp.guarda(14), '-', 'H4: caso não separado não tem guarda');
+select pg_temp.marcar(2, 'nao_menor');
+select privado.vigiar_guarda_menor();
+select ok((select g.ate <= privado.agora() from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(12) and g.so_registros),
+          'H5: liberado o caso, a guarda acaba');
+-- A marca de uma sessão que acabou: a guarda só de registros não a segura; a pedida por autoridade, sim.
+insert into privado.registro_acesso_guarda (usuario_id, desde, ate, referencia)
+values (pg_temp.id(16), privado.agora() - interval '1 day', privado.agora() + interval '30 days', 'Ofício sintético 2');
+insert into privado.sessoes_verificadas (session_id, usuario_id, verificada_em)
+select pg_temp.id(900 + n), pg_temp.id(n), privado.agora() - interval '1 day' from unnest(array[16, 17]) n;
+select privado.apagar_marcas_de_sessao_encerrada();
+select is((select string_agg(s.usuario_id::text, ',') from privado.sessoes_verificadas s where s.usuario_id in (pg_temp.id(16), pg_temp.id(17))),
+          pg_temp.id(16)::text, 'H6: não segura sessão; a da autoridade segue segurando');
+select ok((select (length(p.prosrc) - length(replace(p.prosrc, 'where not so_registros) g', ''))) / length('where not so_registros) g') = 3
+             from pg_proc p where p.oid = 'privado.limpar_trilha_e_sessoes_auth(integer,integer)'::regprocedure), 'H7: nem a trilha de sessões');
+select ok(not has_function_privilege('authenticated', 'privado.cuidar_guarda_dos_registros()', 'execute'), 'H8: o app não chama');
 
 select * from finish();
 rollback;
