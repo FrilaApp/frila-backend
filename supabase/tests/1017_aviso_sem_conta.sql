@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1017';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(66);
+select plan(74);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -76,7 +76,10 @@ insert into public.profissional (id, usuario_id, ponto_base)
 select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[11, 12, 13, 14, 15, 16]) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1017-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
-  from unnest(array[11, 13, 14, 16]) n;
+  from unnest(array[11, 12, 13, 14, 16]) n;
+-- Só a segunda Marina atende no Lago Sul; a Joana, no Plano Piloto.
+insert into public.profissional_regiao (profissional_id, regiao_id)
+select pg_temp.id(100 + n), r.id from (values (12, 'Lago Sul'), (13, 'Plano Piloto')) v (n, nome) join public.regiao_administrativa r on r.nome = v.nome;
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
                          posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo,
                          chave_cliente, publicado_por, publicado_em, estado)
@@ -165,6 +168,29 @@ select pg_temp.avisar(13, '{"conteudo":"nenhum","perfil_nome":"Joana Prado"}');
 select is(pg_temp.achados(13) + pg_temp.alertas('denuncia_urgente_', 13) + pg_temp.alertas('aviso_um_perfil_', 13), 0::bigint,
           'C26: fora do Frila não se procura nem se alerta');
 
+-- Dois de mesmo nome: a região não desempata. Um só: a região tem de confirmar.
+select pg_temp.avisar(14, '{"perfil_nome":"Marina A.","regiao":"Lago Sul"}');
+select is(pg_temp.achados(14) || ' ' || coalesce(pg_temp.fez(14), 'nada'), '2 nada', 'C27: mesmo nome e região de uma só: ninguém é escondido');
+select is((select estado::text from privado.midia where id = pg_temp.id(512)), 'aprovada', 'C28: a foto dela fica no ar');
+select is(pg_temp.alertas('denuncia_urgente_', 14), 1::bigint, 'C29: e a equipe é avisada');
+select is((select count(*)::int from privado.perfis_do_aviso('foto_perfil', null, 'Joana Prado', 'plano piloto', null)), 1,
+          'C30: um só com o nome, e a região confirma');
+
+-- O link: só endereço nosso, de rota de vaga, inteiro. Vaga encerrada continua sendo da casa.
+create function pg_temp.pelo_link(l text) returns int language sql stable as
+  $$ select count(*)::int from privado.perfis_do_aviso('texto_vaga', null, null, null, l) $$;
+select is((select array_agg(pg_temp.pelo_link(replace(l, 'ID', pg_temp.id(32)::text)) order by i) from unnest(array[
+             'https://frilabr.com/app/v/ID', 'https://www.frilabr.com/app/vagas/ID?de=aviso', 'frilabr.com/app/painel/vagas/ID#topo',
+             '  HTTPS://FRILABR.COM:443/app/v/ID/  ']) with ordinality t (l, i)),
+          array[1, 1, 1, 1], 'C31: os endereços de vaga do Frila');
+select is((select array_agg(pg_temp.pelo_link(replace(l, 'ID', pg_temp.id(32)::text)) order by i) from unnest(array[
+             'https://frilabr.com.exemplo.invalid/app/v/ID', 'https://exemplo.invalid/https://frilabr.com/app/v/ID',
+             'https://frilabr.com@exemplo.invalid/app/v/ID', 'veja em https://frilabr.com/app/v/ID', 'http://frilabr.com/app/v/ID',
+             'https://frilabr.com/app/casa/busca/ID', 'https://frilabr.com/app/v/ID/mais', 'https://frilabr.com/v/ID', 'ID']) with ordinality t (l, i)),
+          array[0, 0, 0, 0, 0, 0, 0, 0, 0], 'C32: outro domínio, outra rota e trecho no meio de um texto não valem');
+update public.vaga set estado = 'encerrada' where id = pg_temp.id(32);
+select is(pg_temp.pelo_link('https://frilabr.com/app/v/' || pg_temp.id(32)), 1, 'C33: a vaga encerrada continua apontando a casa');
+
 -- ── D. Repetir ────────────────────────────────────────────────────────────────
 create temp table antes as select (select count(*) from public.ocorrencia) o, (select count(*) from pgmq.q_email) e;
 select is(privado.notificar_conteudo(jsonb_build_object('nome', 'Outro Nome', 'chave', pg_temp.id(9001))),
@@ -196,7 +222,12 @@ select is((select (d ->> 'autor_pendente') || ' ' || coalesce(d ->> 'autor_email
              from privado.dados_do_email(pg_temp.oc(1)) d), 'false sem true', 'G2: o e-mail da equipe sai, sem autor');
 select ok((select privado.meus_dados_sem_documento(pg_temp.id(13))::text !~* 'quiteria|aviso\.invalid'),
           'G3: o arquivo de dados de quem foi denunciado não traz quem avisou');
-select ok((select privado.meus_dados_sem_documento(pg_temp.id(13))::text ~ '"papel": *"alvo"'), 'G4: e traz a denúncia como alvo');
+select is((select (x ->> 'papel') || ' ' || coalesce(x ->> 'motivo', 'sem motivo')
+             from jsonb_array_elements(privado.meus_dados_sem_documento(pg_temp.id(13)) -> 'ocorrencias') x where x ->> 'id' = pg_temp.oc(1)::text),
+          'alvo sem motivo', 'G4: e traz este aviso, pelo id, como alvo e sem o motivo');
+
+select ok((select c.convalidated from pg_constraint c where c.conname = 'ocorrencia_sem_autor_so_em_denuncia'),
+          'G5: a regra do autor vale também para as linhas antigas');
 
 -- ── H. Decidir, sem revelar, e repetir depois de mantido ──────────────────────
 select is(pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L)', pg_temp.oc(6), 'manter',

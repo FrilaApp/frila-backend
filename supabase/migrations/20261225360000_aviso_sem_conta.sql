@@ -9,14 +9,17 @@
 --   * O conteúdo só sai do ar quando o que veio aponta para um perfil só, com o mesmo caminho de denunciar
 --     (privado.esconder_pela_denuncia). Nada é adivinhado: nome tem de ser igual, e dois achados nunca escondem.
 --   * Nenhum aviso é recusado por limite. O volume de uma mesma origem só avisa a equipe.
+--
+-- Volta: supabase/operacao/voltar-aviso-sem-conta.sql (não apaga aviso recebido).
 
 select set_config('lock_timeout', '2s', true);
 
 -- ── 1. A ocorrência sem autor, e o que a pessoa informou ──────────────────────
 
 alter table public.ocorrencia alter column autor_id drop not null;
+-- Sem conferir as linhas antigas nesta transação: a conferência vem na migração seguinte, sem segurar a tabela.
 alter table public.ocorrencia
-  add constraint ocorrencia_sem_autor_so_em_denuncia check (autor_id is not null or tipo = 'denuncia');
+  add constraint ocorrencia_sem_autor_so_em_denuncia check (autor_id is not null or tipo = 'denuncia') not valid;
 comment on column public.ocorrencia.autor_id is
   'Quem abriu. Nulo só na denúncia de quem não tem conta: quem avisou está em privado.aviso_sem_conta.';
 
@@ -43,13 +46,16 @@ comment on table privado.aviso_sem_conta is
 
 -- Uma linha por perfil que o que veio aponta. Nome igual, sem maiúscula, acento e pontuação: o inteiro ou o curto, como aparece no
 -- app. Conta suspensa entra, porque o conteúdo dela pode seguir no ar. Sem o tipo, casa e pessoa de mesmo nome são duas linhas.
+-- O nome é contado em toda a base ANTES da região: dois de mesmo nome continuam dois, e um só tem de ter a região confirmada.
+-- O link só vale inteiro, num endereço do Frila, numa rota de vaga. A vaga encerrada continua apontando a casa dela.
 create function privado.perfis_do_aviso(p_conteudo text, p_perfil_tipo text, p_perfil_nome text, p_regiao text, p_link text)
 returns table (usuario_id uuid, estabelecimento_id uuid, vaga_id uuid)
 language plpgsql stable security definer set search_path to '' as $$
 declare
   v_nome    text := nullif(privado.normalizar(p_perfil_nome), '');
   v_regiao  text := nullif(privado.normalizar(p_regiao), '');
-  v_trecho  text := substring(p_link from '/(?:v|vagas)/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})');
+  v_trecho  text := substring(btrim(p_link) from
+    '(?i)^(?:https://)?(?:www\.)?frilabr\.com(?::443)?/app/(?:v|vagas|painel/vagas)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?(?:[?#]\S*)?$');
   v_vaga    uuid;
   v_casa    uuid;
 begin
@@ -71,28 +77,29 @@ begin
     return;
   end if;
 
-  if p_perfil_tipo is distinct from 'estabelecimento' then
-    return query
-      select u.id, null::uuid, null::uuid
+  return query
+    with achado as (
+      select u.id as usuario, null::uuid as casa, null::uuid as vaga,
+             v_regiao is null or p.atende_todo_df
+             or exists (select 1 from public.profissional_regiao pr
+                          join public.regiao_administrativa r on r.id = pr.regiao_id
+                         where pr.profissional_id = p.id and privado.normalizar(r.nome) = v_regiao) as confere
         from public.profissional p
         join public.usuario u on u.id = p.usuario_id and u.estado <> 'anonimizada'
-       where (privado.normalizar(u.nome) = v_nome or privado.normalizar(privado.nome_curto(u.nome)) = v_nome)
-         and (v_regiao is null or p.atende_todo_df
-              or exists (select 1 from public.profissional_regiao pr
-                           join public.regiao_administrativa r on r.id = pr.regiao_id
-                          where pr.profissional_id = p.id and privado.normalizar(r.nome) = v_regiao));
-  end if;
-
-  if p_perfil_tipo is distinct from 'profissional' then
-    -- Com o link, só a casa da vaga: o link diz de qual casa a pessoa fala.
-    return query
-      select null::uuid, e.id, case when e.id = v_casa then v_vaga end
+       where p_perfil_tipo is distinct from 'estabelecimento'
+         and (privado.normalizar(u.nome) = v_nome or privado.normalizar(privado.nome_curto(u.nome)) = v_nome)
+      union all
+      -- Com o link, só a casa da vaga: o link diz de qual casa a pessoa fala.
+      select null::uuid, e.id, case when e.id = v_casa then v_vaga end,
+             v_regiao is null or privado.normalizar(e.regiao_administrativa) = v_regiao
         from public.estabelecimento e
-       where e.anonimizado_em is null
+       where p_perfil_tipo is distinct from 'profissional'
+         and e.anonimizado_em is null
          and privado.normalizar(e.nome) = v_nome
          and (v_casa is null or e.id = v_casa)
-         and (v_regiao is null or privado.normalizar(e.regiao_administrativa) = v_regiao);
-  end if;
+    )
+    select a.usuario, a.casa, a.vaga from achado a
+     where (select count(*) from achado) > 1 or a.confere;
 end $$;
 comment on function privado.perfis_do_aviso(text, text, text, text, text) is
   'Os perfis que o aviso de quem não tem conta aponta, por link de vaga ou por nome igual. Só lê. Quem chama esconde apenas quando vem uma linha.';
