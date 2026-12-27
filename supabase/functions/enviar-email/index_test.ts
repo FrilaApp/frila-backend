@@ -2627,3 +2627,16 @@ Deno.test("alerta: o junto diz quantos, quantos no ar e o prazo mais próximo, e
   assert(!texto({ valor: 5, no_ar: "dois", prazo: "escreva para alguem@exemplo.invalid" }).includes("@"));
 });
 
+Deno.test("alerta: os avisos de vítima que passam do teto dizem quantos e o prazo, sem texto livre", () => {
+  const texto = (detalhes: Record<string, unknown>) => alertaParaEquipe("avisos_de_vitimas", 3, null, detalhes).texto;
+  const cheio = texto({ valor: 3, prazo: "11/02 14:00" });
+  assert(cheio.includes("Há mais avisos de vítima do que cabe em um alerta para cada um."), cheio);
+  assert(cheio.includes("Avisos de vítima ou representante, com o conteúdo NO AR: 3."));
+  assert(cheio.includes("Prazo mais próximo: 11/02 14:00."));
+  assert(!texto({ valor: "três", prazo: "escreva para alguem@exemplo.invalid" }).includes("@"));
+});
+
+Deno.test("alerta: o junto diz quantos são de vítima", () => {
+  const texto = alertaParaEquipe("avisos_sem_conta", 5, null, { valor: 5, no_ar: 2, vitimas: 1 }).texto;
+  assert(texto.includes("De quem é a vítima ou a representa, no ar: 1."), texto);
+});

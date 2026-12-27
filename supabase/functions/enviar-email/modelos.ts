@@ -134,16 +134,32 @@ const SEGUE_NO_AR = "O conteúdo SEGUE NO AR: o automático não o escondeu. Uma
 const FATO_NOVO = "Fato novo em um aviso sem conta. Abra o caso agora.";
 const DEFEITO_NA_PAGINA = "Vários avisos seguidos chegaram sem a origem. Pode ser defeito na página: sem a origem, nada sai do ar sozinho.";
 
-// O alerta que junta os avisos sem conta. Só números e uma data no formato da rotina: nada de texto livre.
+// Os alertas que juntam os avisos sem conta. Só números e uma data no formato da rotina: nada de texto livre.
+const numero = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+
+function linhaDoPrazo(prazo: unknown): string[] {
+  return typeof prazo === "string" && /^\d{2}\/\d{2} \d{2}:\d{2}$/.test(prazo) ? [`Prazo mais próximo: ${prazo}.`] : [];
+}
+
 function linhasDoJunto(detalhes: Record<string, unknown>): string[] {
-  const numero = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
   const total = numero(detalhes.valor);
   const noAr = numero(detalhes.no_ar);
-  const prazo = typeof detalhes.prazo === "string" && /^\d{2}\/\d{2} \d{2}:\d{2}$/.test(detalhes.prazo) ? detalhes.prazo : null;
+  const vitimas = numero(detalhes.vitimas);
   return [
     ...(total === null ? [] : [`Avisos sem conta esperando uma pessoa: ${total}.`]),
     ...(noAr ? [`Destes, ${noAr} com o conteúdo SEGUINDO NO AR.`] : []),
-    ...(prazo ? [`Prazo mais próximo: ${prazo}.`] : []),
+    ...(vitimas ? [`De quem é a vítima ou a representa, no ar: ${vitimas}.`] : []),
+    ...linhaDoPrazo(detalhes.prazo),
+  ];
+}
+
+// Sai na hora, quando os avisos de vítima passam do que cabe em alertas próprios.
+function linhasDasVitimas(detalhes: Record<string, unknown>): string[] {
+  const total = numero(detalhes.valor);
+  return [
+    "Há mais avisos de vítima do que cabe em um alerta para cada um. Abra a fila agora.",
+    ...(total === null ? [] : [`Avisos de vítima ou representante, com o conteúdo NO AR: ${total}.`]),
+    ...linhaDoPrazo(detalhes.prazo),
   ];
 }
 
@@ -609,6 +625,7 @@ export function alertaParaEquipe(
       ...(/^aviso_fato_novo_[0-9a-f]{8}$/.test(codigo) ? [FATO_NOVO] : []),
       ...(codigo === "aviso_possivel_defeito_na_pagina" ? [DEFEITO_NA_PAGINA] : []),
       ...(codigo === "avisos_sem_conta" ? linhasDoJunto(detalhes) : []),
+      ...(codigo === "avisos_de_vitimas" ? linhasDasVitimas(detalhes) : []),
       "",
       ASSINATURA,
     ].join("\n"),

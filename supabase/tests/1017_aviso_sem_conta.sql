@@ -90,7 +90,7 @@ select pg_temp.id(v), pg_temp.id(21), (select id from public.funcao where nome =
        'Observação sintética', 'urgencia', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00', 'publicada'
   from unnest(array[31, 32]) v;
 update privado.denuncia_urgente_chave set ligada = true;
-select privado.mudar_limite_do_aviso(100, 100, 100, 100, 'teste');
+select privado.mudar_limite_do_aviso(100, 100, 100, 100, 100, 100, 100, pg_temp.id(3), 'teste');
 
 -- ── A. Quem pode ──────────────────────────────────────────────────────────────
 select is((select count(*)::int from unnest(array['privado.notificar_conteudo(jsonb,text)', 'privado.perfis_do_aviso(text,text,text,text,text)',
