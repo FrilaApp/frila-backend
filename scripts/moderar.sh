@@ -55,6 +55,7 @@
 #   ./scripts/moderar.sh <banco> foto-ver        <midia> <operador>
 #   ./scripts/moderar.sh <banco> foto-aprovar    <midia> <operador> [nota…]
 #   ./scripts/moderar.sh <banco> foto-recusar    <midia> <operador> <foto_inadequada|texto_ou_dado_pessoal|nao_e_pessoa_ou_servico> [nota…]
+#   ./scripts/moderar.sh <banco> denuncia-foto   <protocolo> <operador> <motivo…>
 #
 # Nos comandos de denúncia, <protocolo> é o inteiro ou o começo dele (8 letras ou mais), como vem no e-mail e no alerta.
 #
@@ -166,7 +167,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -739,11 +740,38 @@ SQL
     ;;
 
   validado)
-    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v em="${4:?AAAA-MM-DD}" <<'SQL'
+    # Validar apaga o original, e não tem volta: primeiro a prévia, que se desfaz. Para confirmar, o começo do protocolo.
+    validacao() { # <commit|rollback>
+      rodar -v denuncia="$denuncia" -v operador="$operador" -v em="$em" -v fim="$1" <<'SQL'
+begin;
 select privado.operacao_registrar_validacao(:'denuncia'::uuid, :'em'::date, :'operador'::uuid) as r \gset
-select '=> validação registrada. ' || case when :'r'::jsonb ? 'esperando_outro_caso' then 'Há outro caso do mesmo conteúdo sem fim: nada foi retirado nem encerrado.'
-         else 'A guarda vai até ' || to_char((:'r'::jsonb ->> 'guarda_ate')::date, 'DD/MM/YYYY') || '. Ninguém foi avisado.' end;
+-- O caso, sem nome de ninguém: é o que se confere antes de apagar.
+select '=> Protocolo ' || g.ocorrencia_id || ': '
+       || case d.conteudo when 'foto_perfil' then 'foto do perfil (é foto)' when 'texto_perfil' then 'texto do perfil (é texto)'
+            when 'texto_vaga' then 'texto de vaga (é texto)' when 'recado_chamada' then 'recado de chamada (é texto)'
+            when 'motivo_cancelamento' then 'motivo de cancelamento (é texto)' else 'conteúdo não identificado' end
+       || '. Comunicado em ' || to_char(g.comunicado_em, 'DD/MM/YYYY') || ' por: ' || g.canal
+  from privado.guarda_menor g join privado.denuncia_detalhe d on d.ocorrencia_id = g.ocorrencia_id
+ where g.ocorrencia_id = :'denuncia'::uuid;
+select '=> ' || case
+         when :'r'::jsonb ? 'esperando_outro_caso' then 'Há outro caso do mesmo conteúdo sem fim: nada sai nem é encerrado.'
+         else 'A guarda vai até ' || to_char((:'r'::jsonb ->> 'guarda_ate')::date, 'DD/MM/YYYY') || '. Ninguém é avisado.'
+       end || case
+         when (:'r'::jsonb ->> 'apaga')::boolean then ' SERÁ APAGADO, sem volta: ' || case :'r'::jsonb ->> 'o_que' when 'foto' then 'o arquivo da foto e as cópias barradas idênticas.' else 'o texto original.' end
+              || case when (:'r'::jsonb ->> 'copias_depois')::boolean then ' Cópia com revisão aberta ou com menos de 72 horas sai depois.' else '' end
+         when :'r'::jsonb ->> 'porque' = 'nao_retirado' then ' Nada se apaga: o conteúdo não foi retirado.'
+         when :'r'::jsonb ->> 'porque' is not null then ' Nada se apaga: outro caso ou uma ordem de autoridade ainda precisa do original.'
+         else '' end;
+:fim;
 SQL
+    }
+    denuncia="${2:?protocolo}" operador="${3:?operador}" em="${4:?AAAA-MM-DD}"
+    validacao rollback || exit 1
+    comeco=$(rodar -v denuncia="$denuncia" <<<"select '=> ' || left(:'denuncia'::uuid::text, 8);") || exit 1
+    printf '\nNada mudou ainda. Confira o caso acima. Para registrar a validação, digite as 8 primeiras letras do protocolo: '
+    read -r resposta || resposta=""
+    [ "$(tr '[:upper:]' '[:lower:]' <<<"$resposta")" = "$comeco" ] || { echo "Nada foi feito." >&2; exit 1; }
+    validacao commit
     ;;
 
   respondida)
@@ -759,11 +787,12 @@ SQL
   retirar|manter|fora)
     decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
     decidir() {
-      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" <<'SQL'
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" -v endereco="$endereco" <<'SQL'
+select set_config('frila.problema_no_endereco', :'endereco', false) \gset
 select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', ''), string_to_array(nullif(replace(:'campos', ' ', ''), ''), ',')));
 SQL
     }
-    publico=false regra="" campos=""
+    publico=false regra="" campos="" endereco=""
     if [ "$decisao" = retirar ]; then
       lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
       printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
@@ -775,6 +804,9 @@ SQL
       [ -n "$regra" ] || { echo "Nada foi feito: escolha um número da lista." >&2; exit 1; }
       printf 'Se for texto, quais campos não podem ser escritos de novo? Marque só o que descumpre a regra: apresentacao, onde_trabalhei, cursos, descricao_pacote, inclui, responsavel_local, traje, observacoes, evento_nome, recado ou motivo, separados por vírgula. Vazio: nenhum.\nCampos: '
       read -r campos
+      printf 'Se for texto de vaga: o problema está no endereço escrito (ofensa nele, ou a casa de uma vítima)? Na dúvida, s. (s/n) '
+      read -r no_endereco
+      case "$no_endereco" in s) endereco=sim ;; n) endereco=nao ;; esac
     fi
     if [ "$decisao" = manter ]; then
       printf 'Quem denunciar o mesmo conteúdo depois pode receber este motivo na hora. Ele cita alguém, ou algo que só esta denúncia contou? (s/n) '
@@ -962,6 +994,13 @@ SQL
     psql -qtA -v pedido="${2:?pedido}" -v quando="${3:?data e hora em que a resposta saiu}" -v operador="${4:?operador}" <<'SQL'
 select case when privado.operacao_registrar_resposta_de_foto(:'pedido'::uuid, (:'quando')::timestamp at time zone 'America/Sao_Paulo', :'operador'::uuid)
             then 'Resposta registrada.' else 'Este pedido já tinha resposta registrada: o prazo conta da primeira, e nada mudou.' end;
+SQL
+    ;;
+
+  denuncia-foto)
+    psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_ver_foto_da_denuncia(:'oc'::uuid, :'motivo', :'operador'::uuid));
 SQL
     ;;
 

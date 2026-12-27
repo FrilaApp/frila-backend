@@ -4,6 +4,8 @@
 --   Contas: 1 administra a casa 21; 2 é da casa 22; 8 e 9 são da equipe; 11 a 15 são profissionais; 31 a 60 só têm foto (a de n é 500 + n).
 -- `correio` faz o papel da Edge Function. Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-996';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
