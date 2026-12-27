@@ -1,10 +1,11 @@
 -- 1018_reexibir_confere_os_casos_da_vaga.sql
 --
--- Reexibir confere todos os casos da vaga (20261225345000): havendo caso separado ligado a ela pela vaga, pelo turno, pela
--- chamada ou pelo conteúdo, nem a vaga nem o texto voltam. Ids próprios (`e1018000`). Só dados sintéticos.
+-- Devolver e reexibir conferem todos os casos da vaga (20261225345000): havendo caso separado ligado a ela pela vaga, pelo
+-- turno, pela chamada, pelo conteúdo, pela retirada ou por vaga do mesmo evento com o mesmo texto, nem a vaga nem o texto
+-- voltam. Ids próprios (`e1018000`). Só dados sintéticos.
 begin;
 set local frila.agendador_secret = 'segredo-de-teste-1018';
-select plan(12);
+select plan(18);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('e1018000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -23,7 +24,13 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
   inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, chave_cliente, publicado_por)
 select pg_temp.id(n), pg_temp.id(30), (select id from public.funcao order by nome limit 1), now() + interval '2 days', now() + interval '2 days 6 hours',
        'Local sintético', 'POINT(-47.8822 -15.7942)', 15000, 2, false, false, false, 'Gerente sintético', 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1)
-  from unnest(array[41, 42, 43, 44, 45, 46]) n;
+  from unnest(array[41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53]) n;
+-- 48, 49 e 50 são de um mesmo evento; a 50 tem texto diferente.
+insert into public.evento (id, estabelecimento_id, nome, data, local, chave, vagas)
+values (pg_temp.id(90), pg_temp.id(30), 'Evento sintético', (now() + interval '2 days')::date, 'Local sintético', gen_random_uuid(),
+        array[pg_temp.id(48), pg_temp.id(49), pg_temp.id(50)]);
+update public.vaga set evento_id = pg_temp.id(90) where id in (pg_temp.id(48), pg_temp.id(49), pg_temp.id(50));
+update public.vaga set observacoes = 'Outra observação sintética' where id = pg_temp.id(50);
 -- Na 42 há um turno; na 43 e na 44, uma chamada.
 insert into public.posicao (id, vaga_id, estado, profissional_id, confirmado_em, inicio_em, fim_em)
 select pg_temp.id(52), v.id, 'confirmada', pg_temp.id(102), now(), v.inicio_em, v.fim_em from public.vaga v where v.id = pg_temp.id(42);
@@ -49,10 +56,10 @@ create function pg_temp.reexibe(vaga int) returns text language sql as $$
   select pg_temp.comando('operacao_moderar_texto', vaga, 'reexibir') || ' | ' || pg_temp.comando('operacao_moderar_conteudo', vaga, 'reexibir')
 $$;
 create function pg_temp.denuncia(n int, vaga int default null, turno int default null, chamada int default null,
-  escondido int default null, separada boolean default true) returns void language plpgsql as $$
+  escondido int default null, separada boolean default true, motivo text default 'outro') returns void language plpgsql as $$
 begin
   insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, turno_id, chamada_id, motivo, relato)
-  values (pg_temp.id(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), pg_temp.id(turno), pg_temp.id(chamada), 'outro', 'relato sintético');
+  values (pg_temp.id(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), pg_temp.id(turno), pg_temp.id(chamada), motivo, 'relato sintético');
   insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id, separada_em, escondido_id)
   values (pg_temp.id(n), pg_temp.id(vaga), case when separada then now() end, pg_temp.id(escondido));
 end $$;
@@ -82,6 +89,33 @@ select is(privado.operacao_separar_denuncia(pg_temp.id(105), 'Caso sintético, s
   'true', 'o comando de separar segue funcionando');
 select is(pg_temp.comando('operacao_moderar_conteudo', 45, 'ocultar') || ' | ' || pg_temp.comando('operacao_moderar_conteudo', 45, 'reexibir'),
   'feito | conteudo_em_denuncia vaga_id', 'e, separado o caso, a vaga não volta');
+
+-- ── As outras ligações ───────────────────────────────────────────────────────
+select pg_temp.comando(f, n, 'ocultar') from unnest(array['operacao_moderar_texto', 'operacao_moderar_conteudo']) f, unnest(array[47, 49, 50]) n;
+select pg_temp.denuncia(107), pg_temp.denuncia(112, vaga => 48);
+insert into privado.retirada_ligada_a_denuncia (ocorrencia_id, retirada)
+select pg_temp.id(107), v.ocorrencia_id from privado.vaga_ocultada v where v.vaga_id = pg_temp.id(47);
+select is(pg_temp.reexibe(47), 'conteudo_em_denuncia vaga_id | conteudo_em_denuncia vaga_id', 'pela retirada ligada ao caso');
+select is(pg_temp.reexibe(49), 'conteudo_em_denuncia vaga_id | conteudo_em_denuncia vaga_id', 'pela vaga do mesmo evento com o mesmo texto');
+select is(pg_temp.reexibe(50), 'feito | feito', 'a do mesmo evento com outro texto volta');
+
+-- ── Manter e desfazer separação também devolvem: conferem os mesmos casos ────
+select pg_temp.denuncia(108, vaga => 51, separada => false, motivo => 'violencia_mulher'), pg_temp.denuncia(110, vaga => 52, separada => false);
+update privado.denuncia_detalhe set conteudo = 'texto_vaga' where ocorrencia_id in (pg_temp.id(108), pg_temp.id(110));
+update privado.denuncia_detalhe set escondido_id = privado.esconder_conteudo(pg_temp.id(108)) where ocorrencia_id = pg_temp.id(108);
+select pg_temp.denuncia(109, vaga => 51);
+select is(pg_temp.tenta(format('select privado.aplicar_decisao(%L, %L, %L, %L, %L, false, null)', pg_temp.id(108), 'manter',
+            'O texto descreve o serviço da vaga', pg_temp.id(3), '{}')), 'conteudo_em_denuncia vaga_id', 'manter é recusado');
+select privado.operacao_separar_denuncia(pg_temp.id(110), 'Caso sintético, separado pela prova', pg_temp.id(3), true);
+select pg_temp.denuncia(111, vaga => 52);
+select privado.operacao_liberar_com_regra(pg_temp.id(110), 'Caso sintético, liberado pela prova', pg_temp.id(3), 'sem-retirada');
+select is(array[privado.texto_da_vaga_oculto(pg_temp.id(51)), privado.texto_da_vaga_oculto(pg_temp.id(52))], array[true, true],
+  'e o texto segue fora do ar: no manter e ao desfazer a separação de um caso, havendo outro');
+
+-- ── A recusa não conta que há um caso ────────────────────────────────────────
+select pg_temp.denuncia(113, vaga => 53);
+select is(pg_temp.reexibe(53), 'campo_invalido texto_nao_ocultado | campo_invalido vaga_nao_ocultada',
+  'vaga que não está oculta responde o de sempre');
 
 -- ── Permissões ───────────────────────────────────────────────────────────────
 select ok(not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) r,

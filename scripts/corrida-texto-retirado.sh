@@ -6,6 +6,7 @@
 #   D. duas revisões do mesmo lote ao mesmo tempo: uma vale, a outra é recusada, e o registro conta uma vez.
 #   E. liberação por e-mail × separação do caso: separado primeiro, a liberação espera e recusa; liberado primeiro, o código já saiu.
 #   F. separação do caso × reexibir a vaga: separado primeiro, reexibir espera e recusa; reexibida primeiro, as duas passam.
+#   G. duas denúncias do mesmo conteúdo, cada uma numa vaga: separar uma espera também a vaga da outra.
 # Uso: [DB_CONTAINER=…] [RODADAS=10] ./scripts/corrida-texto-retirado.sh
 set -uo pipefail
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
@@ -217,4 +218,19 @@ for rodada in $(seq 1 "$RODADAS"); do
   fim=$(oculta "$vaga"); [ "$fim" = "$quer" ] || falhou "separação × reexibir, rodada $rodada: oculta=$fim (queria $quer)"
 done
 [ "$falhas" = "$antes" ] && echo "✓ separação × reexibir: $RODADAS disputas, com caso separado a vaga não volta"
+
+antes=$falhas
+vaga_oculta_denunciada; vaga_a=$vaga; oc_a=$oc
+vaga_oculta_denunciada; vaga_b=$vaga; oc_b=$oc
+um "with e as (insert into privado.conteudo_escondido (conteudo, referencia, original, escondido_em) values ('foto_perfil', gen_random_uuid(), '{}', now()) returning id)
+    update privado.denuncia_detalhe d set escondido_id = e.id from e where d.ocorrencia_id in ('$oc_a', '$oc_b')" >/dev/null
+echo "begin; select 1 from public.vaga where id = '$vaga_b' for update; select pg_sleep(3); commit;" | psql > "$TMP/um" 2>&1 &
+sleep 0.5
+if echo "begin; set local lock_timeout = '1s'; select privado.operacao_separar_denuncia('$oc_a', 'Justificativa sintética da corrida', '$EQUIPE', true); commit;" | psql > "$TMP/dois" 2>&1; then
+  falhou "conteúdo dividido: separou sem esperar a vaga da outra denúncia ($vaga_a)"
+else
+  grep -q 'lock timeout' "$TMP/dois" || falhou "conteúdo dividido: erro inesperado: $(head -2 "$TMP/dois")"
+fi
+wait
+[ "$falhas" = "$antes" ] && echo "✓ conteúdo dividido: separar uma denúncia espera também a vaga da outra"
 exit $((falhas > 0))
