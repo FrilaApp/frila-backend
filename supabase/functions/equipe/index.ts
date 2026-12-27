@@ -1,4 +1,4 @@
-// Edge Function equipe: a área da equipe Frila, usada só pela web (contrato 0.2.152).
+// Edge Function equipe: a área da equipe Frila, usada só pela web (contrato 0.2.155).
 //
 // Roteador fino: confere o token em auth/v1/user e chama UMA função `privado.equipe_*`, que decide tudo (lista, código, termo,
 // parte, estado do caso) e devolve o status e o corpo. Aqui ficam só três coisas que o banco não faz: responder a quem está fora
@@ -23,6 +23,13 @@ export const ROTAS = {
   "caso/assumir": "equipe_assumir",
   "caso/passar": "equipe_passar",
   "caso/mostrar-quem-denunciou": "equipe_mostrar_quem_denunciou",
+  "caso/vagas": "equipe_vagas",
+  "caso/ocultar/conferir": "equipe_ocultar_conferir",
+  "caso/ocultar": "equipe_ocultar",
+  "caso/reexibir/conferir": "equipe_reexibir_conferir",
+  "caso/reexibir": "equipe_reexibir",
+  "caso/separar/conferir": "equipe_separar_conferir",
+  "caso/separar": "equipe_separar",
 } as const;
 
 export type Funcao = (typeof ROTAS)[keyof typeof ROTAS];

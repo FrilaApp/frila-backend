@@ -3,6 +3,8 @@
 A área da equipe (web) só responde a quem está numa lista própria, separada da `conta_equipe`. A lista nasce vazia e só muda
 por estes comandos. Para quem está fora, a área responde como uma rota que não existe.
 
+A função `equipe` não tem CORS de propósito: a web a chama pelo servidor dela, e nenhum navegador fala direto com ela.
+
 | Comando | O que faz |
 |---|---|
 | `./scripts/moderar.sh <banco> equipe-listar` | só leitura: quem está na lista (id, primeiro nome, desde quando, quem pôs) e quantos |
