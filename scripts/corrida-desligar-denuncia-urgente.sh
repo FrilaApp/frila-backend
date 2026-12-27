@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Desligar e vigiar a denúncia urgente com outra sessão no caminho (20261225388000 e 20261225388500), em conexões de verdade:
 #   1. alguém publica e não termina: desligar não espera por ele, nem com a sessão de 1 segundo;
-#   2. alguém publica e outro espera para ligar: desligar também não espera;
+#   2. alguém publica e outro espera para ligar: desligar também não espera, e quem ia ligar não desfaz o desligar;
 #   3. a linha da chave está ocupada por 0,5 s: desligar tenta de novo e consegue;
 #   4. a limpeza está presa: a chave desliga, o pedido fica, e a limpeza roda depois;
 #   5. uma migração segura a lista da equipe: a conferência termina, registra a falha, e o vigia de saúde manda os alertas dele.
@@ -38,10 +38,10 @@ certo "a limpeza espera por ela, e o pedido fica" "$(um 'select privado.limpar_d
 wait
 
 # A conferência é trocada e devolvida na mesma transação: aqui interessa a ordem das travas de quem liga.
-preparar; publicar 6
-psql >/dev/null 2>&1 <<'SQL' &
+ligar() {
+  psql 2>&1 <<'SQL'
 begin;
-set local lock_timeout = '4s';
+set local lock_timeout = '10s';
 do $ligar$
 declare v_def text := pg_get_functiondef('privado.falta_para_ligar_denuncia_urgente()'::regprocedure);
 begin
@@ -51,11 +51,18 @@ begin
 end $ligar$;
 commit;
 SQL
-sleep 0.7
+}
+SAIDA=$(mktemp)
+preparar; publicar 4
+ligar > "$SAIDA" & sleep 0.7
 certo "quem espera para ligar está mesmo na fila" "$(um "select count(*) from pg_locks where locktype = 'advisory' and not granted")" 1
 saida=$(desligar 1s)
 certo "com uma publicação em curso e outro esperando para ligar, desliga na hora" "$saida,$(ligada)" "f,f"
 wait
+certo "quem esperava para ligar é recusado, e a chave continua desligada" "$(grep -c chave_mudou "$SAIDA"),$(ligada)" "1,f"
+publicar 1.5; ligar > "$SAIDA"
+certo "sem ninguém desligar no meio, quem esperou liga" "$(grep -c ERROR "$SAIDA"),$(ligada)" "0,t"
+wait; rm -f "$SAIDA"
 
 preparar
 um "begin; update privado.denuncia_urgente_chave set motivo = motivo; select pg_sleep(1); commit" >/dev/null 2>&1 & sleep 0.5
