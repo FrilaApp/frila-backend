@@ -3,8 +3,8 @@
 #
 # 1. Dois avisos ao mesmo tempo no ÚLTIMO lugar do limite de uma origem, de conteúdos diferentes: um sai do ar, o outro não. Sem a
 #    fila entre os dois, os dois contariam zero e os dois sairiam.
-# 2. A linha de um conteúdo travada por outra transação: o aviso dele entra assim mesmo, como `falhou`, com alerta, e o aviso de
-#    outro conteúdo, que chega junto, não fica preso.
+# 2. Uma linha que o aviso aponta travada por outra transação (a foto, a vaga, a casa, a conta): o aviso entra assim mesmo, como
+#    `falhou`, com alerta, e o aviso de outro conteúdo, que chega junto, não fica preso.
 # 3. A própria fila travada: o aviso entra assim mesmo, como `falhou`, com alerta.
 # 4. Dois avisos ao mesmo tempo no último alerta próprio da hora, com a chave desligada: um tem alerta próprio, o outro vai no junto.
 #
@@ -44,6 +44,12 @@ delete from privado.aviso_sem_conta where ocorrencia_id in (select id from aviso
 delete from privado.conteudo_escondido where referencia in (select id from fotos);
 delete from public.ocorrencia where id in (select id from avisos);
 delete from privado.midia where id in (select id from fotos);
+delete from privado.texto_da_vaga_ocultado where vaga_id::text like '$MARCA-%';
+delete from privado.conteudo_escondido where referencia::text like '$MARCA-%';
+delete from public.posicao where vaga_id::text like '$MARCA-%';
+delete from public.vaga where id::text like '$MARCA-%';
+delete from public.membro_estabelecimento where estabelecimento_id::text like '$MARCA-%';
+delete from public.estabelecimento where id::text like '$MARCA-%';
 delete from public.profissional where usuario_id::text like '$MARCA-%';
 delete from public.usuario where id::text like '$MARCA-%';
 update privado.denuncia_urgente_chave set ligada = '${chave_antes:-f}';
@@ -61,13 +67,25 @@ psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select ('$MARCA-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'profissional', 'Corrida' || n || ' Sintetico $RUN',
        'corrida-$RUN-p' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
-  from generate_series(1, $((RODADAS * 2 + 5))) n;
+  from generate_series(1, $((RODADAS * 2 + 9))) n;
 insert into public.profissional (id, usuario_id, ponto_base)
 select u.id, u.id, 'POINT(-47.8822 -15.7852)' from public.usuario u where u.id::text like '$MARCA-%';
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select u.id, u.id, 'profissional', 'foto_perfil', 'perfil/corrida-$RUN-' || u.id || '.jpg', 'image/jpeg', 1000, 'aprovada'
   from public.usuario u where u.id::text like '$MARCA-%';
 update privado.denuncia_urgente_chave set ligada = true;
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values ('$(id 91)', 'contratante', 'Dona Corrida $RUN', 'corrida-$RUN-dona@frila.test', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values ('$(id 90)', 'Bar Corrida $RUN', '99$(printf %012d "$RUN")', 'food_service', 'Rua Sintética', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values ('$(id 91)', '$(id 90)', 'administrador');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+                         posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo,
+                         chave_cliente, publicado_por, publicado_em, estado)
+select v, '$(id 90)', (select id from public.funcao where nome = 'garçom'), now() + interval '3 days', now() + interval '3 days 5 hours',
+       'Rua Sintética', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Recebe Sintético',
+       'Observação ' || v, 'urgencia', gen_random_uuid(), '$(id 91)', now(), 'publicada'
+  from unnest(array['$(id 92)'::uuid, '$(id 93)'::uuid]) v;
 insert into privado.conta_equipe (usuario_id) values ('$(id 1)');
 select privado.mudar_limite_do_aviso(1, 100000, 100000, 100000, 100000, 100000, 100000, '$(id 1)', 'corrida local $RUN');
 SQL
@@ -113,18 +131,42 @@ commit;
 SQL
 }
 
-preso=$((RODADAS * 2 + 1)); livre=$((RODADAS * 2 + 2)); fila=$((RODADAS * 2 + 3))
-segurar "select 1 from privado.midia where id = '$(id "$preso")' for update;" & trava=$!
-sleep 0.5
-inicio=$SECONDS
-avisar "$preso" "189.251.1.1" 0 & primeiro=$!
-sleep 0.7
-avisar "$livre" "189.251.2.2" 0 || falhou "conteúdo travado: o aviso de outro conteúdo deu erro"
-wait "$primeiro" || falhou "conteúdo travado: o aviso se perdeu"
-[ $((SECONDS - inicio)) -lt 6 ] || falhou "conteúdo travado: os avisos esperaram a trava acabar"
-wait "$trava"
-[ "$(resultado "$preso")" = "falhou true" ] || falhou "conteúdo travado: esperava 'falhou' com alerta, veio '$(resultado "$preso")'"
-[ "$(resultado "$livre")" = "escondeu false" ] || falhou "conteúdo travado: o outro aviso devia sair do ar, veio '$(resultado "$livre")'"
+livre=$((RODADAS * 2 + 2)); fila=$((RODADAS * 2 + 3))
+
+# O aviso do texto da vaga $1, pelo link dela.
+avisar_vaga() {
+  psql >/dev/null <<SQL
+select privado.notificar_conteudo(jsonb_build_object('nome', 'Quiteria Avisante', 'email', 'corrida-$RUN-$1@aviso.invalid',
+  'papel', 'outra_pessoa', 'motivo', 'conteudo_intimo', 'conteudo', 'texto_vaga', 'relato', 'Relato sintético da corrida',
+  'chave', gen_random_uuid(), 'link', 'https://frilabr.com/app/v/$(id "$1")'), '189.251.$1.1');
+SQL
+}
+
+# $1 = o que está travado, $2 = a trava, $3 = como avisar, $4 = apelido do aviso, $5 = profissional livre para o aviso vizinho
+travado() {
+  segurar "$2" & trava=$!
+  sleep 0.5
+  local inicio=$SECONDS
+  $3 & local primeiro=$!
+  sleep 0.7
+  avisar "$5" "189.252.$4.2" 0 || falhou "$1: o aviso de outro conteúdo deu erro"
+  wait "$primeiro" || falhou "$1: o aviso se perdeu"
+  [ $((SECONDS - inicio)) -lt 6 ] || falhou "$1: os avisos esperaram a trava acabar"
+  wait "$trava"
+  [ "$(resultado "$4")" = "falhou true" ] || falhou "$1: esperava 'falhou' com alerta, veio '$(resultado "$4")'"
+  [ "$(resultado "$5")" = "escondeu false" ] || falhou "$1: o outro aviso devia sair do ar, veio '$(resultado "$5")'"
+}
+
+preso=$((RODADAS * 2 + 1))
+travado "foto travada" "select 1 from privado.midia where id = '$(id "$preso")' for update;" \
+  "avisar $preso 189.251.1.1 0" "$preso" "$livre"
+travado "vaga travada" "select 1 from public.vaga where id = '$(id 92)' for update;" \
+  "avisar_vaga 92" 92 $((RODADAS * 2 + 6))
+travado "casa travada" "select 1 from public.estabelecimento where id = '$(id 90)' for update;" \
+  "avisar_vaga 93" 93 $((RODADAS * 2 + 7))
+conta=$((RODADAS * 2 + 8))
+travado "conta travada" "select 1 from public.usuario where id = '$(id "$conta")' for update;" \
+  "avisar $conta 189.251.8.1 0" "$conta" $((RODADAS * 2 + 9))
 
 segurar "select pg_advisory_xact_lock(hashtextextended('aviso sem conta: limite', 0));" & trava=$!
 sleep 0.5

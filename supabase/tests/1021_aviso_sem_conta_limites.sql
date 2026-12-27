@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1021';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(72);
+select plan(81);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -341,6 +341,18 @@ select ok((select (d ->> 'valor')::int >= (d ->> 'no_ar')::int and (d ->> 'no_ar
 select is(privado.vigiar_avisos_sem_conta(), 0, 'F7: no máximo um por hora');
 select pg_temp.agora('2027-03-04 13:01:00');
 select is(privado.vigiar_avisos_sem_conta(), 1, 'F8: e repete enquanto houver conteúdo no ar sem decisão');
+
+-- ── Q. O que as tabelas recusam, mesmo por gravação direta ────────────────────
+select throws_ok('update privado.aviso_sem_conta_limite set por_origem = -1', '23514', null, 'Q1: o limite por origem não desce disso');
+select throws_ok('update privado.aviso_sem_conta_limite set total_intimo = -1', '23514', null, 'Q2: o total da imagem íntima não desce disso');
+select throws_ok('update privado.aviso_sem_conta_limite set total_violencia = -1', '23514', null, 'Q3: o total da violência não desce disso');
+select throws_ok('update privado.aviso_sem_conta_limite set sem_origem_seguidos = 0', '23514', null, 'Q4: os seguidos sem origem não desce disso');
+select throws_ok('update privado.aviso_sem_conta_limite set proprios_por_hora = -1', '23514', null, 'Q5: o teto dos alertas próprios não desce disso');
+select throws_ok('update privado.aviso_sem_conta_limite set vitimas_por_hora = -1', '23514', null, 'Q6: o teto das vítimas por hora não desce disso');
+select throws_ok('update privado.aviso_sem_conta_limite set vitimas_por_conteudo = -1', '23514', null, 'Q7: o teto das vítimas por conteúdo não desce disso');
+select throws_ok('update privado.aviso_sem_conta_limite set unica = false', '23514', null, 'Q8: os limites são uma linha só');
+select throws_ok($$insert into privado.aviso_vez (identidade, tipo) values ('sintetica', 'outra')$$, '23514', null,
+                 'Q9: a vez é de vítima ou de criança');
 
 -- ── G. A rotina de sempre ─────────────────────────────────────────────────────
 delete from privado.alerta_emitido where codigo in ('avisos_sem_conta', 'denuncia_urgente_aberta');

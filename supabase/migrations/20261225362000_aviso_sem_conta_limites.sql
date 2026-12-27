@@ -647,6 +647,8 @@ declare
   v_id        uuid;
   v_ident     text;
   v_seguidos  integer;
+  v_presa     boolean := false;
+  v_espera    text := current_setting('lock_timeout');
 begin
   -- Todos os campos são texto. Número, lista ou objeto no lugar é campo inválido.
   select c into v_campo
@@ -727,6 +729,31 @@ begin
     end if;
   end if;
 
+  -- O conteúdo de que o aviso fala, na versão em que chegou, antes de qualquer coisa sair do ar.
+  v_ident := coalesce(
+    case when v_usuario is not null or v_estab is not null then privado.identidade_da_peca(v_conteudo, v_usuario, v_estab, v_vaga, null) end,
+    '?|' || coalesce(v_usuario, v_estab)::text || '|' || v_conteudo,
+    '?|' || v_conteudo || '|' || coalesce(privado.normalizar(v_perfil), '') || '|' || coalesce(v_link, ''));
+  v_esconde := v_achados = 1
+    and (v_conteudo in ('foto_perfil', 'nome')
+         or (v_conteudo = 'texto_perfil' and v_usuario is not null)
+         or (v_conteudo = 'texto_vaga' and v_vaga is not null));
+  -- O app trava por inteiro a conta, a casa e a vaga em várias operações, e gravar um aviso que as aponta esperaria essa trava
+  -- fora do alcance do erro. Presas pela chave antes, com prazo curto: se demorar, o aviso entra sem o vínculo, com o que a pessoa
+  -- escreveu, como `falhou`.
+  begin
+    perform set_config('lock_timeout', '2s', true);
+    perform 1 from public.usuario u where u.id = v_usuario for key share;
+    perform 1 from public.estabelecimento e where e.id = v_estab for key share;
+    perform 1 from public.vaga v where v.id = v_vaga for key share;
+  exception when lock_not_available then
+    v_presa   := true;
+    v_usuario := null;
+    v_estab   := null;
+    v_vaga    := null;
+  end;
+  perform set_config('lock_timeout', v_espera, true);
+
   insert into public.ocorrencia (tipo, usuario_id, estabelecimento_id, motivo, relato, chave_cliente, criada_em)
   values ('denuncia', v_usuario, v_estab, v_motivo, v_relato, v_chave, privado.agora())
   returning id into v_id;
@@ -738,19 +765,14 @@ begin
   insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, papel, representacao, parece_menor, separada_em, ip)
   values (v_id, nullif(v_conteudo, 'nao_sei'), v_vaga, v_papel, v_represent, v_menor,
           case when v_menor = 'sim' then privado.agora() end, v_ip);
-  v_esconde := v_achados = 1
-    and (v_conteudo in ('foto_perfil', 'nome')
-         or (v_conteudo = 'texto_perfil' and v_usuario is not null)
-         or (v_conteudo = 'texto_vaga' and v_vaga is not null));
-  -- O conteúdo de que o aviso fala, na versão em que chegou, antes de qualquer coisa sair do ar.
-  v_ident := coalesce(
-    case when v_usuario is not null or v_estab is not null then privado.identidade_da_peca(v_conteudo, v_usuario, v_estab, v_vaga, null) end,
-    '?|' || coalesce(v_usuario, v_estab)::text || '|' || v_conteudo,
-    '?|' || v_conteudo || '|' || coalesce(privado.normalizar(v_perfil), '') || '|' || coalesce(v_link, ''));
   update privado.aviso_sem_conta s set identidade = v_ident where s.ocorrencia_id = v_id;
   perform pgmq.send('email', jsonb_build_object('tipo', 'denuncia', 'ocorrencia_id', v_id));
   if v_esconde and (select c.ligada from privado.denuncia_urgente_chave c where c.unica) then
-    v_fez := privado.esconder_pelo_aviso(v_id);
+    if v_presa then
+      update privado.denuncia_detalhe d set automatico = 'falhou' where d.ocorrencia_id = v_id;
+    else
+      v_fez := privado.esconder_pelo_aviso(v_id);
+    end if;
   end if;
 
   perform privado.alertar_aviso(v_id);
