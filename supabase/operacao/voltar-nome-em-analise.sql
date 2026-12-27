@@ -20,7 +20,11 @@ begin
     ('privado.retirada_ainda_presa(uuid)', $b$when 'nome' then exists (
              select 1 from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
               where d.conteudo = 'nome' and coalesce(o.usuario_id, o.estabelecimento_id) = e.referencia
-                and (o.resolvido_em is null or privado.denuncia_separada(o.id)))
+                and (o.resolvido_em is null
+                     or d.separada_em is not null and exists (
+                          select 1 from privado.guarda_menor g where g.ocorrencia_id = o.id
+                             and (g.marca = 'indicio' and g.validado_em is null
+                                  or g.marca = 'sem_indicio' and g.aviso_decisao is null))))
            or exists (
              select 1 from privado.ordem_de_autoridade m
               where m.alvo = case when (e.original ->> 'casa')::boolean then 'estabelecimento' else 'conta' end
@@ -37,7 +41,21 @@ begin
          and e.devolvido_em is null and e.decisao is null limit 1));
   end if;
 
-  update public.ocorrencia o$b$, 'update public.ocorrencia o')
+  update public.ocorrencia o$b$, 'update public.ocorrencia o'),
+    ('privado.verificar_saude()', E'v_alertas := v_alertas + privado.vigiar_nomes_em_analise();\n  return v_alertas;', 'return v_alertas;'),
+    ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)', $b$where d.ocorrencia_id = v_id for no key update of e;
+  if not found then
+    select e.* into v_e from privado.conteudo_escondido e
+     where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = v_id::text
+     order by e.escondido_em desc limit 1 for no key update;
+    if found and v_acao = 'em_analise' and not v_e.original ? 'nome' then
+      perform public.erro(409, 'original_apagado');
+    end if;
+    if found and v_acao = 'em_analise' and (privado.denuncia_separada(v_id)
+         or exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = v_id and g.marca in ('indicio', 'sem_indicio'))) then
+      perform public.erro(409, 'caso_separado');
+    end if;
+  end if;$b$, 'where d.ocorrencia_id = v_id for no key update of e;')
   ) x (funcao, depois, antes) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if position(r.depois in v_def) = 0 then
@@ -45,17 +63,9 @@ begin
     end if;
     execute replace(v_def, r.depois, r.antes);
   end loop;
-  if to_regprocedure('privado.operacao_marcar_contestacao(uuid,text,text,uuid)') is not null then
-    v_def := pg_get_functiondef('privado.operacao_marcar_contestacao(uuid,text,text,uuid)'::regprocedure);
-    execute replace(v_def, $b$
-  if not found then
-    select e.* into v_e from privado.conteudo_escondido e
-     where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = v_id::text
-     order by e.escondido_em desc limit 1 for no key update;
-  end if;$b$, '');
-  end if;
 end $volta$;
 drop function privado.operacao_trocar_nome(uuid, uuid, text, text, text);
+drop function privado.vigiar_nomes_em_analise();
 drop table privado.troca_de_nome;
 delete from privado.conteudo_escondido where conteudo = 'nome';
 alter table privado.conteudo_escondido drop constraint conteudo_escondido_tipo;

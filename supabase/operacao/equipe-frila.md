@@ -603,6 +603,10 @@ Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a
 - **Turno marcado:** a resposta do comando diz quantos turnos confirmados há nas próximas 48 horas (`turnos_confirmados_48h`). Havendo algum, avise os dois lados pelo suporte: o nome aparece "em análise" e o turno continua valendo, conferido pelo código de chegada.
 - **Confira o mesmo nome em outros lugares**, que o comando não troca: texto da vaga, nome do evento, apresentação do perfil e a foto ou o logo. Para cada um, siga a decisão de conteúdo (5.3).
 - O original segue guardado enquanto houver outro caso aberto sobre o nome, ordem de autoridade sobre a conta ou a casa, ou contestação em análise.
+- **Uma troca em vigor por pessoa ou casa.** Os comandos de um caso mais antigo são recusados e dizem o protocolo da que vale.
+- **Passados os 6 meses**, o original já saiu: `nome-devolver` é recusado; grave o nome que a pessoa escolher com `nome-novo`.
+- Troca sem `nome-devolver` nem `nome-retirar` há mais de 24 horas avisa a equipe todo dia (`nome_sem_decisao_…`).
+- A contestação da retirada do nome não vale em caso separado ou com criança.
 - O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
 
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
