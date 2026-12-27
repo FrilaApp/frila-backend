@@ -93,7 +93,7 @@ create function pg_temp.decidir(no_endereco text, codigo text default null) retu
   select privado.operacao_decidir_denuncia(pg_temp.oc(), 'retirar', 'O texto não segue as regras', pg_temp.id(3), '{}', codigo, false, 'ofensa');
 $$;
 create temp table previa as select pg_temp.decidir('sim') as v;
-select is((select v -> 'turnos_da_vaga' from previa), '{"cancelados": 3, "a_comecar": 0, "em_andamento": 1, "o_que_fazer": "Turno em andamento não é cancelado: fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. Depois do turno, confira se ficou falta e anule à mão."}'::jsonb,
+select is((select v -> 'turnos_da_vaga' from previa), '{"cancelados": 3, "a_comecar": 0, "em_andamento": 1, "o_que_fazer": "Turno em andamento, ou com a chegada já marcada, não é cancelado: fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. Depois do turno, confira se ficou falta e anule à mão."}'::jsonb,
   'B1 a prévia conta os cancelados e o que está em andamento');
 select is(pg_temp.partida(), (select s from antes), 'B2 e não cancela nem avisa ninguém');
 

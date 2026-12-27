@@ -93,17 +93,19 @@ create function pg_temp.abrir(midia int, op int default 3) returns text language
 create function pg_temp.comparar(midia int, resposta text, motivo text default 'Olhada pela equipe, caso sintético') returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_comparar_parecida(%L, %L, %L, %L)', pg_temp.id(midia), resposta, motivo, pg_temp.id(3))) $$;
 -- O que a ler-midia faz com o link: resolve e, com o arquivo carregado, anota.
-create temp table link (midia int primary key, token text);
+create temp table link (n int primary key, token text);
 create function pg_temp.abre_link(midia int, op int default 3) returns text language plpgsql as $$
 declare r text := pg_temp.abrir(midia, op);
 begin
-  insert into link values (midia, substring(r from 'token=([0-9a-f]{64})')) on conflict (midia) do update set token = excluded.token;
+  insert into link values (midia, substring(r from 'token=([0-9a-f]{64})')) on conflict (n) do update set token = excluded.token;
   return r;
 end $$;
 create function pg_temp.carrega(midia int) returns text language plpgsql as $$
-declare v_caminho text := privado.resolver_link_leitura_midia(pg_temp.id(midia), (select l.token from link l where l.midia = carrega.midia));
+declare
+  v_token text := (select l.token from link l where l.n = carrega.midia);
+  v_caminho text := privado.resolver_link_leitura_midia(pg_temp.id(midia), v_token);
 begin
-  perform privado.anotar_leitura_da_equipe(pg_temp.id(midia), (select l.token from link l where l.midia = carrega.midia));
+  perform privado.anotar_leitura_da_equipe(pg_temp.id(midia), v_token);
   return v_caminho;
 end $$;
 create function pg_temp.presa(midia int) returns boolean language sql as $$ select privado.foto_presa_a_caso(pg_temp.id(midia)) $$;
