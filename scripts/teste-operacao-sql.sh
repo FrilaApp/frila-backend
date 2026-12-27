@@ -1151,7 +1151,7 @@ SQL
   saida=$(printf 'n\n' | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local manter "dddddddd,eeeeeeee" "$OPERADOR_ID" "Motivo sintetico da decisao" 2>&1 || true)
   grep -qF "Começando por $intima" <<<"$saida" && ! grep -qF "campo_invalido" <<<"$saida" && grep -qF "denuncias_encerradas" <<<"$saida" \
     || falhou "moderar.sh manter na ordem trocada: não reordenou" "$saida"
-  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id in ('$comum', '$intima'); delete from privado.conteudo_escondido where id = '$local_texto'; commit" >/dev/null
+  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id in ('$comum', '$intima'); delete from privado.conteudo_escondido where id = '$local_texto'; select pgmq.delete('email', msg_id) from pgmq.q_email where message->>'escondido_id' = '$local_texto'; commit" >/dev/null
   echo "  ✓ moderar.sh: solta a separação e diz o próximo comando, e o manter aceita qualquer ordem"
 
   # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
@@ -1308,4 +1308,10 @@ $aberto|07/01/2027 09:00|nova análise no app|não" ] || falhou "manual: a lista
   echo "  ✓ moderar.sh: nada inesperado na saída de erro"
 
   DB_CONTAINER="$DB" ./scripts/teste-contas-de-teste.sh
+
+  # A suíte pgTAP roda de novo depois deste script (linha de base da mutação): e-mail esquecido na fila a deixa vermelha
+  # quase uma hora depois, longe de quem o deixou. Alerta não conta; o resto, sim.
+  sobra=$(psql_cmd -tAc "select coalesce(string_agg(coalesce(message->>'tipo', '?'), ' '), '') from pgmq.q_email where coalesce(message->>'tipo', '') <> 'alerta'")
+  [ -z "$sobra" ] || falhou "o script deixou e-mail na fila" "$sobra"
+  echo "  ✓ o script não deixa e-mail na fila"
 fi
