@@ -1,7 +1,8 @@
--- A casa só vê como candidato quem pode ser escolhido.
+-- A candidatura que não pode mais ser escolhida sai da lista e da contagem.
 --
--- Só aparece quem pode ser escolhido, na lista e na contagem do painel. A candidatura continua `pendente` e volta a
--- aparecer quando a pessoa puder ser escolhida de novo. Escolher quem não pode responde `candidatura_indisponivel`.
+-- Vale para a lista de candidatos e para a contagem do painel. A candidatura continua `pendente` e volta quando puder ser
+-- escolhida de novo; escolhê-la responde `candidatura_indisponivel`. Turno no mesmo horário não tira da lista: a escolha
+-- responde `turno_sobreposto`, como hoje.
 
 do $troca$
 declare

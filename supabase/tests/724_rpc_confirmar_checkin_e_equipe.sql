@@ -298,20 +298,11 @@ select is(
   'turno no banco passa a verificado e checkin_confirmado_em reflete o instante T1 da confirmacao'
 );
 
--- 18. A confirmação no meio do turno não conta ainda; depois do fim, o recálculo conta a presença da Ana
+-- 18. A confirmação no meio do turno ainda não conta; o fechamento, no fim do arquivo, é que conta
 select is(
   (select taxa_comparecimento from public.profissional where id = (select prof_ana from ids)),
   null,
   'no meio do turno, a presença confirmada ainda não muda a taxa'
-);
-
-set local frila.agora = '2026-10-16 23:30:00+00';
-select privado.recalcular_comparecimento((select prof_ana from ids));
-
-select is(
-  (select taxa_comparecimento from public.profissional where id = (select prof_ana from ids)),
-  1.000::numeric,
-  'depois do fim, o comparecimento da profissional é 1.000'
 );
 
 -- 19. IDEMPOTÊNCIA E PRESERVAÇÃO TEMPORAL (MATA MUTANTE M1):
@@ -449,6 +440,16 @@ select is(
       and profissional_id = (select prof_ana from ids)),
   1,
   'exatamente uma linha mantida em public.equipe_confianca após re-inclusão'
+);
+
+-- 33. O turno acaba e o fechamento conta a presença confirmada. Fica por último porque mexe nas outras posições.
+set local frila.agora = '2026-10-16 23:30:00+00';
+select privado.fechar_turnos_e_vagas();
+
+select is(
+  (select taxa_comparecimento from public.profissional where id = (select prof_ana from ids)),
+  1.000::numeric,
+  'depois do fechamento, o comparecimento da profissional é 1.000'
 );
 
 select * from finish();
