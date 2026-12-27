@@ -132,11 +132,14 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 
 Ao retirar texto de vaga, o comando pergunta se o problema está no endereço: ofensa escrita nele, ou a casa de uma vítima. Na dúvida, responda que sim; sem resposta, o servidor recusa. Com "sim", o endereço é apagado junto com o texto 6 meses depois; com "não", o de uma vaga que teve turno fica 5 anos depois do fim do turno.
 
-Denúncia de texto de vaga com o problema no endereço, passo recomendado:
+**Os turnos, ao retirar texto de vaga.** Antes do `CONFIRMO`, o comando diz quantos turnos serão cancelados, quantos continuam confirmados e quantos estão em andamento, na vaga e nas cópias.
 
-1. `retirar`;
-2. à pergunta do endereço, responda que sim;
-3. tire a vaga inteira: `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`. Ela sai da vitrine, do detalhe, da candidatura e do despacho, sem ser cancelada; quem já tem turno confirmado continua com ele.
+- **Problema no endereço:** o turno que ainda não começou é cancelado, sem reabrir o lugar e sem falta. Os dois lados são avisados, a vaga sai com as candidaturas pendentes, e o e-mail da decisão a quem publicou diz que houve cancelamento. Não é preciso `ocultar`.
+- **Turno em andamento não é cancelado.** Fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. O ponto no mapa vira o centro da região: a chegada e a saída longe dele ficam registradas à espera da casa. Ninguém pode levar falta por isso: depois do turno, confira e, se ficou falta, anule com `anular-falta.sql`. Se a vaga em andamento ainda tem lugar aberto, tire-a do ar com `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`.
+- **Sem problema no endereço:** nada é cancelado. Se houver risco, fale com os dois lados.
+- **Caso separado:** nada é cancelado e ninguém é avisado. Siga o roteiro do caso antes de falar com alguém.
+
+**Qual decidir primeiro.** `pendentes` põe na frente o caso com turno que começa antes do prazo, com o horário na coluna `turno_antes_do_prazo`: decida antes de ele começar. Nas denúncias de texto de vaga, leia o relato: se ele diz que o problema é o local, decida essa na frente, mesmo sem turno marcado.
 
 Depois da decisão, o arquivo de dados de quem teve turno naquela vaga mostra "Texto não disponível" no lugar do endereço. Se a pessoa pedir pelo suporte, informe o endereço, a não ser que o problema esteja nele: aí informe só a região e o ponto no mapa e, se for a casa de uma vítima, chame o Jurídico antes.
 
