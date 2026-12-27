@@ -630,6 +630,24 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 Há decisão que só uma pessoa responde. O roteiro está no documento interno.
 
+### 5.3.1. Nome em análise
+
+Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a mulher, ou em caso separado. **Nada troca sozinho:** quem vê o alerta roda o comando, no mesmo prazo do caso. Quem opera é alguém da equipe sem relação com o caso, e o motivo fica anotado.
+
+- `./scripts/moderar.sh <banco> nome-trocar <protocolo> <uuid-do-operador> <motivo>`: o nome da pessoa ou da casa vira "Nome em análise" para todos, também para ela e em turno já confirmado. O turno se confere pela função, pelo horário, pelo endereço e pelo código de chegada.
+- **Não se confirmou:** `nome-devolver`, e depois `encerrar` o caso. `retirar` e `manter` não valem para o nome.
+- **Confirmou:** `nome-retirar` (aparece "Nome retirado") e depois `encerrar`. Peça à pessoa, por e-mail, o nome novo, e grave com `nome-novo <protocolo> <uuid-do-operador> "<nome>" <motivo>`. O app não deixa a pessoa trocar o nome.
+- O original fica guardado e sai 6 meses depois da retirada. Conta excluída no meio: nada volta.
+- **Antes de `encerrar`:** com o nome trocado, o caso só se encerra depois de `nome-devolver` ou `nome-retirar`.
+- **Turno marcado:** a resposta do comando diz quantos turnos confirmados há nas próximas 48 horas (`turnos_confirmados_48h`). Havendo algum, avise os dois lados pelo suporte: o nome aparece "em análise" e o turno continua valendo, conferido pelo código de chegada.
+- **Confira o mesmo nome em outros lugares**, que o comando não troca: texto da vaga, nome do evento, apresentação do perfil e a foto ou o logo. Para cada um, siga a decisão de conteúdo (5.3).
+- O original segue guardado enquanto houver outro caso aberto sobre o nome, ordem de autoridade sobre a conta ou a casa, ou contestação em análise.
+- **Uma troca em vigor por pessoa ou casa.** Os comandos de um caso mais antigo são recusados e dizem o protocolo da que vale.
+- **Passados os 6 meses**, o original já saiu: `nome-devolver` é recusado; grave o nome que a pessoa escolher com `nome-novo`.
+- Troca sem `nome-devolver` nem `nome-retirar` há mais de 24 horas avisa a equipe todo dia (`nome_sem_decisao_…`).
+- A contestação da retirada do nome não vale em caso separado ou com criança.
+- O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
+
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
 Quando o prazo de 5 dias úteis do chamado de suporte expirar e nenhum e-mail tiver sido recebido na caixa postal:
 ```bash
