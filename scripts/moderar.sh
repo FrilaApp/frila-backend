@@ -21,6 +21,7 @@
 #   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh <banco> pedir-dado     <protocolo do aviso sem conta> <operador>
+#   ./scripts/moderar.sh <banco> dizer-o-perfil <protocolo do aviso sem conta> <operador> <usuario|casa> <id> <foto|texto|-> <motivo…>
 #   ./scripts/moderar.sh <banco> a-responder
 #   ./scripts/moderar.sh <banco> respondida     <protocolo da denúncia> <operador> <F1|F2|F3|automatico_a_mao|sem_resposta_conta_excluida>
 #   ./scripts/moderar.sh <banco> retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -156,7 +157,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
-MUDAM=' pedir-dado ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
+MUDAM=' pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -608,6 +609,18 @@ SQL
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" <<'SQL'
 select privado.operacao_pedir_dado_do_aviso(:'denuncia'::uuid, :'operador'::uuid) as r \gset
 select '=> pedido do dado na fila de e-mail. O caso continua aberto, com o mesmo prazo.';
+SQL
+    ;;
+
+  dizer-o-perfil)
+    usuario='' casa='' conteudo=''
+    case "${4:?usuario ou casa}" in usuario) usuario="${5:?id}" ;; casa) casa="${5:?id}" ;; *) echo "Diga usuario ou casa." >&2; exit 2 ;; esac
+    # "-" quando o aviso já diz o que é.
+    case "${6:?foto, texto ou -}" in foto) conteudo=foto_perfil ;; texto) conteudo=texto_perfil ;; -) ;; *) echo "Diga foto, texto ou -." >&2; exit 2 ;; esac
+    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v usuario="$usuario" -v casa="$casa" -v conteudo="$conteudo" -v motivo="${*:7}" <<'SQL'
+select privado.operacao_dizer_o_perfil(:'denuncia'::uuid, nullif(:'usuario', '')::uuid, nullif(:'casa', '')::uuid, :'operador'::uuid,
+                                       :'motivo', nullif(:'conteudo', '')) as r \gset
+select '=> perfil anotado no caso. Nada saiu do ar e ninguém foi avisado: decida com retirar, manter ou fora.';
 SQL
     ;;
 

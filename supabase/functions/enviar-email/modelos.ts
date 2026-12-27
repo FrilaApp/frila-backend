@@ -136,6 +136,7 @@ const UM_PERFIL = "Há um perfil só com o que foi informado, e nada saiu do ar 
 const SEGUE_NO_AR = "O conteúdo SEGUE NO AR: o automático não o escondeu. Uma pessoa precisa decidir.";
 const FATO_NOVO = "Fato novo em um aviso sem conta. Abra o caso agora.";
 const DEFEITO_NA_PAGINA = "Vários avisos seguidos chegaram sem a origem. Pode ser defeito na página: sem a origem, nada sai do ar sozinho.";
+const RECIBOS_NO_TETO = "O teto de recibos por hora encheu. Os avisos continuam entrando, mas quem avisar agora não recebe o recibo por e-mail. Olhe os avisos que chegaram.";
 
 // Os alertas que juntam os avisos sem conta. Só números e uma data no formato da rotina: nada de texto livre.
 const numero = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
@@ -296,7 +297,6 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
               ? `O conteúdo já saiu do ar, e uma pessoa da equipe decide em até ${horas} horas. `
               : `A equipe já foi avisada e responde em até ${horas} horas. `) +
             "Não contamos a quem publicou quem fez a denúncia. Para saber do caso, responda a este e-mail, sem mandar a imagem.",
-            "",
             "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
           ]),
         "",
@@ -404,6 +404,7 @@ const FORA_DO_FRILA = [
   "3. Registre ocorrência na Polícia Civil.",
   "4. Se for imagem íntima sua, feita quando você já tinha 18 anos, o StopNCII ajuda a barrar cópias, de graça e sem você enviar a imagem: https://stopncii.org/?lang=pt-br",
   "5. Se a pessoa tiver menos de 18 anos, ligue 100 (Disque 100).",
+  "",
   "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, grátis, a qualquer hora.",
 ];
 
@@ -676,6 +677,7 @@ export function alertaParaEquipe(
       ...(/^aviso_segue_no_ar_[0-9a-f]{8}$/.test(codigo) ? [SEGUE_NO_AR] : []),
       ...(/^aviso_fato_novo_[0-9a-f]{8}$/.test(codigo) ? [FATO_NOVO] : []),
       ...(codigo === "aviso_possivel_defeito_na_pagina" ? [DEFEITO_NA_PAGINA] : []),
+      ...(codigo === "aviso_recibos_no_teto" ? [RECIBOS_NO_TETO] : []),
       ...(codigo === "avisos_sem_conta" ? linhasDoJunto(detalhes) : []),
       ...(codigo === "avisos_de_vitimas" ? linhasDasVitimas(detalhes) : []),
       ...(codigo === "avisos_sem_conta" || codigo === "avisos_de_vitimas" ? linhasDasCriancas(detalhes) : []),
