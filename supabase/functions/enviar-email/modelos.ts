@@ -145,6 +145,28 @@ function linhaDoPrazo(prazo: unknown): string[] {
   return typeof prazo === "string" && /^\d{2}\/\d{2} \d{2}:\d{2}$/.test(prazo) ? [`Prazo mais próximo: ${prazo}.`] : [];
 }
 
+// O protocolo curto de cada caso, sem corte: quem não teve alerta próprio só aparece aqui.
+function linhaDosProtocolos(rotulo: string, protocolos: unknown): string[] {
+  const curtos = Array.isArray(protocolos) ? protocolos.filter((p) => typeof p === "string" && /^[0-9a-f]{8}$/.test(p)) : [];
+  return curtos.length ? [`${rotulo}: ${curtos.join(", ")}.`] : [];
+}
+
+// O alerta de casos urgentes no Slack parou: o que falta, quando se sabe, e quem está à espera.
+const FALTA_NO_TOQUE: Record<string, string> = {
+  canal: "Falta o canal.",
+  destinatario: "Falta quem marcar.",
+  chave: "Falta a chave do robô, o canal ou quem marcar, segundo a função tocar-alerta.",
+  endereco: "Falta o endereço da função ou o segredo do agendador.",
+};
+function linhasDoToqueParado(detalhes: Record<string, unknown>): string[] {
+  const falta = typeof detalhes.falta === "string" && Object.hasOwn(FALTA_NO_TOQUE, detalhes.falta) ? [FALTA_NO_TOQUE[detalhes.falta]] : [];
+  return [
+    "O alerta de casos urgentes NÃO está chegando ao Slack. Abra a fila agora.",
+    ...falta,
+    ...linhaDosProtocolos("Casos urgentes sem dono", detalhes.protocolos),
+  ];
+}
+
 function linhasDoJunto(detalhes: Record<string, unknown>): string[] {
   const total = numero(detalhes.valor);
   const noAr = numero(detalhes.no_ar);
@@ -688,9 +710,12 @@ export function alertaParaEquipe(
       ...(/^aviso_fato_novo_[0-9a-f]{8}$/.test(codigo) ? [FATO_NOVO] : []),
       ...(codigo === "aviso_possivel_defeito_na_pagina" ? [DEFEITO_NA_PAGINA] : []),
       ...(codigo === "aviso_recibos_no_teto" ? [RECIBOS_NO_TETO] : []),
+      ...(codigo === "toque_falhou" ? linhasDoToqueParado(detalhes) : []),
       ...(codigo === "avisos_sem_conta" ? linhasDoJunto(detalhes) : []),
       ...(codigo === "avisos_de_vitimas" ? linhasDasVitimas(detalhes) : []),
       ...(codigo === "avisos_sem_conta" || codigo === "avisos_de_vitimas" ? linhasDasCriancas(detalhes) : []),
+      ...(codigo === "avisos_sem_conta" ? linhaDosProtocolos("Protocolos de vítima, de quem a representa e de criança ou adolescente", detalhes.protocolos) : []),
+      ...(codigo === "avisos_de_vitimas" ? linhaDosProtocolos("Protocolos", detalhes.protocolos) : []),
       "",
       ASSINATURA,
     ].join("\n"),

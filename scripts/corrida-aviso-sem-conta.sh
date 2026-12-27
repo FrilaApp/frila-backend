@@ -11,6 +11,8 @@
 # 5. O texto do perfil trocado enquanto o aviso dele espera: o automático não esconde o texto novo, e há alerta.
 # 6. Recibos ao mesmo tempo no último lugar do teto do endereço (escrito de dois jeitos) e do total por hora: passa um só.
 # 7. Aviso de criança que perde a fila dos alertas: vai no junto, contado como de criança.
+# 8. O limite diário dos e-mails (20261225388600): duas rodadas no último lugar do dia, dois avisos no último lugar, e dois e-mails juntos ao
+#    mesmo tempo. Passa um só, e a conta não anda a mais.
 #
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
 #
@@ -31,6 +33,11 @@ id() { printf 'af%06d-0000-4000-8000-%012d' "$RUN" "$1"; }
 MARCA="af$(printf %06d "$RUN")"
 
 chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB/$BANCO" >&2; exit 1; }
+gasto_antes=$(psql -c "select coalesce(jsonb_agg(g), '[]') from privado.aviso_sem_conta_gasto g" </dev/null)
+# Os alertas que não levam o número do caso: ficam como estavam.
+COMUNS="('avisos_sem_conta', 'avisos_de_vitimas', 'aviso_recibos_no_teto', 'denuncias_urgentes_em_volume', 'aviso_possivel_defeito_na_pagina')"
+comuns_antes=$(psql -c "select coalesce(jsonb_agg(a), '[]') from privado.alerta_emitido a where a.codigo in $COMUNS" </dev/null)
+fila_antes=$(psql -c "select coalesce(max(msg_id), 0) from pgmq.q_email" </dev/null)
 limite_antes=$(psql -c "select to_jsonb(l) from privado.aviso_sem_conta_limite l" </dev/null)
 
 limpar() {
@@ -70,10 +77,16 @@ delete from privado.aviso_sem_conta_limite_historico where valores ->> 'motivo' 
 insert into privado.aviso_sem_conta_limite
 select (jsonb_populate_record(null::privado.aviso_sem_conta_limite, nullif('$limite_antes', '')::jsonb)).* where '$limite_antes' <> '';
 delete from privado.conta_equipe where usuario_id::text like '$MARCA-%';
+delete from privado.aviso_sem_conta_gasto;
+insert into privado.aviso_sem_conta_gasto select * from jsonb_populate_recordset(null::privado.aviso_sem_conta_gasto, '${gasto_antes:-[]}');
+delete from pgmq.q_email where msg_id > ${fila_antes:-0} and message ->> 'codigo' in $COMUNS;
+delete from privado.alerta_emitido where codigo in $COMUNS;
+insert into privado.alerta_emitido select * from jsonb_populate_recordset(null::privado.alerta_emitido, '${comuns_antes:-[]}');
 commit;
 SQL
 }
-trap limpar EXIT
+SAIDA=$(mktemp)
+trap 'limpar; rm -f "$SAIDA"' EXIT
 
 psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
@@ -286,8 +299,61 @@ SQL
 )
 [ "$criancas" != "sem" ] && [ "$criancas" -ge 1 ] || falhou "criança sem fila: o junto não a conta como de criança ('$criancas')"
 
+# O limite do dia. Perto da virada a conta anda em dois dias: vale o maior.
+gasto() { psql -c "select coalesce(max(emails), 0) from privado.aviso_sem_conta_gasto where dia >= (now() at time zone 'UTC')::date" </dev/null; }
+# $1 = o que se chama, $2 = segundos segurando a transação
+numa_transacao() { psql <<SQL
+begin;
+select $1;
+\o /dev/null
+select pg_sleep($2);
+commit;
+SQL
+}
+for ((r = 1; r <= RODADAS; r++)); do
+  antes=$(gasto)
+  numa_transacao "privado.gastar_email_do_aviso(2, $((antes + 3)))" 0.6 > "$SAIDA" & primeiro=$!
+  sleep 0.3
+  segundo=$(numa_transacao "privado.gastar_email_do_aviso(2, $((antes + 3)))" 0)
+  wait "$primeiro" || falhou "limite do dia, rodada $r: a primeira deu erro"
+  [ "$(cat "$SAIDA")$segundo,$(gasto)" = "tf,$((antes + 2))" ] || falhou "limite do dia, rodada $r: esperava uma só no último lugar, veio '$(cat "$SAIDA")$segundo', de $antes para $(gasto)"
+done
+
+# Dois avisos de verdade, de conteúdos diferentes, com lugar para o alerta próprio de um.
+antes=$(gasto)
+psql >/dev/null <<SQL
+update privado.denuncia_urgente_chave set ligada = false;
+update privado.aviso_sem_conta_limite set proprios_por_hora = 100000, recibos_por_hora = 100000, emails_recibo = 1, emails_comum = $((antes + 3)), emails_vitima = $((antes + 3)), emails_horas = 24;
+SQL
+# $1 = apelido, $2 = origem, $3 = segundos segurando a transação
+do_dia() { psql >/dev/null <<SQL
+begin;
+select privado.notificar_conteudo(jsonb_build_object('nome', 'Quiteria Avisante', 'email', 'corrida-$RUN-dia-$1@aviso.invalid',
+  'papel', 'vitima', 'motivo', 'conteudo_intimo', 'conteudo', 'nao_sei', 'perfil_nome', 'Ninguém $1 $RUN', 'relato', 'Relato sintético da corrida',
+  'chave', gen_random_uuid()), '$2');
+select pg_sleep($3);
+commit;
+SQL
+}
+do_dia um 189.251.11.1 1 & primeiro=$!
+sleep 0.4
+do_dia dois 189.251.11.2 0 || falhou "limite do dia: o segundo aviso deu erro"
+wait "$primeiro" || falhou "limite do dia: o primeiro aviso deu erro"
+proprios=$(psql -c "select count(*) filter (where proprio) || ' de ' || count(*) from privado.aviso_sem_conta where email like 'corrida-$RUN-dia-%@aviso.invalid'" </dev/null)
+[ "$proprios,$(gasto)" = "1 de 2,$((antes + 2))" ] || falhou "limite do dia: esperava 1 de 2 com alerta próprio, veio '$proprios', de $antes para $(gasto)"
+
+# Dois e-mails juntos ao mesmo tempo: um por intervalo.
+psql -c "delete from privado.alerta_emitido where codigo = 'avisos_sem_conta'" >/dev/null </dev/null
+antes=$(gasto)
+junto="privado.alertar_da_reserva('avisos_sem_conta', '{}')"
+numa_transacao "$junto" 0.6 > "$SAIDA" & primeiro=$!
+sleep 0.3
+segundo=$(numa_transacao "$junto" 0)
+wait "$primeiro"
+[ "$(cat "$SAIDA")$segundo,$(gasto)" = "tf,$((antes + 1))" ] || falhou "e-mail junto: esperava um só, veio '$(cat "$SAIDA")$segundo', de $antes para $(gasto)"
+
 if [ "$falha" -eq 0 ]; then
-  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa dos tetos"
+  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa dos tetos, nem os e-mails do limite do dia"
 else
   exit 1
 fi
