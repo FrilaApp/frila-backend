@@ -2,8 +2,9 @@
 -- para o Auth. Aparelho sem sessão guardada (registro anterior) segue como antes, até o app registrar de novo. Renovar o acesso
 -- não troca a sessão.
 --
--- A limpeza diária de sessões paradas solta o aparelho antes de apagar a sessão, para o aviso continuar saindo. E tira o
--- aparelho de sessão que já não existe e está há mais de 30 dias sem registro.
+-- A limpeza diária de sessões paradas solta o aparelho antes de apagar a sessão que ainda está no prazo, para o aviso
+-- continuar saindo; o aparelho de sessão vencida continua identificado e não recebe. E tira o aparelho de sessão que já não
+-- existe e está há mais de 30 dias sem registro.
 --
 -- Volta: supabase/operacao/voltar-aviso-so-com-sessao-aberta.sql.
 
@@ -45,7 +46,9 @@ begin
     ('privado.limpar_trilha_e_sessoes_auth(integer,integer)',
      'delete from auth.sessions s using alvo where s.id = alvo.id;',
      $b$, soltos as (
-        update public.dispositivo d set sessao_id = null from alvo where d.sessao_id = alvo.id
+        -- Solta só o aparelho da sessão que ainda está no prazo. O de sessão vencida continua identificado, até o expurgo.
+        update public.dispositivo d set sessao_id = null from alvo join auth.sessions a on a.id = alvo.id
+         where d.sessao_id = a.id and (a.not_after is null or a.not_after > v_agora)
       )
       delete from auth.sessions s using alvo where s.id = alvo.id;$b$),
     -- Sem enxergar as sessões, todo aparelho pareceria sem sessão: então nada sai.

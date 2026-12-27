@@ -26,7 +26,9 @@ begin
     ('privado.limpar_trilha_e_sessoes_auth(integer,integer)',
      'delete from auth.sessions s using alvo where s.id = alvo.id;',
      $b$, soltos as (
-        update public.dispositivo d set sessao_id = null from alvo where d.sessao_id = alvo.id
+        -- Solta só o aparelho da sessão que ainda está no prazo. O de sessão vencida continua identificado, até o expurgo.
+        update public.dispositivo d set sessao_id = null from alvo join auth.sessions a on a.id = alvo.id
+         where d.sessao_id = a.id and (a.not_after is null or a.not_after > v_agora)
       )
       delete from auth.sessions s using alvo where s.id = alvo.id;$b$),
     -- Sem enxergar as sessões, todo aparelho pareceria sem sessão: então nada sai.

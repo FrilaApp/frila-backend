@@ -2,7 +2,7 @@
 --
 -- O aviso só sai para aparelho cuja sessão ainda existe (20261225390000). Ids `10430000`, só dados sintéticos.
 begin;
-select plan(22);
+select plan(24);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10430000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -68,14 +68,23 @@ insert into privado.recurso_versao_minima (recurso, plataforma, versao_minima) v
 select ok(not privado.pendencias_para_busca(pg_temp.id(111)) ? 'sem_aparelho_atualizado',
   'C3: quem trocou a senha e segue no aparelho atual continua aparecendo na busca');
 
--- ── D. A limpeza de sessões paradas solta o aparelho ─────────────────────────
+-- ── D. A limpeza de sessões paradas solta só o aparelho da sessão que está no prazo ──
 select pg_temp.sessao(75, interval '7 months');
 select pg_temp.registrar(75, 'parado');
+select pg_temp.sessao(78, interval '7 months');
+select pg_temp.registrar(78, 'vencido');
+update auth.sessions set not_after = now() - interval '1 minute' where id = pg_temp.id(78);
+update public.dispositivo set atualizado_em = now() - interval '7 months' where id = pg_temp.disp('parado');
 select privado.limpar_trilha_e_sessoes_auth();
-select ok(not exists (select 1 from auth.sessions where id = pg_temp.id(75)), 'D1: a sessão parada há 7 meses sai');
-select ok(exists (select 1 from public.dispositivo where id = pg_temp.disp('parado') and sessao_id is null),
-  'D2: e o aparelho fica, solto da sessão');
-select is(pg_temp.calados(), 'outro', 'D3: ele continua recebendo');
+select ok(not exists (select 1 from auth.sessions where id in (pg_temp.id(75), pg_temp.id(78))),
+  'D1: as duas sessões paradas há 7 meses saem, a no prazo e a vencida');
+select ok(pg_temp.sessao_de('parado') is null and pg_temp.sessao_de('vencido') = pg_temp.id(78),
+  'D2: o aparelho da sessão no prazo fica solto; o da vencida continua identificado');
+select is(pg_temp.calados(), 'outro vencido', 'D3: o solto continua recebendo, e o da vencida continua sem receber');
+select is((select atualizado_em from public.dispositivo where id = pg_temp.disp('parado')), now() - interval '7 months',
+  'D4: soltar não renova o registro: a data continua a do último registro feito pelo app');
+select privado.limpar_dispositivos_inativos();
+select is(pg_temp.disp('parado'), null::uuid, 'D5: e o registro solto sai pela limpeza de 60 dias');
 
 -- ── E. Aparelho de sessão encerrada sai depois de 30 dias ────────────────────
 select pg_temp.sessao(77);
@@ -83,10 +92,11 @@ select pg_temp.registrar(77, 'velho');
 select pg_temp.sessao(76);
 select pg_temp.registrar(76, 'recente');
 delete from auth.sessions where id in (pg_temp.id(77), pg_temp.id(76));
-update public.dispositivo set atualizado_em = now() - interval '31 days' where id in (pg_temp.disp('velho'), pg_temp.disp('antigo'), pg_temp.disp('atual'));
+update public.dispositivo set atualizado_em = now() - interval '31 days' where id in (pg_temp.disp('velho'), pg_temp.disp('vencido'), pg_temp.disp('antigo'), pg_temp.disp('atual'));
 update public.dispositivo set atualizado_em = now() - interval '29 days' where id in (pg_temp.disp('recente'), pg_temp.disp('outro'));
 select privado.limpar_trilha_e_sessoes_auth();
-select is(pg_temp.disp('velho'), null::uuid, 'E1: sem sessão há mais de 30 dias, o aparelho sai');
+select ok(pg_temp.disp('velho') is null and pg_temp.disp('vencido') is null,
+  'E1: sem sessão há mais de 30 dias, o aparelho sai, também o da sessão que venceu');
 select ok(pg_temp.disp('recente') is not null and pg_temp.disp('outro') is not null, 'E2: com 29 dias, fica');
 select ok(pg_temp.disp('antigo') is not null, 'E3: sem sessão guardada, não é tocado');
 select ok(pg_temp.disp('atual') is not null, 'E4: com a sessão aberta, fica, por mais antigo que seja o registro');

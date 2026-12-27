@@ -1109,7 +1109,7 @@ export async function processarEnvioPush(
     }
 
     // Aparelho cuja sessão acabou não recebe. Só sai quem o banco aponta: se a conferência falhar ou passar do prazo, o aviso
-    // sai para todos.
+    // sai para todos, porque perder um aviso de turno é pior que mandar um a mais.
     if (aparelhos.length > 0 && sqlClient.aparelhosDeSessaoEncerrada) {
       let prazo: ReturnType<typeof setTimeout> | undefined;
       try {
