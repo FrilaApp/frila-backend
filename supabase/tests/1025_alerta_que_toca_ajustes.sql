@@ -1,6 +1,6 @@
 -- 1025_alerta_que_toca_ajustes.sql
 --
--- Quando o toque fala, quando cala e por onde sai (20261225378500). Nada sai daqui: a transação é desfeita.
+-- Quando o toque fala, quando cala e por onde sai (20261225378500, 20261225383500). Nada sai daqui: a transação é desfeita.
 -- 1: dona da casa 30. 2: profissional que denuncia. 3: operação da equipe.
 --   301: imagem íntima separada, já comunicada, com o conteúdo no ar (nome). 302: a mesma, com o conteúdo fora do ar.
 --   303: "sem indício" encerrada, com a decisão do aviso em aberto. 304: imagem íntima sem peça, para o prazo e o e-mail.
@@ -106,8 +106,9 @@ select is((select resultado from privado.toque), 'bloqueado', 'H12 e fica regist
 select throws_ok($$ update privado.toque set canal = '#geral' $$, '23514', null, 'H8 só entra ID de canal');
 
 -- ── O lugar do toque no vigia ────────────────────────────────────────────────
-select ok((select strpos(d, 'perform privado.tocar()') > greatest(strpos(d, 'vigiar_guarda_menor'), strpos(d, 'conferencia_da_guarda_atrasada'))
-             from pg_get_functiondef('privado.verificar_saude()'::regprocedure) d), 'D1 o toque é o último passo do vigia');
+select ok(strpos(pg_get_functiondef('privado.verificar_saude()'::regprocedure),
+  E'perform privado.tocar();\n  exception when others then\n    perform privado.registrar_falha_execucao(''alerta_que_toca'', ''erro'');\n  end;\n  return v_alertas;') > 0,
+  'D1 o toque é o último passo do vigia');
 select ok((select 'lock_timeout=2s' = any (p.proconfig) and p.prosrc ~ 'skip locked' from pg_proc p where p.oid = 'privado.tocar()'::regprocedure),
   'D2 e não espera trava de outra rodada');
 
