@@ -195,12 +195,16 @@ create function privado.aviso_no_ar(p_ocorrencia uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select case
            when s.conteudo = 'nenhum' then false
-           -- Sem perfil achado, ou peça que não se confere daqui: no ar até sair ou haver decisão.
+           -- Peça que não se confere daqui: o caso segue à vista até haver decisão.
            when (o.usuario_id is null and o.estabelecimento_id is null)
                 or s.conteudo not in ('foto_perfil', 'texto_perfil', 'texto_vaga', 'nome')
-                or (s.conteudo = 'texto_vaga' and d.vaga_id is null) then not privado.denuncia_esconde(o.id)
-           else exists (select 1 from privado.peca_agora(s.conteudo, o.usuario_id, o.estabelecimento_id, d.vaga_id, o.midia_id) p
-                         where p.no_ar and p.identidade = s.identidade)
+                or (s.conteudo = 'texto_perfil' and o.usuario_id is null)
+                or (s.conteudo = 'texto_vaga' and d.vaga_id is null) then true
+           when s.conteudo = 'texto_vaga' then exists (
+             select 1 from public.vaga v
+              where v.estabelecimento_id = o.estabelecimento_id and (v.id = d.vaga_id or v.estado = 'publicada')
+                and not privado.texto_da_vaga_oculto(v.id))
+           else exists (select 1 from privado.peca_agora(s.conteudo, o.usuario_id, o.estabelecimento_id, null, null) p where p.no_ar)
          end
     from public.ocorrencia o
     join privado.aviso_sem_conta s on s.ocorrencia_id = o.id
@@ -208,7 +212,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
    where o.id = p_ocorrencia
 $$;
 comment on function privado.aviso_no_ar(uuid) is
-  'O conteúdo de que o aviso fala está no ar agora: a mesma versão, legível por quem usa o app. Escondido por qualquer caminho, ou trocado pelo dono, não está.';
+  'Para o alerta: o dono ainda tem algum conteúdo daquele tipo visível, ou a peça não se confere. Trocar o conteúdo não encerra o caso; só a decisão. Limite e exceções usam a versão exata (privado.identidade_da_peca).';
 revoke execute on function privado.aviso_no_ar(uuid) from public, anon, authenticated;
 
 -- A origem, para contar: o endereço IPv4 inteiro, ou o bloco /64 do IPv6, que é o que uma pessoa costuma receber.
@@ -256,6 +260,10 @@ begin
       elsif exists (select 1 from privado.denuncia_detalhe d where d.escondido_id = v_id)
          or not exists (select 1 from privado.conteudo_escondido e where e.id = v_id and not e.original ?| array['ja_oculta', 'ja_escondido']) then
         v_fez := 'ja_escondido';
+      elsif (select e.identidade from privado.conteudo_escondido e where e.id = v_id) is distinct from v_ident then
+        -- Já com as travas na mão, o que ia sair não é o conteúdo de que o aviso fala: mudou na espera. Quem decide é uma pessoa.
+        v_fez := 'falhou';
+        raise exception 'nao_esconde' using errcode = 'FR001';
       else
         select max(k.decidido_em) into v_manteve from privado.conteudo_escondido k
          where k.identidade = v_ident and k.id <> v_id and k.decisao = 'manter' and k.voltou;
@@ -359,13 +367,15 @@ declare
   v_n        integer;
   v_ate      timestamptz;
   v_espera   text := current_setting('lock_timeout');
+  v_sem_fila boolean := false;
 begin
-  -- Um por vez: dois no último lugar de um teto não passam os dois. Se a fila demorar, segue sem ela, e o aviso não se perde.
-  -- Vem sempre depois da fila do limite, nunca antes.
+  -- Um por vez: dois no último lugar de um teto não passam os dois. Se a fila demorar, o aviso vai no alerta junto, sem disputar
+  -- teto nenhum. Vem sempre depois da fila do limite, nunca antes.
   begin
     perform set_config('lock_timeout', '2s', true);
     perform pg_advisory_xact_lock(hashtextextended('aviso sem conta: alerta', 0));
   exception when lock_not_available then
+    v_sem_fila := true;
     raise warning 'aviso sem conta: alerta sem a fila';
   end;
   perform set_config('lock_timeout', v_espera, true);
@@ -381,7 +391,9 @@ begin
   v_repetido := exists (select 1 from privado.aviso_sem_conta s join public.ocorrencia o on o.id = s.ocorrencia_id
                          where s.identidade = v_s.identidade and s.ocorrencia_id <> p_ocorrencia and o.resolvido_em is null);
 
-  if v_vitima and v_achado then
+  if v_sem_fila then
+    v_passou := v_vitima;
+  elsif v_vitima and v_achado then
     if (select count(*) from privado.aviso_sem_conta s where s.identidade = v_s.identidade and s.vitima_propria)
        < coalesce(v_l.vitimas_por_conteudo, 2) then
       if (select count(*) from privado.aviso_sem_conta s where s.vitima_propria and s.criado_em > v_hora)
@@ -394,7 +406,7 @@ begin
     end if;
   end if;
 
-  if not v_proprio and not v_passou then
+  if not v_sem_fila and not v_proprio and not v_passou then
     -- Fato novo: a exceção que escondeu o que a equipe tinha mantido, a criança, a primeira contestação ou vez gasta do conteúdo, ou a
     -- primeira vítima a falar de algo que não se achou.
     v_fato := v_d.parece_menor is not distinct from 'sim'
@@ -431,15 +443,28 @@ begin
     end if;
   end if;
 
-  -- Vítima que passou do teto: o junto dela sai na hora, sem esperar a rotina.
+  -- Vítima que passou do teto: o junto dela sai na hora, sem esperar a rotina. A conta é feita pelas colunas, de uma vez, e o prazo,
+  -- só nos casos mais antigos de cada motivo: nada aqui cresce com o número de casos abertos.
   if v_passou then
-    select count(*), min(privado.denuncia_decidir_ate(o.id)) into v_n, v_ate
-      from public.ocorrencia o
-      join privado.aviso_sem_conta s on s.ocorrencia_id = o.id
-      join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
-     where o.resolvido_em is null and d.papel in ('vitima', 'representante') and privado.aviso_no_ar(o.id);
-    perform privado.emitir_alerta('avisos_de_vitimas', jsonb_build_object(
-      'valor', v_n, 'prazo', to_char(v_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI')));
+    with abertas as (
+      select o.id, o.criada_em, row_number() over (partition by o.motivo order by o.criada_em) as ordem
+        from public.ocorrencia o
+        join privado.aviso_sem_conta s on s.ocorrencia_id = o.id
+        join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+       where o.resolvido_em is null and s.conteudo <> 'nenhum' and d.papel in ('vitima', 'representante')
+         and coalesce(d.automatico, '') not in ('escondeu', 'ja_escondido')
+    )
+    select (select count(*) from abertas),
+           (select min(privado.denuncia_decidir_ate(a.id)) from abertas a where a.ordem <= 20)
+      into v_n, v_ate;
+    begin
+      perform set_config('lock_timeout', '1s', true);
+      perform privado.emitir_alerta('avisos_de_vitimas', jsonb_build_object(
+        'valor', v_n, 'prazo', to_char(v_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI')));
+    exception when lock_not_available then
+      raise warning 'aviso sem conta: o alerta das vítimas ficou para a rotina';
+    end;
+    perform set_config('lock_timeout', v_espera, true);
   end if;
 end $$;
 revoke execute on function privado.alertar_aviso(uuid) from public, anon, authenticated;
@@ -502,7 +527,6 @@ declare
 begin
   select * into v_o from public.ocorrencia o where o.id = p_ocorrencia;
   select * into v_d from privado.denuncia_detalhe d where d.ocorrencia_id = p_ocorrencia;
-  v_identidade := privado.identidade_da_peca(v_d.conteudo, v_o.usuario_id, v_o.estabelecimento_id, v_d.vaga_id, v_o.midia_id);
 
   if v_d.conteudo = 'foto_perfil' then
     perform privado.travar_dono_da_foto(coalesce(privado.dono_da_foto(v_o.midia_id), v_o.estabelecimento_id, v_o.usuario_id));
@@ -516,6 +540,7 @@ begin
      order by (m.estado = 'aprovada') desc, m.atualizado_em desc
      limit 1
        for no key update;
+    v_identidade := privado.identidade_da_peca(v_d.conteudo, v_o.usuario_id, v_o.estabelecimento_id, v_d.vaga_id, v_o.midia_id);
     update privado.midia m set estado = 'ocultada', atualizado_em = privado.agora()
      where m.id = v_ref and m.estado = 'aprovada';
     if found then
@@ -525,6 +550,7 @@ begin
   elsif v_d.conteudo = 'texto_perfil' then
     -- Trava antes de ler: o texto e os serviços têm de sair do mesmo instante, depois de quem estava na frente terminar.
     perform 1 from public.profissional p where p.usuario_id = v_o.usuario_id for no key update;
+    v_identidade := privado.identidade_da_peca(v_d.conteudo, v_o.usuario_id, v_o.estabelecimento_id, v_d.vaga_id, v_o.midia_id);
     select p.id,
            nullif(jsonb_strip_nulls(jsonb_build_object(
              'apresentacao', p.apresentacao, 'onde_trabalhei', p.onde_trabalhei, 'cursos', to_jsonb(p.cursos),
@@ -543,6 +569,7 @@ begin
   elsif v_d.conteudo = 'texto_vaga' then
     v_ref := v_d.vaga_id;
     select * into v_vaga from public.vaga v where v.id = v_ref for no key update;
+    v_identidade := privado.identidade_da_peca(v_d.conteudo, v_o.usuario_id, v_o.estabelecimento_id, v_d.vaga_id, v_o.midia_id);
     insert into privado.texto_da_vaga_ocultado (vaga_id, ocorrencia_id, oculto_em, responsavel_local, traje, observacoes)
     values (v_ref, p_ocorrencia, privado.agora(), v_vaga.responsavel_local, v_vaga.traje, v_vaga.observacoes)
     on conflict (vaga_id) do nothing;

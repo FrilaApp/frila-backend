@@ -6,7 +6,9 @@
 # 2. Uma linha que o aviso aponta travada por outra transação (a foto, a vaga, a casa, a conta): o aviso entra assim mesmo, como
 #    `falhou`, com alerta, e o aviso de outro conteúdo, que chega junto, não fica preso.
 # 3. A própria fila travada: o aviso entra assim mesmo, como `falhou`, com alerta.
-# 4. Dois avisos ao mesmo tempo no último alerta próprio da hora, com a chave desligada: um tem alerta próprio, o outro vai no junto.
+# 4. Dois avisos no último alerta próprio da hora, com a chave desligada, o primeiro demorando mais do que o segundo espera pela fila:
+#    o segundo entra e vai no junto, sem disputar o lugar.
+# 5. O texto do perfil trocado enquanto o aviso dele espera: o automático não esconde o texto novo, e há alerta.
 #
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
 #
@@ -41,6 +43,10 @@ delete from privado.alerta_emitido where codigo in (select x || left(replace(id:
 delete from privado.denuncia_detalhe where ocorrencia_id in (select id from avisos);
 delete from privado.aviso_vez where ocorrencia_id in (select id from avisos);
 delete from privado.aviso_sem_conta where ocorrencia_id in (select id from avisos);
+delete from pgmq.q_email where message ->> 'escondido_id' in (select e.id::text from privado.conteudo_escondido e
+                                               where e.referencia in (select id from fotos) or e.referencia::text like '$MARCA-%'
+                                                  or e.referencia in (select id from public.profissional where usuario_id::text like '$MARCA-%'));
+delete from privado.conteudo_escondido where referencia in (select id from public.profissional where usuario_id::text like '$MARCA-%');
 delete from privado.conteudo_escondido where referencia in (select id from fotos);
 delete from public.ocorrencia where id in (select id from avisos);
 delete from privado.midia where id in (select id from fotos);
@@ -67,7 +73,7 @@ psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select ('$MARCA-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'profissional', 'Corrida' || n || ' Sintetico $RUN',
        'corrida-$RUN-p' || n || '@frila.test', '1990-01-01', '2026-11-13', now()
-  from generate_series(1, $((RODADAS * 2 + 9))) n;
+  from generate_series(1, $((RODADAS * 2 + 10))) n;
 insert into public.profissional (id, usuario_id, ponto_base)
 select u.id, u.id, 'POINT(-47.8822 -15.7852)' from public.usuario u where u.id::text like '$MARCA-%';
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
@@ -121,12 +127,12 @@ resultado() {
              from privado.denuncia_detalhe d join privado.aviso_sem_conta s on s.ocorrencia_id = d.ocorrencia_id
             where s.email = 'corrida-$RUN-$1@aviso.invalid'" </dev/null
 }
-# $1 = comando que trava algo; fica segurando em segundo plano.
+# $1 = comando que trava algo, $2 = por quantos segundos (7 se não disser).
 segurar() {
   psql >/dev/null <<SQL
 begin;
 $1
-select pg_sleep(7);
+select pg_sleep(${2:-7});
 commit;
 SQL
 }
@@ -183,7 +189,7 @@ update privado.denuncia_urgente_chave set ligada = false;
 update privado.aviso_sem_conta_limite set proprios_por_hora = 1 +
   (select count(*) from privado.aviso_sem_conta s where s.proprio and not s.vitima_propria and s.criado_em > privado.agora() - interval '1 hour');
 SQL
-avisar "$um" "189.251.4.4" 1.5 & primeiro=$!
+avisar "$um" "189.251.4.4" 3 & primeiro=$!
 sleep 0.5
 avisar "$outro" "189.251.5.5" 0 || falhou "teto por hora: o segundo aviso deu erro"
 wait "$primeiro" || falhou "teto por hora: o primeiro aviso deu erro"
@@ -191,8 +197,30 @@ juntos=$(psql -c "select string_agg(juntado::text, ' ' order by juntado) from pr
                    where email in ('corrida-$RUN-$um@aviso.invalid', 'corrida-$RUN-$outro@aviso.invalid')" </dev/null)
 [ "$juntos" = "false true" ] || falhou "teto por hora: esperava um próprio e um junto, veio '$juntos'"
 
+# O texto muda com o aviso na fila do limite: quando ele a consegue, o que há para esconder já é outro.
+troca=$((RODADAS * 2 + 10))
+psql >/dev/null <<SQL
+update privado.denuncia_urgente_chave set ligada = true;
+update privado.aviso_sem_conta_limite set por_origem = 100000;
+update public.profissional set apresentacao = 'Texto sintético de antes' where usuario_id = '$(id "$troca")';
+SQL
+segurar "select pg_advisory_xact_lock(hashtextextended('aviso sem conta: limite', 0));" 1.4 & trava=$!
+sleep 0.3
+psql >/dev/null <<SQL & primeiro=$!
+select privado.notificar_conteudo(jsonb_build_object('nome', 'Quiteria Avisante', 'email', 'corrida-$RUN-$troca@aviso.invalid',
+  'papel', 'outra_pessoa', 'motivo', 'conteudo_intimo', 'conteudo', 'texto_perfil', 'relato', 'Relato sintético da corrida',
+  'chave', gen_random_uuid(), 'perfil_nome', 'Corrida$troca Sintetico $RUN'), '189.251.6.6');
+SQL
+sleep 0.4
+psql -c "update public.profissional set apresentacao = 'Texto sintético de depois' where usuario_id = '$(id "$troca")'" >/dev/null </dev/null
+wait "$primeiro" || falhou "texto trocado: o aviso deu erro"
+wait "$trava"
+[ "$(resultado "$troca")" = "falhou true" ] || falhou "texto trocado: esperava 'falhou' com alerta, veio '$(resultado "$troca")'"
+[ "$(psql -c "select apresentacao from public.profissional where usuario_id = '$(id "$troca")'" </dev/null)" = "Texto sintético de depois" ] ||
+  falhou "texto trocado: o texto novo saiu do ar sozinho"
+
 if [ "$falha" -eq 0 ]; then
-  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso nem segura os outros"
+  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai"
 else
   exit 1
 fi

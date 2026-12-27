@@ -1,15 +1,15 @@
 -- 1021_aviso_sem_conta_limites.sql
 --
 -- Quando o aviso de quem não tem conta NÃO tira do ar sozinho, e como a equipe é avisada (20261225362000).
---   Conta 3: operação da equipe. 1: dona da casa 51, com as vagas 61 a 64 (61 e 62 com o mesmo texto).
---   11 a 43: profissionais, um por conteúdo, cada um com a sua foto.
+--   Conta 3: operação da equipe. 1: dona da casa 51, com as vagas 61 a 65 (61 e 62 com o mesmo texto).
+--   11 a 47: profissionais, um por conteúdo, cada um com a sua foto.
 --   Os limites deste arquivo são inventados para o teste. Cada bloco anda o relógio para não herdar a contagem do anterior.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1021';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(81);
+select plan(91);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -21,7 +21,8 @@ select pg_temp.agora('2027-02-11 12:00:00');
 create function pg_temp.nome(n int) returns text language sql immutable as
   $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta', 'Quilo', 'Lima', 'Metro',
                    'Neve', 'Oscar', 'Papa', 'Romeu', 'Sierra', 'Tango', 'Uniforme', 'Vitor', 'Xingu', 'Zulu', 'Abacate', 'Buriti',
-                   'Cajazeira', 'Damasco', 'Embauba', 'Figueira', 'Guapuruvu', 'Jenipapo', 'Mangaba', 'Murici'])[n - 10] || ' Sintetico' $$;
+                   'Cajazeira', 'Damasco', 'Embauba', 'Figueira', 'Guapuruvu', 'Jenipapo', 'Mangaba', 'Murici',
+                   'Pequi', 'Sucupira', 'Umbu', 'Cagaita'])[n - 10] || ' Sintetico' $$;
 create temp table aviso (k int primary key, r jsonb);
 -- `k` é o apelido do aviso; `alvo` é o profissional; `ip` nulo é o aviso sem origem assinada.
 create function pg_temp.avisar(k int, alvo int, extra jsonb default '{}', ip text default '189.6.9.9') returns text language plpgsql as $$
@@ -87,18 +88,18 @@ $$;
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1021.invalid',
        now(), now(), false, false
-  from unnest(array[1, 3] || array(select generate_series(11, 43))) n;
+  from unnest(array[1, 3] || array(select generate_series(11, 47))) n;
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n = 1 then 'contratante' else 'profissional' end::public.perfil_conta,
        case n when 1 then 'Dona Sintética' when 3 then 'Operadora Sintética' else pg_temp.nome(n) end,
        'p' || n || '@t1021.invalid', '1990-01-01', '2026-11-13', now()
-  from unnest(array[1, 3] || array(select generate_series(11, 43))) n;
+  from unnest(array[1, 3] || array(select generate_series(11, 47))) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 43) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 47) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1021-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
-  from generate_series(11, 43) n;
+  from generate_series(11, 47) n;
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
 values (pg_temp.id(51), 'Bar Sintético', '10210000000151', 'food_service', 'Rua Sintética 1021', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(51), 'administrador');
@@ -108,7 +109,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.id(v), pg_temp.id(51), (select id from public.funcao where nome = 'garçom'), '2027-04-12 21:00+00', '2027-04-13 02:00+00',
        'Rua Sintética 1021', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Recebe Sintético', 'Traje sintético',
        obs, 'urgencia', gen_random_uuid(), pg_temp.id(1), '2027-02-10 12:00+00', 'publicada'
-  from (values (61, 'Observação igual'), (62, 'Observação igual'), (63, 'Observação três'), (64, 'Observação quatro')) x (v, obs);
+  from (values (61, 'Observação igual'), (62, 'Observação igual'), (63, 'Observação três'), (64, 'Observação quatro'), (65, 'Observação cinco')) x (v, obs);
 update privado.denuncia_urgente_chave set ligada = true;
 
 -- ── A. Sem a linha de limite, nada sai sozinho; quem grava o limite ───────────
@@ -277,8 +278,8 @@ update public.profissional set apresentacao = 'Apresentação sintética dois' w
 select pg_temp.avisar(62, 34, '{"conteudo":"texto_perfil"}');
 select is(pg_temp.juntados(60, 61, 62), 'proprio junto proprio', 'L1: a repetição se junta; o texto novo tem alerta próprio');
 select is(pg_temp.alertas('aviso_segue_no_ar_', 62), 1::bigint, 'L2: na hora');
-select is(privado.aviso_no_ar(pg_temp.oc(60))::text || ' ' || privado.aviso_no_ar(pg_temp.oc(62))::text, 'false true',
-          'L3: o texto trocado já não está no ar; o novo está');
+select is(privado.aviso_no_ar(pg_temp.oc(60))::text || ' ' || privado.aviso_no_ar(pg_temp.oc(62))::text, 'true true',
+          'L3: trocar o texto não encerra o caso antigo: sem decisão, ele segue à vista');
 
 -- ── M. A criança no ar volta a ser lembrada ───────────────────────────────────
 create temp table marca as select pg_temp.junto_de_novo() as d;
@@ -341,6 +342,65 @@ select ok((select (d ->> 'valor')::int >= (d ->> 'no_ar')::int and (d ->> 'no_ar
 select is(privado.vigiar_avisos_sem_conta(), 0, 'F7: no máximo um por hora');
 select pg_temp.agora('2027-03-04 13:01:00');
 select is(privado.vigiar_avisos_sem_conta(), 1, 'F8: e repete enquanto houver conteúdo no ar sem decisão');
+
+-- ── R. Trocar o conteúdo não cala o alerta ────────────────────────────────────
+select pg_temp.agora('2027-03-06 12:00:00');
+select pg_temp.limites(0, 100, 100);
+update public.profissional set apresentacao = 'Texto de antes' where usuario_id = pg_temp.id(44);
+select pg_temp.avisar(100, 44, '{"conteudo":"texto_perfil"}');
+update public.profissional set cursos = array['Curso sintético'] where usuario_id = pg_temp.id(44);
+select is(privado.aviso_no_ar(pg_temp.oc(100)), true, 'R1: mudar os cursos não encerra o caso');
+select pg_temp.avisar(101, 45);
+update privado.midia set estado = 'removida' where id = pg_temp.id(545);
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values (pg_temp.id(745), pg_temp.id(45), null, 'profissional', 'foto_perfil', 'perfil/1021-45b.jpg', 'image/jpeg', 1000, 'aprovada');
+select is(privado.aviso_no_ar(pg_temp.oc(101)), true, 'R2: reenviar a foto não encerra o caso');
+update public.profissional set apresentacao = null, cursos = null where usuario_id = pg_temp.id(44);
+select is(privado.aviso_no_ar(pg_temp.oc(100)), false, 'R3: sem nada daquele tipo visível, sai do alerta');
+create temp table antes_de_decidir as select (pg_temp.junto_de_novo() ->> 'valor')::int as n;
+select pg_temp.manter(101);
+select is((select n from antes_de_decidir) - (pg_temp.junto_de_novo() ->> 'valor')::int, 1, 'R4: a decisão encerra o caso no alerta');
+
+-- ── S. Conteúdo que muda enquanto o aviso espera ──────────────────────────────
+-- Com a chave desligada o aviso guarda de que conteúdo fala; o conteúdo muda antes de o esconder ler com a trava na mão.
+select pg_temp.limites(100, 100, 100);
+update privado.denuncia_urgente_chave set ligada = false;
+update public.profissional set apresentacao = 'Primeiro texto' where usuario_id = pg_temp.id(46);
+select pg_temp.avisar(102, 46, '{"conteudo":"texto_perfil"}');
+update public.profissional set apresentacao = 'Segundo texto' where usuario_id = pg_temp.id(46);
+select pg_temp.avisar(103, 47);
+update privado.midia set estado = 'removida' where id = pg_temp.id(547);
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values (pg_temp.id(747), pg_temp.id(47), null, 'profissional', 'foto_perfil', 'perfil/1021-47b.jpg', 'image/jpeg', 1000, 'aprovada');
+select pg_temp.avisar_vaga(104, 65);
+update public.vaga set observacoes = 'Observação trocada' where id = pg_temp.id(65);
+update privado.denuncia_urgente_chave set ligada = true;
+select is(privado.esconder_pelo_aviso(pg_temp.oc(102)) || ' ' || (select apresentacao from public.profissional where usuario_id = pg_temp.id(46)),
+          'falhou Segundo texto', 'S1: o texto trocado na espera não sai sozinho');
+select is(privado.esconder_pelo_aviso(pg_temp.oc(103)) || ' ' || (select estado::text from privado.midia where id = pg_temp.id(747)),
+          'falhou aprovada', 'S2: nem a foto trocada');
+select is(privado.esconder_pelo_aviso(pg_temp.oc(104)) || ' ' || (select observacoes from public.vaga where id = pg_temp.id(65)),
+          'falhou Observação trocada', 'S3: nem o texto da vaga');
+
+-- ── T. O junto das vítimas não olha caso a caso ───────────────────────────────
+select pg_temp.agora('2027-03-08 12:00:00');
+select pg_temp.limites(0, 100, 100, 3, 100, 0, 100);
+create temp sequence chamadas;
+-- Conta as vezes que o "no ar" é perguntado durante o pedido: uma, a do próprio aviso.
+create or replace function privado.aviso_no_ar(p_ocorrencia uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  perform nextval('pg_temp.chamadas');
+  return true;
+end $$;
+delete from privado.alerta_emitido where codigo = 'avisos_de_vitimas';
+select pg_temp.avisar(105, 42, '{"papel":"vitima"}');
+select is(currval('chamadas'), 1::bigint, 'T1: com muitos casos abertos, o pedido pergunta só pelo seu');
+create temp table um as select (pg_temp.detalhes('avisos_de_vitimas') ->> 'valor')::int as n;
+delete from privado.alerta_emitido where codigo = 'avisos_de_vitimas';
+select pg_temp.avisar(106, 43, '{"papel":"vitima"}');
+select is((pg_temp.detalhes('avisos_de_vitimas') ->> 'valor')::int - (select n from um), 1, 'T2: e a conta das vítimas anda de um em um');
+select ok(pg_temp.detalhes('avisos_de_vitimas') ->> 'prazo' ~ '^[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}$', 'T3: com o prazo mais próximo');
 
 -- ── Q. O que as tabelas recusam, mesmo por gravação direta ────────────────────
 select throws_ok('update privado.aviso_sem_conta_limite set por_origem = -1', '23514', null, 'Q1: o limite por origem não desce disso');
