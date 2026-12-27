@@ -297,6 +297,8 @@ select is(pg_temp.perfil(13, jsonb_build_object('apresentacao', pg_temp.t('separ
 select pg_temp.desligar();
 select pg_temp.ligar();
 select is(pg_temp.perfil(14, jsonb_build_object('apresentacao', pg_temp.t('separado'))), 'campo_invalido apresentacao', 'E4 religada, segue barrando');
+-- O caso foi visto e volta ao caminho comum: separado, o conteúdo não volta (20261225374000).
+update privado.denuncia_detalhe set separada_em = null where escondido_id = pg_temp.reg('separado');
 update privado.conteudo_escondido set decisao = 'manter', decisao_motivo = 'Caso sintético', decidido_em = privado.agora() where id = pg_temp.reg('separado');
 select privado.devolver_conteudo(pg_temp.reg('separado')) \g /dev/null
 select is(array[pg_temp.codigos('separado'), pg_temp.perfil(14, jsonb_build_object('apresentacao', pg_temp.t('separado')))], array['0 0', 'ok'],
