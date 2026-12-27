@@ -6,7 +6,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(20);
+select plan(23);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -93,9 +93,14 @@ select is(pg_temp.a_quem_publicou(1), '-', 'B11: uma vez só');
 select is(pg_temp.avisado(1, 'nao_comunicar'), 'sem_aviso_esperando -', 'B12: decidido, não se decide de novo');
 
 select pg_temp.marcar(3, 'sem_indicio');
+create function pg_temp.liberar(k int) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.oc(k), 'Liberado pela equipe', pg_temp.id(3), 'sem-retirada')) $$;
+select is(pg_temp.liberar(3), 'caso_com_marca -', 'C0: o "liberar" não solta quem espera a decisão');
 select pg_temp.avisado(3, 'comunicar');
 select ok(pg_temp.marca(3) = 'indicio' and pg_temp.separada(3) and pg_temp.a_quem_publicou(3) = '-', 'C1: comunicar vira indício, e o aviso segue preso');
 select is(pg_temp.marcar(3, 'nao_menor'), 'conteudo_ja_decidido -', 'C2: depois da retirada, só se sobe');
+select is(pg_temp.liberar(3), 'caso_com_marca -', 'C3: nem o caso com indício');
+select ok(pg_temp.separada(3) and pg_temp.a_quem_publicou(3) = '-', 'C4: e nada sai a quem publicou');
 select pg_temp.marcar(5, 'nao_menor');
 select ok(not pg_temp.separada(5) and pg_temp.marca(5) = 'nao_menor', 'D1: não é menor libera o caso');
 

@@ -164,6 +164,10 @@ begin
      'and v_e.aviso_liberado_em is null then', 'and v_e.aviso_liberado_em is null' || c_fora || ' then'),
     ('privado.denuncia_exige_decisao()',
      'if privado.denuncia_separada(new.id) then', 'if privado.denuncia_separada(new.id)' || c_fora || ' then'),
+    -- O "liberar" de sempre não passa por cima da marca: soltaria o aviso antes da decisão, ou um caso com indício.
+    ('privado.operacao_separar_denuncia(uuid,text,uuid,boolean)',
+     'update privado.denuncia_detalhe d set separada_em = null, vista_em',
+     E'if exists (select 1 from privado.guarda_menor g join privado.denuncia_detalhe x on x.ocorrencia_id = g.ocorrencia_id\n                where (g.ocorrencia_id = v_id or x.escondido_id = v_e.id)\n                  and (g.marca = ''indicio'' or g.marca = ''sem_indicio'' and g.juridico_decisao is null)) then\n      perform public.erro(409, ''caso_com_marca'');\n    end if;\n    update privado.denuncia_detalhe d set separada_em = null, vista_em'),
     ('privado.verificar_saude()',
      'v_alertas := v_alertas + privado.vigiar_avisos_sem_conta();',
      E'v_alertas := v_alertas + privado.vigiar_avisos_sem_conta();\n  v_alertas := v_alertas + privado.vigiar_guarda_menor();')
