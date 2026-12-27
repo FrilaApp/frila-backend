@@ -11,7 +11,8 @@ select set_config('lock_timeout', '2s', true);
 create function public.convites_do_estabelecimento(estabelecimento_id uuid)
 returns jsonb
 language plpgsql
-stable
+-- volatile como membros_do_estabelecimento: as conferências que ela chama são voláteis. Por GET, o PostgREST a roda só para leitura.
+volatile
 security definer
 set search_path = ''
 as $$
