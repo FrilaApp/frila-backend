@@ -634,7 +634,7 @@ A pessoa suspensa que procurar o suporte precisa saber da suspensão e de como c
 ### O alerta que toca no celular
 
 Enquanto houver denúncia urgente sem decisão, ou caso separado, sem ninguém cuidando, o Slack recebe uma mensagem a cada 10
-minutos, com o tipo, o prazo e o protocolo curto de cada caso. O e-mail de alerta continua igual, por outro caminho.
+minutos, com o prazo e o protocolo curto de cada caso. O tipo não vai na mensagem: aparece ao abrir o caso. O e-mail de alerta continua igual, por outro caminho.
 
 ```bash
 ./scripts/moderar.sh <banco> assumir <protocolo> <operador>

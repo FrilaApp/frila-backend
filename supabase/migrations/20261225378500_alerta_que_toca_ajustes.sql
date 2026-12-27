@@ -3,6 +3,7 @@
 -- * Caso separado já comunicado só cala se o conteúdo não está mais no ar.
 -- * "Sem indício" com a decisão do aviso em aberto continua tocando, mesmo com a denúncia encerrada, até ela ser registrada.
 -- * Pedido ao Slack sem resposta até o toque seguinte conta como falha.
+-- * A mensagem não diz o tipo do caso: uma linha igual para todos, com o prazo e o protocolo curto.
 -- * A mensagem vai por chat.postMessage, endereço fixo. O canal fica em privado.toque.canal (não é segredo); a chave, no
 --   cofre como `slack_toque_token`, lida só na hora do envio. Só conta como enviado com "ok": true no corpo: o Slack
 --   responde 200 também quando recusa. Sem chave, canal ou destinatário, não toca: registra "bloqueado".
@@ -172,7 +173,8 @@ begin
   end if;
 
   select count(*),
-         string_agg('• ' || c.tipo || ' · decidir até ' || coalesce(to_char(c.decidir_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'), 'sem prazo')
+         -- Toda linha é igual, fora o prazo e o protocolo: o tipo só aparece ao abrir o caso.
+         string_agg('caso urgente · decidir até ' || coalesce(to_char(c.decidir_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'), 'sem prazo')
                     || ' · protocolo ' || left(replace(c.ocorrencia_id::text, '-', ''), 8), E'\n' order by c.n)
            filter (where c.n <= 15)
     into v_total, v_linhas
@@ -197,7 +199,7 @@ begin
          pedido = net.http_post(
            url => 'https://slack.com/api/chat.postMessage',
            body => jsonb_build_object('channel', v_est.canal, 'text', v_quem || E'\nURGENTE sem dono (' || v_total || E')\n' || v_linhas
-                     || case when v_total > 15 then E'\n• e mais ' || (v_total - 15) else '' end),
+                     || case when v_total > 15 then E'\ne mais ' || (v_total - 15) else '' end),
            headers => jsonb_build_object('Content-Type', 'application/json; charset=utf-8', 'Authorization', 'Bearer ' || v_chave),
            timeout_milliseconds => 5000)
    where t.unico;

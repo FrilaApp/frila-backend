@@ -4,12 +4,12 @@
 -- 1: dona da casa 30. 2: profissional que denuncia. 3: operação da equipe.
 --   301: imagem íntima separada, já comunicada, com o conteúdo no ar (nome). 302: a mesma, com o conteúdo fora do ar.
 --   303: "sem indício" encerrada, com a decisão do aviso em aberto. 304: imagem íntima sem peça, para o prazo e o e-mail.
---   305: motivo "outro", que vence em dias, e não em horas.
+--   305: motivo "outro", que vence em dias, e não em horas. 306: violência contra a mulher, para comparar as linhas.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1025';
-select plan(24);
+select plan(26);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10250000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -30,10 +30,10 @@ insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, r
 select pg_temp.oc(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), m, 'Relato sintético ' || n, privado.agora(), r, t
   from (values (301, 'conteudo_intimo', null::timestamptz, null::text), (302, 'conteudo_intimo', null, null),
                (303, 'assedio', privado.agora(), 'Caso sintético sem indício'), (304, 'conteudo_intimo', null, null),
-               (305, 'outro', null, null)) v (n, m, r, t);
+               (305, 'outro', null, null), (306, 'violencia_mulher', null, null)) v (n, m, r, t);
 insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, separada_em)
 values (pg_temp.oc(301), 'nome', privado.agora()), (pg_temp.oc(302), 'nenhum', privado.agora()),
-       (pg_temp.oc(303), 'nenhum', privado.agora()), (pg_temp.oc(304), 'nome', null), (pg_temp.oc(305), 'nenhum', null);
+       (pg_temp.oc(303), 'nenhum', privado.agora()), (pg_temp.oc(304), 'nome', null), (pg_temp.oc(305), 'nenhum', null), (pg_temp.oc(306), 'nome', null);
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal)
 values (pg_temp.oc(301), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético'),
        (pg_temp.oc(302), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético'),
@@ -79,6 +79,13 @@ create function pg_temp.pedido() returns table (url text, canal text, chave text
 $$;
 select is((select url || ' ' || canal || ' ' || chave from pg_temp.pedido()),
   'https://slack.com/api/chat.postMessage C0000000001 Bearer chave-sintetica-1025', 'H3 endereço fixo, canal da configuração e a chave no cabeçalho');
+-- Uma linha por caso, e nada nela diz o tipo: fora o prazo e o protocolo, todas são a mesma.
+select is((select string_agg(distinct c.tipo, ', ' order by c.tipo) from privado.toque_casos() c
+            where c.ocorrencia_id::text like '%-1025-%'), 'caso separado, imagem íntima, violência contra a mulher',
+  'H9 há casos dos três tipos na lista');
+select is((select string_agg(distinct regexp_replace(regexp_replace(l, '[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}', 'PRAZO'), 'protocolo [0-9a-f]{8}$', 'protocolo P'), ' | ')
+             from pg_temp.pedido() p, lateral regexp_split_to_table(p.texto, E'\n') with ordinality x (l, n) where x.n > 2),
+  'caso urgente · decidir até PRAZO · protocolo P', 'H10 e a linha é a mesma para todos, fora prazo e protocolo');
 select ok((select texto !~ 'chave-sintetica' from pg_temp.pedido()) and (select row_to_json(t)::text !~ 'chave-sintetica' from privado.toque t),
   'H4 a chave não vai no texto nem fica no registro do toque');
 create function pg_temp.responde(corpo text, em text) returns int language plpgsql as $$

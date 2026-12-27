@@ -80,8 +80,8 @@ select pg_temp.agora('2027-02-11 12:20:00');
 select is(privado.tocar(), 1, 'C1 com destino e segredo, toca');
 select is(split_part(pg_temp.texto(), E'\n', 1) || ' / ' || split_part(pg_temp.texto(), E'\n', 2), '<@U0000000001> <@U0000000002> / URGENTE sem dono (3)',
   'C2 menciona os destinos e diz quantos');
-select ok(pg_temp.texto() ~ '• caso separado · decidir até [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2} · protocolo aaaaa203', 'C3 tipo, prazo e protocolo curto');
-select ok(pg_temp.texto() !~* 'relato|assedio|assédio|sintétic|criança|http', 'C4 nada de relato, motivo do separado, nome ou link');
+select ok(pg_temp.texto() ~ E'\ncaso urgente · decidir até [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2} · protocolo aaaaa203', 'C3 prazo e protocolo curto');
+select ok(pg_temp.texto() !~* 'relato|assedio|assédio|separado|íntima|violência|sintétic|criança|menor|http', 'C4 nada de tipo, relato, nome ou link');
 select is(privado.tocar(), 0, 'C5 na mesma hora, não repete');
 select pg_temp.agora('2027-02-11 12:28:00');
 select is(privado.tocar(), 0, 'C6 com 8 minutos, ainda não');
