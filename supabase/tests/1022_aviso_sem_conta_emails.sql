@@ -1,13 +1,13 @@
 -- 1022_aviso_sem_conta_emails.sql
 --
--- Os e-mails do aviso de quem não tem conta e os prazos de guarda dele (20261225365000).
---   Conta 3: operação da equipe. 11 a 22: profissionais, um por conteúdo, cada um com a sua foto.
+-- Os e-mails do aviso de quem não tem conta, os prazos de guarda dele (20261225365000) e a equipe dizendo o perfil (20261225368000).
+--   Conta 3: operação da equipe. 11 a 24: profissionais, um por conteúdo, cada um com a sua foto.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1022';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(58);
+select plan(81);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -16,7 +16,7 @@ create function pg_temp.agora(em text) returns void language sql as $$ select se
 select pg_temp.agora('2027-02-11 12:00:00');
 
 create function pg_temp.nome(n int) returns text language sql immutable as
-  $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta', 'Quilo', 'Lima'])[n - 10] || ' Sintetico' $$;
+  $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta', 'Quilo', 'Lima', 'Mike', 'Novembro'])[n - 10] || ' Sintetico' $$;
 create temp table aviso (k int primary key, r jsonb);
 create function pg_temp.avisar(k int, alvo int, extra jsonb default '{}', ip text default '189.6.9.9') returns text language plpgsql as $$
 declare r jsonb;
@@ -55,17 +55,17 @@ end $$;
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1022.invalid',
        now(), now(), false, false
-  from unnest(array[3] || array(select generate_series(11, 22))) n;
+  from unnest(array[3] || array(select generate_series(11, 24))) n;
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1022.invalid',
        '1990-01-01', '2026-11-13', now()
-  from unnest(array[3] || array(select generate_series(11, 22))) n;
+  from unnest(array[3] || array(select generate_series(11, 24))) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 22) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 24) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1022-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
-  from generate_series(11, 22) n;
+  from generate_series(11, 24) n;
 update privado.denuncia_urgente_chave set ligada = true;
 select privado.mudar_limite_do_aviso(100, 100, 100, 100, 100, 100, 100, pg_temp.id(3), 'valores de teste');
 -- por endereço, por origem, total por hora
@@ -262,6 +262,76 @@ select is(pg_temp.pessoais(10), 'ficou', 'G10: no caso de criança ou adolescent
 select ok((select privado.executar_retencao_diaria()) is not null and exists (
             select 1 from pg_proc p where p.oid = 'privado.executar_retencao_diaria()'::regprocedure
                and p.prosrc like '%expurgar_avisos_sem_conta%'), 'G11: entra na rotina diária de retenção');
+
+-- ── M. A equipe diz o perfil; o pedido do dado, a junção e o teto ─────────────
+select pg_temp.agora('2029-03-01 12:00:00');
+select pg_temp.tetos(100, 100, 1000);
+create function pg_temp.pedir(k int) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_pedir_dado_do_aviso(%L, %L)', pg_temp.oc(k), pg_temp.id(3))) $$;
+create function pg_temp.dizer(k int, usuario int, casa int default null, conteudo text default null, op int default 3) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_dizer_o_perfil(%L, %L, %L, %L, %L, %L)', pg_temp.oc(k),
+                                 pg_temp.id(usuario), pg_temp.id(casa), pg_temp.id(op), 'Respondeu com o link', conteudo)) $$;
+create function pg_temp.fila() returns bigint language sql as $$ select count(*) from pgmq.q_email $$;
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+select pg_temp.id(n), 'Casa Sintética ' || n, '102200000001' || n, 'food_service', 'Rua Sintética 1022', 'POINT(-47.8822 -15.7942)', 'Plano Piloto'
+  from unnest(array[70, 71]) n;
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+                         inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(80), pg_temp.id(71), (select id from public.funcao where nome = 'garçom'), '2029-03-12 21:00+00', '2029-03-13 02:00+00',
+       'Rua Sintética 1022', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe Sintético', 'urgencia',
+       gen_random_uuid(), pg_temp.id(3), '2029-03-01 10:00+00', 'publicada';
+select pg_temp.avisar(100, null);
+select pg_temp.avisar(101, null, '{"conteudo":"nao_sei"}');
+select pg_temp.avisar(102, null, '{"parece_menor":"sim"}');
+select ok(pg_temp.pedir(100) like '%"pedido": true%', 'M1: a equipe pede o dado');
+select is(pg_temp.pedir(100), 'dado_ja_pedido_hoje -', 'M2: uma vez por dia');
+select is(pg_temp.pedir(102), 'caso_separado -', 'M3: nunca no caso separado');
+select pg_temp.agora('2029-03-02 12:00:00');
+select ok(pg_temp.pedir(100) like '%"pedido": true%', 'M4: no outro dia, pode');
+select is(pg_temp.dizer(102, 23), 'caso_separado -', 'M5: o caso separado não passa por aqui');
+select is(pg_temp.dizer(100, null) || ' | ' || pg_temp.dizer(100, 23, 70), 'campo_invalido usuario_id | campo_invalido usuario_id', 'M6: um perfil, nem nenhum nem dois');
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(24));
+select is(pg_temp.dizer(100, 24, null, null, 24), 'sem_permissao operador_id', 'M7: ninguém diz o próprio perfil');
+select ok((select o.usuario_id is null from public.ocorrencia o where o.id = pg_temp.oc(100)), 'M8: e nada fica gravado');
+select is(pg_temp.dizer(101, 23), 'campo_invalido conteudo', 'M9: sem o conteúdo no aviso, a equipe diz qual é');
+update privado.denuncia_detalhe set vaga_id = pg_temp.id(80) where ocorrencia_id = pg_temp.oc(101);
+select is(pg_temp.dizer(101, null, 70, 'foto_perfil'), 'campo_invalido estabelecimento_id', 'M10: com vaga no caso, só a casa dela');
+select ok(pg_temp.dizer(101, null, 71, 'foto_perfil') like '%foto_perfil%', 'M11: a casa da vaga passa');
+create temp table antes as select pg_temp.fila() as fila, (select count(*) from privado.conteudo_escondido) as escondidos;
+select ok(pg_temp.dizer(100, 23) like '%"conteudo": "foto_perfil"%', 'M12: o perfil é dito');
+select ok((select a.fila = pg_temp.fila() and a.escondidos = (select count(*) from privado.conteudo_escondido) from antes a), 'M13: sem esconder e sem e-mail');
+select ok((select s.perfil_dito_por = pg_temp.id(3) and s.perfil_dito_em = privado.agora() and s.perfil_dito_motivo = 'Respondeu com o link'
+                  and s.identidade not like '?|%' from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(100)), 'M14: quem, quando e por quê');
+select is(pg_temp.dizer(100, 23), 'caso_ja_tem_perfil -', 'M15: não se troca o perfil');
+select pg_temp.decidir(100, 'retirar');
+select ok((select k.decisao = 'retirar' from privado.conteudo_escondido k where k.id = pg_temp.escondido(100))
+          and (select m.estado <> 'aprovada' from privado.midia m where m.id = pg_temp.id(523)), 'M16: e a equipe retira');
+select is(pg_temp.dizer(100, 23), 'denuncia_encerrada -', 'M17: caso encerrado não muda');
+select ok(not has_function_privilege('authenticated', 'privado.operacao_dizer_o_perfil(uuid, uuid, uuid, uuid, text, text)', 'execute'), 'M18: o app não diz perfil');
+select pg_temp.avisar(103, null, '{"email":"mesma@aviso.invalid"}');
+select pg_temp.avisar(104, null, '{"email":"mesma@aviso.invalid"}');
+select pg_temp.decidir(103, 'fora_do_frila');
+select privado.registrar_email_da_decisao('decisao_denuncia', pg_temp.oc(103));
+select pg_temp.decidir(104, 'fora_do_frila');
+select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc(104)) ->> 'modelo', 'denuncia_fora',
+          'M19: conteúdo não achado não se junta: cada protocolo tem a sua resposta');
+select pg_temp.agora('2029-03-05 12:00:00');
+delete from privado.alerta_emitido where codigo = 'aviso_recibos_no_teto';
+create temp table marca as select coalesce(max(msg_id), 0) as id from pgmq.q_email;
+create function pg_temp.cheios() returns text language sql as
+  $$ select coalesce(string_agg((select string_agg(k, ',' order by k) from jsonb_object_keys(m.message) k), ' '), '-')
+       from pgmq.q_email m, marca where m.msg_id > marca.id and m.message ->> 'codigo' = 'aviso_recibos_no_teto' $$;
+select pg_temp.tetos(100, 100, 2);
+select pg_temp.avisar(105, null);
+select is(pg_temp.cheios(), '-', 'M20: com vaga no teto, sem alerta');
+select pg_temp.avisar(106, null);
+select is(pg_temp.cheios(), 'codigo,tipo,valor', 'M21: o teto encheu, a equipe é avisada, sem dado de quem avisou');
+select pg_temp.avisar(107, null);
+select is(pg_temp.cheios(), 'codigo,tipo,valor', 'M22: no máximo um por hora');
+select pg_temp.agora('2030-06-01 12:00:00');
+select privado.expurgar_avisos_sem_conta();
+select ok((select s.perfil_dito_motivo is null and s.perfil_dito_por is not null from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(100)),
+          'M23: o que a equipe escreveu sai com os outros dados');
 
 select * from finish();
 rollback;

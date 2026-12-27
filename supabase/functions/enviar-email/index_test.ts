@@ -880,7 +880,8 @@ Deno.test("denúncia com prazo em lei: categoria, horas certas e o que saiu do a
           : `A equipe já foi avisada e responde em até ${c.horas} horas.`) +
         " Não contamos a quem publicou quem fez a denúncia. Para saber do caso, responda a este e-mail, sem mandar a imagem.",
     );
-    assertStringIncludes(autor.texto, "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.");
+    // Os textos aprovados: o 190 vem colado ao parágrafo.
+    assertStringIncludes(autor.texto, "sem mandar a imagem.\nEm perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.");
     for (const m of [equipe, autor]) {
       assert(!m.texto.includes("5 dias úteis") && !m.texto.includes("Não classificado"), `${c.motivo}: nem o prazo nem a categoria dos outros`);
     }
@@ -2327,6 +2328,7 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
         "3. Registre ocorrência na Polícia Civil.",
         "4. Se for imagem íntima sua, feita quando você já tinha 18 anos, o StopNCII ajuda a barrar cópias, de graça e sem você enviar a imagem: https://stopncii.org/?lang=pt-br",
         "5. Se a pessoa tiver menos de 18 anos, ligue 100 (Disque 100).",
+        "",
         "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, grátis, a qualquer hora.",
         "Se o conteúdo estiver no Frila, escreva para suporte@frilabr.com com o protocolo e diga onde ele aparece.",
       ].join("\n"),
@@ -2615,6 +2617,12 @@ Deno.test("alerta: o aviso sem conta diz que segue no ar, o fato novo e o defeit
   assert(texto("aviso_fato_novo_0123abcd").includes("Fato novo em um aviso sem conta. Abra o caso agora."));
   assert(texto("aviso_possivel_defeito_na_pagina", 9).includes("Pode ser defeito na página"));
   assert(!texto("denuncia_urgente_0123abcd").includes("SEGUE NO AR"));
+});
+
+Deno.test("alerta: o teto de recibos cheio diz o que muda para quem avisa", () => {
+  const frase = "O teto de recibos por hora encheu. Os avisos continuam entrando, mas quem avisar agora não recebe o recibo por e-mail.";
+  assertStringIncludes(alertaParaEquipe("aviso_recibos_no_teto", 30).texto, frase);
+  assert(!alertaParaEquipe("avisos_sem_conta", 30).texto.includes(frase));
 });
 
 Deno.test("alerta: o junto diz quantos, quantos no ar e o prazo mais próximo, e não aceita texto livre", () => {
