@@ -137,7 +137,8 @@ begin
 end $$;
 
 -- Pronto para ligar: as outras condições cumpridas, e um limite de teste.
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'reenvio';
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.chave_do_reenvio() \g /dev/null
 select privado.confirmar_reenvio('texto') \g /dev/null
 -- Valor de teste. O do servidor é outro, preenchido à mão, e fica fora do repositório.

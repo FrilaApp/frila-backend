@@ -137,7 +137,8 @@ select is((select (ultimo_em = '2027-02-05 12:00:00+00')::text || ' ' || suprimi
 select set_config('frila.agora', '2027-03-15 12:00:00+00', true) \g /dev/null
 select is(pg_temp.avisos(), 'codigos_de_reenvio_revisao_atrasada', 'E4 passado o ano, atrasada');
 select is((select count(*)::int from privado.codigo_de_reenvio where id = pg_temp.id(806)), 1, 'E5 e nada sai sozinho');
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'reenvio';
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.chave_do_reenvio() \g /dev/null
 -- Valores de teste, que não são os do servidor.
 insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20);

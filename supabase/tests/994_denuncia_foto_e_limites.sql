@@ -174,7 +174,8 @@ select is(pg_temp.ma_fe('des_nova'), 'denuncia_urgente_desligada -', 'A12 nem m�
 update privado.midia set estado = 'aprovada' where id = pg_temp.id(51);
 delete from pgmq.q_moderacao_midia;
 
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora();
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select pg_temp.agora('2027-01-11 13:00:00');
 

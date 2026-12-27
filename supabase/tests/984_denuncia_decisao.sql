@@ -153,9 +153,9 @@ create temp table antes as select pg_temp.perfil() as perfil, pg_temp.vaga(31) a
 select is((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A0 sem a função de e-mail que sabe mandar as decisões, a condição não se cumpre');
 select privado.confirmar_correio_das_decisoes();
 select isnt((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A1 quando ela roda, sim');
-select is((select string_agg(codigo, ',' order by codigo) from privado.denuncia_urgente_condicao where cumprida_em is not null), 'arquivo,copias,decisao,sem_conta', 'A2 e só ela, além das que as migrações marcam (arquivo, cópias e aviso sem conta)');
+select is((select string_agg(codigo, ',' order by codigo) from privado.denuncia_urgente_condicao where cumprida_em is not null), 'decisao', 'A2 e só ela');
 select ok(not (select ligada from privado.denuncia_urgente_chave), 'A3 a chave continua desligada');
-select ok(not 'arquivo' = any (privado.falta_para_ligar_denuncia_urgente()), 'A3b o arquivo dos dados já não falta');
+select is((select cumprida from privado.condicoes_da_denuncia_urgente() where codigo = 'decisao' and falta like '%enviar-email%'), true, 'A3b e a função de e-mail já não falta');
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'A4 e o servidor recusa ligar');
 select is(pg_temp.denunciar('desligada', 14, pg_temp.pessoa(11, '{"conteudo": "foto_perfil"}')), 'false', 'A5 desligada, a denúncia não esconde');
 select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' in ('conteudo_escondido', 'decisao_conteudo', 'decisao_denuncia')), 0, 'A6 nem cria e-mail novo');
@@ -165,7 +165,8 @@ select ok(pg_temp.encerrar('desligada') like '%"ja_estava_encerrada": false%', '
 select is(pg_temp.foto(51), 'aprovada', 'A9 com a foto no ar');
 select is(pg_temp.correio(), 'nada', 'A10 e ninguém recebe nada novo');
 
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where cumprida_em is null;
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select pg_temp.agora('2027-01-11 13:00:00');
 

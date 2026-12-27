@@ -104,7 +104,6 @@ select is(privado.ha_caso_separado_sem_codigo(), false, 'A4 sem caso separado, n
 -- ── B. A condição só se cumpre com as duas partes e com o limite ─────────────
 select is(privado.chave_do_reenvio(), false, 'B1 a função lê a chave desligada');
 select is((select cumprida_em is null from privado.denuncia_urgente_condicao where codigo = 'reenvio'), true, 'B2 só a foto confirmada: a condição não se cumpre');
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'reenvio';
 select throws_ok($$select privado.mudar_denuncia_urgente(true, 'teste sintetico')$$, '55000', 'condicoes_em_falta', 'B3 e a chave não liga');
 select privado.confirmar_reenvio('texto') \g /dev/null
 select is((select cumprida_em is null from privado.denuncia_urgente_condicao where codigo = 'reenvio'), true, 'B3b com as duas e sem o limite, não cumpre');
@@ -114,6 +113,8 @@ select ok(not bool_or(has_table_privilege(r, 'privado.reenvio_limite', 'select')
 insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20);
 select privado.chave_do_reenvio() \g /dev/null
 select is((select cumprida_em is not null from privado.denuncia_urgente_condicao where codigo = 'reenvio'), true, 'B4 com as duas e o limite, cumpre');
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select lives_ok($$select privado.mudar_denuncia_urgente(true, 'teste sintetico')$$, 'B5 e a chave liga');
 select is(pg_temp.fila('codigo_de_foto', 601), 1, 'B6 ligar pede o código do que já estava escondido');
 
