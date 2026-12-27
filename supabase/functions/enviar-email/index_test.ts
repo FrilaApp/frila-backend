@@ -2649,6 +2649,9 @@ Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no t
   assertStringIncludes(ficou.texto, "o arquivo original ainda existe");
   assertStringIncludes(alertaParaEquipe("ordem_sem_juiz_0123abcd", 1).texto, "sem ordem judicial há 60 dias");
   assertStringIncludes(alertaParaEquipe("ordem_sem_data_0123abcd", 1).texto, "revisão de 6 meses");
+  const parecida = alertaParaEquipe("foto_parecida_sem_comparar_0123abcd", 1);
+  assertStringIncludes(parecida.texto, "há mais de 24 horas sem comparação. Compare hoje (moderar.sh parecidas).");
+  assert(!/crian|adolescente|menor/i.test(parecida.assunto + parecida.texto), parecida.texto);
   for (const m of [prazo, comunicar, semMarca, baixado, falhou, ficou]) assert(!/crian|adolescente|menor/i.test(m.assunto + m.texto), m.texto);
   assert(!alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "texto livre" }).texto.includes("Prazo:"));
 });

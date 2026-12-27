@@ -689,6 +689,9 @@ export function alertaParaEquipe(
       ...(codigo.startsWith("caso_separado_baixado_") ? ["Caso separado: a marca de indício foi baixada. Confira."] : []),
       ...(codigo === "caso_separado_guarda_falhou" ? ["A guarda do caso separado falhou na rotina. Olhe hoje."] : []),
       ...(codigo.startsWith("caso_separado_arquivo_ficou_") ? ["Caso separado validado: o arquivo original ainda existe. Confira a fila de expurgo."] : []),
+      ...(codigo.startsWith("foto_parecida_sem_comparar_")
+        ? ["Foto barrada só por ser parecida, há mais de 24 horas sem comparação. Compare hoje (moderar.sh parecidas). Nada se apaga sozinho: o aviso volta todo dia."]
+        : []),
       ...(codigo.startsWith("ordem_sem_juiz_") ? ["Pedido de autoridade sem ordem judicial há 60 dias. Confira."] : []),
       ...(codigo.startsWith("ordem_sem_data_") ? ["Pedido de autoridade sem data: hora da revisão de 6 meses."] : []),
       ...(codigo.startsWith("caso_separado_prazo_menor_") ? ["Caso separado: o fim da guarda diminuiu com a correção da data. Confira."] : []),
