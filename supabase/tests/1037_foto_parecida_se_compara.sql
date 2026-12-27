@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1037';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(30);
+select plan(33);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -92,6 +92,20 @@ create function pg_temp.abrir(midia int, op int default 3) returns text language
   $$ select pg_temp.tenta(format('select privado.operacao_abrir_parecida(%L, %L)', pg_temp.id(midia), pg_temp.id(op))) $$;
 create function pg_temp.comparar(midia int, resposta text, motivo text default 'Olhada pela equipe, caso sintético') returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_comparar_parecida(%L, %L, %L, %L)', pg_temp.id(midia), resposta, motivo, pg_temp.id(3))) $$;
+-- O que a ler-midia faz com o link: resolve e, com o arquivo carregado, anota.
+create temp table link (midia int primary key, token text);
+create function pg_temp.abre_link(midia int, op int default 3) returns text language plpgsql as $$
+declare r text := pg_temp.abrir(midia, op);
+begin
+  insert into link values (midia, substring(r from 'token=([0-9a-f]{64})')) on conflict (midia) do update set token = excluded.token;
+  return r;
+end $$;
+create function pg_temp.carrega(midia int) returns text language plpgsql as $$
+declare v_caminho text := privado.resolver_link_leitura_midia(pg_temp.id(midia), (select l.token from link l where l.midia = carrega.midia));
+begin
+  perform privado.anotar_leitura_da_equipe(pg_temp.id(midia), (select l.token from link l where l.midia = carrega.midia));
+  return v_caminho;
+end $$;
 create function pg_temp.presa(midia int) returns boolean language sql as $$ select privado.foto_presa_a_caso(pg_temp.id(midia)) $$;
 create function pg_temp.caminho(midia int, op int default 3) returns boolean language sql as
   $$ select privado.caminho_para_a_equipe(pg_temp.id(midia), pg_temp.id(op)) is not null $$;
@@ -130,10 +144,14 @@ select is(pg_temp.comparar(561, 'fora'), 'falta_abrir_a_foto midia_id', 'B2: sem
 select is(pg_temp.abrir(561, 31), 'sem_permissao operador_id', 'B3: só a equipe abre');
 select is(pg_temp.abrir(560), 'nao_espera_comparacao midia_id', 'B4: a idêntica não se compara');
 select ok(not pg_temp.caminho(561), 'B5: sem abrir, o arquivo não sai');
-select ok(pg_temp.abrir(561) like '%protocolo_do_caso%' and pg_temp.abrir(561) like '%"url"%', 'B6: a equipe abre, com o protocolo do caso');
+select ok(pg_temp.abre_link(561) like '%protocolo_do_caso%' and pg_temp.abre_link(561) like '%"url"%', 'B6: a equipe abre, com o protocolo do caso');
+select is(pg_temp.comparar(561, 'fora'), 'falta_abrir_a_foto midia_id', 'B6b: gerar o link não é ter olhado');
 select ok(pg_temp.caminho(561) and not pg_temp.caminho(562), 'B7: o link vale para a que foi aberta');
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(29));
 select ok(not pg_temp.caminho(561, 29), 'B7b: e só para quem abriu');
+select is(pg_temp.carrega(561), 'equipe:perfil/1037-b561.jpg', 'B7c: o link serve o arquivo da barrada');
+select is(pg_temp.tenta(format('select privado.operacao_comparar_parecida(%L, %L, %L, %L)', pg_temp.id(561), 'fora', 'Olhada por outra pessoa', pg_temp.id(29))),
+  'falta_abrir_a_foto midia_id', 'B7d: a leitura de uma pessoa não vale para outra');
 select pg_temp.agora('2027-02-11 12:11:00');
 select ok(not pg_temp.caminho(561), 'B8: e por 10 minutos');
 select is((select count(*)::int from privado.comparacao_de_parecida where midia_id = pg_temp.id(561) and acao = 'abriu' and operador_id = pg_temp.id(3)),
@@ -145,7 +163,8 @@ select is(pg_temp.comparar(561, 'fora', 'curto'), 'justificativa_insuficiente -'
 select ok(pg_temp.comparar(561, 'fora') like '%sai na próxima limpeza%', 'C1: fora, passadas 72 horas, sai na limpeza');
 select ok(not pg_temp.presa(561) and not privado.foto_de_acesso_restrito(pg_temp.id(561)), 'C2: e deixa de seguir o caso');
 select ok(pg_temp.comparar(561, 'do_caso') like '%"ja_estava_comparada": true%', 'C3: a resposta não se troca');
-select pg_temp.abrir(562);
+select pg_temp.abre_link(562);
+select pg_temp.carrega(562);
 select ok(pg_temp.comparar(562, 'do_caso') like '%"outra_conta": true%', 'C4: do caso e de outra conta: a equipe fica sabendo');
 select ok(pg_temp.presa(562), 'C5: segue o prazo do caso');
 select is(pg_temp.lista(), '564', 'C6: a comparada sai da lista');
@@ -185,7 +204,7 @@ select ok(pg_temp.tenta(format('select privado.operacao_encerrar_repetido(%L, %L
 
 select ok(not exists (select 1 from unnest(array['anon', 'authenticated']) r,
     unnest(array['privado.parecidas_sem_comparar()', 'privado.operacao_abrir_parecida(uuid,uuid)', 'privado.operacao_comparar_parecida(uuid,text,text,uuid)',
-                 'privado.vigiar_parecidas()', 'privado.aviso_de_apagamento(uuid)']) f
+                 'privado.vigiar_parecidas()', 'privado.aviso_de_apagamento(uuid)', 'privado.anotar_leitura_da_equipe(uuid,text)']) f
     where has_function_privilege(r, f, 'execute')), 'G1: as funções novas não se chamam de fora');
 
 select * from finish();

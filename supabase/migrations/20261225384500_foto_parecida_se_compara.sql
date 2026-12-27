@@ -2,7 +2,8 @@
 -- · Parecida não quer dizer de outra pessoa: a mesma imagem cortada ou reenviada também cai aqui. Por isso nada se apaga sozinho.
 -- · "Não é do caso": desliga na hora e sai no prazo comum. "É do caso": segue o prazo do caso e sai com a validação, como a
 --   idêntica. Sem resposta, a equipe é avisada às 24 horas e depois todo dia.
--- · Abre-se a barrada, com o acesso anotado. A foto do caso separado continua sem abrir por aqui.
+-- · Abre-se a barrada, com o acesso anotado, e a resposta só vale depois de o arquivo ter carregado. A foto do caso
+--   separado continua sem abrir por aqui.
 -- · Encerrar um repetido que solta o apagamento do original avisa quem opera.
 -- Rollback: recriar os remendos sem as linhas novas, apagar as funções criadas aqui, a tabela comparacao_de_parecida e as
 -- colunas comparada, comparada_em e comparada_por.
@@ -21,10 +22,10 @@ create table privado.comparacao_de_parecida (
   midia_id    uuid not null references privado.midia (id) on delete cascade,
   operador_id uuid references public.usuario (id) on delete set null,
   em          timestamptz not null default privado.agora(),
-  acao        text not null constraint comparacao_de_parecida_acao check (acao in ('abriu', 'do_caso', 'fora')),
+  acao        text not null constraint comparacao_de_parecida_acao check (acao in ('abriu', 'leu', 'do_caso', 'fora')),
   motivo      text
 );
-comment on table privado.comparacao_de_parecida is 'Quem abriu uma barrada parecida para comparar, o que disse dela e quando.';
+comment on table privado.comparacao_de_parecida is 'Quem abriu uma barrada parecida para comparar, se o arquivo carregou, o que disse dela e quando.';
 alter table privado.comparacao_de_parecida enable row level security;
 revoke all on privado.comparacao_de_parecida from public, anon, authenticated, service_role;
 
@@ -80,6 +81,18 @@ begin
                      || 'Outra que também pode mostrar menor: caso próprio. Na dúvida, não marque e chame o Jurídico.');
 end $$;
 
+-- A ler-midia chama depois de servir o arquivo de um link da equipe. Só anota o de quem abriu para comparar.
+create function privado.anotar_leitura_da_equipe(p_midia uuid, p_token text)
+returns void language sql security definer set search_path to '' as $$
+  insert into privado.comparacao_de_parecida (midia_id, operador_id, acao)
+  select l.midia_id, l.leitor_id, 'leu'
+    from privado.midia_link_leitura l
+   where l.token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex') and l.midia_id = p_midia and l.equipe
+     and exists (select 1 from privado.comparacao_de_parecida c
+                  where c.midia_id = l.midia_id and c.operador_id = l.leitor_id and c.acao = 'abriu'
+                    and c.em > privado.agora() - interval '24 hours')
+$$;
+
 create function privado.operacao_comparar_parecida(midia_id uuid, resposta text, motivo text, operador_id uuid)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
@@ -107,7 +120,7 @@ begin
   end if;
   v_caso := privado.exigir_quem_compara(v_midia, v_op);
   if not exists (select 1 from privado.comparacao_de_parecida c
-                  where c.midia_id = v_midia and c.operador_id = v_op and c.acao = 'abriu' and c.em > privado.agora() - interval '24 hours') then
+                  where c.midia_id = v_midia and c.operador_id = v_op and c.acao = 'leu' and c.em > privado.agora() - interval '24 hours') then
     perform public.erro(409, 'falta_abrir_a_foto', 'midia_id');
   end if;
   -- A conta da barrada é outra que não a da foto do caso?
@@ -163,9 +176,10 @@ begin
 end $$;
 
 revoke execute on function privado.parecidas_sem_comparar(), privado.exigir_quem_compara(uuid, uuid), privado.operacao_abrir_parecida(uuid, uuid),
-  privado.operacao_comparar_parecida(uuid, text, text, uuid), privado.vigiar_parecidas(), privado.aviso_de_apagamento(uuid)
-  from public, anon, authenticated;
-grant execute on function privado.operacao_abrir_parecida(uuid, uuid), privado.operacao_comparar_parecida(uuid, text, text, uuid) to service_role;
+  privado.operacao_comparar_parecida(uuid, text, text, uuid), privado.vigiar_parecidas(), privado.aviso_de_apagamento(uuid),
+  privado.anotar_leitura_da_equipe(uuid, text) from public, anon, authenticated;
+grant execute on function privado.operacao_abrir_parecida(uuid, uuid), privado.operacao_comparar_parecida(uuid, text, text, uuid),
+  privado.anotar_leitura_da_equipe(uuid, text) to service_role;
 
 -- ── 4. Os pontos que já existem ──────────────────────────────────────────────
 do $troca$

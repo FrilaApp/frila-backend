@@ -66,6 +66,7 @@ function deps(m: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps {
     supabaseUrl: BASE,
     serviceRoleKey: CHAVE,
     registrar: (e) => m.eventos.push(e),
+    anotarLeitura: async () => {},
     ...extra,
   };
 }
@@ -192,6 +193,40 @@ Deno.test("ler-midia: a equipe nunca recebe os metadados do arquivo enviado, e o
     assertEquals(recusa.status, 404);
     assert(!(await recusa.text()).includes("sintetica"));
   }
+});
+
+Deno.test("ler-midia: a leitura da equipe só é anotada depois de o arquivo carregar", async () => {
+  const anotadas: Array<[string, string]> = [];
+  const anotarLeitura = async (midiaId: string, token: string) => {
+    await Promise.resolve();
+    anotadas.push([midiaId, token]);
+  };
+  const daEquipe = (m: Mundo) => resolvedor(m, `equipe:perfil/${MIDIA}.jpg`);
+  const pedir = async (extra: (m: Mundo) => Partial<HandlerDeps>) => {
+    const m = mundo();
+    const r = await handler(pedido(), deps(m, { anotarLeitura, ...extra(m) }));
+    await r.body?.cancel();
+    return { status: r.status, eventos: m.eventos };
+  };
+
+  // Arquivo que sumiu, que não dá para limpar, ou link comum: nada a anotar.
+  await pedir((m) => ({ resolverLink: daEquipe(m), fetchFn: storageFalso(m, { status: 404 }) }));
+  await pedir((m) => ({ resolverLink: daEquipe(m), fetchFn: storageFalso(m, { corpo: jpegEnviado(64).subarray(0, 40) }) }));
+  await pedir(() => ({}));
+  assertEquals(anotadas, []);
+
+  assertEquals((await pedir((m) => ({ resolverLink: daEquipe(m), fetchFn: storageFalso(m, { corpo: jpegEnviado(64) }) }))).status, 200);
+  assertEquals(anotadas, [[MIDIA, TOKEN]]);
+
+  // Se a anotação falha, a foto sai, e o log não leva o token.
+  const falhou = await pedir((m) => ({
+    resolverLink: daEquipe(m),
+    fetchFn: storageFalso(m, { corpo: jpegEnviado(64) }),
+    anotarLeitura: () => Promise.reject(new Error("fora")),
+  }));
+  assertEquals(falhou.status, 200);
+  assert(falhou.eventos.some((e) => e.evento === "ler_midia_anotacao_falhou"));
+  assert(!JSON.stringify(falhou.eventos).includes(TOKEN));
 });
 
 Deno.test("ler-midia: caminho do banco que não é a miniatura de perfil/ é recusado (o original nunca sai)", async () => {

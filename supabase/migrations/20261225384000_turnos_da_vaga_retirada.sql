@@ -1,7 +1,7 @@
 -- O que acontece com os turnos quando o texto de uma vaga é retirado.
 -- · Problema no endereço: o turno que ainda não começou, na vaga e nas cópias, é cancelado, sem reabrir a posição e sem
 --   falta para ninguém. O motivo gravado é próprio e aparece aos dois lados como "outro".
--- · Turno em andamento continua. Sem problema no endereço, ou em caso separado, nada é cancelado. A resposta da decisão
+-- · Turno em andamento continua, e o de quem já marcou a chegada também. Sem problema no endereço, ou em caso separado, nada é cancelado. A resposta da decisão
 --   diz à equipe quantos turnos há.
 -- · Na fila, o caso com turno que começa antes do prazo mostra o horário.
 -- Rollback: recriar os três remendos de aplicar_decisao, dados_do_email_da_decisao e das listas de motivo sem as linhas novas;
@@ -22,6 +22,8 @@ declare
   v_agora      timestamptz := privado.agora();
   v_vagas      uuid[];
   v_recolhidas uuid[];
+  v_fechadas   uuid[];
+  v_chegaram   uuid[];
   v_pos        record;
   v_cand       record;
   v_casa       record;
@@ -42,23 +44,40 @@ begin
   v_separado := coalesce(current_setting('privado.guarda_menor', true), '') = 'on' or privado.conteudo_separado(p_escondido);
   v_cancela := not v_separado and v_e.endereco_no_problema is not false;
 
-  -- As vagas antes das posições, por id, como em todo caminho de turno futuro.
+  -- A vaga, a posição e o turno, nesta ordem e por id. A chegada é lida com o turno travado: a que está sendo marcada
+  -- agora espera ou é vista.
   perform 1 from public.vaga g where g.id = any (v_vagas) order by g.id for no key update;
+  perform 1 from public.posicao p
+    where p.vaga_id = any (v_vagas) and p.estado = 'confirmada' and p.fim_em > v_agora order by p.id for no key update;
+  perform 1 from public.turno t
+    where t.posicao_id in (select p.id from public.posicao p
+                            where p.vaga_id = any (v_vagas) and p.estado = 'confirmada' and p.fim_em > v_agora)
+    order by t.id for update;
 
-  select count(*) filter (where p.inicio_em > v_agora), count(*) filter (where p.inicio_em <= v_agora and p.fim_em > v_agora)
+  -- Quem já chegou antes da hora conta como turno em andamento.
+  v_chegaram := array(
+    select p.id from public.posicao p join public.turno t on t.posicao_id = p.id
+     where p.vaga_id = any (v_vagas) and p.estado = 'confirmada' and p.inicio_em > v_agora
+       and (t.checkin_em is not null or t.checkout_em is not null or t.verificacao = 'verificado'));
+
+  select count(*) filter (where p.inicio_em > v_agora and p.id <> all (v_chegaram)),
+         count(*) filter (where p.fim_em > v_agora and (p.inicio_em <= v_agora or p.id = any (v_chegaram)))
     into v_a_comecar, v_andamento
     from public.posicao p
    where p.vaga_id = any (v_vagas) and p.estado = 'confirmada';
 
   if v_cancela then
     perform set_config('frila.autor_da_exclusao', p_operador::text, true);
-    v_recolhidas := array(select g.id from public.vaga g
-                           where g.id = any (v_vagas) and g.inicio_em > v_agora and g.estado in ('publicada', 'preenchida')
-                           order by g.id);
+    -- Vagas que ainda não começaram: fecham os lugares vazios e as candidaturas. Sai a que não tem ninguém que já chegou.
+    v_fechadas := array(select g.id from public.vaga g
+                         where g.id = any (v_vagas) and g.inicio_em > v_agora and g.estado in ('publicada', 'preenchida')
+                         order by g.id);
+    v_recolhidas := array(select x from unnest(v_fechadas) x
+                           where not exists (select 1 from public.posicao p where p.vaga_id = x and p.id = any (v_chegaram)));
 
     for v_pos in
       select p.id from public.posicao p
-       where p.vaga_id = any (v_vagas) and p.estado = 'confirmada' and p.inicio_em > v_agora
+       where p.vaga_id = any (v_vagas) and p.estado = 'confirmada' and p.inicio_em > v_agora and p.id <> all (v_chegaram)
        order by p.id
     loop
       -- Avisa o profissional. Sem reabrir, e sem falta: quem cancela não é ele.
@@ -83,7 +102,7 @@ begin
       select c.id, c.profissional_id, p.vaga_id
         from public.candidatura c
         join public.posicao p on p.id = c.posicao_id
-       where p.vaga_id = any (v_recolhidas) and c.estado = 'pendente'
+       where p.vaga_id = any (v_fechadas) and c.estado = 'pendente'
        order by c.id
     loop
       update public.candidatura set estado = 'retirada' where id = v_cand.id;
@@ -91,8 +110,10 @@ begin
         jsonb_build_object('vaga_id', v_cand.vaga_id, 'reaberta', false));
     end loop;
 
-    update public.posicao p set estado = 'cancelada' where p.vaga_id = any (v_recolhidas) and p.estado = 'aberta';
+    update public.posicao p set estado = 'cancelada' where p.vaga_id = any (v_fechadas) and p.estado = 'aberta';
     update public.vaga g set estado = 'cancelada' where g.id = any (v_recolhidas);
+    update public.vaga g set estado = 'preenchida'
+     where g.id = any (v_fechadas) and g.id <> all (v_recolhidas) and g.estado = 'publicada';
     perform set_config('frila.autor_da_exclusao', '', true);
 
     update privado.conteudo_escondido e set turnos_cancelados = cardinality(v_canceladas)
@@ -104,13 +125,16 @@ begin
   if v_cancelados + v_a_comecar + v_andamento = 0 then
     return '{}'::jsonb;
   end if;
-  if v_andamento > 0 then
-    v_o_que := array_append(v_o_que, 'Turno em andamento não é cancelado: fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. Depois do turno, confira se ficou falta e anule à mão.');
-  end if;
-  if v_a_comecar > 0 then
-    v_o_que := v_o_que || case when v_separado
-      then 'Caso separado: nada foi cancelado e ninguém foi avisado. Siga o roteiro do caso antes de falar com alguém.'
-      else 'O problema não está no endereço: os turnos continuam confirmados. Se houver risco, fale com os dois lados.' end;
+  if v_separado then
+    -- Primeiro o roteiro do caso, e só depois o contato.
+    v_o_que := array_append(v_o_que, 'Caso separado: nada foi cancelado e ninguém foi avisado. Primeiro siga o roteiro do caso separado. Só depois fale com o profissional e com a casa, sem dizer o motivo.');
+  else
+    if v_andamento > 0 then
+      v_o_que := array_append(v_o_que, 'Turno em andamento, ou com a chegada já marcada, não é cancelado: fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. Depois do turno, confira se ficou falta e anule à mão.');
+    end if;
+    if v_a_comecar > 0 then
+      v_o_que := array_append(v_o_que, 'O problema não está no endereço: os turnos continuam confirmados. Se houver risco, fale com os dois lados.');
+    end if;
   end if;
   return jsonb_build_object('turnos_da_vaga', jsonb_strip_nulls(jsonb_build_object(
     'cancelados', v_cancelados, 'a_comecar', v_a_comecar, 'em_andamento', v_andamento,

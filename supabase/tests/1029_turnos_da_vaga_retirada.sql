@@ -9,7 +9,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1029';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(33);
+select plan(39);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10290000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -152,6 +152,19 @@ select is((select estado::text || ' ' || falta::text from public.posicao where i
   'D3 o turno fecha como cumprido, sem falta');
 rollback to savepoint decidir;
 
+-- ── I. Quem já chegou antes da hora ──────────────────────────────────────────
+update public.turno set checkin_em = privado.agora(), checkin_recebido_em = privado.agora(), checkin_tipo = 'manual' where id = pg_temp.id(432);
+create temp table previa_chegou as select pg_temp.decidir('sim') as v;
+create temp table feito_chegou as select pg_temp.decidir('sim', (select v ->> 'confirmacao' from previa_chegou)) as v;
+select is((select (v -> 'turnos_da_vaga') - 'o_que_fazer' from feito_chegou), '{"cancelados": 2, "a_comecar": 0, "em_andamento": 2}'::jsonb,
+  'I1: quem já chegou conta como em andamento');
+select is(pg_temp.posicoes(), '331:cancelada 332:confirmada 333:cancelada 334:cancelada 335:confirmada 336:confirmada',
+  'I2: e não é cancelado; o lugar vazio da vaga dele fecha');
+select is(pg_temp.vagas(), '31:preenchida 32:cancelada 33:preenchida 34:preenchida', 'I3: a vaga de quem chegou não sai');
+select is(pg_temp.avisos(), '1=2 11=2 14=1', 'I4: a quem chegou não vai aviso de cancelamento');
+select matches((select v -> 'turnos_da_vaga' ->> 'o_que_fazer' from feito_chegou), 'chegada já marcada', 'I5: a equipe é mandada falar com os dois lados');
+rollback to savepoint decidir;
+
 -- ── E. Sem problema no endereço, nada é cancelado ────────────────────────────
 create temp table previa_nao as select pg_temp.decidir('nao') as v;
 create temp table feito_nao as select pg_temp.decidir('nao', (select v ->> 'confirmacao' from previa_nao)) as v;
@@ -176,7 +189,9 @@ create temp table feito_menor as select privado.aplicar_decisao(pg_temp.oc(), 'r
 select set_config('privado.guarda_menor', '', true);
 select is((select (v -> 'turnos_da_vaga') - 'o_que_fazer' from feito_menor), '{"cancelados": 0, "a_comecar": 3, "em_andamento": 1}'::jsonb,
   'G1 a equipe vê quantos turnos há');
-select matches((select v -> 'turnos_da_vaga' ->> 'o_que_fazer' from feito_menor), 'Caso separado', 'G2 e que é para seguir o roteiro');
+select matches((select v -> 'turnos_da_vaga' ->> 'o_que_fazer' from feito_menor), 'Primeiro siga o roteiro do caso separado. Só depois fale .* sem dizer o motivo',
+  'G2 primeiro o roteiro, e só depois o contato, sem o motivo');
+select doesnt_match((select v -> 'turnos_da_vaga' ->> 'o_que_fazer' from feito_menor), 'fale agora', 'G2b nada manda falar antes do roteiro');
 select is(pg_temp.partida(), (select s from antes), 'G3 ninguém é avisado e nada é cancelado');
 rollback to savepoint decidir;
 

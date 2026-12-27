@@ -135,9 +135,9 @@ Ao retirar texto de vaga, o comando pergunta se o problema está no endereço: o
 **Os turnos, ao retirar texto de vaga.** Antes do `CONFIRMO`, o comando diz quantos turnos serão cancelados, quantos continuam confirmados e quantos estão em andamento, na vaga e nas cópias.
 
 - **Problema no endereço:** o turno que ainda não começou é cancelado, sem reabrir o lugar e sem falta. Os dois lados são avisados, a vaga sai com as candidaturas pendentes, e o e-mail da decisão a quem publicou diz que houve cancelamento. Não é preciso `ocultar`.
-- **Turno em andamento não é cancelado.** Fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. O ponto no mapa vira o centro da região: a chegada e a saída longe dele ficam registradas à espera da casa. Ninguém pode levar falta por isso: depois do turno, confira e, se ficou falta, anule com `anular-falta.sql`. Se a vaga em andamento ainda tem lugar aberto, tire-a do ar com `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`.
+- **Turno em andamento não é cancelado, nem o de quem já marcou a chegada.** A vaga dessa pessoa não sai; só os lugares vazios e as candidaturas dela se fecham. Fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. O ponto no mapa vira o centro da região: a chegada e a saída longe dele ficam registradas à espera da casa. Ninguém pode levar falta por isso: depois do turno, confira e, se ficou falta, anule com `anular-falta.sql`. Se a vaga em andamento ainda tem lugar aberto, tire-a do ar com `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`.
 - **Sem problema no endereço:** nada é cancelado. Se houver risco, fale com os dois lados.
-- **Caso separado:** nada é cancelado e ninguém é avisado. Siga o roteiro do caso antes de falar com alguém.
+- **Caso separado:** nada é cancelado e ninguém é avisado. Vale antes de tudo o que está acima: primeiro o roteiro do caso separado, e só depois o contato, sem dizer o motivo.
 
 **Qual decidir primeiro.** `pendentes` põe na frente o caso com turno que começa antes do prazo, com o horário na coluna `turno_antes_do_prazo`: decida antes de ele começar. Nas denúncias de texto de vaga, leia o relato: se ele diz que o problema é o local, decida essa na frente, mesmo sem turno marcado.
 
@@ -416,7 +416,7 @@ O pedido de revisão dela, pelo app ou pelo suporte, entra na mesma fila da seç
 ./scripts/moderar.sh <banco> parecida <foto> <operador> nao-e|do-caso "<o que viu>"
 ```
 
-- Olhe primeiro a barrada, e não baixe nem copie. Cada abertura fica anotada. A foto do caso separado não se abre por aqui.
+- Olhe primeiro a barrada, e não baixe nem copie. Cada abertura fica anotada, e o `parecida` só aceita a resposta depois de o arquivo ter carregado pelo link. A foto do caso separado não se abre por aqui.
 - **Claramente outra** (`nao-e`): desliga na hora e sai no prazo comum de 72 horas da recusa, respeitada a revisão.
 - **A mesma imagem, mesmo cortada ou editada** (`do-caso`): sai com a validação da autoridade, como a idêntica. De outra conta, é fato novo: preserve a conta e os registros dela e chame o Jurídico.
 - **Outra foto que também pode mostrar menor:** abra um caso próprio, pelo roteiro de caso separado.

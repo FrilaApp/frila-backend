@@ -353,7 +353,7 @@ recusa_do_banco() {
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
     casa_com_equipe/*) porque='o estabelecimento tem gente na equipe: não há o que conferir.' ;;
     nao_espera_comparacao/*) porque='esta foto não espera comparação: veja a lista em parecidas.' ;;
-    falta_abrir_a_foto/*) porque='abra a foto com parecida-ver antes de dizer o que ela é.' ;;
+    falta_abrir_a_foto/*) porque='abra o link do parecida-ver e veja a foto carregar antes de dizer o que ela é.' ;;
     justificativa_insuficiente/*) porque='escreva a justificativa com 10 letras ou mais.' ;;
     nao_encontrado/*) porque='não há registro com esse id.' ;;
     campo_obrigatorio/*) porque="falta preencher: $detalhe." ;;
