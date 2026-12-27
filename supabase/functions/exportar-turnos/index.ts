@@ -25,6 +25,8 @@ export interface TurnoExportacao {
   valor_acordado_centavos: number | string;
   contraparte: string;
   verificacao: string;
+  /** A posição do turno foi cancelada. */
+  cancelado?: boolean;
 }
 
 export interface Erro {
@@ -122,6 +124,13 @@ export function formatarDataLocal(dataStr: string | null): string {
   }
 }
 
+/** O turno cancelado diz que foi cancelado: no banco ele fica sem presença verificada, e isso não conta a história. */
+export function situacaoDoTurno({ cancelado, verificacao }: Pick<TurnoExportacao, "cancelado" | "verificacao">): string {
+  if (cancelado) return "Cancelado";
+  if (verificacao === "verificado") return "Verificado";
+  return verificacao === "nao_verificado" ? "Não verificado" : "Pendente";
+}
+
 export const BOM_UTF8 = "\uFEFF";
 
 // Caracteres que disparam fórmulas ou comandos em planilhas (OWASP CSV Injection).
@@ -168,8 +177,8 @@ export function escaparCelulaCsv(val: string): string {
 export function gerarCsv(turnos: TurnoExportacao[]): string {
   const cabecalhos = [
     "Data",
-    "Funcao",
-    "Inicio Previsto",
+    "Função",
+    "Início Previsto",
     "Fim Previsto",
     "Checkin",
     "Checkout",
@@ -187,12 +196,7 @@ export function gerarCsv(turnos: TurnoExportacao[]): string {
     const checkinFmt = formatarHoraLocal(t.checkin_em);
     const checkoutFmt = formatarHoraLocal(t.checkout_em);
     const valorFmt = formatarCentavosReais(t.valor_acordado_centavos);
-    const statusFmt =
-      t.verificacao === "verificado"
-        ? "Verificado"
-        : t.verificacao === "nao_verificado"
-        ? "Nao verificado"
-        : "Pendente";
+    const statusFmt = situacaoDoTurno(t);
 
     // Colunas de texto livre que aceitam entrada de usuário (função e contraparte)
     // são neutralizadas contra CSV formula injection
@@ -244,7 +248,7 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
   const corTexto = rgb(0.15, 0.15, 0.15);
   const corCinza = rgb(0.45, 0.45, 0.45);
   const corLinha = rgb(0.85, 0.85, 0.85);
-  const corDestaque = rgb(0.8, 0.15, 0.15); // Para 'Não verificado'
+  const corDestaque = rgb(0.8, 0.15, 0.15); // Para o turno sem presença verificada
 
   const larguraPagina = 841.89; // A4 landscape
   const alturaPagina = 595.28;
@@ -254,7 +258,7 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
   let pagina = doc.addPage([larguraPagina, alturaPagina]);
 
   const desenharCabecalho = () => {
-    pagina.drawText("Frila - Relatorio Consolidado de Turnos", {
+    pagina.drawText("Frila - Relatório Consolidado de Turnos", {
       x: margemX,
       y,
       size: 15,
@@ -263,7 +267,7 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
     });
     y -= 16;
 
-    const periodoFormatado = `Periodo: ${formatarDataLocal(deStr)} a ${formatarDataLocal(ateStr)}`;
+    const periodoFormatado = `Período: ${formatarDataLocal(deStr)} a ${formatarDataLocal(ateStr)}`;
     pagina.drawText(periodoFormatado, {
       x: margemX,
       y,
@@ -276,8 +280,8 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
     // Cabeçalho da tabela
     const colunas = [
       { titulo: "Data", x: margemX, w: 60 },
-      { titulo: "Funcao", x: margemX + 60, w: 120 },
-      { titulo: "Inicio", x: margemX + 180, w: 55 },
+      { titulo: "Função", x: margemX + 60, w: 120 },
+      { titulo: "Início", x: margemX + 180, w: 55 },
       { titulo: "Fim", x: margemX + 235, w: 55 },
       { titulo: "Check-in", x: margemX + 290, w: 55 },
       { titulo: "Check-out", x: margemX + 345, w: 55 },
@@ -335,12 +339,7 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
     const checkinFmt = formatarHoraLocal(t.checkin_em);
     const checkoutFmt = formatarHoraLocal(t.checkout_em);
     const valorFmt = formatarCentavosReais(t.valor_acordado_centavos);
-    const statusFmt =
-      t.verificacao === "verificado"
-        ? "Verificado"
-        : t.verificacao === "nao_verificado"
-        ? "Nao verificado"
-        : "Pendente";
+    const statusFmt = situacaoDoTurno(t);
 
     const corStatus = t.verificacao === "nao_verificado" ? corDestaque : corTexto;
     const funcaoFmt = sanitizarTextoWinAnsi(t.funcao, fontRegular).substring(0, 24);
@@ -379,7 +378,7 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
   pagina.drawText(resumo, { x: margemX, y, size: 8.5, font: fontBold, color: corTexto });
 
   y -= 14;
-  const notaRn09 = "O valor exibido e o acordado e registrado entre as partes, nunca um pagamento processado pelo Frila (RN09).";
+  const notaRn09 = "O valor exibido é o acordado e registrado entre as partes, nunca um pagamento processado pelo Frila (RN09).";
   pagina.drawText(notaRn09, { x: margemX, y, size: 7.5, font: fontRegular, color: corCinza });
 
   return await doc.save();
@@ -413,6 +412,41 @@ export function tratarErroBanco(err: unknown): Response {
   return erro(500, "erro_interno");
 }
 
+/**
+ * Os turnos do relatório, na ordem da função do banco, com o estado da posição: a função não diz se o turno foi cancelado.
+ */
+export async function consultarTurnos(
+  sql: postgres.Sql | postgres.TransactionSql,
+  userId: string,
+  de: string,
+  ate: string,
+  estabelecimentoId: string | null,
+): Promise<TurnoExportacao[]> {
+  const rows = await (sql as postgres.Sql)`
+    select x.turno_id,
+           x.data::text,
+           x.funcao,
+           x.inicio_em::text,
+           x.fim_em::text,
+           x.checkin_em::text,
+           x.checkout_em::text,
+           x.valor_acordado_centavos,
+           x.contraparte,
+           x.verificacao::text,
+           p.estado = 'cancelada' as cancelado
+      from privado.turnos_exportacao(
+        ${userId}::uuid,
+        ${de}::timestamptz,
+        ${ate}::timestamptz,
+        ${estabelecimentoId ? estabelecimentoId : null}::uuid
+      ) with ordinality as x
+      join public.turno t on t.id = x.turno_id
+      join public.posicao p on p.id = t.posicao_id
+     order by x.ordinality
+  `;
+  return rows as unknown as TurnoExportacao[];
+}
+
 export function criarSqlClient(deps?: HandlerDeps): SqlClient {
   if (deps?.sqlClient) return deps.sqlClient;
   const dbUrl = obterVariavel("SUPABASE_DB_URL", deps?.dbUrl);
@@ -425,25 +459,7 @@ export function criarSqlClient(deps?: HandlerDeps): SqlClient {
     ): Promise<TurnoExportacao[]> {
       const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
       try {
-        const rows = await sql`
-          select turno_id,
-                 data::text,
-                 funcao,
-                 inicio_em::text,
-                 fim_em::text,
-                 checkin_em::text,
-                 checkout_em::text,
-                 valor_acordado_centavos,
-                 contraparte,
-                 verificacao::text
-            from privado.turnos_exportacao(
-              ${userId}::uuid,
-              ${de}::timestamptz,
-              ${ate}::timestamptz,
-              ${estabelecimentoId ? estabelecimentoId : null}::uuid
-            )
-        `;
-        return rows as unknown as TurnoExportacao[];
+        return await consultarTurnos(sql, userId, de, ate, estabelecimentoId);
       } finally {
         await sql.end({ timeout: 2 });
       }
