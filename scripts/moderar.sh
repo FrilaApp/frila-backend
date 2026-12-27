@@ -2,6 +2,7 @@
 # Moderação de conteúdo denunciado — a porta da Equipe Frila para a diretriz 1.2.
 #
 #   ./scripts/moderar.sh <banco> pendentes [horas]
+#   ./scripts/moderar.sh <banco> assumir        <protocolo do alerta> <operador>
 #   ./scripts/moderar.sh <banco> vagas          <casa_id>
 #   ./scripts/moderar.sh <banco> casas-sem-ninguem
 #   ./scripts/moderar.sh <banco> conferir-casa  <casa_id> <operador> <justificativa…>
@@ -715,6 +716,13 @@ SQL
   separar)
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
 select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, true));
+SQL
+    ;;
+
+  # "Assumi": cala o alerta que toca. Com a peça ainda no ar, só por 30 minutos.
+  assumir)
+    psql -tA -v protocolo="${2:?protocolo}" -v operador="${3:?operador}" <<'SQL'
+select jsonb_pretty(privado.operacao_assumir_toque(:'protocolo', :'operador'::uuid));
 SQL
     ;;
 
