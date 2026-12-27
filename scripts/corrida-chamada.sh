@@ -2164,6 +2164,8 @@ delete from privado.denuncia_detalhe where ocorrencia_id = '$oc_a';
 SQL
 
 # ── 34. Duas denúncias em vagas irmãs de textos diferentes ────────────────────
+# O que a cena enfileirar de e-mail sai no fim: a suíte e o teste das ferramentas rodam depois, no mesmo banco.
+fila_antes=$(psql -c "select coalesce(max(msg_id), 0) from pgmq.q_email;")
 echo "▸ 34. duas denúncias ao mesmo tempo em vagas do mesmo endereço e textos diferentes"
 erros=0
 for i in $(seq 1 "$RODADAS"); do
@@ -2200,6 +2202,7 @@ SQL
   psql >/dev/null <<SQL
 delete from pgmq.q_email where message ->> 'escondido_id' in (select e.id::text from privado.conteudo_escondido e where e.referencia in ('$v1', '$v2', '$v3'));
 delete from privado.conteudo_escondido where referencia in ('$v1', '$v2', '$v3');
+delete from pgmq.q_email where msg_id > $fila_antes;
 delete from privado.denuncia_detalhe where ocorrencia_id in ('$oc2', '$oc3');
 delete from privado.texto_da_vaga_ocultado where vaga_id in ('$v1', '$v2', '$v3');
 delete from privado.endereco_da_vaga_ocultado where vaga_id in ('$v1', '$v2', '$v3');
@@ -2212,6 +2215,8 @@ done
 [ "$erros" = 0 ] && ok "em $RODADAS de $RODADAS rodadas, as duas denúncias terminam sem 40P01 e as três vagas ficam sem o endereço"
 
 # ── 35. A denúncia de uma foto e a troca dela ────────────────────────────────
+# O que a cena enfileirar de e-mail sai no fim: a suíte e o teste das ferramentas rodam depois, no mesmo banco.
+fila_antes=$(psql -c "select coalesce(max(msg_id), 0) from pgmq.q_email;")
 echo "▸ 35. denúncia comum da foto no ar enquanto outra foto entra no lugar"
 erros=0
 m=790
@@ -2279,6 +2284,7 @@ delete from pgmq.q_moderacao_midia where message ->> 'midia_id' in ('$velha', '$
 delete from privado.revisao_de_foto where midia_id in ('$velha', '$nova');
 delete from privado.decisao_da_foto where midia_id in ('$velha', '$nova');
 delete from privado.midia where id in ('$velha', '$nova');
+delete from pgmq.q_email where msg_id > $fila_antes;
 SQL
 done
 [ "$erros" = 0 ] && ok "nos dois caminhos, a troca termina, a denúncia é registrada sem 40P01 e a segunda conclusão espera"
