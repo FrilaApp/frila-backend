@@ -669,7 +669,6 @@ declare
   v_estab     uuid;
   v_vaga      uuid;
   v_esconde   boolean;
-  v_fez       text;
   v_hoje      bigint;
   v_id        uuid;
   v_ident     text;
@@ -798,7 +797,7 @@ begin
     if v_presa then
       update privado.denuncia_detalhe d set automatico = 'falhou' where d.ocorrencia_id = v_id;
     else
-      v_fez := privado.esconder_pelo_aviso(v_id);
+      perform privado.esconder_pelo_aviso(v_id);
     end if;
   end if;
 
