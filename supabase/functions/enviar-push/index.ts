@@ -87,6 +87,9 @@ export interface Dependencias {
   agoraMs?: () => number;
   /** Prazo de cada leitura usada no texto do aviso. */
   prazoLeituraMs?: number;
+  /** Prazos das idas ao Google (OAuth e envio FCM), em ms; injetáveis para teste. */
+  prazoFcmTokenMs?: number;
+  prazoFcmEnvioMs?: number;
 }
 
 const AGENDADOR_SECRET = Deno.env.get("AGENDADOR_SECRET");
@@ -186,29 +189,43 @@ export interface VariaveisDoTexto {
   quantidade?: number;
   // Quem recebe é conta da casa. Só se lê nos tipos que chegam aos dois lados com o mesmo payload.
   paraACasa?: boolean;
+  // Perfil explícito de quem recebe, para distinguir leitura bem-sucedida de falha/prazo.
+  lado?: "contratante" | "profissional";
 }
 
-// Confirmação e fim sem check-out vão à casa e ao profissional com o mesmo payload (turno e vaga): quem diz o lado é o
-// perfil da conta. Os outros tipos dos dois lados têm texto que serve aos dois, ou trazem o estabelecimento no payload.
-const TIPOS_QUE_DEPENDEM_DO_LADO = new Set(["confirmacao", "fim_sem_checkout"]);
+// Confirmação, fim sem check-out e seleção encerrada vão à casa e ao profissional com o mesmo payload:
+// quem diz o lado é o perfil da conta. Os outros tipos dos dois lados têm texto que serve aos dois,
+// ou trazem o estabelecimento no payload.
+const TIPOS_QUE_DEPENDEM_DO_LADO = new Set(["confirmacao", "fim_sem_checkout", "selecao_encerrada"]);
 
 // Vencido, o aviso sai com o texto de sempre, como em qualquer falha de leitura.
 export const PRAZO_DE_LEITURA_MS = 5_000;
+
+// Só a coluna `perfil`. Sem leitura, null para distinguir profissional de falha/prazo.
+export async function perfilDaConta(
+  usuarioId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<"contratante" | "profissional" | null> {
+  try {
+    if (!UUID_REGEX.test(usuarioId)) return null;
+    const res = await consultar(`usuario?id=eq.${usuarioId}&select=perfil`);
+    if (!res.ok) return null;
+    const [conta] = await res.json();
+    if (conta?.perfil === "contratante" || conta?.perfil === "profissional") {
+      return conta.perfil;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 // Só a coluna `perfil`. Sem leitura, falso: o push sai com o texto de sempre em vez de não sair.
 export async function contaDaCasa(
   usuarioId: string,
   consultar: (caminho: string) => Promise<Response>,
 ): Promise<boolean> {
-  try {
-    if (!UUID_REGEX.test(usuarioId)) return false;
-    const res = await consultar(`usuario?id=eq.${usuarioId}&select=perfil`);
-    if (!res.ok) return false;
-    const [conta] = await res.json();
-    return conta?.perfil === "contratante";
-  } catch {
-    return false;
-  }
+  return (await perfilDaConta(usuarioId, consultar)) === "contratante";
 }
 
 export type ContextoDoTexto = VariaveisDoTexto;
@@ -343,9 +360,15 @@ export function titulosECorposPorTipo(
 ): { title: string; body: string } {
   const ehContratante = Boolean(
     variaveis.paraACasa ||
+      variaveis.lado === "contratante" ||
       payload?.estabelecimento_id ||
       payload?.destinatario === "contratante" ||
       payload?.papel === "contratante",
+  );
+  const ehProfissional = !ehContratante && (
+    variaveis.lado === "profissional" ||
+    payload?.destinatario === "profissional" ||
+    payload?.papel === "profissional"
   );
 
   switch (tipo) {
@@ -395,6 +418,29 @@ export function titulosECorposPorTipo(
       return {
         title: "Vaga preenchida",
         body: "A vaga foi preenchida com outro profissional. Você está livre para novas vagas.",
+      };
+    case "selecao_encerrada":
+      if (ehContratante) {
+        return {
+          title: "Prazo de escolha encerrado",
+          body: "A vaga fechou sem todas as posições preenchidas. Toque para republicar em urgência.",
+        };
+      }
+      if (ehProfissional) {
+        // Sem "O prazo de escolha terminou" do contrato: também sai quando a casa para de procurar.
+        return {
+          title: "Vaga fechada sem escolha",
+          body: "Sua candidatura foi encerrada. Você está livre para outras vagas.",
+        };
+      }
+      return {
+        title: "Seleção encerrada",
+        body: "A seleção desta vaga terminou. Acesse os detalhes no app.",
+      };
+    case "vaga_sem_elegiveis":
+      return {
+        title: "Ninguém disponível por enquanto",
+        body: "Ainda não encontramos profissionais disponíveis para a sua vaga. Ela continua aberta.",
       };
     // À casa, com as palavras da tela dela: "Profissional confirmado".
     case "confirmacao":
@@ -911,7 +957,7 @@ export async function processarEnvioPush(
     if (accessToken !== null && !forcar) return accessToken;
     const ini = performance.now();
     try {
-      accessToken = await obterTokenDeAcesso(contaFcm, fetchFn, agoraMs());
+      accessToken = await obterTokenDeAcesso(contaFcm, fetchFn, agoraMs(), undefined, deps.prazoFcmTokenMs);
     } catch (err) {
       const errMensagem = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       console.error("Erro ao autenticar no Google OAuth:", errMensagem);
@@ -1058,7 +1104,9 @@ export async function processarEnvioPush(
       fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders, signal: AbortSignal.timeout(prazoLeituraMs) });
     const variaveis = await buscarVariaveisDoTexto(n.tipo, payloadCompleto, consultar);
     if (TIPOS_QUE_DEPENDEM_DO_LADO.has(n.tipo)) {
-      variaveis.paraACasa = await contaDaCasa(n.usuario_id, consultar);
+      const lado = await perfilDaConta(n.usuario_id, consultar);
+      variaveis.paraACasa = lado === "contratante";
+      if (lado) variaveis.lado = lado;
     }
     if (n.urgente === true) {
       variaveis.urgente = true;
@@ -1129,7 +1177,7 @@ export async function processarEnvioPush(
             data: dataParaDispositivo,
             plataforma: disp.plataforma,
           },
-          { apiUrl: deps.fcmApiUrl, fetchFn },
+          { apiUrl: deps.fcmApiUrl, fetchFn, prazoEnvioMs: deps.prazoFcmEnvioMs },
         );
       // Busca o token só agora (há aparelho capaz). O FCM recusa com 401 um token vencido no meio do uso:
       // descarta o do cache, renova UMA vez na invocação e tenta de novo (sem laço). Os cuidados, pensando

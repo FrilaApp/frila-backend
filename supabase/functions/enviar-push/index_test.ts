@@ -24,7 +24,15 @@ import {
   GravarAceitePushParams,
   VariaveisDoTexto,
 } from "./index.ts";
-import { FcmServiceAccount, FcmMessagePayload, sendFcmMessage, getAccessToken, obterTokenDeAcesso, reiniciarCacheDeToken } from "./fcm.ts";
+import {
+  FcmServiceAccount,
+  FcmMessagePayload,
+  sendFcmMessage,
+  getAccessToken,
+  obterTokenDeAcesso,
+  reiniciarCacheDeToken,
+} from "./fcm.ts";
+import * as fcm from "./fcm.ts";
 
 const SEGREDO_TESTE = "frila-teste-segredo-agendador-local";
 
@@ -4930,4 +4938,413 @@ for (const oQueTrava of ["a resposta", "o corpo"] as const) {
     ]);
   });
 }
+
+// ── Textos de seleção encerrada (por lado + neutro na falha) e vaga sem elegíveis ──
+
+Deno.test("Push: vaga_sem_elegiveis usa o texto da casa e não lê usuario", async () => {
+  const { title, body, leiturasDaConta } = await textoEnviado("vaga_sem_elegiveis", "contratante");
+  assertEquals({ title, body }, {
+    title: "Ninguém disponível por enquanto",
+    body: "Ainda não encontramos profissionais disponíveis para a sua vaga. Ela continua aberta.",
+  });
+  assertEquals(leiturasDaConta, []);
+});
+
+Deno.test("Push: selecao_encerrada varia por lado e tem fallback neutro quando leitura falha", async () => {
+  const casa = await textoEnviado("selecao_encerrada", "contratante");
+  assertEquals({ title: casa.title, body: casa.body }, {
+    title: "Prazo de escolha encerrado",
+    body: "A vaga fechou sem todas as posições preenchidas. Toque para republicar em urgência.",
+  });
+  assertEquals(casa.leiturasDaConta, [`/rest/v1/usuario?id=eq.${casa.conta}&select=perfil`]);
+
+  const prof = await textoEnviado("selecao_encerrada", "profissional");
+  assertEquals({ title: prof.title, body: prof.body }, {
+    title: "Vaga fechada sem escolha",
+    body: "Sua candidatura foi encerrada. Você está livre para outras vagas.",
+  });
+  assertEquals(prof.leiturasDaConta, [`/rest/v1/usuario?id=eq.${prof.conta}&select=perfil`]);
+
+  const falha = await textoEnviado("selecao_encerrada", "falha");
+  assertEquals({ title: falha.title, body: falha.body }, {
+    title: "Seleção encerrada",
+    body: "A seleção desta vaga terminou. Acesse os detalhes no app.",
+  });
+
+  assertEquals(titulosECorposPorTipo("selecao_encerrada", {}), {
+    title: "Seleção encerrada",
+    body: "A seleção desta vaga terminou. Acesse os detalhes no app.",
+  });
+});
+
+// ── Prazos no OAuth (10 s) e no envio ao FCM (15 s), cobrindo o corpo ─────────
+
+Deno.test("Push: prazos padrão do Google são 10 s no token e 15 s no envio", () => {
+  assertEquals((fcm as Record<string, unknown>).PRAZO_TOKEN_OAUTH_MS, 10_000);
+  assertEquals((fcm as Record<string, unknown>).PRAZO_ENVIO_FCM_MS, 15_000);
+});
+
+async function criarServidorPreso(oQueTrava: "a resposta" | "o corpo", trechoInicial = "{", status = 200) {
+  let soltar = () => {};
+  const solto = new Promise<void>((ok) => soltar = ok);
+  const servidor = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async () => {
+    if (oQueTrava === "a resposta") {
+      await solto;
+      return new Response("{}", { status });
+    }
+    return new Response(
+      new ReadableStream({
+        async start(controle) {
+          controle.enqueue(new TextEncoder().encode(trechoInicial));
+          await solto;
+          try {
+            controle.close();
+          } catch {
+            // Quem lia já desistiu.
+          }
+        },
+      }),
+      { status },
+    );
+  });
+  return {
+    url: `http://127.0.0.1:${servidor.addr.port}/`,
+    soltar,
+    fechar: async () => {
+      soltar();
+      await servidor.shutdown();
+    },
+  };
+}
+
+async function loteComFcmPreso(oQueTrava: "a resposta" | "o corpo", status = 200) {
+  const PRESA = "e8c00000-0000-4000-8000-0000000000a1";
+  const SEGUINTE = "e8c00000-0000-4000-8000-0000000000a2";
+  const sa = await gerarContaDeServicoTeste();
+  const preso = await criarServidorPreso(oQueTrava, "{", status);
+  const enviados: string[] = [];
+  const falhas: GravarFalhaPushParams[] = [];
+  const aceites: GravarAceitePushParams[] = [];
+  const json = (corpo: unknown) => Promise.resolve(new Response(JSON.stringify(corpo)));
+
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url === "http://mock-oauth/token") return json({ access_token: "token-ok", token_type: "Bearer", expires_in: 3600 });
+    if (url.includes("/rest/v1/notificacao?")) {
+      return json([PRESA, SEGUINTE].map((usuario_id, i) => ({
+        id: `e8c00000-0000-4000-8000-00000000001${i + 1}`,
+        usuario_id,
+        tipo: "checkin",
+        referencia_id: "e8c00000-0000-4000-8000-0000000000f1",
+        payload: {},
+        tentativas: 0,
+        estado_entrega: "pendente",
+      })));
+    }
+    if (url.includes("/rest/v1/dispositivo?")) {
+      const qual = url.includes(PRESA) ? "presa" : "seguinte";
+      return json([{ id: qual, token_fcm: `token-${qual}`, plataforma: "ios" }]);
+    }
+    if (url.includes("/messages:send")) {
+      const { message } = JSON.parse(String(init?.body));
+      if (message.token === "token-presa") {
+        return fetch(preso.url, { method: "POST", signal: init?.signal });
+      }
+      enviados.push(message.token);
+      return json({ name: "projects/frila-test-project/messages/2" });
+    }
+    if (url.includes("/rest/v1/rpc/")) return json(url.includes("notificacao_expirada") ? false : null);
+    throw new Error(`URL não tratada no mock: ${url}`);
+  };
+
+  let vigia: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const lote = processarEnvioPush(
+      new Request("http://localhost/enviar-push", {
+        method: "POST",
+        headers: { "x-agendador-secret": SEGREDO_TESTE, "Content-Type": "application/json" },
+        body: "{}",
+      }),
+      {
+        supabaseUrl: "http://mock-supabase",
+        serviceRoleKey: "service-role-de-teste",
+        agendadorSecret: SEGREDO_TESTE,
+        serviceAccount: sa,
+        fetchFn: mockFetch,
+        fcmApiUrl: "http://mock-fcm/messages:send",
+        sqlClient: criarMockSqlClient({
+          notificacaoExpirada: false,
+          chamadasFalha: falhas,
+          chamadasAceite: aceites,
+        }),
+        prazoFcmEnvioMs: 100,
+      },
+    );
+    const travou = new Promise<"travou">((ok) => vigia = setTimeout(() => ok("travou"), 2_000));
+    const fim = await Promise.race([lote, travou]);
+    if (fim === "travou") {
+      preso.soltar();
+      await (await lote).body?.cancel();
+      throw new Error("o envio ao FCM ficou preso e segurou o lote");
+    }
+    const corpo = await fim.json();
+    assertEquals(fim.status, 200);
+    return { corpo, enviados, falhas, aceites };
+  } finally {
+    clearTimeout(vigia);
+    await preso.fechar();
+  }
+}
+
+Deno.test("Push: envio ao FCM sem resposta no prazo vira falha passageira e o lote segue", async () => {
+  const { corpo, enviados, falhas, aceites } = await loteComFcmPreso("a resposta");
+  assertEquals(enviados, ["token-seguinte"]);
+  assertEquals(aceites.map((a) => a.notificacaoId), ["e8c00000-0000-4000-8000-000000000012"]);
+  assertEquals(falhas.length, 1);
+  assertEquals(falhas[0].notificacaoId, "e8c00000-0000-4000-8000-000000000011");
+  assertEquals(falhas[0].permanente, false);
+  assert(falhas[0].motivo.startsWith("erro_transitorio: "), falhas[0].motivo);
+  assert(Boolean(falhas[0].proximaTentativaEm), "agenda nova tentativa");
+  assertEquals(corpo.relatorio[0].status, "pendente");
+  assertEquals(corpo.relatorio[1].status, "enviada");
+});
+
+Deno.test("Push: envio ao FCM com HTTP 200 e corpo que não termina conta como enviado e não volta à fila", async () => {
+  const { corpo, enviados, falhas, aceites } = await loteComFcmPreso("o corpo", 200);
+  assertEquals(enviados, ["token-seguinte"]);
+  assertEquals(aceites.map((a) => a.notificacaoId), [
+    "e8c00000-0000-4000-8000-000000000011",
+    "e8c00000-0000-4000-8000-000000000012",
+  ]);
+  assertEquals(falhas, [], "com 200 aceito, não volta à fila para não duplicar");
+  assertEquals(corpo.relatorio.map((r: { status: string }) => r.status), ["enviada", "enviada"]);
+});
+
+Deno.test("Push: envio ao FCM com 4xx/5xx e corpo que não termina decide pelo código da resposta", async () => {
+  const r400 = await loteComFcmPreso("o corpo", 400);
+  assertEquals(r400.enviados, ["token-seguinte"]);
+  assertEquals(r400.falhas.map((f) => [f.notificacaoId, f.motivo, f.permanente]), [
+    ["e8c00000-0000-4000-8000-000000000011", "HTTP 400", true],
+  ]);
+  assertEquals(r400.corpo.relatorio.map((r: { status: string }) => r.status), ["falhou", "enviada"]);
+
+  const r503 = await loteComFcmPreso("o corpo", 503);
+  assertEquals(r503.enviados, ["token-seguinte"]);
+  assertEquals(r503.falhas.map((f) => [f.notificacaoId, f.motivo, f.permanente]), [
+    ["e8c00000-0000-4000-8000-000000000011", "erro_transitorio: HTTP 503", false],
+  ]);
+  assertEquals(r503.corpo.relatorio.map((r: { status: string }) => r.status), ["pendente", "enviada"]);
+});
+
+for (const oQueTrava of ["a resposta", "o corpo"] as const) {
+  Deno.test(`Push: token OAuth em que ${oQueTrava} nunca termina falha dentro do prazo e não trava o lote`, async () => {
+    reiniciarCacheDeToken();
+    const preso = await criarServidorPreso(oQueTrava);
+    const saBase = await gerarContaDeServicoTeste();
+    const sa: FcmServiceAccount = { ...saBase, token_uri: preso.url };
+    const falhas: GravarFalhaPushParams[] = [];
+    const json = (corpo: unknown) => Promise.resolve(new Response(JSON.stringify(corpo)));
+
+    const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === preso.url) return fetch(preso.url, { method: "POST", signal: init?.signal });
+      if (url.includes("/rest/v1/notificacao?")) {
+        return json([{
+          id: "e8d00000-0000-4000-8000-000000000001",
+          usuario_id: "e8d00000-0000-4000-8000-0000000000a1",
+          tipo: "checkin",
+          referencia_id: "e8d00000-0000-4000-8000-0000000000f1",
+          payload: {},
+          tentativas: 0,
+          estado_entrega: "pendente",
+        }]);
+      }
+      if (url.includes("/rest/v1/dispositivo?")) return json([{ id: "d1", token_fcm: "token-1", plataforma: "ios" }]);
+      if (url.includes("/rest/v1/rpc/")) return json(url.includes("notificacao_expirada") ? false : null);
+      throw new Error(`URL não tratada no mock: ${url}`);
+    };
+
+    let vigia: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const lote = processarEnvioPush(
+        new Request("http://localhost/enviar-push", {
+          method: "POST",
+          headers: { "x-agendador-secret": SEGREDO_TESTE, "Content-Type": "application/json" },
+          body: "{}",
+        }),
+        {
+          supabaseUrl: "http://mock-supabase",
+          serviceRoleKey: "service-role-de-teste",
+          agendadorSecret: SEGREDO_TESTE,
+          serviceAccount: sa,
+          fetchFn: mockFetch,
+          fcmApiUrl: "http://mock-fcm/messages:send",
+          sqlClient: criarMockSqlClient({ notificacaoExpirada: false, chamadasFalha: falhas }),
+          prazoFcmTokenMs: 100,
+        },
+      );
+      const travou = new Promise<"travou">((ok) => vigia = setTimeout(() => ok("travou"), 2_000));
+      const fim = await Promise.race([lote, travou]);
+      if (fim === "travou") {
+        preso.soltar();
+        await (await lote).body?.cancel();
+        throw new Error("a obtenção do token OAuth ficou presa");
+      }
+      const corpo = await fim.json();
+      assertEquals(fim.status, 500);
+      assertEquals(corpo.erro, "falha_oauth_google");
+      assertEquals(falhas, [], "não grava falha permanente: o lote volta pela fila");
+    } finally {
+      clearTimeout(vigia);
+      await preso.fechar();
+    }
+  });
+}
+
+Deno.test("Push: selecao_encerrada com leitura de usuario travada usa o fallback neutro e não segura o lote", async () => {
+  const PRESA = "e8e00000-0000-4000-8000-0000000000a1";
+  const PROF = "e8e00000-0000-4000-8000-0000000000a2";
+  const sa = await gerarContaDeServicoTeste();
+  const preso = await criarServidorPreso("a resposta", "[");
+  const enviados: { token: string; title?: string; body?: string }[] = [];
+  const json = (corpo: unknown) => Promise.resolve(new Response(JSON.stringify(corpo)));
+
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url === "http://mock-oauth/token") return json({ access_token: "token-ok", token_type: "Bearer", expires_in: 3600 });
+    if (url.includes("/rest/v1/notificacao?")) {
+      return json([PRESA, PROF].map((usuario_id, i) => ({
+        id: `e8e00000-0000-4000-8000-00000000002${i + 1}`,
+        usuario_id,
+        tipo: "selecao_encerrada",
+        referencia_id: "e8e00000-0000-4000-8000-0000000000f1",
+        payload: { vaga_id: "e8e00000-0000-4000-8000-0000000000f1" },
+        tentativas: 0,
+        estado_entrega: "pendente",
+      })));
+    }
+    if (url.includes("/rest/v1/usuario?") && url.includes(`eq.${PRESA}`)) {
+      return fetch(preso.url, { signal: init?.signal });
+    }
+    if (url.includes("/rest/v1/usuario?")) return json([{ perfil: "profissional" }]);
+    if (url.includes("/rest/v1/dispositivo?")) {
+      const qual = url.includes(PRESA) ? "presa" : "prof";
+      return json([{ id: qual, token_fcm: `token-${qual}`, plataforma: "ios" }]);
+    }
+    if (url.includes("/messages:send")) {
+      const { message } = JSON.parse(String(init?.body));
+      enviados.push({
+        token: message.token,
+        title: message.apns?.payload?.aps?.alert?.title,
+        body: message.apns?.payload?.aps?.alert?.body,
+      });
+      return json({ name: "projects/frila-test-project/messages/3" });
+    }
+    if (url.includes("/rest/v1/rpc/")) return json(url.includes("notificacao_expirada") ? false : null);
+    throw new Error(`URL não tratada no mock: ${url}`);
+  };
+
+  try {
+    const res = await processarEnvioPush(
+      new Request("http://localhost/enviar-push", {
+        method: "POST",
+        headers: { "x-agendador-secret": SEGREDO_TESTE, "Content-Type": "application/json" },
+        body: "{}",
+      }),
+      {
+        supabaseUrl: "http://mock-supabase",
+        serviceRoleKey: "service-role-de-teste",
+        agendadorSecret: SEGREDO_TESTE,
+        serviceAccount: sa,
+        fetchFn: mockFetch,
+        fcmApiUrl: "http://mock-fcm/messages:send",
+        sqlClient: criarMockSqlClient({ notificacaoExpirada: false }),
+        prazoLeituraMs: 100,
+      },
+    );
+    await res.body?.cancel();
+    assertEquals(res.status, 200);
+    assertEquals(enviados, [
+      {
+        token: "token-presa",
+        title: "Seleção encerrada",
+        body: "A seleção desta vaga terminou. Acesse os detalhes no app.",
+      },
+      {
+        token: "token-prof",
+        title: "Vaga fechada sem escolha",
+        body: "Sua candidatura foi encerrada. Você está livre para outras vagas.",
+      },
+    ]);
+  } finally {
+    await preso.fechar();
+  }
+});
+
+Deno.test("Push: renovação OAuth após 401 que trava no prazo marca como falha passageira e lote segue", async () => {
+  reiniciarCacheDeToken();
+  const preso = await criarServidorPreso("a resposta");
+  const saBase = await gerarContaDeServicoTeste();
+  const sa: FcmServiceAccount = { ...saBase, token_uri: preso.url };
+  const falhas: GravarFalhaPushParams[] = [];
+  let tokenChamadas = 0;
+  const json = (corpo: unknown, status = 200) =>
+    Promise.resolve(new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } }));
+
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url === preso.url) {
+      tokenChamadas += 1;
+      if (tokenChamadas === 1) {
+        return json({ access_token: "token-inicial", token_type: "Bearer", expires_in: 3600 });
+      }
+      return fetch(preso.url, { method: "POST", signal: init?.signal });
+    }
+    if (url.includes("/rest/v1/notificacao?")) {
+      return json(["e8f00000-0000-4000-8000-0000000000a1", "e8f00000-0000-4000-8000-0000000000a2"].map((usuario_id, i) => ({
+        id: `e8f00000-0000-4000-8000-00000000003${i + 1}`,
+        usuario_id,
+        tipo: "checkin",
+        referencia_id: "e8f00000-0000-4000-8000-0000000000f1",
+        payload: {},
+        tentativas: 0,
+        estado_entrega: "pendente",
+      })));
+    }
+    if (url.includes("/rest/v1/dispositivo?")) return json([{ id: "d1", token_fcm: "token-1", plataforma: "ios" }]);
+    if (url.includes("/messages:send")) return json({ error: { status: "UNAUTHENTICATED" } }, 401);
+    if (url.includes("/rest/v1/rpc/")) return json(url.includes("notificacao_expirada") ? false : null);
+    throw new Error(`URL não tratada no mock: ${url}`);
+  };
+
+  try {
+    const res = await processarEnvioPush(
+      new Request("http://localhost/enviar-push", {
+        method: "POST",
+        headers: { "x-agendador-secret": SEGREDO_TESTE, "Content-Type": "application/json" },
+        body: "{}",
+      }),
+      {
+        supabaseUrl: "http://mock-supabase",
+        serviceRoleKey: "service-role-de-teste",
+        agendadorSecret: SEGREDO_TESTE,
+        serviceAccount: sa,
+        fetchFn: mockFetch,
+        fcmApiUrl: "http://mock-fcm/messages:send",
+        sqlClient: criarMockSqlClient({ notificacaoExpirada: false, chamadasFalha: falhas }),
+        prazoFcmTokenMs: 100,
+      },
+    );
+    const corpo = await res.json();
+    assertEquals(res.status, 200);
+    assertEquals(tokenChamadas, 2);
+    assertEquals(falhas.map((f) => [f.motivo, f.permanente]), [
+      ["erro_transitorio: renovacao_oauth_falhou", false],
+      ["erro_transitorio: renovacao_oauth_falhou", false],
+    ]);
+    assertEquals(corpo.relatorio.map((r: { status: string }) => r.status), ["pendente", "pendente"]);
+  } finally {
+    await preso.fechar();
+  }
+});
 
