@@ -11,9 +11,9 @@ create table privado.guarda_menor (
   marcado_por      uuid not null,
   marcado_em       timestamptz not null,
   motivo           text not null,
-  juridico_decisao text,
-  juridico_em      timestamptz,
-  juridico_por     uuid,
+  aviso_decisao text,
+  aviso_decidido_em      timestamptz,
+  aviso_decidido_por     uuid,
   historico        jsonb not null default '[]'
 );
 comment on table privado.guarda_menor is
@@ -67,7 +67,7 @@ begin
   values (v_id, v_marca, v_op, privado.agora(), v_motivo)
   on conflict on constraint guarda_menor_pkey do update
     set marca = excluded.marca, marcado_por = excluded.marcado_por, marcado_em = excluded.marcado_em, motivo = excluded.motivo,
-        juridico_decisao = null, juridico_em = null, juridico_por = null,
+        aviso_decisao = null, aviso_decidido_em = null, aviso_decidido_por = null,
         historico = g.historico || (to_jsonb(v_antes) - 'historico' - 'ocorrencia_id');
   -- Não é menor: o caso segue o caminho comum, pelo "liberar" de sempre, que solta o que estava segurado.
   if v_marca = 'nao_menor' then
@@ -93,8 +93,8 @@ begin
   if v_motivo is null or length(v_motivo) < 10 then
     perform public.erro(422, 'justificativa_insuficiente');
   end if;
-  update privado.guarda_menor g set juridico_decisao = v_dec, juridico_em = privado.agora(), juridico_por = v_op
-   where g.ocorrencia_id = v_id and g.marca = 'sem_indicio' and g.juridico_decisao is null;
+  update privado.guarda_menor g set aviso_decisao = v_dec, aviso_decidido_em = privado.agora(), aviso_decidido_por = v_op
+   where g.ocorrencia_id = v_id and g.marca = 'sem_indicio' and g.aviso_decisao is null;
   if not found then
     perform public.erro(409, 'sem_aviso_esperando');
   end if;
@@ -130,7 +130,7 @@ declare
 begin
   for v_c in select g.ocorrencia_id, g.marcado_em, 'caso_separado_prazo_' || left(replace(g.ocorrencia_id::text, '-', ''), 8) as codigo
                from privado.guarda_menor g
-              where g.marca = 'sem_indicio' and g.juridico_decisao is null and g.marcado_em <= v_agora - interval '12 hours' loop
+              where g.marca = 'sem_indicio' and g.aviso_decisao is null and g.marcado_em <= v_agora - interval '12 hours' loop
     if v_c.marcado_em <= v_agora - interval '24 hours'
        or not exists (select 1 from privado.alerta_emitido a where a.codigo = v_c.codigo and a.ultimo_em >= v_c.marcado_em + interval '12 hours') then
       v_total := v_total + privado.emitir_alerta(v_c.codigo, jsonb_build_object('prazo',
@@ -167,7 +167,7 @@ begin
     -- O "liberar" de sempre não passa por cima da marca: soltaria o aviso antes da decisão, ou um caso com indício.
     ('privado.operacao_separar_denuncia(uuid,text,uuid,boolean)',
      'update privado.denuncia_detalhe d set separada_em = null, vista_em',
-     E'if exists (select 1 from privado.guarda_menor g join privado.denuncia_detalhe x on x.ocorrencia_id = g.ocorrencia_id\n                where (g.ocorrencia_id = v_id or x.escondido_id = v_e.id)\n                  and (g.marca = ''indicio'' or g.marca = ''sem_indicio'' and g.juridico_decisao is null)) then\n      perform public.erro(409, ''caso_com_marca'');\n    end if;\n    update privado.denuncia_detalhe d set separada_em = null, vista_em'),
+     E'if exists (select 1 from privado.guarda_menor g join privado.denuncia_detalhe x on x.ocorrencia_id = g.ocorrencia_id\n                where (g.ocorrencia_id = v_id or x.escondido_id = v_e.id)\n                  and (g.marca = ''indicio'' or g.marca = ''sem_indicio'' and g.aviso_decisao is null)) then\n      perform public.erro(409, ''caso_com_marca'');\n    end if;\n    update privado.denuncia_detalhe d set separada_em = null, vista_em'),
     ('privado.verificar_saude()',
      'v_alertas := v_alertas + privado.vigiar_avisos_sem_conta();',
      E'v_alertas := v_alertas + privado.vigiar_avisos_sem_conta();\n  v_alertas := v_alertas + privado.vigiar_guarda_menor();')
