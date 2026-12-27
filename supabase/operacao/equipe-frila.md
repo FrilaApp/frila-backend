@@ -644,8 +644,10 @@ Assumir cala o alerta daquele caso. Com a peça ainda no ar, por 30 minutos; for
 4 horas, conforme o prazo. Decidir o caso encerra o alerta. O caso separado já comunicado também para de tocar: dali em diante
 só se espera a validação.
 
-Cada servidor precisa, gravados à mão: o segredo `slack_toque_url` no cofre do banco (o endereço de entrada do canal) e os
-membros em `privado.toque_destino`. Sem um dos dois, não toca. Para desligar na hora, esvazie a tabela.
+Cada servidor precisa, gravados à mão: a chave do robô no cofre do banco, com o nome `slack_toque_token`; o canal em
+`privado.toque.canal`; e os membros em `privado.toque_destino`. Faltando um dos três, não toca. Só conta como enviado quando o
+Slack responde `"ok": true`; três falhas seguidas viram o alerta `toque_falhou` por e-mail. Para desligar na hora, esvazie
+`privado.toque_destino`.
 
 ---
 

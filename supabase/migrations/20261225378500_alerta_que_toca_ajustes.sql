@@ -3,8 +3,12 @@
 -- * Caso separado já comunicado só cala se o conteúdo não está mais no ar.
 -- * "Sem indício" com a decisão do aviso em aberto continua tocando, mesmo com a denúncia encerrada, até ela ser registrada.
 -- * Pedido ao Slack sem resposta até o toque seguinte conta como falha.
+-- * A mensagem vai por chat.postMessage, endereço fixo. O canal fica em privado.toque.canal (não é segredo); a chave, no
+--   cofre como `slack_toque_token`, lida só na hora do envio. Só conta como enviado com "ok": true no corpo: o Slack
+--   responde 200 também quando recusa. Sem chave, canal ou destinatário, não toca: registra "bloqueado".
 -- * O toque é o último passo do vigia e não espera trava de ninguém.
--- * Urgência e prazo usam o motivo do caso (privado.motivo_do_caso), no toque, no prazo de decisão e no alerta por e-mail.
+-- * Urgência e prazo usam o motivo do caso (privado.motivo_do_caso): no toque, no prazo de decisão, no alerta por e-mail e
+--   nas horas da tela da equipe.
 --
 -- Volta do toque inteiro: supabase/operacao/voltar-alerta-que-toca.sql.
 
@@ -24,6 +28,26 @@ begin
   loop
     if length(v_def) - length(replace(v_def, t.antes, '')) <> length(t.antes) then
       raise exception 'denuncia_decidir_ate mudou: confira onde entra o motivo do caso';
+    end if;
+    v_def := replace(v_def, t.antes, t.depois);
+  end loop;
+  execute v_def;
+end $troca$;
+
+-- As horas do prazo na tela da equipe. O texto do motivo mostrado continua o da linha.
+do $troca$
+declare
+  t record;
+  v_def text := pg_get_functiondef('privado.equipe_dados_do_caso(uuid)'::regprocedure);
+begin
+  for t in select * from (values
+    ('o.motivo = ''outro''', 'privado.motivo_do_caso(o.id) = ''outro'''),
+    ('motivo_urgente(o.motivo)', 'motivo_urgente(privado.motivo_do_caso(o.id))'),
+    ('case o.motivo when', 'case privado.motivo_do_caso(o.id) when')
+  ) v (antes, depois)
+  loop
+    if length(v_def) - length(replace(v_def, t.antes, '')) <> length(t.antes) then
+      raise exception 'equipe_dados_do_caso mudou: confira onde entra o motivo do caso';
     end if;
     v_def := replace(v_def, t.antes, t.depois);
   end loop;
@@ -106,14 +130,17 @@ begin
   end loop;
 end $$;
 
+alter table privado.toque add column canal text constraint toque_canal check (canal ~ '^[CG][A-Z0-9]{8,}$');
+comment on column privado.toque.canal is 'Canal do Slack onde o alerta é postado. Vazio: não toca. Não é segredo.';
+
 create or replace function privado.tocar()
 returns integer language plpgsql security definer set search_path to '' set lock_timeout to '2s' as $$
 declare
   v_agora  timestamptz := privado.agora();
   v_est    privado.toque%rowtype;
-  v_status integer;
+  v_ok     boolean;
   v_veio   boolean;
-  v_url    text;
+  v_chave  text;
   v_quem   text;
   v_linhas text;
   v_total  integer;
@@ -126,10 +153,12 @@ begin
 
   -- A resposta do pedido anterior. Sem ela até o toque seguinte, conta como falha.
   if v_est.pedido is not null then
-    select coalesce(r.status_code, 0) into v_status from net._http_response r where r.id = v_est.pedido;
+    select coalesce(r.status_code between 200 and 299
+                    and case when r.content is json object then r.content::jsonb ->> 'ok' = 'true' else false end, false)
+      into v_ok from net._http_response r where r.id = v_est.pedido;
     v_veio := found;
     if v_veio or v_est.tocado_em <= v_agora - interval '9 minutes' then
-      v_est.falhas := case when v_veio and v_status between 200 and 299 then 0 else least(v_est.falhas + 1, 1000) end;
+      v_est.falhas := case when v_veio and v_ok then 0 else least(v_est.falhas + 1, 1000) end;
       update privado.toque t set pedido = null, falhas = v_est.falhas where t.unico;
       if v_est.falhas >= 3 then
         perform privado.emitir_alerta('toque_falhou', v_est.falhas::numeric);
@@ -154,8 +183,10 @@ begin
   end if;
 
   select string_agg('<@' || d.membro || '>', ' ' order by d.membro) into v_quem from privado.toque_destino d;
-  select s.decrypted_secret into v_url from vault.decrypted_secrets s where s.name = 'slack_toque_url' limit 1;
-  if v_quem is null or v_url is null then
+  if v_quem is not null and v_est.canal is not null then
+    select s.decrypted_secret into v_chave from vault.decrypted_secrets s where s.name = 'slack_toque_token' limit 1;
+  end if;
+  if v_chave is null then
     update privado.toque t set tocado_em = v_agora, resultado = 'bloqueado' where t.unico;
     return 0;
   end if;
@@ -164,10 +195,10 @@ begin
      set tocado_em = v_agora,
          resultado = 'enviado',
          pedido = net.http_post(
-           url => v_url,
-           body => jsonb_build_object('text', v_quem || E'\nURGENTE sem dono (' || v_total || E')\n' || v_linhas
+           url => 'https://slack.com/api/chat.postMessage',
+           body => jsonb_build_object('channel', v_est.canal, 'text', v_quem || E'\nURGENTE sem dono (' || v_total || E')\n' || v_linhas
                      || case when v_total > 15 then E'\n• e mais ' || (v_total - 15) else '' end),
-           headers => jsonb_build_object('Content-Type', 'application/json'),
+           headers => jsonb_build_object('Content-Type', 'application/json; charset=utf-8', 'Authorization', 'Bearer ' || v_chave),
            timeout_milliseconds => 5000)
    where t.unico;
   return 1;

@@ -46,9 +46,9 @@ $$;
 insert into privado.toque_posse (ocorrencia_id, com, assumido_em)
 select c.ocorrencia_id, pg_temp.id(3), '2030-01-01' from privado.toque_casos() c where c.ocorrencia_id::text not like '%-1023-%';
 
-create function pg_temp.pedidos() returns bigint language sql as $$ select count(*) from net.http_request_queue where url = 'http://slack.invalid/toque' $$;
+create function pg_temp.pedidos() returns bigint language sql as $$ select count(*) from net.http_request_queue where url = 'https://slack.com/api/chat.postMessage' $$;
 create function pg_temp.texto() returns text language sql as $$
-  select convert_from(body, 'UTF8')::jsonb ->> 'text' from net.http_request_queue where url = 'http://slack.invalid/toque' order by id desc limit 1
+  select convert_from(body, 'UTF8')::jsonb ->> 'text' from net.http_request_queue where url = 'https://slack.com/api/chat.postMessage' order by id desc limit 1
 $$;
 create function pg_temp.cala(n int) returns timestamptz language sql as $$ select cala_ate from privado.toque_casos() where ocorrencia_id = pg_temp.oc(n) $$;
 create function pg_temp.tenta(sql text) returns text language plpgsql as $$
@@ -63,11 +63,13 @@ select is(pg_temp.lista(), 'aaaaa201 imagem íntima | aaaaa202 violência contra
   'A1 entram o urgente sem decisão e o separado; o comum, o decidido e o já comunicado ficam de fora');
 
 -- ── Sem destino ou sem segredo, não toca ─────────────────────────────────────
-delete from vault.secrets where name = 'slack_toque_url';
+delete from vault.secrets where name = 'slack_toque_token';
 select is(privado.tocar(), 0, 'B1 sem destino e sem segredo, não toca');
 select is((select resultado from privado.toque), 'bloqueado', 'B2 e registra bloqueado');
 select is(pg_temp.pedidos(), 0::bigint, 'B3 nada vai para a fila de envio');
-select vault.create_secret('http://slack.invalid/toque', 'slack_toque_url');
+-- Chave de mentira: nada sai, a transação é desfeita antes de o pg_net ler a fila.
+select vault.create_secret('chave-sintetica-1023', 'slack_toque_token');
+update privado.toque set canal = 'C0000000001';
 select pg_temp.agora('2027-02-11 12:10:00');
 select is(privado.tocar(), 0, 'B4 com segredo e sem destino, não toca');
 select is(pg_temp.pedidos(), 0::bigint, 'B5 nada vai para a fila de envio');
@@ -115,10 +117,10 @@ begin
   delete from privado.toque_posse where ocorrencia_id = pg_temp.oc(201);
   perform pg_temp.agora(em);
   perform privado.tocar();
-  insert into net._http_response (id, status_code) select pedido, status from privado.toque;
+  insert into net._http_response (id, status_code, content) select pedido, status, '{"ok": true}' from privado.toque;
 end $$;
 -- O último toque teve resposta boa: sem ela, contaria como falha.
-insert into net._http_response (id, status_code) select pedido, 200 from privado.toque where pedido is not null;
+insert into net._http_response (id, status_code, content) select pedido, 200, '{"ok": true}' from privado.toque where pedido is not null;
 select pg_temp.responde(500, '2027-02-11 13:20:00');
 select pg_temp.responde(500, '2027-02-11 13:30:00');
 select pg_temp.responde(500, '2027-02-11 13:40:00');

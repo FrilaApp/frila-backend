@@ -1,14 +1,15 @@
 -- 1025_alerta_que_toca_ajustes.sql
 --
--- Quando o toque fala e quando cala (20261225378500). Nada sai daqui: a transação é desfeita.
+-- Quando o toque fala, quando cala e por onde sai (20261225378500). Nada sai daqui: a transação é desfeita.
 -- 1: dona da casa 30. 2: profissional que denuncia. 3: operação da equipe.
 --   301: imagem íntima separada, já comunicada, com o conteúdo no ar (nome). 302: a mesma, com o conteúdo fora do ar.
 --   303: "sem indício" encerrada, com a decisão do aviso em aberto. 304: imagem íntima sem peça, para o prazo e o e-mail.
+--   305: motivo "outro", que vence em dias, e não em horas.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1025';
-select plan(14);
+select plan(24);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10250000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -28,10 +29,11 @@ insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel
 insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, criada_em, resolvido_em, resultado)
 select pg_temp.oc(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), m, 'Relato sintético ' || n, privado.agora(), r, t
   from (values (301, 'conteudo_intimo', null::timestamptz, null::text), (302, 'conteudo_intimo', null, null),
-               (303, 'assedio', privado.agora(), 'Caso sintético sem indício'), (304, 'conteudo_intimo', null, null)) v (n, m, r, t);
+               (303, 'assedio', privado.agora(), 'Caso sintético sem indício'), (304, 'conteudo_intimo', null, null),
+               (305, 'outro', null, null)) v (n, m, r, t);
 insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, separada_em)
 values (pg_temp.oc(301), 'nome', privado.agora()), (pg_temp.oc(302), 'nenhum', privado.agora()),
-       (pg_temp.oc(303), 'nenhum', privado.agora()), (pg_temp.oc(304), 'nome', null);
+       (pg_temp.oc(303), 'nenhum', privado.agora()), (pg_temp.oc(304), 'nome', null), (pg_temp.oc(305), 'nenhum', null);
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal)
 values (pg_temp.oc(301), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético'),
        (pg_temp.oc(302), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético'),
@@ -54,9 +56,13 @@ select ok(not pg_temp.na_lista(303), 'B4 registrada a decisão, para de tocar');
 -- ── Pedido sem resposta ──────────────────────────────────────────────────────
 delete from privado.toque_posse;
 insert into privado.toque_destino (membro) values ('U0000000001');
-delete from vault.secrets where name = 'slack_toque_url';
-select vault.create_secret('http://slack.invalid/toque', 'slack_toque_url');
-update privado.toque set tocado_em = null, resultado = null, pedido = null, falhas = 0;
+delete from vault.secrets where name = 'slack_toque_token';
+-- Chave de mentira: nada sai, a transação é desfeita antes de o pg_net ler a fila.
+select vault.create_secret('chave-sintetica-1025', 'slack_toque_token');
+update privado.toque set tocado_em = null, resultado = null, pedido = null, falhas = 0, canal = null;
+select is(privado.tocar(), 0, 'H1 sem canal, não toca');
+select is((select resultado from privado.toque), 'bloqueado', 'H2 e registra bloqueado');
+update privado.toque set tocado_em = null, resultado = null, canal = 'C0000000001';
 select is(privado.tocar(), 1, 'C1 toca');
 select pg_temp.agora('2027-02-11 12:05:00');
 select privado.tocar();
@@ -64,6 +70,30 @@ select is((select falhas::int from privado.toque), 0, 'C2 sem resposta aos 5 min
 select pg_temp.agora('2027-02-11 12:10:00');
 select privado.tocar();
 select is((select falhas::int from privado.toque), 1, 'C3 sem resposta até o toque seguinte, conta como falha');
+
+-- ── chat.postMessage ─────────────────────────────────────────────────────────
+create function pg_temp.pedido() returns table (url text, canal text, chave text, texto text) language sql as $$
+  select q.url, convert_from(q.body, 'UTF8')::jsonb ->> 'channel', q.headers ->> 'Authorization',
+         convert_from(q.body, 'UTF8')::jsonb ->> 'text'
+    from net.http_request_queue q join privado.toque t on t.pedido = q.id
+$$;
+select is((select url || ' ' || canal || ' ' || chave from pg_temp.pedido()),
+  'https://slack.com/api/chat.postMessage C0000000001 Bearer chave-sintetica-1025', 'H3 endereço fixo, canal da configuração e a chave no cabeçalho');
+select ok((select texto !~ 'chave-sintetica' from pg_temp.pedido()) and (select row_to_json(t)::text !~ 'chave-sintetica' from privado.toque t),
+  'H4 a chave não vai no texto nem fica no registro do toque');
+create function pg_temp.responde(corpo text, em text) returns int language plpgsql as $$
+declare v_falhas int;
+begin
+  insert into net._http_response (id, status_code, content) select pedido, 200, corpo from privado.toque;
+  perform pg_temp.agora(em);
+  perform privado.tocar();
+  select falhas into v_falhas from privado.toque;
+  return v_falhas;
+end $$;
+select is(pg_temp.responde('{"ok": true}', '2027-02-11 12:20:00'), 0, 'H5 "ok": true é envio');
+select is(pg_temp.responde('{"ok": false, "error": "not_in_channel"}', '2027-02-11 12:30:00'), 1, 'H6 200 com "ok": false é falha');
+select is(pg_temp.responde('<html>erro</html>', '2027-02-11 12:40:00'), 2, 'H7 200 com corpo que não é JSON é falha');
+select throws_ok($$ update privado.toque set canal = '#geral' $$, '23514', null, 'H8 só entra ID de canal');
 
 -- ── O lugar do toque no vigia ────────────────────────────────────────────────
 select ok((select strpos(d, 'perform privado.tocar()') > greatest(strpos(d, 'vigiar_guarda_menor'), strpos(d, 'conferencia_da_guarda_atrasada'))
@@ -85,6 +115,8 @@ select is((select count(*)::int from privado.alerta_emitido where codigo = 'denu
   'E2 e o alerta por e-mail de urgente aberta continua');
 select is((select c.tipo from privado.toque_casos() c where c.ocorrencia_id = pg_temp.oc(304)), 'imagem íntima',
   'E3 e o toque também');
+select is((select prazo_lei from privado.equipe_dados_do_caso(pg_temp.oc(304))), 2, 'E4 a tela da equipe mantém as horas do prazo');
+select ok((select so_dia from privado.equipe_dados_do_caso(pg_temp.oc(305))), 'E5 e o motivo "outro" continua vencendo em dias');
 
 select * from finish();
 rollback;
