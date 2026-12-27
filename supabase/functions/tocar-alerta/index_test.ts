@@ -111,3 +111,15 @@ Deno.test('só "ok": true é envio; o resto é falha com código curto, sem o co
     assert(!r.texto.includes(CHAVE));
   }
 });
+
+Deno.test('SLACK_TOQUE_AVISO="teste" põe a linha fixa na frente; ausente ou outro valor não muda nada', async () => {
+  const texto = async (aviso?: string) => {
+    const r = await chamar(PEDIDO, { deps: { aviso } });
+    return (JSON.parse(r.enviados[0].init.body as string).text as string).split("\n");
+  };
+  const normal = montarTexto(PEDIDO, ["U0000000001"]).split("\n");
+  assertEquals(await texto("teste"), ["TESTE, pode ignorar", ...normal]);
+  for (const outro of [undefined, "", "TESTE", "sim", "teste <!channel>", "recado qualquer"]) {
+    assertEquals(await texto(outro), normal, `valor: ${outro}`);
+  }
+});

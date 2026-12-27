@@ -4,6 +4,9 @@
 // cada um, o prazo e o protocolo curto. O texto é montado aqui, e canal e menções vêm da configuração no banco, nunca do
 // pedido: este caminho não serve para mandar outro recado. A resposta diz só "enviado", "falhou" (com um código curto) ou
 // "bloqueado": nunca o corpo do Slack nem a chave. Não repete sozinha.
+//
+// SLACK_TOQUE_AVISO só reconhece o valor "teste", que põe a primeira linha fixa "TESTE, pode ignorar": o segredo não é texto
+// livre. No servidor de verdade ele não existe.
 
 import postgres from "npm:postgres@3.4.4";
 import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
@@ -22,6 +25,7 @@ export interface HandlerDeps {
   agendadorSecret?: string;
   slackToken?: string;
   dbUrl?: string;
+  aviso?: string;
   fetchFn?: typeof fetch;
   lerConfiguracao?: () => Promise<Configuracao>;
   prazoMs?: number;
@@ -31,6 +35,7 @@ const URL_SLACK = "https://slack.com/api/chat.postMessage";
 const PRAZO = /^\d{2}\/\d{2} \d{2}:\d{2}$/;
 const PROTOCOLO = /^[0-9a-f]{8}$/;
 const MAXIMO = 15;
+const LINHA_DE_TESTE = "TESTE, pode ignorar";
 
 function variavel(nome: string, injetada?: string): string {
   return (injetada ?? Deno.env.get(nome) ?? "").trim();
@@ -59,12 +64,13 @@ export function lerPedido(corpo: unknown): Pedido | null {
 }
 
 /** Uma linha igual para todo caso: o tipo só aparece ao abrir o caso. */
-export function montarTexto(pedido: Pedido, membros: string[]): string {
+export function montarTexto(pedido: Pedido, membros: string[], deTeste = false): string {
   const linhas = pedido.casos.map((c) =>
     `caso urgente · decidir até ${c.prazo ?? "sem prazo"} · protocolo ${c.protocolo}`
   );
   const resto = pedido.quantos - pedido.casos.length;
   return [
+    ...(deTeste ? [LINHA_DE_TESTE] : []),
     membros.map((m) => `<@${m}>`).join(" "),
     `URGENTE sem dono (${pedido.quantos})`,
     ...linhas,
@@ -151,7 +157,11 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
 
   const codigo = await postar(
     configuracao.canal,
-    montarTexto(pedido, configuracao.membros),
+    montarTexto(
+      pedido,
+      configuracao.membros,
+      variavel("SLACK_TOQUE_AVISO", deps?.aviso) === "teste",
+    ),
     chave,
     deps,
   );

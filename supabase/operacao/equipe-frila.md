@@ -650,6 +650,8 @@ servidor precisa, gravados à mão: a chave do robô como segredo das funções,
 em `privado.toque_destino`. O endereço da função sai de `edge_function_url`, ou de `toque_function_url` se gravado. Faltando
 algum, não toca: registra "bloqueado". Só conta como enviado quando o Slack responde `"ok": true`; três falhas seguidas viram o
 alerta `toque_falhou` por e-mail. Para desligar na hora, esvazie `privado.toque_destino`.
+Só no servidor de teste existe o segredo `SLACK_TOQUE_AVISO` = `teste`: o alerta começa com "TESTE, pode ignorar". No real
+ele não pode existir, para um alerta de verdade nunca sair marcado como teste.
 
 ---
 
