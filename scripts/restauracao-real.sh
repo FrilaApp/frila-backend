@@ -4,7 +4,11 @@
 #
 # Uso (os segredos ficam em arquivo ou no ambiente, nunca na linha de comando):
 #   ARQUIVO_CIFRADO=<caminho do .tar.age> CHAVE_PRIVADA=<caminho da identidade age> SAIDA=<pasta> \
-#     [PROD_DB_URL=<conexão, só no ambiente>] ./scripts/restauracao-real.sh
+#     [PROD_DB_URL=<conexão, só no ambiente>] [SEM_TRAVA="esquema.tabela:trava …"] ./scripts/restauracao-real.sh
+#
+# SEM_TRAVA é para a cópia que tem uma linha antiga recusada por uma trava `check` (por exemplo, a que compara uma data com o
+# dia de hoje): a restauração roda em três seções, sem a trava enquanto os dados entram, e a recria `not valid`.
+# Ver "Quando uma trava recusa uma linha da cópia" em docs/BackupDoProd.md.
 #
 # O que faz:
 #   1. sobe o Postgres da imagem do Supabase num contêiner com `--network none` (sem porta e sem saída para a rede:
@@ -47,8 +51,8 @@ agora() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 TEMPOS="$SAIDA/tempos.tsv"
 : > "$TEMPOS"
 marcar() { awk -v a="$2" -v b="$3" -v e="$1" 'BEGIN { printf "%s\t%.3f\n", e, b - a }' >> "$TEMPOS"; }
-# Erro de ferramenta sem dado: só as linhas de erro, cortadas, com valores entre aspas mascarados (menos nome de papel).
-erro_seguro() { grep -E 'error|ERROR' "$1" | sed -E '/role "/!s/"[^"]*"/"…"/g' | cut -c1-240 | head -8 >&2 || true; }
+# shellcheck source=/dev/null
+. "$(dirname -- "${BASH_SOURCE[0]}")/restauracao-comum.sh"
 
 tmp=""
 criou_conteiner=0
@@ -90,7 +94,7 @@ docker run -d --name "$C" --network none --env-file "$tmp/env" "$IMAGEM" >/dev/n
 criou_conteiner=1
 rm -f -- "$tmp/env"
 fim=$(( $(date +%s) + 180 ))
-until docker logs "$C" 2>&1 | grep -q 'init process complete'; do
+until grep -q 'init process complete' < <(docker logs "$C" 2>&1); do
   [ "$(date +%s)" -lt "$fim" ] || { echo "ERRO: a imagem não terminou o init" >&2; exit 1; }
   sleep 0.5
 done
@@ -142,12 +146,17 @@ docker cp "$tmp/extensoes.sql" "$C:/tmp/restauracao/extensoes.sql" >/dev/null
 rm -f -- "$tmp/banco.dump" "$tmp/extensoes.sql"
 t1=$(agora); marcar copiar_para_destino "$t0" "$t1"
 t0=$(agora)
-docker exec "$C" pg_restore -h localhost -U supabase_admin -d "$BANCO" --exit-on-error --single-transaction --no-owner \
-  /tmp/restauracao/banco.dump >/dev/null 2>"$tmp/erro" || { echo "ERRO: pg_restore falhou:" >&2; erro_seguro "$tmp/erro"; exit 1; }
+rc_restore() {
+  docker exec "$C" pg_restore -h localhost -U supabase_admin -d "$BANCO" --exit-on-error --single-transaction --no-owner \
+    "$@" /tmp/restauracao/banco.dump >/dev/null 2>"$tmp/erro"
+}
+rc_sql() { psql_c -d "$BANCO" -At -c "$1" 2>"$tmp/erro"; }
+rc_esquema() { docker exec "$C" pg_restore --schema-only -f - /tmp/restauracao/banco.dump 2>/dev/null; }
+restaurar_com_travas
 t1=$(agora); marcar pg_restore "$t0" "$t1"
 t0=$(agora)
 psql_c -d "$BANCO" --single-transaction -f /tmp/restauracao/extensoes.sql >/dev/null 2>"$tmp/erro" \
-  || { echo "ERRO: suplemento falhou:" >&2; erro_seguro "$tmp/erro"; exit 1; }
+  || { sem_o_texto "suplemento falhou"; exit 1; }
 t1=$(agora); marcar suplemento "$t0" "$t1"
 docker exec "$C" rm -rf /tmp/restauracao
 T_FIM_RESTAURO=$(agora)
@@ -186,7 +195,7 @@ if [ -n "${PROD_DB_URL:-}" ]; then
     "select 'momento', to_char(now() at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"');" \
     "$CONSULTA" "commit;" > "$tmp/prod.sql"
   com_senha_da_url psql "$PG_URL_SEM_SENHA" -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -f "$tmp/prod.sql" \
-    > "$tmp/prod.out" 2>"$tmp/erro" || { echo "ERRO: leitura do Prod falhou (a conexão não é mostrada)" >&2; erro_seguro "$tmp/erro"; exit 1; }
+    > "$tmp/prod.out" 2>"$tmp/erro" || { sem_o_texto "leitura do Prod falhou"; exit 1; }
   unset PG_SENHA PG_URL_SEM_SENHA
   echo "Prod lido (READ ONLY) em $(awk -F '\t' '$1 == "momento" { print $2 }' "$tmp/prod.out")"
   awk -F '\t' 'NF == 2 && $1 != "momento"' "$tmp/prod.out" | sort > "$SAIDA/contagem-prod.tsv"
