@@ -641,7 +641,8 @@ minutos, com o tipo, o prazo e o protocolo curto de cada caso. O e-mail de alert
 ```
 
 Assumir cala o alerta daquele caso. Com a peça ainda no ar, por 30 minutos; fora do ar, a posse vence sozinha, de 30 minutos a
-4 horas, conforme o prazo. Decidir o caso encerra o alerta.
+4 horas, conforme o prazo. Decidir o caso encerra o alerta. O caso separado já comunicado também para de tocar: dali em diante
+só se espera a validação.
 
 Cada servidor precisa, gravados à mão: o segredo `slack_toque_url` no cofre do banco (o endereço de entrada do canal) e os
 membros em `privado.toque_destino`. Sem um dos dois, não toca. Para desligar na hora, esvazie a tabela.

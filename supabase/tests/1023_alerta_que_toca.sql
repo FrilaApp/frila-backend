@@ -4,11 +4,12 @@
 -- pg_net e a transação é desfeita. 1: dona da casa 30. 2: profissional que denuncia. 3 e 4: operação da equipe.
 --   201: imagem íntima sem peça. 202: violência contra a mulher com a peça no ar. 203: assédio, caso separado.
 --   204: assédio comum (não toca). 205: imagem íntima já decidida (não toca).
+--   206: imagem íntima separada e já comunicada (não toca: só se espera a validação de fora).
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
-select plan(28);
+select plan(30);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10230000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -30,14 +31,16 @@ insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, r
 select pg_temp.oc(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), m, 'Relato que não pode sair ' || n, privado.agora(), r, t
   from (values (201, 'conteudo_intimo', null::timestamptz, null::text), (202, 'violencia_mulher', null, null),
                (203, 'assedio', null, null), (204, 'assedio', null, null),
-               (205, 'conteudo_intimo', privado.agora(), 'Caso sintético decidido')) v (n, m, r, t);
+               (205, 'conteudo_intimo', privado.agora(), 'Caso sintético decidido'), (206, 'conteudo_intimo', null, null)) v (n, m, r, t);
 insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, separada_em)
 values (pg_temp.oc(201), 'nenhum', null), (pg_temp.oc(202), 'foto_perfil', null), (pg_temp.oc(203), 'nenhum', privado.agora()),
-       (pg_temp.oc(204), 'nenhum', null), (pg_temp.oc(205), 'nenhum', null);
+       (pg_temp.oc(204), 'nenhum', null), (pg_temp.oc(205), 'nenhum', null), (pg_temp.oc(206), 'nenhum', privado.agora());
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal)
+values (pg_temp.oc(206), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético');
 
 create function pg_temp.lista() returns text language sql as $$
   select string_agg(left(c.ocorrencia_id::text, 8) || ' ' || c.tipo, ' | ' order by c.ocorrencia_id) from privado.toque_casos() c
-   where c.ocorrencia_id in (pg_temp.oc(201), pg_temp.oc(202), pg_temp.oc(203), pg_temp.oc(204), pg_temp.oc(205))
+   where c.ocorrencia_id in (pg_temp.oc(201), pg_temp.oc(202), pg_temp.oc(203), pg_temp.oc(204), pg_temp.oc(205), pg_temp.oc(206))
 $$;
 -- Só os casos deste arquivo entram na conta: o que houver de outro fica assumido por muito tempo.
 insert into privado.toque_posse (ocorrencia_id, com, assumido_em)
@@ -57,7 +60,7 @@ exception when sqlstate 'PGRST' then
 end $$;
 
 select is(pg_temp.lista(), 'aaaaa201 imagem íntima | aaaaa202 violência contra a mulher | aaaaa203 caso separado',
-  'A1 entram o urgente sem decisão e o separado; o comum e o decidido ficam de fora');
+  'A1 entram o urgente sem decisão e o separado; o comum, o decidido e o já comunicado ficam de fora');
 
 -- ── Sem destino ou sem segredo, não toca ─────────────────────────────────────
 delete from vault.secrets where name = 'slack_toque_url';
@@ -123,6 +126,13 @@ select is((select count(*)::int from privado.alerta_emitido where codigo = 'toqu
 select pg_temp.agora('2027-02-11 14:00:00');
 select privado.tocar();
 select is((select falhas::int from privado.toque), 0, 'E4 uma resposta boa zera a conta');
+
+-- ── Caso separado: toca enquanto há o que fazer ──────────────────────────────
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.oc(203), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste');
+select is(pg_temp.lista(), 'aaaaa201 imagem íntima | aaaaa203 caso separado', 'E5 marcado e ainda não comunicado, segue na lista');
+update privado.guarda_menor set comunicado_em = '2027-02-11', canal = 'Canal sintético' where ocorrencia_id = pg_temp.oc(203);
+select is(pg_temp.lista(), 'aaaaa201 imagem íntima', 'E6 comunicado, sai da lista');
 
 -- ── O vigia e as permissões ──────────────────────────────────────────────────
 select ok(pg_get_functiondef('privado.verificar_saude()'::regprocedure) ~ 'perform privado\.tocar\(\)', 'F1 o vigia chama o toque, sem agendamento novo');

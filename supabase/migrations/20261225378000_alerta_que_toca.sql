@@ -4,7 +4,7 @@
 --
 -- * Toca: denúncia urgente (imagem íntima, violência contra a mulher) sem decisão, e caso separado. Não toca se ninguém
 --   estiver na tabela de destinos ou se faltar o segredo `slack_toque_url` no cofre: fica registrado "bloqueado".
--- * Para: caso decidido, ou assumido. Com a peça ainda no ar, assumir cala só 30 minutos; fora do ar, a posse vence pela
+-- * Para: caso decidido, comunicado (só resta esperar a validação de fora), ou assumido. Com a peça ainda no ar, assumir cala só 30 minutos; fora do ar, a posse vence pela
 --   mesma conta da área da equipe (de 30 minutos a 4 horas, conforme o prazo).
 -- * O texto leva só o tipo, o prazo e o protocolo curto. Nada de nome, relato, motivo do caso separado nem link.
 -- * Sem agendamento novo: entra no `verificar_saude`, que já roda a cada 5 minutos.
@@ -58,6 +58,8 @@ begin
       from public.ocorrencia o
       left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
      where o.tipo = 'denuncia' and o.resolvido_em is null
+       -- Já comunicado: não há o que a equipe fazer agora, e o alerta só toca quando há.
+       and not exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = o.id and g.comunicado_em is not null)
        and (privado.denuncia_separada(o.id)
             or (privado.motivo_urgente(o.motivo)
                 and not exists (select 1 from privado.conteudo_escondido e
@@ -138,11 +140,11 @@ begin
      set tocado_em = v_agora,
          resultado = 'enviado',
          pedido = net.http_post(
-           url := v_url,
-           body := jsonb_build_object('text', v_quem || E'\nURGENTE sem dono (' || v_total || E')\n' || v_linhas
+           url => v_url,
+           body => jsonb_build_object('text', v_quem || E'\nURGENTE sem dono (' || v_total || E')\n' || v_linhas
                      || case when v_total > 15 then E'\n• e mais ' || (v_total - 15) else '' end),
-           headers := jsonb_build_object('Content-Type', 'application/json'),
-           timeout_milliseconds := 5000)
+           headers => jsonb_build_object('Content-Type', 'application/json'),
+           timeout_milliseconds => 5000)
    where t.unico;
   return 1;
 end $$;
