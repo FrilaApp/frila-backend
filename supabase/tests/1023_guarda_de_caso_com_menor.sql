@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(75);
+select plan(81);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -270,7 +270,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
                          inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(1080 + n), pg_temp.id(1070), (select id from public.funcao where nome = 'garçom'), '2030-10-12 21:00+00', '2030-10-13 02:00+00',
        'Rua Sintética 1023', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe Sintético', 'urgencia',
-       gen_random_uuid(), pg_temp.id(1027), '2030-09-20 10:00+00', 'publicada' from unnest(array[1, 2]) n;
+       gen_random_uuid(), pg_temp.id(1027), '2030-09-20 10:00+00', 'publicada' from unnest(array[1, 2, 3]) n;
 create function pg_temp.caso_da_vaga(n int) returns uuid language plpgsql as $$
 declare v uuid := pg_temp.id(2000 + n);
 begin
@@ -311,6 +311,25 @@ select ok(pg_temp.marcar(34, 'sem_indicio', 'trabalho') like '%sem_indicio%', 'I
 select pg_temp.avisado(34, 'nao_comunicar');
 select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.escondido(34)) ->> 'motivo', 'o texto fala de uma pessoa com menos de 18 anos trabalhando',
           'I24: o e-mail leva o motivo aprovado');
+-- A marca tem de valer para cada caso separado do conteúdo, e para a separação de agora.
+select pg_temp.dois(35, 36, 27);
+select ok(pg_temp.marcar(35, 'nao_menor') like '%esperando_outro_caso%', 'I28: marcado um, falta o outro');
+select is(pg_temp.liberar(35), 'marque_antes -', 'I29: e o "liberar" não passa por cima do caso sem marca');
+select pg_temp.marcar(36, 'nao_menor');
+select ok(not pg_temp.separada(35) and not pg_temp.separada(36), 'I30: olhados os dois, solta');
+-- O relógio deste trecho já está em 2030: separa depois da marca.
+select pg_temp.agora('2030-12-01 12:00:00');
+select privado.operacao_separar_denuncia(pg_temp.oc(35), 'Nova suspeita, caso sintético', pg_temp.id(3), true);
+select is(pg_temp.liberar(35), 'marque_antes -', 'I31: separado de novo, a marca antiga não vale');
+-- Retirada ligada ao caso: "não é menor" não solta sozinho, porque falta a regra, e o "liberar" com ela solta.
+create temp table v3 as select pg_temp.caso_da_vaga(3) as caso;
+select privado.operacao_separar_denuncia((select caso from v3), 'Separado pela equipe, caso sintético', pg_temp.id(3), true);
+select privado.operacao_moderar_conteudo(pg_temp.id(1083), 'ocultar', 'Teste sintético', pg_temp.id(3));
+select ok(pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L, %L)', (select caso from v3), 'nao_menor', 'Olhado pela equipe', pg_temp.id(3)))
+          like '%falta_liberar_com_regra%', 'I32: com retirada ligada, a marca fica e falta a regra');
+select ok(pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', (select caso from v3), 'Liberado pela equipe', pg_temp.id(3), 'ofensa'))
+          like '%"separada": false%', 'I33: e o "liberar" com a regra solta');
+
 -- Item 7: a falha da guarda não derruba os outros alertas.
 delete from privado.alerta_emitido where codigo = 'caso_separado_guarda_falhou';
 create or replace function privado.cuidar_guarda_dos_registros() returns integer language plpgsql as $f$ begin raise exception 'falha de teste'; end $f$;

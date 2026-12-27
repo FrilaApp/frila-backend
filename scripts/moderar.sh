@@ -90,9 +90,8 @@
 # listar outras denúncias do mesmo conteúdo, leia cada uma e repita com os protocolos separados por vírgula.
 #
 # Ao retirar, o script mostra as Regras da Comunidade e pede qual delas o conteúdo descumpre. Quem publicou lê essa regra. A de crianças e
-# adolescentes pede que alguém tenha olhado: rode `separar` e depois `liberar` com `sem-retirada`, mesmo que o caso não esteja separado. Sem isso, o servidor
-# recusa (`falta_liberar_o_caso`). Motivo: "aparece na foto uma criança ou um adolescente", sem falar em crime. Na dúvida, o caso fica
-# separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
+# adolescentes não se escolhe aqui: rode `separar` e depois `marca … sem-indicio <foto|dados|trabalho>`, que retira com essa regra. Na
+# dúvida, o caso fica separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
 #
 # Antes de decidir, o script mostra os e-mails como vão sair e pede a confirmação. Se algo mudar no meio, nada é feito, e a resposta vem com
 # `"confirmada": false`: rode de novo.
@@ -101,6 +100,7 @@
 #
 # `separar` tira do caminho comum o caso com criança ou adolescente: quem publicou não recebe nada, e a decisão segue o roteiro próprio.
 # `liberar` diz que alguém olhou e não é esse caso: a denúncia segue o caminho comum, e o aviso a quem publicou, se estava segurado, sai.
+# Caso separado se marca antes (`marca`): sem a marca, a resposta é `marque_antes`.
 # Pede a escolha: a classificação do que foi retirado, ou `sem-retirada`, aceito só quando nada saiu do ar. Caso que não está
 # separado é recusado, salvo para soltar o aviso segurado.
 #
@@ -641,7 +641,8 @@ SQL
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v marca="${4//-/_}" -v aviso="$aviso" -v motivo="${*:$inicio}" <<'SQL'
 select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid, nullif(:'aviso', '')) as r \gset
 select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
-       || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end;
+       || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
+       || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end;
 SQL
     ;;
 
@@ -698,7 +699,7 @@ SQL
       lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
       printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
       sed 's/^[a-z_]* //' <<<"$lista" | cat -n
-      printf 'A de crianças e adolescentes: rode separar e depois liberar com sem-retirada, mesmo que o caso não esteja separado. Sem isso, o servidor recusa. Na dúvida, deixe separado.\n'
+      printf 'A de crianças e adolescentes: não escolha aqui. Rode separar e depois marca sem-indicio, que retira com essa regra. Na dúvida, deixe separado.\n'
       printf 'Número: '
       read -r numero
       [[ "$numero" =~ ^[1-9]$ ]] && regra=$(sed -n "${numero}p" <<<"$lista" | cut -d' ' -f1)

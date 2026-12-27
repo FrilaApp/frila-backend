@@ -106,7 +106,15 @@ end $$;
 create function pg_temp.encerrar(k text) returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_encerrar_denuncia(%L, %L, %L)', pg_temp.oc(k), 'Analisada, caso sintético', pg_temp.id(8))) $$;
 -- Liberar um caso separado pede a escolha na mesma transação (20261224321000).
+-- Desde 20261225372500, o "liberar" só solta caso separado que alguém marcou.
+create function pg_temp.olhar(oc uuid) returns void language sql as $$
+  insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+  select c.id, 'nao_menor', pg_temp.id(8), privado.agora(), 'Olhada por uma pessoa, caso sintético'
+    from privado.casos_do_conteudo(oc) c (id) join privado.denuncia_detalhe d on d.ocorrencia_id = c.id
+   where d.separada_em is not null
+  on conflict on constraint guarda_menor_pkey do update set marcado_em = excluded.marcado_em $$;
 create function pg_temp.liberar(oc uuid, just text, op uuid) returns jsonb language sql as $$
+  select pg_temp.olhar(oc);
   select privado.operacao_liberar_com_regra(oc, just, op, coalesce(
     (select coalesce(nullif(t.classificacao, 'pendente'), 'termos') from privado.retiradas() t where t.retirada in (select privado.retiradas_ligadas(oc)) limit 1),
     'sem-retirada')) $$;

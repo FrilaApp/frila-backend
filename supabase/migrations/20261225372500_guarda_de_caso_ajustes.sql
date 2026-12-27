@@ -92,6 +92,14 @@ revoke execute on function privado.autor_do_conteudo(uuid, text, uuid, uuid), pr
   privado.casos_do_conteudo(uuid), privado.falta_fim_no_conteudo(uuid) from public, anon, authenticated;
 
 -- ── 3. A marca ────────────────────────────────────────────────────────────────
+-- A marca vale para a separação em que foi feita: separado de novo, o caso precisa ser olhado outra vez.
+create function privado.caso_olhado(p_ocorrencia uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.guarda_menor g join privado.denuncia_detalhe d on d.ocorrencia_id = g.ocorrencia_id
+                  where g.ocorrencia_id = p_ocorrencia and g.marcado_em >= d.separada_em)
+$$;
+revoke execute on function privado.caso_olhado(uuid) from public, anon, authenticated;
+
 drop function privado.operacao_marcar_menor(uuid, text, text, uuid);
 create function privado.operacao_marcar_menor(ocorrencia_id uuid, marca text, motivo text, operador_id uuid, aviso text default null)
 returns jsonb language plpgsql security definer set search_path to '' as $$
@@ -168,8 +176,12 @@ begin
     if exists (select 1 from privado.casos_do_conteudo(v_id) c (id)
                  join privado.denuncia_detalhe d on d.ocorrencia_id = c.id
                  left join privado.guarda_menor g on g.ocorrencia_id = c.id
-                where d.separada_em is not null and g.marca is distinct from 'nao_menor') then
+                where d.separada_em is not null and (g.marca is distinct from 'nao_menor' or not privado.caso_olhado(c.id))) then
       return jsonb_build_object('ocorrencia_id', v_id, 'marca', v_marca, 'esperando_outro_caso', true);
+    end if;
+    -- Com retirada ligada a este caso, quem libera precisa dizer a regra: a marca fica, e falta o "liberar".
+    if exists (select 1 from privado.retiradas_ligadas(v_id)) then
+      return jsonb_build_object('ocorrencia_id', v_id, 'marca', v_marca, 'falta_liberar_com_regra', true);
     end if;
     perform privado.operacao_liberar_com_regra(v_id, v_motivo, v_op, 'sem-retirada');
   end if;
@@ -228,7 +240,7 @@ end $$;
 
 -- ── 4. A comunicação e a validação ────────────────────────────────────────────
 create function privado.conferir_data_da_comunicacao(p_ocorrencia uuid, p_em date)
-returns void language plpgsql stable security definer set search_path to '' as $$
+returns void language plpgsql security definer set search_path to '' as $$
 begin
   if p_em is null or p_em > (privado.agora() at time zone 'America/Sao_Paulo')::date
      or p_em < (select (o.criada_em at time zone 'America/Sao_Paulo')::date from public.ocorrencia o where o.id = p_ocorrencia) then
@@ -383,7 +395,7 @@ begin
     -- O "liberar" de sempre não solta caso separado sem marca quando isso mandaria o "escondemos".
     ('privado.operacao_separar_denuncia(uuid,text,uuid,boolean)',
      E'perform public.erro(409, ''caso_com_marca'');\n    end if;',
-     E'perform public.erro(409, ''caso_com_marca'');\n    end if;\n    if privado.denuncia_separada(v_id) and v_e.id is not null and v_e.decisao is null and v_e.email_escondido_em is null\n       and not exists (select 1 from privado.guarda_menor g where g.ocorrencia_id in (select c.id from privado.casos_do_conteudo(v_id) c (id))) then\n      perform public.erro(409, ''marque_antes'');\n    end if;'),
+     E'perform public.erro(409, ''caso_com_marca'');\n    end if;\n    if privado.denuncia_separada(v_id) and v_e.id is not null and v_e.decisao is null and v_e.email_escondido_em is null\n       and exists (select 1 from privado.casos_do_conteudo(v_id) c (id) join privado.denuncia_detalhe d on d.ocorrencia_id = c.id\n                    where d.separada_em is not null and not privado.caso_olhado(c.id)) then\n      perform public.erro(409, ''marque_antes'');\n    end if;'),
     -- Um erro na guarda não derruba os outros alertas: fica isolado, e a equipe é avisada.
     ('privado.vigiar_guarda_menor()',
      'perform privado.cuidar_guarda_dos_registros();',
