@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(106);
+select plan(111);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -270,7 +270,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
                          inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(1080 + n), pg_temp.id(1070), (select id from public.funcao where nome = 'garçom'), '2030-10-12 21:00+00', '2030-10-13 02:00+00',
        'Rua Sintética 1023', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe Sintético', 'urgencia',
-       gen_random_uuid(), pg_temp.id(1027), '2030-09-20 10:00+00', 'publicada' from unnest(array[1, 2, 3]) n;
+       gen_random_uuid(), pg_temp.id(1027), '2030-09-20 10:00+00', 'publicada' from unnest(array[1, 2, 3, 4, 5, 6]) n;
 create function pg_temp.caso_da_vaga(n int) returns uuid language plpgsql as $$
 declare v uuid := pg_temp.id(2000 + n);
 begin
@@ -421,6 +421,35 @@ select set_config('frila.troca_de_classificacao', 'correcao', true);
 update privado.conteudo_escondido set classificacao = 'crianca' where id = pg_temp.escondido(72);
 select pg_temp.avisar(73, 38, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
 select is(pg_temp.marcar(73, 'nao_menor'), 'conteudo_ja_decidido -', 'K10: nem a que foi classificada assim');
+
+-- Motivo comum sobre texto: se decide só enquanto o caso está separado.
+create temp table comum (n int primary key, id uuid);
+create function pg_temp.caso_comum(n int, vaga int, separar boolean default true) returns void language plpgsql as $$
+declare v uuid := pg_temp.id(3000 + n);
+begin
+  insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, criada_em) values (v, 'denuncia', pg_temp.id(29), pg_temp.id(1070), 'assedio', privado.agora());
+  insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, parece_menor) values (v, 'texto_vaga', pg_temp.id(1080 + vaga), 'sim');
+  if separar then
+    perform privado.operacao_separar_denuncia(v, 'Separado pela equipe, caso sintético', pg_temp.id(3), true);
+  end if;
+  insert into comum values (n, v);
+end $$;
+create function pg_temp.c(k int) returns uuid language sql stable as $$ select id from comum where n = k $$;
+create function pg_temp.decidir_direto(k int, decisao text) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.aplicar_decisao(%L, %L, %L, %L, %L, false, %s)', pg_temp.c(k), decisao,
+       'O texto foi conferido pela equipe', pg_temp.id(3), '{}', case when decisao = 'retirar' then quote_literal('ofensa') else 'null' end)) $$;
+select pg_temp.caso_comum(1, 4);
+select privado.operacao_marcar_menor(pg_temp.c(1), 'indicio', 'Olhado pela equipe', pg_temp.id(3));
+select privado.operacao_registrar_comunicacao(pg_temp.c(1), pg_temp.hoje(), 'Canal sintético', pg_temp.id(3));
+select ok(pg_temp.tenta(format('select privado.operacao_registrar_validacao(%L, %L, %L)', pg_temp.c(1), pg_temp.hoje(), pg_temp.id(3))) like '%validado_em%',
+          'K11: motivo comum, separado: a validação anda');
+select pg_temp.caso_comum(2, 5);
+select is(pg_temp.decidir_direto(2, 'fora_do_frila'), 'campo_invalido ocorrencia_id', 'K12: "fora do Frila" segue recusado em motivo comum');
+select ok(pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L, %L, %L)', pg_temp.c(2), 'sem_indicio', 'Olhado pela equipe', pg_temp.id(3), 'dados'))
+          like '%sem_indicio%', 'K13: e o "sem indício" anda');
+select is(pg_temp.decidir_direto(2, 'retirar'), 'campo_invalido ocorrencia_id', 'K14: depois dele, o caso volta a não se decidir');
+select pg_temp.caso_comum(3, 6, false);
+select is(pg_temp.decidir_direto(3, 'retirar'), 'campo_invalido ocorrencia_id', 'K15: sem separar, continua recusado');
 
 -- Item 7: a falha da guarda não derruba os outros alertas.
 delete from privado.alerta_emitido where codigo = 'caso_separado_guarda_falhou';

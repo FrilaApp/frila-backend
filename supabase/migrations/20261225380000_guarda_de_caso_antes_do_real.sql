@@ -3,6 +3,7 @@
 --   * Denúncia repetida sobre conteúdo já decidido se liga ao caso decidido e se encerra, sem marcar indício de novo.
 --     A de imagem íntima não se liga a caso "sem indício": é mais grave, e segue como "indício".
 --   * Conteúdo retirado por decisão comum não obriga a marcar indício no aviso que chega depois.
+--   * Caso separado em aberto se decide seja qual for o motivo da denúncia.
 --   * Corrigir a data da comunicação para antes avisa a equipe.
 --   * Suspender uma conta com caso separado avisa quem opera.
 
@@ -154,6 +155,11 @@ begin
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
      'if exists (select 1 from privado.retiradas_ligadas(v_id)) then',
      E'if v_e.decisao is not null then\n      perform set_config(''frila.regra_na_liberacao'', v_id::text, true);\n      perform privado.operacao_separar_denuncia(v_id, v_motivo, v_op, false);\n      perform set_config(''frila.regra_na_liberacao'', '''', true);\n      return jsonb_build_object(''ocorrencia_id'', v_id, ''marca'', v_marca, ''decisao_anterior'', v_e.decisao);\n    end if;\n    if exists (select 1 from privado.retiradas_ligadas(v_id)) then')
+    ,
+    -- Caso separado em aberto se decide seja qual for o motivo: a marca e a validação podem retirar o conteúdo.
+    ('privado.denuncia_se_decide(uuid)',
+     'select privado.motivo_urgente(privado.motivo_do_caso(o.id))',
+     'select (d.separada_em is not null and o.resolvido_em is null) or privado.motivo_urgente(privado.motivo_do_caso(o.id))')
   ) v (funcao, antes, depois)
   loop
     v_def := pg_get_functiondef(t.funcao::regprocedure);
