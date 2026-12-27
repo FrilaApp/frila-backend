@@ -14,6 +14,7 @@
 # 8. O limite diário dos e-mails (20261225388600): duas rodadas no último lugar do dia, dois avisos no último lugar, e dois e-mails juntos ao
 #    mesmo tempo. Passa um só, e a conta não anda a mais. E a rotina que ainda não tem o que mandar não tira o lugar do aviso que chega.
 #
+# Para o disparo dos agendamentos enquanto roda: o vigia de saúde, a cada 5 minutos, também manda alerta e gasta do mesmo dia.
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
 #
 # Uso: ./scripts/corrida-aviso-sem-conta.sh        BANCO=aviso RODADAS=4 ./scripts/corrida-aviso-sem-conta.sh
@@ -34,6 +35,10 @@ MARCA="af$(printf %06d "$RUN")"
 
 chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB/$BANCO" >&2; exit 1; }
 gasto_antes=$(psql -c "select coalesce(jsonb_agg(g), '[]') from privado.aviso_sem_conta_gasto g" </dev/null)
+agendador_antes=$(psql -c "show cron.launch_active_jobs" </dev/null)
+religar() { [ "$agendador_antes" != on ] || DB_CONTAINER="$DB" ./scripts/agendador-local.sh ligar >/dev/null; }
+trap religar EXIT
+DB_CONTAINER="$DB" ./scripts/agendador-local.sh parar >/dev/null || { echo "não parei os agendamentos" >&2; exit 1; }
 # Os alertas que não levam o número do caso: ficam como estavam.
 COMUNS="('avisos_sem_conta', 'avisos_de_vitimas', 'aviso_recibos_no_teto', 'denuncias_urgentes_em_volume', 'aviso_possivel_defeito_na_pagina')"
 comuns_antes=$(psql -c "select coalesce(jsonb_agg(a), '[]') from privado.alerta_emitido a where a.codigo in $COMUNS" </dev/null)
@@ -86,7 +91,7 @@ commit;
 SQL
 }
 SAIDA=$(mktemp)
-trap 'limpar; rm -f "$SAIDA"' EXIT
+trap 'limpar; religar; rm -f "$SAIDA"' EXIT
 
 psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
