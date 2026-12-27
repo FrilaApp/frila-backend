@@ -83,8 +83,9 @@ begin
     perform public.erro(409, 'convite_expirado');
   end if;
 
-  -- O código deixa de valer antes de a linha sair.
-  update privado.convite_membro c set expira_em = privado.agora() where c.id = v_convite.id;
+  -- O código deixa de valer antes de a linha sair. Um dia para trás: vale também para o aceite que já tinha começado,
+  -- porque ele compara o prazo com a hora em que começou.
+  update privado.convite_membro c set expira_em = privado.agora() - interval '1 day' where c.id = v_convite.id;
   delete from privado.convite_membro c where c.id = v_convite.id;
   -- "Cancelado" só se o convite de fato não abre mais.
   if exists (select 1 from privado.convite_membro c

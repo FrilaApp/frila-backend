@@ -5,6 +5,7 @@
 #   1. o cancelamento segura, o aceite chega  -> cancelar ok, aceitar convite_invalido, ninguém entra
 #   2. o aceite segura, o cancelamento chega  -> aceitar ok, cancelar convite_ja_aceito, a pessoa entra
 #   3. disparo simultâneo (RODADAS vezes)     -> um dos dois desfechos acima, sempre
+#   4. o aceite começa antes e espera, e a linha não sai na hora -> aceitar convite_invalido, ninguém entra
 # Só dados sintéticos, apagados no fim. Uso: ./scripts/corrida-cancelar-convite.sh
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -31,6 +32,7 @@ limpar() {
   for m in "${MUNDOS[@]+"${MUNDOS[@]}"}"; do
     psql_cmd >/dev/null <<SQL || echo "  aviso: limpeza falhou (mundo $m, RUN=$RUN)" >&2
 set session_replication_role = 'replica';
+delete from privado.guarda_pendente where origem = 'convite' and origem_id = '$(id "$m" 20)';
 delete from privado.convite_membro where estabelecimento_id = '$(id "$m" 10)';
 delete from public.membro_estabelecimento where estabelecimento_id = '$(id "$m" 10)';
 delete from public.estabelecimento where id = '$(id "$m" 10)';
@@ -147,6 +149,40 @@ if [ "$ruins" = 0 ]; then
   ok "3. disparo simultâneo ($RODADAS rodadas): sempre um desfecho só, sem deadlock"
 else
   falhou "3. disparo simultâneo: $ruins de $RODADAS rodadas fora do esperado"
+fi
+
+# 4. O aceite já tinha começado (a hora dele é anterior) quando o cancelamento passa na frente, e a linha não sai na hora:
+#    um registro pendente de guarda segura o apagamento. O aceite espera na trava da casa e, ao seguir, o código não abre.
+esperar_sessao() { # <application_name> <condição em pg_stat_activity>
+  for _ in $(seq 1 100); do
+    [ "$(psql_cmd -c "select count(*) from pg_stat_activity where application_name = '$1' and $2;")" = 1 ] && return 0
+    sleep 0.05
+  done
+  return 1
+}
+m=90; montar_mundo "$m"
+app_a="convite_${RUN}_4_a"; app_c="convite_${RUN}_4_c"
+mkfifo "$TMP/fifo_4a" "$TMP/fifo_4c"
+psql_cmd < "$TMP/fifo_4a" > "$TMP/a4" 2>&1 & pid_a=$!
+exec 4>"$TMP/fifo_4a"
+printf "set application_name = '%s';\n%s\nbegin;\nselect now();\n" "$app_a" "$AUX" >&4
+esperar_sessao "$app_a" "state = 'idle in transaction'"
+psql_cmd < "$TMP/fifo_4c" > "$TMP/c4" 2>&1 & pid_c=$!
+exec 5>"$TMP/fifo_4c"
+printf "%s\nbegin;\ninsert into privado.guarda_pendente (origem, origem_id, dados, nunca_antes_de) values ('convite', '%s', '{}', now());\n%s\nset application_name = '%s';\n" \
+  "$AUX" "$(id "$m" 20)" "$(cancelar "$m")" "$app_c" >&5
+esperar_sessao "$app_c" "state = 'idle in transaction'"
+printf '%s\ncommit;\n' "$(aceitar "$m")" >&4
+ESPEROU=nao; esperar_sessao "$app_a" "wait_event_type = 'Lock'" && ESPEROU=sim
+echo "commit;" >&5
+exec 5>&-
+exec 4>&-
+wait "$pid_a" "$pid_c"
+RES_A=$(tail -n 1 "$TMP/a4"); RES_C=$(tail -n 1 "$TMP/c4")
+if [ "$ESPEROU $RES_C $RES_A $(entrou "$m") $(convite "$m")" = "sim ok convite_invalido 0 1" ]; then
+  ok "4. o aceite que começou antes não abre o convite cancelado, mesmo com a linha ainda lá"
+else
+  falhou "4. aceite que começou antes: esperou=$ESPEROU cancelar=$RES_C aceitar=$RES_A entrou=$(entrou "$m") convite=$(convite "$m")"
 fi
 
 exit "$falha"
