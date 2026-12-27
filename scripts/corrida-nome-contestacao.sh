@@ -5,8 +5,8 @@
 # A. A contestação entra primeiro e segura a linha: a limpeza não espera nem apaga, e o original fica.
 # B. A limpeza entra primeiro: a contestação espera, é recusada (sem_retirada_para_contestar) e o original saiu.
 #
-# A limpeza é a do banco inteiro: só no banco LOCAL. No fim apaga o que criou, as mensagens das filas e os alertas novos, e deixa
-# a chave da denúncia urgente como estava.
+# A limpeza é a do banco inteiro: só no banco LOCAL. Para o disparo dos agendamentos enquanto roda. No fim apaga o que criou, com as
+# mensagens e os alertas dos casos criados, devolve a chave da denúncia urgente se ninguém a mudou e religa os agendamentos.
 #
 # Uso: ./scripts/corrida-nome-contestacao.sh        SEGURA_S=4
 set -uo pipefail
@@ -28,9 +28,16 @@ ALVO=$(id 1) QUEM=$(id 2) EQUIPE=$(id 3)
 PESSOAS="'$ALVO', '$QUEM', '$EQUIPE'"
 
 chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; exit 1; }
-email_antes=$(psql -c "select coalesce(max(msg_id), 0) from pgmq.q_email" </dev/null) || exit 1
-alertas_antes=$(psql -c "select coalesce(string_agg(quote_literal(codigo), ','), '''''') from privado.alerta_emitido" </dev/null) || exit 1
+disparo() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -c 'show cron.launch_active_jobs'; }
+agendador_antes=$(disparo)
+case "$agendador_antes" in on | off) ;; *) echo "não sei se os agendamentos disparam ('$agendador_antes')" >&2; exit 1 ;; esac
+# shellcheck disable=SC2329  # chamada pelo trap
+religar() { [ "$agendador_antes" != on ] || DB_CONTAINER="$DB" ./scripts/agendador-local.sh ligar >/dev/null; }
+trap religar EXIT
+trap 'exit 130' INT TERM HUP   # interrompida, passa pela limpeza e religa do mesmo jeito
+if ! DB_CONTAINER="$DB" ./scripts/agendador-local.sh parar >/dev/null || [ "$(disparo)" != off ]; then echo "não parei os agendamentos" >&2; exit 1; fi
 
+# shellcheck disable=SC2329  # chamada pelo trap
 limpar() {
   wait 2>/dev/null
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
@@ -38,23 +45,28 @@ begin;
 set local session_replication_role = 'replica';  -- sem as travas de registro, e sem as cascatas: cada filha sai à mão
 create temp table casos on commit drop as select id from public.ocorrencia where autor_id = '$QUEM' or usuario_id = '$ALVO';
 create temp table guardas on commit drop as select id from privado.conteudo_escondido where referencia = '$ALVO';
+-- Só as mensagens e os alertas dos casos criados aqui, pelo protocolo ou pelo código.
+create temp table codigos on commit drop as
+  select x || left(replace(i.id::text, '-', ''), 8) as codigo from (select id from casos union all select id from guardas) i,
+         unnest(array['denuncia_urgente_', 'caso_separado_', 'nome_sem_decisao_', 'contestacao_vencida_', 'apagamento_em_7_dias_']) x;
+delete from pgmq.q_email where message ->> 'ocorrencia_id' in (select id::text from casos)
+   or message ->> 'escondido_id' in (select id::text from guardas) or message ->> 'codigo' in (select codigo from codigos);
+delete from privado.alerta_emitido where codigo in (select codigo from codigos);
 delete from privado.contestacao_da_retirada where escondido_id in (select id from guardas);
 delete from privado.troca_de_nome where escondido_id in (select id from guardas);
 delete from privado.conteudo_escondido where id in (select id from guardas);
 delete from privado.equipe_registro where ocorrencia_id in (select id from casos);
 delete from privado.denuncia_detalhe where ocorrencia_id in (select id from casos);
 delete from public.ocorrencia where id in (select id from casos);
-delete from pgmq.q_email where msg_id > $email_antes;
-delete from privado.alerta_emitido where codigo not in ($alertas_antes);
 delete from privado.conta_equipe where usuario_id = '$EQUIPE';
 delete from public.profissional where usuario_id in ($PESSOAS);
 delete from public.usuario where id in ($PESSOAS);
-update privado.denuncia_urgente_chave set ligada = '${chave_antes:-f}';
+-- A chave só volta se ainda estiver como o roteiro a deixou.
+update privado.denuncia_urgente_chave set ligada = '${chave_antes:-f}' where ligada;
 commit;
 SQL
-  rm -rf "$TMP"
 }
-trap limpar EXIT
+trap 'limpar; religar; rm -rf "$TMP"' EXIT
 
 psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
