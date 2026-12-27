@@ -1,6 +1,6 @@
 -- 1025_alerta_que_toca_ajustes.sql
 --
--- Quando o toque fala, quando cala e por onde sai (20261225378500). Nada sai daqui: a transação é desfeita.
+-- Quando o toque fala, quando cala e por onde sai (20261225378500, 20261225383500). Nada sai daqui: a transação é desfeita.
 -- 1: dona da casa 30. 2: profissional que denuncia. 3: operação da equipe.
 --   301: imagem íntima separada, já comunicada, com o conteúdo no ar (nome). 302: a mesma, com o conteúdo fora do ar.
 --   303: "sem indício" encerrada, com a decisão do aviso em aberto. 304: imagem íntima sem peça, para o prazo e o e-mail.
@@ -9,7 +9,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1025';
-select plan(28);
+select plan(30);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10250000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -37,7 +37,7 @@ values (pg_temp.oc(301), 'nome', privado.agora()), (pg_temp.oc(302), 'nenhum', p
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal)
 values (pg_temp.oc(301), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético'),
        (pg_temp.oc(302), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético'),
-       (pg_temp.oc(303), 'sem_indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', null, null);
+       (pg_temp.oc(303), 'sem_indicio', pg_temp.id(3), privado.agora() - interval '3 hours', 'Marca sintética de teste', null, null);
 
 create function pg_temp.na_lista(n int) returns boolean language sql as
   $$ select exists (select 1 from privado.toque_casos() where ocorrencia_id = pg_temp.oc(n)) $$;
@@ -47,7 +47,7 @@ select ok(not pg_temp.na_lista(302), 'A2 comunicado com o conteúdo fora do ar c
 
 select ok(pg_temp.na_lista(303), 'B1 "sem indício" encerrada toca enquanto a decisão do aviso está em aberto');
 select is((select c.tipo || ' ' || to_char(c.decidir_ate at time zone 'UTC', 'DD/MM HH24:MI') from privado.toque_casos() c
-            where c.ocorrencia_id = pg_temp.oc(303)), 'caso separado 12/02 12:00', 'B2 com o prazo de 24 horas a contar da marca');
+            where c.ocorrencia_id = pg_temp.oc(303)), 'caso separado 12/02 09:00', 'B2 com o prazo de 24 horas a contar da marca');
 select is((select privado.operacao_assumir_toque('bbbbb303', pg_temp.id(3)) ->> 'protocolo'), 'bbbbb303', 'B3 e pode ser assumida');
 update privado.guarda_menor set aviso_decisao = 'nao_comunicar', aviso_decidido_em = privado.agora(), aviso_decidido_por = pg_temp.id(3)
  where ocorrencia_id = pg_temp.oc(303);
@@ -62,7 +62,11 @@ select vault.create_secret('http://funcao.invalid/tocar-alerta', 'toque_function
 update privado.toque set tocado_em = null, resultado = null, pedido = null, falhas = 0, canal = null;
 select is(privado.tocar(), 0, 'H1 sem canal, não toca');
 select is((select resultado from privado.toque), 'bloqueado', 'H2 e registra bloqueado');
+delete from privado.toque_destino;
 update privado.toque set tocado_em = null, resultado = null, canal = 'C0000000001';
+select is(privado.tocar(), 0, 'H13 com canal e sem destinatário, não toca');
+insert into privado.toque_destino (membro) values ('U0000000001');
+update privado.toque set tocado_em = null, resultado = null;
 select is(privado.tocar(), 1, 'C1 toca');
 select pg_temp.agora('2027-02-11 12:05:00');
 select privado.tocar();
@@ -102,8 +106,9 @@ select is((select resultado from privado.toque), 'bloqueado', 'H12 e fica regist
 select throws_ok($$ update privado.toque set canal = '#geral' $$, '23514', null, 'H8 só entra ID de canal');
 
 -- ── O lugar do toque no vigia ────────────────────────────────────────────────
-select ok((select strpos(d, 'perform privado.tocar()') > greatest(strpos(d, 'vigiar_guarda_menor'), strpos(d, 'conferencia_da_guarda_atrasada'))
-             from pg_get_functiondef('privado.verificar_saude()'::regprocedure) d), 'D1 o toque é o último passo do vigia');
+select ok(strpos(pg_get_functiondef('privado.verificar_saude()'::regprocedure),
+  E'perform privado.tocar();\n  exception when others then\n    perform privado.registrar_falha_execucao(''alerta_que_toca'', ''erro'');\n  end;\n  return v_alertas;') > 0,
+  'D1 o toque é o último passo do vigia');
 select ok((select 'lock_timeout=2s' = any (p.proconfig) and p.prosrc ~ 'skip locked' from pg_proc p where p.oid = 'privado.tocar()'::regprocedure),
   'D2 e não espera trava de outra rodada');
 
@@ -123,6 +128,16 @@ select is((select c.tipo from privado.toque_casos() c where c.ocorrencia_id = pg
   'E3 e o toque também');
 select is((select prazo_lei from privado.equipe_dados_do_caso(pg_temp.oc(304))), 2, 'E4 a tela da equipe mantém as horas do prazo');
 select ok((select so_dia from privado.equipe_dados_do_caso(pg_temp.oc(305))), 'E5 e o motivo "outro" continua vencendo em dias');
+
+-- ── Muitos casos ─────────────────────────────────────────────────────────────
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, criada_em)
+select pg_temp.oc(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), 'conteudo_intimo', 'Relato sintético ' || n, privado.agora()
+  from generate_series(401, 416) n;
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo) select pg_temp.oc(n), 'nenhum' from generate_series(401, 416) n;
+update privado.toque set tocado_em = null;
+select privado.tocar();
+select ok((select jsonb_array_length(p.corpo -> 'casos') = 15 and (p.corpo ->> 'quantos')::int > 15 from pg_temp.pedido() p),
+  'H14 vão no máximo 15 itens, que é o que a função aceita, e a contagem inteira');
 
 select * from finish();
 rollback;
