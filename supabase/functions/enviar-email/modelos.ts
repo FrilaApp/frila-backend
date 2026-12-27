@@ -128,6 +128,9 @@ function linhasDaVaga(d: DadosDaOcorrencia): string[] {
 
 const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurídico e o Cauê.";
 
+// Aviso de quem não tem conta: o que veio aponta um perfil só, e o conteúdo não saiu do ar sozinho. Agir é rápido.
+const UM_PERFIL = "Há um perfil só com o que foi informado, e nada saiu do ar sozinho. Abra o caso agora.";
+
 // Fora dos motivos com prazo em lei, o prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que
 // tem 5 dias úteis. O e-mail diz o mesmo prazo do alerta e da fila. Sem `com_foto` (banco anterior à coluna), diz os dois.
 // Motivo desconhecido vale 24 horas.
@@ -584,6 +587,7 @@ export function alertaParaEquipe(
       `Código: ${codigo}`,
       ...(linhaValor ? [linhaValor] : []),
       ...(/^caso_separado_[0-9a-f]{8}$/.test(codigo) ? [ROTEIRO_PROPRIO] : []),
+      ...(/^aviso_um_perfil_[0-9a-f]{8}$/.test(codigo) ? [UM_PERFIL] : []),
       "",
       ASSINATURA,
     ].join("\n"),
