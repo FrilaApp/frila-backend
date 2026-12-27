@@ -320,6 +320,15 @@ case "$1" in
         achado=$(inteiro "${parte// /}") || exit 2
         lista="$lista${lista:+,}$achado"
       done
+      # O banco quer na frente uma denúncia que se decide (imagem íntima, violência contra a mulher ou foto): a ordem digitada não importa.
+      if [ "$1" != fora ] && [[ "$lista" == *,* ]]; then
+        principal=$(psql -qtA -v ids="{$lista}" <<<"select x.id from unnest(:'ids'::uuid[]) with ordinality x (id, n) where privado.denuncia_se_decide(x.id) order by x.n limit 1") || exit 2
+        if [ -n "$principal" ] && [[ "$lista" != "$principal",* ]]; then
+          resto=",$lista,"; resto=${resto/,$principal,/,}; resto=${resto#,}
+          lista="$principal,${resto%,}"
+          printf '▸ Começando por %s: é a denúncia que pede a decisão.\n' "$principal" >&2
+        fi
+      fi
       args[1]=$lista
     fi ;;
 esac
@@ -686,6 +695,15 @@ select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
        || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
        || case when :'r'::jsonb ? 'decisao_anterior' then '. A decisão que já havia sobre o conteúdo continua valendo.' else '' end
        || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end;
+-- Solta a separação e o conteúdo ainda espera decisão: liberar e encerrar recusariam, então diga o comando que vale.
+select '=> A separação acabou, e o conteúdo ainda espera a decisão. Rode: manter (ou retirar) '
+       || string_agg(o.id::text, ',' order by privado.denuncia_se_decide(o.id) desc, o.criada_em, o.id) || ' <operador> "<motivo>"'
+  from privado.denuncia_detalhe esta
+  join privado.denuncia_detalhe d on d.escondido_id = esta.escondido_id
+  join public.ocorrencia o on o.id = d.ocorrencia_id and o.resolvido_em is null
+ where esta.ocorrencia_id = :'denuncia'::uuid and not privado.denuncia_separada(esta.ocorrencia_id)
+   and privado.denuncia_espera_decisao(o.id) and not privado.denuncia_separada(o.id)
+having count(*) > 0;
 SQL
     ;;
 

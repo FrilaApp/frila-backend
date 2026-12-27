@@ -1132,6 +1132,27 @@ SQL
   [ "$(das_curtas)" = 2 ] || falhou "protocolo curto: não encerrou só o caso dele" "abertas: $(das_curtas)"
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id::text ~ '^(bbbbbbbb|cccccccc)-'; commit" >/dev/null
   echo "  ✓ moderar.sh: o protocolo curto vale como o inteiro, e o que serve a duas ou a nenhuma não grava nada"
+  # Soltar a separação com a decisão pendente: o marca diz o comando, e a ordem digitada no manter não importa.
+  local_texto=$(uuid_gen)
+  comum='dddddddd-0000-4000-8000-000000000001' intima='eeeeeeee-0000-4000-8000-000000000001'
+  psql_cmd -c "insert into privado.conteudo_escondido (id, conteudo, referencia, original) values ('$local_texto', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto sintetico\"}');
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, relato, origem) values
+      ('$comum', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'relato sintetico', 'app'),
+      ('$intima', 'denuncia', '$PUB_ID', '$ALVO_ID', 'conteudo_intimo', 'relato sintetico', 'app');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, separada_em) values
+      ('$comum', 'texto_perfil', '$local_texto', now()), ('$intima', 'texto_perfil', '$local_texto', now())
+    on conflict (ocorrencia_id) do update set conteudo = excluded.conteudo, escondido_id = excluded.escondido_id, separada_em = excluded.separada_em" >/dev/null
+  saida=$(moderar_local marca dddddddd "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do primeiro" "$saida"
+  ! grep -qF "A separação acabou" <<<"$saida" || falhou "marca nao-menor: disse que soltou antes da hora" "$saida"
+  saida=$(moderar_local marca eeeeeeee "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do segundo" "$saida"
+  grep -qF "A separação acabou" <<<"$saida" && grep -qF "manter (ou retirar) $intima,$comum " <<<"$saida" \
+    || falhou "marca nao-menor: não disse o próximo comando, com o que se decide na frente" "$saida"
+  # O manter pergunta se o motivo cita alguém antes da prévia: responde que não, e não digita CONFIRMO.
+  saida=$(printf 'n\n' | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local manter "dddddddd,eeeeeeee" "$OPERADOR_ID" "Motivo sintetico da decisao" 2>&1 || true)
+  grep -qF "Começando por $intima" <<<"$saida" && ! grep -qF "campo_invalido" <<<"$saida" && grep -qF "denuncias_encerradas" <<<"$saida" \
+    || falhou "moderar.sh manter na ordem trocada: não reordenou" "$saida"
+  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id in ('$comum', '$intima'); delete from privado.conteudo_escondido where id = '$local_texto'; commit" >/dev/null
+  echo "  ✓ moderar.sh: solta a separação e diz o próximo comando, e o manter aceita qualquer ordem"
 
   # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
   MANUAL=supabase/operacao/equipe-frila.md
