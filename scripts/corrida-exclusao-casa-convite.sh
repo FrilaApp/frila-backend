@@ -323,4 +323,7 @@ else
   ok "4. disparo simultâneo ($RODADAS rodadas): 0 deadlocks (40P01), invariante (sem_membros_em <-> 0 membros) mantido em todas"
 fi
 
+# Cancelar o convite x aceitar: entra na CI junto deste roteiro, sem passo novo.
+./scripts/corrida-cancelar-convite.sh || falha=1
+
 exit "$falha"
