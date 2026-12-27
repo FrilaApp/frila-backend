@@ -74,7 +74,10 @@ select is(pg_temp.encerradas(), '', 'A2 nenhuma é encerrada nem ganha resultado
 select lives_ok($$select privado.operacao_moderar_texto(pg_temp.id(n), 'ocultar', 'ensaio', pg_temp.id(3)) from unnest(array[40, 42]) n$$, 'A3 oculta só o texto, também na vaga da denúncia de turno');
 select is(pg_temp.encerradas(), '', 'A4 idem');
 -- Na 40 fica só a vaga oculta: cada condição da má-fé é provada sozinha.
+-- Com caso separado ligado à vaga nada dela volta ao ar. Para montar a cena, a separação da 113 sai e volta.
+update privado.denuncia_detalhe set separada_em = null where ocorrencia_id = pg_temp.id(113);
 select privado.operacao_moderar_texto(pg_temp.id(40), 'reexibir', 'ensaio', pg_temp.id(3));
+update privado.denuncia_detalhe set separada_em = now() where ocorrencia_id = pg_temp.id(113);
 
 -- ── B. O e-mail interno ──────────────────────────────────────────────────────
 select is(privado.dados_do_email(pg_temp.id(101)) -> 'vaga' ->> 'id', pg_temp.id(40)::text, 'B1 contra a casa, a vaga que a denúncia aponta');
@@ -93,8 +96,10 @@ select is(array[pg_temp.ma_fe(101), pg_temp.ma_fe(104), pg_temp.ma_fe(106)], arr
 select is(pg_temp.ma_fe(201), 'denuncia_confirmada vaga_oculta', 'C2 com o texto oculto, também');
 select is(array[pg_temp.ma_fe(116), pg_temp.ma_fe(117)], array['aceita', 'aceita'], 'C3 a de outra vaga e a sem vaga não são afetadas');
 select is(pg_temp.ma_fe(301), 'aceita', 'C4 a da casa contra o profissional não é protegida pela vaga que a própria casa publicou');
+update privado.denuncia_detalhe set separada_em = null where ocorrencia_id = pg_temp.id(113);
 select privado.operacao_moderar_conteudo(pg_temp.id(40), 'reexibir', 'ensaio', pg_temp.id(3));
 select privado.operacao_moderar_texto(pg_temp.id(42), 'reexibir', 'ensaio', pg_temp.id(3));
+update privado.denuncia_detalhe set separada_em = now() where ocorrencia_id = pg_temp.id(113);
 select is(array[pg_temp.ma_fe(101), pg_temp.ma_fe(201)], array['aceita', 'aceita'], 'C5 reexibida a vaga, ou o texto, libera');
 
 -- ── D. O que saiu e o que não se chama de fora ───────────────────────────────

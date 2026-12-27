@@ -5,6 +5,8 @@
 #   C. revisão anual apaga o lote × marca do mesmo texto: o código sem caso sai, e o marcado fica só para quem publicou.
 #   D. duas revisões do mesmo lote ao mesmo tempo: uma vale, a outra é recusada, e o registro conta uma vez.
 #   E. liberação por e-mail × separação do caso: separado primeiro, a liberação espera e recusa; liberado primeiro, o código já saiu.
+#   F. separação do caso × reexibir a vaga: separado primeiro, reexibir espera e recusa; reexibida primeiro, as duas passam.
+#   G. duas denúncias do mesmo conteúdo, cada uma numa vaga: separar uma espera também a vaga da outra.
 # Uso: [DB_CONTAINER=…] [RODADAS=10] ./scripts/corrida-texto-retirado.sh
 set -uo pipefail
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
@@ -25,6 +27,14 @@ set local session_replication_role = 'replica';
 create temp table gente on commit drop as select id from public.usuario where email like '$MARCA-%';
 create temp table casos on commit drop as select d.ocorrencia_id as o, d.escondido_id as e from privado.denuncia_detalhe d
   join public.ocorrencia o on o.id = d.ocorrencia_id where o.usuario_id in (select id from gente);
+create temp table casas on commit drop as select m.estabelecimento_id as c from public.membro_estabelecimento m where m.usuario_id in (select id from gente);
+create temp table vagas on commit drop as select id as v from public.vaga where estabelecimento_id in (select c from casas);
+delete from privado.denuncia_detalhe where vaga_id in (select v from vagas);
+delete from privado.vaga_ocultada where vaga_id in (select v from vagas);
+delete from public.posicao where vaga_id in (select v from vagas);
+delete from public.vaga where id in (select v from vagas);
+delete from public.membro_estabelecimento where estabelecimento_id in (select c from casas);
+delete from public.estabelecimento where id in (select c from casas);
 delete from privado.liberacao_de_texto where liberado_por in (select id from gente);
 delete from privado.revisao_de_codigo where feito_por in (select id from gente);
 delete from privado.codigo_de_texto where id = any ('{$(paste -sd, "$TMP/codigos")}'::uuid[]);
@@ -174,4 +184,53 @@ for rodada in $(seq 1 "$RODADAS"); do
   [ "$fim" = "$quer" ] || falhou "separação × liberação, rodada $rodada: $fim códigos (queria $quer)"
 done
 [ "$falhas" = "$antes" ] && echo "✓ liberação × separação: $RODADAS disputas, caso separado não é liberado"
+antes=$falhas
+# O dono da casa é uma conta de contratante.
+DONO=$(um "insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+             values (gen_random_uuid(), 'contratante', 'Conta Sintética', '$MARCA-dono@frila.test', '1990-01-01', '2026-11-13', now()) returning id")
+CASA=$(um "select gen_random_uuid()")
+um "insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+      values ('$CASA', 'Casa Sintética', '99999999999907', 'food_service', 'Rua Sintética', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+    insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values ('$DONO', '$CASA', 'administrador')" >/dev/null
+# Uma vaga fora do ar e uma denúncia contra a casa sobre ela. Deixa em `vaga` e `oc`.
+vaga_oculta_denunciada() {
+  vaga=$(um "select gen_random_uuid()"); oc=$(um "select gen_random_uuid()")
+  um "insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, valor_centavos, posicoes, inclui_refeicao,
+        inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, chave_cliente, publicado_por)
+      values ('$vaga', '$CASA', (select id from public.funcao order by nome limit 1), now() + interval '2 days', now() + interval '2 days 5 hours',
+        'Local sintético', 'POINT(-47.8822 -15.7942)', 15000, 1, false, false, false, 'Gerente sintético', 'urgencia', 'publicada', gen_random_uuid(), '$DONO');
+    select privado.operacao_moderar_conteudo('$vaga', 'ocultar', 'Justificativa sintética da corrida', '$EQUIPE');
+    insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato) values ('$oc', 'denuncia', '$DENUNCIA', '$CASA', 'outro', 'Relato sintético');
+    insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id) values ('$oc', '$vaga')" >/dev/null
+}
+reexibir() { echo "begin; set local frila.agendador_secret = 'segredo-da-corrida'; select privado.operacao_moderar_conteudo('$1', 'reexibir', 'Justificativa sintética da corrida', '$EQUIPE') is not null; select pg_sleep($2); commit;"; }
+oculta() { um "select privado.vaga_oculta('$1')"; }
+for rodada in $(seq 1 "$RODADAS"); do
+  vaga_oculta_denunciada
+  if (( rodada % 2 )); then
+    if disputa "$(separar "$oc" 0.5)" "$(reexibir "$vaga" 0)" 2>/dev/null; then falhou "separação × reexibir, rodada $rodada: a vaga voltou"; continue; fi
+    grep -q 'conteudo_em_denuncia' "$TMP/dois" || falhou "separação × reexibir, rodada $rodada: a recusa não foi a esperada: $(head -2 "$TMP/dois")"
+    quer="t"
+  else
+    disputa "$(reexibir "$vaga" 0.5)" "$(separar "$oc" 0)" || { falhou "reexibir × separação, rodada $rodada: erro"; continue; }
+    quer="f"
+  fi
+  fim=$(oculta "$vaga"); [ "$fim" = "$quer" ] || falhou "separação × reexibir, rodada $rodada: oculta=$fim (queria $quer)"
+done
+[ "$falhas" = "$antes" ] && echo "✓ separação × reexibir: $RODADAS disputas, com caso separado a vaga não volta"
+
+antes=$falhas
+vaga_oculta_denunciada; vaga_a=$vaga; oc_a=$oc
+vaga_oculta_denunciada; vaga_b=$vaga; oc_b=$oc
+um "with e as (insert into privado.conteudo_escondido (conteudo, referencia, original, escondido_em) values ('foto_perfil', gen_random_uuid(), '{}', now()) returning id)
+    update privado.denuncia_detalhe d set escondido_id = e.id from e where d.ocorrencia_id in ('$oc_a', '$oc_b')" >/dev/null
+echo "begin; select 1 from public.vaga where id = '$vaga_b' for update; select pg_sleep(3); commit;" | psql > "$TMP/um" 2>&1 &
+sleep 0.5
+if echo "begin; set local lock_timeout = '1s'; select privado.operacao_separar_denuncia('$oc_a', 'Justificativa sintética da corrida', '$EQUIPE', true); commit;" | psql > "$TMP/dois" 2>&1; then
+  falhou "conteúdo dividido: separou sem esperar a vaga da outra denúncia ($vaga_a)"
+else
+  grep -q 'lock timeout' "$TMP/dois" || falhou "conteúdo dividido: erro inesperado: $(head -2 "$TMP/dois")"
+fi
+wait
+[ "$falhas" = "$antes" ] && echo "✓ conteúdo dividido: separar uma denúncia espera também a vaga da outra"
 exit $((falhas > 0))

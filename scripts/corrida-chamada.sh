@@ -66,6 +66,8 @@
 #      vaga futura (guardas); 30, excluir_conta da casa de membro único (a: vaga terminada, b: futura).
 #      Nenhum 40P01, e o desfecho da execução serial: no 28 e no 30, o cancelamento chega
 #      depois e recebe 409 vaga_encerrada, sem estado misto.
+#  31. Separar o caso do recado x aceitar a chamada, com a ordem forçada por uma terceira conexão que segura a chamada (a: a
+#      separação primeiro, b: o aceite primeiro), dez rodadas: nenhum 40P01, a chamada aceita e o recado fora do ar.
 #
 # Uso: ./scripts/corrida-chamada.sh        RODADAS=4 ./scripts/corrida-chamada.sh
 set -uo pipefail
@@ -2002,5 +2004,59 @@ for i in $(seq 1 "$RODADAS"); do
   done
 done
 fim_job 30 "a conta anonimizada, a vaga cancelada pela exclusão e o cancelamento recusado depois dela (409 vaga_encerrada)" a b
+
+# ── 31. Separar o caso do recado x aceitar a chamada ──────────────────────────
+echo "▸ 31. separar o caso do recado x aceitar a chamada, com a ordem forçada (a: a separação primeiro, b: o aceite primeiro)"
+erros=0
+for i in 1 2 3 4 5; do
+  for ordem in a b; do
+    case "$ordem" in a) m=$((700 + i)) ;; b) m=$((710 + i)) ;; esac
+    montar_mundo "$m"
+    p1=$(id "$m" 2); equipe=$(id "$m" 3); estab=$(id "$m" 10)
+    read -r c1 _ < <(chamar_serial "$m" "$p1")
+    [ -n "${c1:-}" ] || { falhou "31 rodada $i ($ordem): não montei a chamada"; erros=$((erros + 1)); continue; }
+    oc=$(psql -c "select gen_random_uuid();")
+    psql >/dev/null <<SQL
+update public.chamada set recado = 'Recado sintético da corrida' where id = '$c1';
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, chamada_id, motivo, relato)
+values ('$oc', 'denuncia', '$p1', '$estab', '$c1', 'outro', 'Relato sintético');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo) values ('$oc', 'recado_chamada');
+SQL
+    n="cc-$RUN-$m"
+    segurar "$n-x" "select 1 from public.chamada where id = '$c1' for update"
+    sep="select privado.operacao_separar_denuncia('$oc', 'Caso sintético separado na corrida', '$equipe', true)"
+    case "$ordem" in
+      a) passos=("$n-x segurando" "separar" "$n-s travado" "aceitar" "$n-a travado") ;;
+      b) passos=("$n-x segurando" "aceitar" "$n-a travado" "separar" "$n-s travado") ;;
+    esac
+    parou=
+    for passo in "${passos[@]}"; do
+      case "$passo" in
+        separar) lado_nomeado "$n-s" "" "$sep" ;;
+        aceitar) lado_nomeado "$n-a" "$p1" "select public.responder_chamada('$c1', 'aceitar')" ;;
+        *) aguardar ${passo% *} ${passo#* } || { parou=$passo; break; } ;;
+      esac
+    done
+    if [ -n "$parou" ]; then
+      soltar "$n-%"; wait
+      falhou "31 rodada $i ($ordem): '${parou% *}' não chegou a '${parou#* }' em 15 s (a ordem não foi forçada)"
+      erros=$((erros + 1)); continue
+    fi
+    soltar "$n-x"
+    wait
+    obtido="separar '$(resultado "$TMP/$n-s")', aceitar '$(resultado "$TMP/$n-a")', chamada '$(psql -c "select estado || ' ' || coalesce(recado, '(sem recado)') from public.chamada where id = '$c1';")'"
+    esperado="separar 'ok', aceitar 'ok', chamada 'aceita (sem recado)'"
+    [ "$obtido" = "$esperado" ] || { falhou "31 rodada $i ($ordem): $obtido"; erros=$((erros + 1)); }
+    # O que a separação deixa fora do mundo: o alerta, o que há na fila de e-mail e o texto guardado.
+    psql >/dev/null <<SQL
+delete from pgmq.q_email where message ->> 'codigo' = 'caso_separado_' || left(replace('$oc', '-', ''), 8)
+   or message ->> 'escondido_id' in (select id::text from privado.conteudo_escondido where referencia = '$c1');
+delete from privado.alerta_emitido where codigo = 'caso_separado_' || left(replace('$oc', '-', ''), 8);
+delete from privado.denuncia_detalhe where ocorrencia_id = '$oc';
+delete from privado.conteudo_escondido where referencia = '$c1';
+SQL
+  done
+done
+[ "$erros" = 0 ] && ok "em 10 de 10 rodadas, a separação e o aceite se esperam: nenhum 40P01"
 
 exit "$falha"
