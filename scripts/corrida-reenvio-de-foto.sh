@@ -15,7 +15,6 @@ falhas=0
 falhou() { printf '  ✗ %s\n' "$1"; falhas=$((falhas + 1)); }
 antes_chave=$(um "select ligada from privado.denuncia_urgente_chave") || { echo "sem banco local em $DB" >&2; exit 2; }
 antes_recurso=$(um "select foto_de_perfil from privado.configuracao_app limit 1")
-antes_condicoes=$(um "select coalesce(string_agg(quote_literal(codigo), ','), '''''') from privado.denuncia_urgente_condicao where cumprida_em is not null")
 
 limpar() {
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $MARCA" >&2
@@ -40,7 +39,6 @@ delete from public.notificacao where usuario_id in (select id from gente);
 delete from public.profissional where usuario_id in (select id from gente);
 delete from public.usuario where id in (select id from gente);
 update privado.denuncia_urgente_chave set ligada = '$antes_chave';
-update privado.denuncia_urgente_condicao set cumprida_em = null where codigo not in ($antes_condicoes);
 update privado.configuracao_app set foto_de_perfil = '${antes_recurso:-f}';
 commit;
 SQL
@@ -133,8 +131,19 @@ corrida "conclusão × exclusão da conta" aprovada excluir dono "fim=publicada,
 # A foto entra com a chave desligada, sem conferência. Quem publica antes de ligar, publica; quem chega com a ligação em curso
 # espera por ela, lê a chave ligada e não publica.
 ligar() {
-  echo "begin; update privado.denuncia_urgente_condicao set cumprida_em = now() where cumprida_em is null;
-        select privado.mudar_denuncia_urgente(true, 'corrida do reenvio'); select pg_sleep($1); commit;"
+  # As condições para ligar têm teste próprio (1031): aqui a conferência é trocada e devolvida na mesma transação.
+  cat <<SQL
+begin;
+do \$ligar\$
+declare v_def text := pg_get_functiondef('privado.falta_para_ligar_denuncia_urgente()'::regprocedure);
+begin
+  create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable as \$f\$ select '{}'::text[] \$f\$;
+  perform privado.mudar_denuncia_urgente(true, 'corrida do reenvio');
+  execute v_def;
+end \$ligar\$;
+select pg_sleep($1);
+commit;
+SQL
 }
 ligar_contra() { # <nome> <auto|pessoa>
   local nome="$1" via="$2" antes=$falhas rodada fim quer

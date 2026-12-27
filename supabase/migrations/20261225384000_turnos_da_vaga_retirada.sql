@@ -29,11 +29,11 @@ declare
   v_casa       record;
   v_a_comecar  integer;
   v_andamento  integer;
-  v_canceladas uuid[] := '{}';
+  v_canceladas uuid[] := array[]::uuid[];
   v_cancelados integer;
   v_separado   boolean;
   v_cancela    boolean;
-  v_o_que      text[] := '{}';
+  v_o_que      text[] := array[]::text[];
 begin
   select * into v_e from privado.conteudo_escondido e where e.id = p_escondido;
   if v_e.conteudo is distinct from 'texto_vaga' or v_e.decisao is distinct from 'retirar' or v_e.devolvido_em is not null then

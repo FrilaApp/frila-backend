@@ -32,6 +32,9 @@
 // lida antes das outras. A foto que chega é conferida no banco antes do provedor e antes de uma pessoa: ele manda esperar, barra ou
 // deixa seguir. A publicação passa por uma função do banco, que relê tudo numa transação.
 //
+// SÓ O CÓDIGO (`{"acao":"codigo"}`, 20261225388500): um agendamento próprio pede só a fila `codigo_de_foto`. Aqui nenhuma outra fila é
+// lida e nenhum provedor é chamado, com a moderação parada ou ligada.
+//
 // FALHA FECHADA. Qualquer dúvida mantém `em_analise`: nada é publicado e a mensagem NÃO sai
 // da fila, voltando quando a visibilidade expira. Vale para erro de rede, de Storage, de
 // banco, timeout, provedor fora do ar e teto mensal estourado. Só é "recusada" o que é
@@ -704,6 +707,8 @@ export interface SqlClient {
   removerDaFilaDaPessoa: (msgId: number) => Promise<void>;
   /** Fila `codigo_de_foto`: fotos escondidas à espera do código. */
   lerPedidosDeCodigo: (quantidade: number, visibilidade: number) => Promise<PedidoDeCodigo[]>;
+  /** Na ação `codigo`: registra que esta versão a conhece e traz a chave do reenvio. */
+  chaveDoCodigo: () => Promise<boolean>;
   removerPedidoDeCodigo: (msgId: number) => Promise<void>;
   /** Sem `exato`: o arquivo não pôde ser lido, e o caso sai da espera para uma pessoa conferir. */
   guardarCodigo: (midiaId: string, exato: string | null, marca: string | null) => Promise<void>;
@@ -851,6 +856,10 @@ export function criarSqlClient(deps?: HandlerDeps): SqlClient {
           from pgmq.read('codigo_de_foto', ${visibilidade}::integer, ${quantidade}::integer)
       `;
       return res.map((r) => ({ msg_id: Number(r.msg_id), read_ct: Number(r.read_ct ?? 0), midia_id: String(r.midia_id ?? "") }));
+    },
+    async chaveDoCodigo() {
+      const [linha] = await sql`select privado.chave_do_codigo() as ligada`;
+      return linha?.ligada === true;
     },
     async removerPedidoDeCodigo(msgId) {
       await sql`select pgmq.delete('codigo_de_foto', ${msgId}::bigint)`;
@@ -1434,6 +1443,18 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   }
 
   try {
+    if (corpo.acao === "codigo") {
+      let ligada: boolean;
+      try {
+        ligada = await sqlClient.chaveDoCodigo();
+      } catch (_err) {
+        alerta({ evento: "moderacao_chave_do_codigo_ilegivel" });
+        return resposta(500, { code: "erro_interno", message: "erro_interno", details: null });
+      }
+      if (ligada) await tirarCodigos(ctx, sqlClient, alerta);
+      return resposta(200, { ok: true, so_codigo: true, ligada });
+    }
+
     // O código e a fila da pessoa não usam provedor: saem antes da chave de parada e de qualquer configuração.
     let reenvio = false;
     let daPessoa: Awaited<ReturnType<typeof fotosDaPessoa>> = null;
