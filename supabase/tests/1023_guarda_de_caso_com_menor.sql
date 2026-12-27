@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(111);
+select plan(112);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -410,7 +410,8 @@ select ok(not pg_temp.separada(68)
 select pg_temp.retirado_comum(69, 37);
 select pg_temp.avisar(70, 37, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
 select ok(pg_temp.marcar(70, 'sem_indicio') like '%sem_indicio%', 'K6: ou como criança sem indício');
-select is((select e.regra_aplicada from privado.conteudo_escondido e where e.id = pg_temp.escondido(70)), 'ofensa', 'K7: sem decidir de novo');
+select is((select e.regra_aplicada from privado.conteudo_escondido e where e.id = pg_temp.escondido(70)), 'ofensa', 'K7: a decisão comum não muda');
+select ok(not pg_temp.aberta(70), 'K7b: e o aviso novo se encerra com ela');
 select ok(pg_temp.avisado(70, 'nao_comunicar') like '%solto%', 'K8: e a decisão sobre o aviso fecha o caso');
 
 -- Se a retirada foi como de criança, segue só o "indício".

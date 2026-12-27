@@ -137,20 +137,6 @@ begin
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
      'if v_marca <> ''indicio'' and (v_antes.comunicado_em is not null or v_e.decisao is not null) then',
      E'if v_marca <> ''indicio'' and (v_antes.comunicado_em is not null or (v_e.decisao is not null\n       and (v_e.regra_aplicada = ''crianca''\n            or exists (select 1 from privado.retiradas() t where t.retirada = v_e.id and t.classificacao = ''crianca'')))) then'),
-    -- "Sem indício" sobre o que já saiu: a retirada comum continua como está, sem nova decisão.
-    ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
-     $antes$    perform set_config('privado.guarda_menor', 'on', true);
-    perform privado.aplicar_decisao(v_id, 'retirar', v_texto, v_op,
-      array(select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
-             where d.escondido_id = v_e.id and o.resolvido_em is null and o.id <> v_id), false, 'crianca');
-    perform set_config('privado.guarda_menor', '', true);$antes$,
-     $depois$    if v_e.decisao is distinct from 'retirar' then
-    perform set_config('privado.guarda_menor', 'on', true);
-    perform privado.aplicar_decisao(v_id, 'retirar', v_texto, v_op,
-      array(select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
-             where d.escondido_id = v_e.id and o.resolvido_em is null and o.id <> v_id), false, 'crianca');
-    perform set_config('privado.guarda_menor', '', true);
-    end if;$depois$),
     -- "Não é menor" sobre conteúdo com decisão comum: o caso deixa de ser separado, e a decisão fica como estava.
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
      'if exists (select 1 from privado.retiradas_ligadas(v_id)) then',
