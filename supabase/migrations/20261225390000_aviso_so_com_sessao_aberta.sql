@@ -13,11 +13,13 @@ alter table public.dispositivo add column sessao_id uuid;
 comment on column public.dispositivo.sessao_id is
   'Sessão do Auth que registrou o aparelho. Nulo: registro anterior a esta coluna, ou sessão solta pela limpeza de sessões paradas.';
 
--- Devolve só o que não deve receber: quem não está na resposta recebe.
+-- Devolve só o que não deve receber: quem não está na resposta recebe. Se o dono da função não enxergar as sessões, ninguém fica de
+-- fora.
 create function privado.aparelhos_de_sessao_encerrada(p_ids uuid[])
 returns setof uuid language sql stable security definer set search_path to '' as $$
   select d.id from public.dispositivo d
    where d.id = any (p_ids) and d.sessao_id is not null
+     and not pg_catalog.row_security_active('auth.sessions'::regclass)
      and not exists (select 1 from auth.sessions s
                       where s.id = d.sessao_id and (s.not_after is null or s.not_after > privado.agora()))
 $$;

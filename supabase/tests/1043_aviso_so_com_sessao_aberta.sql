@@ -2,7 +2,7 @@
 --
 -- O aviso só sai para aparelho cuja sessão ainda existe (20261225390000). Ids `10430000`, só dados sintéticos.
 begin;
-select plan(20);
+select plan(22);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10430000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -107,6 +107,11 @@ create temp table antes as select count(*)::int as n from public.dispositivo;
 select privado.limpar_trilha_e_sessoes_auth();
 select is((select count(*)::int from public.dispositivo), (select n from antes),
   'F1: dono que não enxerga as sessões não apaga aparelho nenhum');
+select is(pg_temp.calados(), 'outro recente', 'F2: há aparelhos de sessão encerrada a calar');
+grant select on public.dispositivo to zz_1043_sem_bypass;
+alter function privado.aparelhos_de_sessao_encerrada(uuid[]) owner to zz_1043_sem_bypass;
+select is(pg_temp.calados(), '', 'F3: e, sem enxergar as sessões, o envio não cala ninguém');
+alter function privado.aparelhos_de_sessao_encerrada(uuid[]) owner to postgres;
 alter function privado.limpar_trilha_e_sessoes_auth(integer, integer) owner to postgres;
 
 -- ── G. Permissões ────────────────────────────────────────────────────────────
