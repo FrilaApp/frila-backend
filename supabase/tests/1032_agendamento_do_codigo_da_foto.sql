@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 delete from vault.secrets where name in ('agendador_secret', 'moderar_midia_function_url', 'edge_function_url');
 set local frila.agendador_secret = 'segredo-de-teste-1032';
 set local frila.moderar_midia_function_url = 'http://funcoes.invalid/moderar-1032';
-select plan(39);
+select plan(42);
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
 select pg_temp.agora('2027-02-01 12:00:00');
 
@@ -114,20 +114,22 @@ select privado.guardar_codigo_da_foto(pg_temp.id(51), repeat('a', 64), 'f0f0f0f0
 select is((select count(*)::int from privado.codigo_do_caso where escondido_id = (select id from caso)), 1, 'E6 a foto escondida ganha o código');
 select is(privado.vigiar_codigo_da_foto(), 0, 'E7 e o vigia se cala');
 
--- ── F. O agendamento parado ───────────────────────────────────────────────────
-select cron.alter_job((select jobid from cron.job where jobname = 'calcular_codigo_da_foto'), active := false);
-select is(array[privado.vigiar_codigo_da_foto(), pg_temp.alertas('codigo_da_foto_agendamento_parado')], array[1, 1]::numeric[], 'F1 parado com a chave ligada, avisa sem esperar foto');
-delete from privado.alerta_emitido;
-update privado.denuncia_urgente_chave set ligada = false;
-select is(privado.vigiar_codigo_da_foto(), 0, 'F2 com a chave desligada, não é problema');
-select cron.alter_job((select jobid from cron.job where jobname = 'calcular_codigo_da_foto'), active := true);
+-- ── F. Desligar ───────────────────────────────────────────────────────────────
+select pg_temp.agora('2027-02-01 12:42:00');
+select privado.mudar_denuncia_urgente(false, 'Teste sintético') \g /dev/null
+select ok(exists (select 1 from privado.reenvio_confirmacao where parte = 'foto'), 'F1 desligar não limpa na hora');
+select is(privado.disparar_codigo_da_foto(), null, 'F2 desligada, o agendamento não chama a função');
+select ok(not exists (select 1 from privado.reenvio_confirmacao where parte = 'foto') and not exists (select 1 from privado.denuncia_urgente_limpeza), 'F3 e faz a limpeza que ficou pedida');
+select is(privado.vigiar_codigo_da_foto(), 0, 'F4 com a chave desligada, foto sem código não é problema');
+select is((select bool_and(cumprida) from privado.condicoes_da_denuncia_urgente() where codigo = 'codigo_da_foto'), false, 'F5 a resposta de antes de desligar não serve para religar');
 
 -- ── G. A primeira chamada, antes de ligar ─────────────────────────────────────
 select isnt(privado.conferir_codigo_da_foto(), null, 'G1 com a chave desligada, o comando chama a função');
 select is(pg_temp.pedidos(), '{"acao": "codigo"}', 'G2 com o mesmo pedido');
 select is(privado.chave_do_codigo(), false, 'G3 e ela lê a chave desligada');
+select is((select bool_and(cumprida) from privado.condicoes_da_denuncia_urgente() where codigo = 'codigo_da_foto'), true, 'G4 a resposta nova vale na hora, mesmo com a anterior recente');
 set local frila.agendador_secret = '';
-select is(privado.conferir_codigo_da_foto(), null, 'G4 sem o segredo do agendador, nulo');
+select is(privado.conferir_codigo_da_foto(), null, 'G5 sem o segredo do agendador, nulo');
 
 -- ── H. O vigia não cai com ele ────────────────────────────────────────────────
 create or replace function privado.vigiar_codigo_da_foto() returns integer language plpgsql security definer set search_path to '' as $$ begin raise exception 'quebrado'; end $$;

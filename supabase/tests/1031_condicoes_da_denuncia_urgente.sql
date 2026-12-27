@@ -4,7 +4,7 @@
 -- sozinha, com todas as outras de pé: o servidor recusa e diz qual falta. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(69);
+select plan(89);
 select set_config('frila.agora', '2027-02-01 12:00:00+00', true) \g /dev/null
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -50,7 +50,7 @@ exception when sqlstate '55000' then
 end $$;
 select ok(detalhe like '%' || x.t || '%', 'A6 a recusa diz: ' || x.t) from recusa, unnest(array[
   'decisao: a função enviar-email desta versão não rodou nas últimas 24 horas. Para resolver: publique a enviar-email, rode select privado.emitir_alerta(''conferencia_do_correio'', 1);',
-  'codigo_da_foto: a função moderar-midia desta versão não respondeu na última hora. Para resolver: publique a moderar-midia, rode select privado.conferir_codigo_da_foto();',
+  'codigo_da_foto: a função moderar-midia desta versão não respondeu na última hora, ou não respondeu desde que a chave foi desligada. Para resolver: publique a moderar-midia, rode select privado.conferir_codigo_da_foto();',
   'contestacao: o servidor não tem privado.operacao_marcar_contestacao. Para resolver: aplique as migrações que faltam',
   'turnos: o servidor não tem privado.turnos_da_vaga_retirada. Para resolver: aplique as migrações que faltam',
   'equipe: nenhuma conta ativa na lista da equipe']) x (t);
@@ -107,6 +107,7 @@ select is(pg_temp.sem(x.desfaz), x.codigo, 'C ' || x.codigo || ': ' || x.nome) f
   ('reenvio', 'sem o limite do texto', 'update privado.reenvio_limite set texto_minimo = null'),
   ('codigo_da_foto', 'a função nunca respondeu', 'update privado.denuncia_urgente_condicao set cumprida_em = null where codigo = ''codigo_da_foto'''),
   ('codigo_da_foto', 'respondeu há 1 hora', 'update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() - interval ''1 hour'' where codigo = ''codigo_da_foto'''),
+  ('codigo_da_foto', 'respondeu antes de a chave ser desligada', 'update privado.denuncia_urgente_chave set mudada_em = privado.agora() + interval ''1 second'''),
   ('codigo_da_foto', 'agendamento parado', pg_temp.pausa('calcular_codigo_da_foto')),
   ('codigo_da_foto', 'agendamento com outro comando', 'select cron.alter_job((select jobid from cron.job where jobname = ''calcular_codigo_da_foto''), command := ''select 1'')'),
   ('sem_conta', 'sem limites', 'delete from privado.aviso_sem_conta_limite'),
@@ -149,23 +150,78 @@ insert into privado.recurso_versao_minima (recurso, plataforma, versao_minima) v
 select is(array[pg_temp.recursos('ios', '1.4.0') ? 'denuncia_urgente', pg_temp.recursos('ios', '1.3.9') ? 'denuncia_urgente'], array[true, false],
   'E6 gravar a versão mínima liga para o iPhone, daquela versão em diante');
 
+-- ── V. Ligada, o vigia continua perguntando ───────────────────────────────────
+-- Desfaz uma coisa com a chave ligada, roda o vigia, olha os alertas e volta atrás.
+create function pg_temp.vigia(p_desfaz text, p_quem text default 'select privado.vigiar_condicoes_da_denuncia()') returns text language plpgsql as $$
+declare r text;
+begin
+  begin
+    delete from privado.alerta_emitido;
+    delete from pgmq.q_email;
+    execute p_desfaz;
+    execute p_quem;
+    r := coalesce((select string_agg(message ->> 'codigo', ',' order by message ->> 'codigo') from pgmq.q_email where message ->> 'codigo' like 'denuncia\_urgente\_%'), 'nada')
+         || case when pg_temp.ligada() then '' else ' DESLIGOU' end;
+    raise exception 'desfaz' using errcode = 'ZZ001';
+  exception when sqlstate 'ZZ001' then null;
+  end;
+  return r;
+end $$;
+select is(pg_temp.vigia(x.desfaz), x.alerta, 'V ' || x.nome) from (values
+  ('com tudo de pé, nada', 'select 1', 'nada'),
+  ('lista da equipe vazia', 'delete from privado.conta_equipe', 'denuncia_urgente_falta_equipe'),
+  ('correio parado', pg_temp.pausa('processar_fila_email'), 'denuncia_urgente_falta_decisao'),
+  ('rotina diária parada', pg_temp.pausa('retencao_e_limpeza_diaria'), 'denuncia_urgente_falta_guarda'),
+  ('apagamento de arquivos parado', pg_temp.pausa('expurgar_midias_horario'), 'denuncia_urgente_falta_guarda'),
+  ('código da foto parado', pg_temp.pausa('calcular_codigo_da_foto'), 'denuncia_urgente_falta_codigo_da_foto'),
+  ('limite do aviso zerado', 'update privado.aviso_sem_conta_limite set total_intimo = 0', 'denuncia_urgente_falta_sem_conta'),
+  ('limite do reenvio apagado', 'delete from privado.reenvio_limite', 'denuncia_urgente_falta_reenvio'),
+  ('duas coisas, dois alertas', 'delete from privado.conta_equipe; delete from privado.reenvio_limite', 'denuncia_urgente_falta_equipe,denuncia_urgente_falta_reenvio'),
+  ('função que ninguém precisou chamar não é defeito', 'update privado.denuncia_urgente_condicao set cumprida_em = null', 'nada')) x (nome, desfaz, alerta);
+select is(pg_temp.vigia('delete from privado.conta_equipe', 'select privado.verificar_saude()'), 'denuncia_urgente_falta_equipe', 'V quem pergunta é o vigia de saúde');
+select is(pg_temp.vigia('delete from privado.conta_equipe', 'select privado.vigiar_condicoes_da_denuncia() + privado.vigiar_condicoes_da_denuncia()'), 'denuncia_urgente_falta_equipe', 'V e não repete na mesma hora');
+
 -- ── F. Desligar vale sempre ───────────────────────────────────────────────────
 delete from privado.conta_equipe;
 select ok(not privado.mudar_denuncia_urgente(false, null) and not pg_temp.ligada(), 'F1 sem motivo e com condição em falta, desliga');
 select ok(not (pg_temp.recursos('web', '1.0.0') ? 'denuncia_urgente') and not (pg_temp.recursos('ios', '1.4.0') ? 'denuncia_urgente'), 'F2 e os apps deixam de ver na mesma hora');
--- Com a conferência e a limpeza quebradas.
-update privado.denuncia_urgente_chave set ligada = true;
-create or replace function privado.condicoes_da_denuncia_urgente() returns table (codigo text, cumprida boolean, falta text, como_resolver text)
+select is(privado.vigiar_condicoes_da_denuncia(), 0, 'F3 desligada, o vigia não cobra condição');
+select ok(exists (select 1 from privado.reenvio_confirmacao where parte = 'foto') and exists (select 1 from privado.denuncia_urgente_limpeza), 'F4 a limpeza não roda junto: fica pedida');
+select ok(privado.limpar_depois_de_desligar(), 'F5 e roda depois');
+select ok(not exists (select 1 from privado.reenvio_confirmacao where parte = 'foto') and not exists (select 1 from privado.denuncia_urgente_limpeza), 'F6 uma vez só');
+select ok(not privado.limpar_depois_de_desligar(), 'F7 sem pedido, não faz nada');
+
+-- Com a conferência quebrada, a limpeza lenta e a sessão com pouco tempo.
+create temp table guardada as select pg_get_functiondef('privado.soltar_fotos_que_esperam(uuid)'::regprocedure) as def;
+create or replace function privado.condicoes_da_denuncia_urgente() returns table (codigo text, cumprida boolean, falta text, como_resolver text, so_para_ligar boolean)
 language plpgsql stable security definer set search_path to '' as $$ begin raise exception 'conferência quebrada'; end $$;
 create or replace function privado.soltar_fotos_que_esperam(p_midia uuid default null) returns void
-language plpgsql security definer set search_path to '' as $$ begin raise exception 'limpeza quebrada'; end $$;
-select lives_ok($$ select privado.mudar_denuncia_urgente(false, '') $$, 'F3 com a conferência e a limpeza quebradas, desliga');
-select ok(not ligada and motivo = 'Desligada sem motivo escrito.', 'F4 e fica desligada, com o registro') from privado.denuncia_urgente_chave;
+language plpgsql security definer set search_path to '' as $$ begin perform pg_sleep(5); raise exception 'limpeza quebrada'; end $$;
+update privado.denuncia_urgente_chave set ligada = true;
+set local statement_timeout = '2s';
+select lives_ok($$ select privado.mudar_denuncia_urgente(false, '') $$, 'F8 com a conferência e a limpeza quebradas, desliga dentro do tempo da sessão');
+set local statement_timeout = 0;
+select ok(not ligada and motivo = 'Desligada sem motivo escrito.', 'F9 e fica desligada, com o registro') from privado.denuncia_urgente_chave;
+select throws_ok('select privado.limpar_depois_de_desligar()', 'P0001', 'limpeza quebrada', 'F10 a limpeza que falha aparece como falha');
+select ok(exists (select 1 from privado.denuncia_urgente_limpeza), 'F11 e o pedido fica para a próxima');
+delete from privado.alerta_emitido;
+update privado.denuncia_urgente_limpeza set pedida_em = privado.agora() - interval '14 minutes';
+select is(privado.vigiar_condicoes_da_denuncia(), 0, 'F12 por 15 minutos, sem alerta');
+update privado.denuncia_urgente_limpeza set pedida_em = privado.agora() - interval '15 minutes';
+select is(privado.vigiar_condicoes_da_denuncia(), 1, 'F13 depois deles, a equipe é avisada');
+do $$ begin execute (select def from guardada); end $$;
+insert into privado.reenvio_confirmacao (parte) values ('foto') on conflict do nothing;
+update privado.denuncia_urgente_chave set ligada = true;
+select ok(not privado.limpar_depois_de_desligar(), 'F14 ligada de novo antes da limpeza, não limpa');
+select ok(exists (select 1 from privado.reenvio_confirmacao where parte = 'foto') and not exists (select 1 from privado.denuncia_urgente_limpeza), 'F14b o pedido cai, e a confirmação da função fica');
+-- A disputa de verdade está em scripts/corrida-desligar-denuncia-urgente.sh.
+select ok('lock_timeout=1s' = any (proconfig), 'F15 desligar não espera sem fim por quem segura a chave') from pg_proc where oid = 'privado.desligar_denuncia_urgente(text)'::regprocedure;
 
 -- ── G. Quem pode ──────────────────────────────────────────────────────────────
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'G1 o app não executa nada disto')
   from unnest(array['anon', 'authenticated']) r,
-       unnest(array['privado.condicoes_da_denuncia_urgente()', 'privado.agendamento_ativo(text,text)', 'privado.funcao_existe(text,text)']) f;
+       unnest(array['privado.condicoes_da_denuncia_urgente()', 'privado.agendamento_ativo(text,text)', 'privado.funcao_existe(text,text)',
+                    'privado.desligar_denuncia_urgente(text)', 'privado.limpar_depois_de_desligar()', 'privado.vigiar_condicoes_da_denuncia()']) f;
 
 select * from finish();
 rollback;

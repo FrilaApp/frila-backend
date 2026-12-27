@@ -47,15 +47,14 @@ declare
 begin
   for r in select * from (values
     ('v_falta text[] := privado.falta_para_ligar_denuncia_urgente();', 'v_falta text[];'),
-    ('if p_ligar is null or p_motivo is null or length(btrim(p_motivo)) not between 5 and 200 then',
-     'if p_ligar is null or (p_ligar and (p_motivo is null or length(btrim(p_motivo)) not between 5 and 200)) then'),
-    ('if p_ligar and cardinality(v_falta) > 0 then',
-     E'if p_ligar then\n    v_falta := privado.falta_para_ligar_denuncia_urgente();\n  end if;\n  if p_ligar and cardinality(v_falta) > 0 then'),
+    (E'begin\n  if p_ligar is null or p_motivo is null',
+     E'begin\n  if p_ligar is false then\n    perform privado.desligar_denuncia_urgente(p_motivo);\n    return false;\n  end if;\n  if p_ligar is null or p_motivo is null'),
+    ('if p_ligar and cardinality(v_falta) > 0 then', E'v_falta := privado.falta_para_ligar_denuncia_urgente();\n  if cardinality(v_falta) > 0 then'),
     ('detail = array_to_string(v_falta, '', ''),',
      E'detail = (select string_agg(c.codigo || '': '' || c.falta || ''. Para resolver: '' || c.como_resolver, E''\\n'')\n                  from privado.condicoes_da_denuncia_urgente() c where not c.cumprida),'),
     ('hint = ''Desenho da denúncia urgente, seção 8. Desligar é sempre possível.'';',
      'hint = ''Para rever: select * from privado.condicoes_da_denuncia_urgente(); Desligar é sempre possível.'';'),
-    ('motivo = btrim(p_motivo)', 'motivo = left(coalesce(nullif(btrim(p_motivo), ''''), ''Desligada sem motivo escrito.''), 200)')
+    (E'perform privado.repor_preparo();\n  else\n    perform privado.zerar_reenvio();\n  end if;', E'perform privado.repor_preparo();\n  end if;')
   ) x (antes, depois) loop
     v_def := pg_get_functiondef('privado.mudar_denuncia_urgente(boolean,text)'::regprocedure);
     if length(v_def) - length(replace(v_def, r.depois, '')) <> length(r.depois) then
@@ -72,17 +71,6 @@ returns text[] language sql stable security definer set search_path to '' as $$
   select coalesce(array_agg(c.codigo order by c.codigo), '{}') from privado.denuncia_urgente_condicao c where c.cumprida_em is null
 $$;
 
-create or replace function privado.zerar_reenvio()
-returns void language plpgsql security definer set search_path to '' as $$
-begin
-  delete from privado.reenvio_confirmacao where parte = 'foto';
-  if found then
-    update privado.denuncia_urgente_condicao c set cumprida_em = null where c.codigo = 'reenvio';
-  end if;
-  perform privado.soltar_fotos_que_esperam();
-  delete from privado.foto_em_espera;
-end $$;
-
 create or replace function privado.confirmar_correio_das_decisoes()
 returns void language sql security definer set search_path to '' as $$
   update privado.denuncia_urgente_condicao c set cumprida_em = privado.agora() where c.codigo = 'decisao' and c.cumprida_em is null
@@ -90,6 +78,21 @@ $$;
 comment on function privado.confirmar_correio_das_decisoes() is
   'Cumpre a condição `decisao` da denúncia urgente. A Edge Function enviar-email a chama ao rodar. Voltou a publicar uma versão anterior dela? Desligue a chave antes.';
 
+do $vigia$
+declare
+  c_bloco constant text := E'\n  begin\n    v_alertas := v_alertas + privado.vigiar_condicoes_da_denuncia();\n  exception when others then\n    perform privado.registrar_falha_execucao(''condicoes_da_denuncia'', ''erro'');\n  end;';
+  v_def text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
+begin
+  if length(v_def) - length(replace(v_def, c_bloco, '')) <> length(c_bloco) then
+    raise exception 'verificar_saude mudou: tire o bloco das condições da denúncia urgente à mão';
+  end if;
+  execute replace(v_def, c_bloco, '');
+end $vigia$;
+
+-- A limpeza que ainda não rodou roda agora.
+select privado.limpar_depois_de_desligar();
+drop function privado.vigiar_condicoes_da_denuncia(), privado.limpar_depois_de_desligar(), privado.desligar_denuncia_urgente(text);
+drop table privado.denuncia_urgente_limpeza;
 drop function privado.condicoes_da_denuncia_urgente(), privado.funcao_existe(text, text), privado.agendamento_ativo(text, text);
 
 delete from privado.denuncia_urgente_condicao where codigo = 'codigo_da_foto';

@@ -13,7 +13,7 @@ select codigo, falta, como_resolver from privado.condicoes_da_denuncia_urgente()
 | `equipe` | há conta ativa, que não seja de demonstração, na lista da equipe |
 | `decisao` | o agendamento do e-mail está ativo, e a `enviar-email` desta versão rodou nas últimas 24 horas |
 | `reenvio` | os limites da foto e do texto estão gravados |
-| `codigo_da_foto` | o agendamento `calcular_codigo_da_foto` está ativo, e a `moderar-midia` desta versão respondeu na última hora |
+| `codigo_da_foto` | o agendamento `calcular_codigo_da_foto` está ativo, e a `moderar-midia` desta versão respondeu na última hora, depois da última vez que a chave foi desligada |
 | `sem_conta` | os limites do aviso e do recibo estão gravados e acima de zero, e o prazo está na rotina diária |
 | `copias` | esconder um texto tira também as cópias dele |
 | `guarda` | o prazo do conteúdo retirado está na rotina, os arquivos são apagados, e a equipe tem o comando de ver a foto |
@@ -38,13 +38,42 @@ O servidor não enxerga se a `notificar-conteudo` e a web estão publicadas: con
 
 A resposta da `moderar-midia` vale 1 hora, e a da `enviar-email`, 24. Se o roteiro demorar, repita o passo 2.
 
+**Antes de voltar a `moderar-midia` ou a `enviar-email` a uma versão anterior, desligue a chave.** Sempre. A versão anterior da `moderar-midia` não conhece o pedido de só tirar o código, e pode publicar uma foto igual à que foi retirada.
+
+## Com a chave ligada
+
+O vigia de saúde refaz as mesmas perguntas a cada rodada e manda `denuncia_urgente_falta_<condição>` à equipe, no máximo um por hora de cada. Ele não desliga nada. Veja o que falta com a leitura de cima, resolva, e desligue se for demorar. As duas provas com prazo (a `enviar-email` e a `moderar-midia` terem rodado há pouco) só valem para ligar.
+
 ## Desligar
 
-`select privado.mudar_denuncia_urgente(false, '<motivo>');` vale na hora, sem conferir nada, e até sem motivo (`null`). A tela some dos apps na próxima leitura da configuração. O que já saiu do ar continua à espera da decisão.
+`select privado.mudar_denuncia_urgente(false, '<motivo>');` não confere nada, e aceita até sem motivo (`null`). A tela some dos apps na próxima leitura da configuração. O que já saiu do ar continua à espera da decisão.
+
+- Quem está publicando uma foto segura a chave por um instante. O comando espera 1 segundo, até cinco vezes. Se responder `chave_ocupada`, a chave **continua ligada**: rode de novo.
+- A limpeza (soltar as fotos que esperavam) roda sozinha no minuto seguinte. Se atrasar 15 minutos, a equipe recebe `denuncia_urgente_limpeza_atrasada`. Para rodar na hora: `select privado.limpar_depois_de_desligar();`.
+
+### Saída de emergência
+
+Se o comando não responder ou der erro, desligue direto na chave, sem limpeza nenhuma:
+
+```sql
+set lock_timeout = '5s';
+update privado.denuncia_urgente_chave set ligada = false, mudada_em = now(), motivo = 'Desligada pela saída de emergência' where unica;
+select ligada from privado.denuncia_urgente_chave;  -- tem de responder f
+```
+
+Se até isso der `lock timeout`, uma sessão está presa segurando a chave. Veja qual e encerre só ela, pelo número:
+
+```sql
+select distinct l.pid, a.state, a.xact_start from pg_locks l join pg_stat_activity a on a.pid = l.pid
+ where l.relation = 'privado.denuncia_urgente_chave'::regclass and l.pid <> pg_backend_pid() order by a.xact_start;
+select pg_terminate_backend(<pid>);
+```
+
+Passado o susto, rode `select privado.mudar_denuncia_urgente(false, '<motivo>');`: é ele que pede a limpeza.
 
 ## Religar
 
-Os mesmos passos de ligar, a partir do 2.
+Os mesmos passos de ligar, a partir do 2. A resposta que a `moderar-midia` deu antes de desligar não vale mais.
 
 ## Ligar para o iPhone ou o Android
 
@@ -63,4 +92,4 @@ O agendamento `calcular_codigo_da_foto` roda a cada minuto e só chama a `modera
 | Alerta | O que fazer |
 | --- | --- |
 | `codigo_da_foto_atrasado` | Há foto escondida há 15 minutos sem código, e o servidor continua tentando. Veja o log da `moderar-midia`. Sem o código, a mesma foto pode entrar de novo depois de retirada. |
-| `codigo_da_foto_agendamento_parado` | O agendamento foi pausado ou mudou de comando com a chave ligada. Reative-o. |
+| `denuncia_urgente_falta_codigo_da_foto` | O agendamento foi pausado ou mudou de comando com a chave ligada. Reative-o. |

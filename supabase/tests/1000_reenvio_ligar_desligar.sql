@@ -97,7 +97,7 @@ create function pg_temp.alerta(c text) returns boolean language sql as $$ select
 -- Antes de religar a função roda de novo, e é isso que volta a cumprir a condição.
 create function pg_temp.ligar() returns void language sql as
   $$ select privado.chave_do_reenvio(); select privado.mudar_denuncia_urgente(true, 'teste sintetico'); $$;
-create function pg_temp.desligar() returns void language sql as $$ select privado.mudar_denuncia_urgente(false, 'teste sintetico'); $$;
+create function pg_temp.desligar() returns void language sql as $$ select privado.mudar_denuncia_urgente(false, 'teste sintetico'); select privado.limpar_depois_de_desligar(); $$;
 create function pg_temp.preparos(m int) returns int language sql as
   $$ select count(*)::int from pgmq.q_foto_pessoa q where q.message ->> 'midia_id' = pg_temp.id(m)::text and q.message ->> 'acao' = 'preparar' $$;
 create function pg_temp.sem_preparo(m int) returns void language sql as

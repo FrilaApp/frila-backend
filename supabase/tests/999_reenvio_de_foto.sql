@@ -376,6 +376,7 @@ select is(array[(select r from m747),
 
 -- ── I. Desligar ──────────────────────────────────────────────────────────────
 select privado.mudar_denuncia_urgente(false, 'teste sintetico') \g /dev/null
+select privado.limpar_depois_de_desligar() \g /dev/null
 select is((select array[(select cumprida_em is null from privado.denuncia_urgente_condicao where codigo = 'reenvio')::text, string_agg(parte, ',')] from privado.reenvio_confirmacao),
   array['true', 'texto'], 'I1 desligar esquece a confirmação da função, e a condição deixa de estar cumprida');
 select privado.chave_do_reenvio() \g /dev/null
