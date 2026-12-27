@@ -4,7 +4,7 @@
 -- sozinha, com todas as outras de pé: o servidor recusa e diz qual falta. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(93);
+select plan(94);
 select set_config('frila.agora', '2027-02-01 12:00:00+00', true) \g /dev/null
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -219,7 +219,8 @@ select ok(not privado.limpar_depois_de_desligar(), 'F14 ligada de novo antes da 
 select ok(exists (select 1 from privado.reenvio_confirmacao where parte = 'foto'), 'F14b e a confirmação da função fica');
 update privado.denuncia_urgente_chave set ligada = false;
 create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
-select ok(pg_temp.ligar() and (select limpeza_pedida_em is null from privado.denuncia_urgente_chave), 'F14c ligar derruba o pedido que sobrou');
+select ok(pg_temp.ligar(), 'F14c liga com o pedido ainda lá');
+select ok(ligada and limpeza_pedida_em is null, 'F14d e derruba o pedido que sobrou') from privado.denuncia_urgente_chave;
 -- A disputa de verdade está em scripts/corrida-desligar-denuncia-urgente.sh.
 select ok('lock_timeout=200ms' = any (proconfig), 'F15 desligar não espera sem fim') from pg_proc where oid = 'privado.desligar_denuncia_urgente(text)'::regprocedure;
 
