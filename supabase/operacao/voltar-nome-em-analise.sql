@@ -15,7 +15,8 @@ begin
      $b$select case when p_nome in ('Nome em análise', 'Nome retirado') then p_nome
               when n.partes is null$b$,
      'select case when n.partes is null'),
-    ('privado.apagar_conteudo_retirado_vencido()', $b$'motivo', 'evento_nome', 'nome'];$b$, $a$'motivo', 'evento_nome'];$a$),
+    ('privado.apagar_conteudo_retirado_vencido()', $b$'recado', 'motivo', 'nome']$b$, $a$'recado', 'motivo']$a$),
+    ('privado.original_existe(uuid)', $b$'motivo', 'evento_nome', 'nome']$b$, $a$'motivo', 'evento_nome']$a$),
     ('privado.retirada_urgente(uuid)', $b$and (e.conteudo = 'nome' or e.regra::text in$b$, 'and (e.regra::text in'),
     ('privado.retirada_ainda_presa(uuid)', $b$when 'nome' then exists (
              select 1 from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
@@ -42,15 +43,12 @@ begin
   end if;
 
   update public.ocorrencia o$b$, 'update public.ocorrencia o'),
-    ('privado.verificar_saude()', E'v_alertas := v_alertas + privado.vigiar_nomes_em_analise();\n  return v_alertas;', 'return v_alertas;'),
+    ('privado.verificar_saude()', E'\n  begin\n    v_alertas := v_alertas + privado.vigiar_nomes_em_analise();\n  exception when others then\n    raise warning ''conferência dos nomes em análise falhou (%)'', sqlstate;\n  end;\n  begin\n    perform privado.tocar();', E'\n  begin\n    perform privado.tocar();'),
     ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)', $b$where d.ocorrencia_id = v_id for no key update of e;
   if not found then
     select e.* into v_e from privado.conteudo_escondido e
      where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = v_id::text
      order by e.escondido_em desc limit 1 for no key update;
-    if found and v_acao = 'em_analise' and not v_e.original ? 'nome' then
-      perform public.erro(409, 'original_apagado');
-    end if;
     if found and v_acao = 'em_analise' and (privado.denuncia_separada(v_id)
          or exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = v_id and g.marca in ('indicio', 'sem_indicio'))) then
       perform public.erro(409, 'caso_separado');

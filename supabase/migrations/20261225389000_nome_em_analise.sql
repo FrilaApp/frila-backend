@@ -217,8 +217,12 @@ begin
      'and (e.regra::text in',
      $b$and (e.conteudo = 'nome' or e.regra::text in$b$),
     ('privado.apagar_conteudo_retirado_vencido()',
-     $a$'motivo', 'evento_nome'];$a$,
-     $b$'motivo', 'evento_nome', 'nome'];$b$),
+     $a$'recado', 'motivo']$a$,
+     $b$'recado', 'motivo', 'nome']$b$),
+    -- O nome conta como original guardado: sem isso a contestação o daria por apagado.
+    ('privado.original_existe(uuid)',
+     $a$'motivo', 'evento_nome']$a$,
+     $b$'motivo', 'evento_nome', 'nome']$b$),
     -- Segura: caso aberto ou separado sobre o mesmo nome, também um aberto depois, e ordem sobre a conta ou a casa. O trecho é
     -- o fim da função, que as outras condições não mudam.
     ('privado.retirada_ainda_presa(uuid)',
@@ -252,10 +256,10 @@ begin
   update public.ocorrencia o$b$)
     ,
     ('privado.verificar_saude()',
-     'return v_alertas;',
-     E'v_alertas := v_alertas + privado.vigiar_nomes_em_analise();\n  return v_alertas;'),
-    -- A contestação em análise vale também para o nome, que não se liga à denúncia pelo conteúdo escondido. Só com o
-    -- original guardado, e nunca em caso separado ou com criança, conferido pelo protocolo.
+     E'\n  begin\n    perform privado.tocar();',
+     E'\n  begin\n    v_alertas := v_alertas + privado.vigiar_nomes_em_analise();\n  exception when others then\n    raise warning ''conferência dos nomes em análise falhou (%)'', sqlstate;\n  end;\n  begin\n    perform privado.tocar();'),
+    -- A contestação em análise vale também para o nome, que não se liga à denúncia pelo conteúdo escondido. Nunca em caso
+    -- separado ou com criança, conferido pelo protocolo.
     ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)',
      'where d.ocorrencia_id = v_id for no key update of e;',
      $b$where d.ocorrencia_id = v_id for no key update of e;
@@ -263,9 +267,6 @@ begin
     select e.* into v_e from privado.conteudo_escondido e
      where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = v_id::text
      order by e.escondido_em desc limit 1 for no key update;
-    if found and v_acao = 'em_analise' and not v_e.original ? 'nome' then
-      perform public.erro(409, 'original_apagado');
-    end if;
     if found and v_acao = 'em_analise' and (privado.denuncia_separada(v_id)
          or exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = v_id and g.marca in ('indicio', 'sem_indicio'))) then
       perform public.erro(409, 'caso_separado');

@@ -6,7 +6,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1034';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(59);
+select plan(60);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10340000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -156,6 +156,9 @@ create function pg_temp.guardado() returns int language sql as $$
   select count(*)::int from privado.conteudo_escondido where conteudo = 'nome' and referencia = pg_temp.id(11) and original ? 'nome' $$;
 create function pg_temp.passa_a_limpeza(quando text) returns int language plpgsql as $$
 begin
+  -- O apagamento só sai 7 dias depois do aviso.
+  perform set_config('frila.agora', (quando::timestamptz - interval '8 days')::text, true);
+  perform privado.vigiar_contestacoes();
   perform set_config('frila.agora', quando, true);
   perform privado.apagar_conteudo_retirado_vencido();
   return pg_temp.guardado();
@@ -234,15 +237,21 @@ update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrenc
 select throws_like($$ select pg_temp.contesta() $$, '%caso_separado%', 'I2: caso separado não se contesta');
 rollback to savepoint encerrado;
 select pg_temp.passa_a_limpeza('2027-07-12 12:00:00+00');
-select throws_like($$ select pg_temp.contesta() $$, '%original_apagado%', 'I3: apagado o original, não se abre contestação');
+select throws_like($$ select pg_temp.contesta() $$, '%conteudo_apagado%', 'I3: apagado o original, não se abre contestação');
 rollback to savepoint encerrado;
 
 -- Troca sem decisão há mais de 24 horas (a da casa, desde 11/01).
-select is(privado.vigiar_nomes_em_analise(), 1, 'J1: troca sem decisão há mais de 24 h avisa');
+select privado.verificar_saude();
+select is((select count(*)::int from privado.alerta_emitido where codigo like 'nome\_sem\_decisao\_%'), 1,
+  'J1: o vigia da saúde avisa a troca sem decisão há mais de 24 h');
 select is(privado.vigiar_nomes_em_analise(), 0, 'J2: e uma vez por dia');
 select pg_temp.troca(pg_temp.c(), 'devolver');
 select set_config('frila.agora', '2027-07-20 12:00:00+00', true);
 select is(privado.vigiar_nomes_em_analise(), 0, 'J3: decidida, não avisa');
+
+select throws_ok($$ insert into privado.troca_de_nome (escondido_id, ocorrencia_id, acao, operador_id, motivo)
+  select id, pg_temp.p(), 'apagar', pg_temp.id(3), 'x' from privado.conteudo_escondido where conteudo = 'nome' limit 1 $$,
+  '23514', null, 'K1: a anotação só aceita as quatro ações');
 
 select * from finish();
 rollback;
