@@ -5,8 +5,11 @@
 --   * A chamada leva `{"acao": "codigo"}`. Com ela, a moderar-midia lê só esta fila e responde: não abre a fila da moderação nem a da
 --     pessoa, e não chama provedor. Vale também com a moderação ligada.
 --   * O que falha volta sozinho em 2 minutos, pela visibilidade da fila. Passados 15 sem código, a equipe é avisada, também no caso que
---     ainda não tem decisão. O agendamento parado é uma das condições que o vigia confere (20261225388000).
+--     ainda não tem decisão. O agendamento parado é uma das condições que se repetem (20261225388000).
 --   * É ele também que faz a limpeza de quem desligou a chave.
+--   * `vigiar_denuncia_urgente`, a cada 5 minutos, é outro agendamento: o que ele confere pode esbarrar na trava de uma migração, e isso
+--     não pode tirar os alertas do vigia de saúde. Espera meio segundo por trava, e o que falhar fica registrado. O vigia de saúde só
+--     confere se ele está ativo.
 --
 -- Publicação: a moderar-midia que conhece a ação `codigo` antes de ligar a chave. A versão anterior ignora a ação, e a condição
 -- `codigo_da_foto` não se cumpre com ela.
@@ -69,17 +72,48 @@ revoke all on function privado.chave_do_codigo(), privado.disparar_codigo_da_fot
   from public, anon, authenticated, service_role;
 grant execute on function privado.chave_do_codigo(), privado.conferir_codigo_da_foto() to service_role;
 
--- O vigia. Uma falha aqui não para o resto, e aparece como falha de execução.
+-- ── A conferência com a chave ligada, em transação própria ────────────────────
+
+create function privado.vigiar_denuncia_urgente()
+returns integer language plpgsql security definer set search_path to '' set lock_timeout to '500ms' as $$
+declare
+  v_avisos integer := 0;
+begin
+  begin
+    v_avisos := v_avisos + privado.vigiar_condicoes_da_denuncia();
+  exception when others then
+    perform privado.registrar_falha_execucao('condicoes_da_denuncia', 'erro');
+  end;
+  begin
+    v_avisos := v_avisos + privado.vigiar_codigo_da_foto();
+  exception when others then
+    perform privado.registrar_falha_execucao('codigo_da_foto', 'erro');
+  end;
+  return v_avisos;
+end $$;
+comment on function privado.vigiar_denuncia_urgente() is
+  'Repete as condições da denúncia urgente e procura foto escondida sem código. Agendamento próprio: o que travar ou falhar aqui não alcança o vigia de saúde.';
+
+-- O vigia de saúde lê duas linhas: a chave e o agendamento.
+create function privado.conferir_vigia_da_denuncia()
+returns integer language sql security definer set search_path to '' as $$
+  select case when privado.reenvio_ligado() and not privado.agendamento_ativo('vigiar_denuncia_urgente', 'vigiar_denuncia_urgente')
+                   and privado.emitir_alerta('denuncia_urgente_falta_vigia', 1) then 1 else 0 end
+$$;
+revoke all on function privado.vigiar_denuncia_urgente(), privado.conferir_vigia_da_denuncia() from public, anon, authenticated, service_role;
+
 do $vigia$
 declare
   c_vez constant text := 'v_alertas := v_alertas + privado.vigiar_avisos_sem_conta();';
   v_def text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
 begin
   if length(v_def) - length(replace(v_def, c_vez, '')) <> length(c_vez) then
-    raise exception 'verificar_saude mudou: confira onde entra o código da foto';
+    raise exception 'verificar_saude mudou: confira onde entra o vigia da denúncia urgente';
   end if;
   execute replace(v_def, c_vez, c_vez
-    || E'\n  begin\n    v_alertas := v_alertas + privado.vigiar_codigo_da_foto();\n  exception when others then\n    perform privado.registrar_falha_execucao(''codigo_da_foto'', ''erro'');\n  end;');
+    || E'\n  begin\n    v_alertas := v_alertas + privado.conferir_vigia_da_denuncia();\n  exception when others then\n    perform privado.registrar_falha_execucao(''vigia_da_denuncia'', ''erro'');\n  end;');
 end $vigia$;
 
+-- Fora do minuto do vigia de saúde.
+select cron.schedule('vigiar_denuncia_urgente', '2-57/5 * * * *', 'select privado.vigiar_denuncia_urgente()');
 select cron.schedule('calcular_codigo_da_foto', '* * * * *', 'select privado.disparar_codigo_da_foto()');

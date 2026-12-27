@@ -4,10 +4,11 @@
 --   * A recusa diz o que falta e qual comando resolve. Para ver antes: select * from privado.condicoes_da_denuncia_urgente();
 --   * Saem da lista: `nome` (trocar o nome é um comando da equipe, e não acontece sozinho) e `arquivo` (vale desde 20261224300500). De
 --     `guarda` e `contestacao` sai a exigência de tela: a equipe usa comandos, e a pessoa contesta respondendo o e-mail.
---   * Entram: `equipe`, `turnos` e `codigo_da_foto`.
---   * Desligar vale na hora e não depende de nada: nem do motivo, nem das condições. Espera pouco por quem está no meio de uma
---     publicação e tenta de novo. A limpeza fica para depois, em outra transação: o que falhar ou demorar nela não religa a chave.
---   * Com a chave ligada, o vigia de saúde faz as mesmas perguntas e avisa a equipe se alguma deixar de valer. Não desliga sozinho.
+--   * Entram: `equipe`, `turnos`, `codigo_da_foto` e `vigia`.
+--   * Desligar vale na hora e não depende de nada: nem do motivo, nem das condições, nem de quem está publicando. Quem publica uma foto
+--     deixa de travar a linha da chave: a trava que faz ligar esperar por ele agora é outra. O pedido de limpeza vai na mesma gravação,
+--     e a limpeza roda depois, em outra transação.
+--   * Com a chave ligada, as mesmas perguntas se repetem, e a equipe é avisada se alguma deixar de valer. Nada desliga sozinho.
 --   * `configuracao_do_app` diz `recursos.denuncia_urgente` (contrato 0.2.139), lido da própria chave: não há segunda chave para esquecer.
 --     Só a web tem versão mínima. Ligar para o iPhone ou o Android é gravar a dele em privado.recurso_versao_minima.
 --
@@ -93,7 +94,8 @@ language sql stable security definer set search_path to '' as $$
           ('codigo_da_foto', 'calcular_codigo_da_foto',   'disparar_codigo_da_foto'),
           ('guarda',         'retencao_e_limpeza_diaria', 'executar_retencao_diaria'),
           ('guarda',         'expurgar_midias_horario',   'disparar_expurgo_midias'),
-          ('crianca',        'verificar_saude',           'verificar_saude')) a (codigo, nome, funcao)
+          ('crianca',        'verificar_saude',           'verificar_saude'),
+          ('vigia',          'vigiar_denuncia_urgente',   'vigiar_denuncia_urgente')) a (codigo, nome, funcao)
       union all
       select f.codigo, privado.funcao_existe(f.nome, f.chama),
              'o servidor não tem ' || case when f.chama is null then 'privado.' || f.nome
@@ -130,26 +132,32 @@ grant execute on function privado.condicoes_da_denuncia_urgente() to service_rol
 
 -- ── 3. Ligar e desligar ───────────────────────────────────────────────────────
 
-create table privado.denuncia_urgente_limpeza (pedida_em timestamptz not null default privado.agora());
-comment on table privado.denuncia_urgente_limpeza is
-  'Quem desligou a denúncia urgente deixa aqui o pedido de limpeza. privado.limpar_depois_de_desligar o atende em outra transação e o apaga.';
-alter table privado.denuncia_urgente_limpeza enable row level security;
-revoke all on privado.denuncia_urgente_limpeza from public, anon, authenticated, service_role;
+alter table privado.denuncia_urgente_chave add column limpeza_pedida_em timestamptz;
+comment on column privado.denuncia_urgente_chave.limpeza_pedida_em is
+  'Quem desligou pede aqui a limpeza, na mesma gravação. privado.limpar_depois_de_desligar a faz em outra transação e apaga o pedido.';
 
--- Quem publica uma foto segura a chave até terminar. Aqui se espera 1 segundo, cinco vezes, e nunca sem fim.
+-- A trava que ordena ligar e publicar. Quem publica a divide; ligar e limpar a pegam inteira. Desligar não passa por ela.
+create function privado.trava_da_denuncia_urgente()
+returns bigint language sql immutable set search_path to '' as $$ select hashtextextended('denuncia_urgente', 0) $$;
+
+-- Lida sob trava por quem publica ou adia: ligar espera quem já começou, e quem começa depois lê o valor novo. A linha da chave fica livre.
+create or replace function privado.reenvio_ligado_travado()
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  perform pg_advisory_xact_lock_shared(privado.trava_da_denuncia_urgente());
+  return (select c.ligada from privado.denuncia_urgente_chave c where c.unica);
+end $$;
+
+-- Uma gravação só. A linha só fica ocupada pelo instante final de quem liga ou limpa: 200 milissegundos, cinco vezes, bastam.
 create function privado.desligar_denuncia_urgente(p_motivo text)
-returns void language plpgsql security definer set search_path to '' set lock_timeout to '1s' as $$
+returns void language plpgsql security definer set search_path to '' set lock_timeout to '200ms' as $$
 begin
   for v_vez in 1 .. 5 loop
     begin
       update privado.denuncia_urgente_chave
-         set ligada = false, mudada_em = privado.agora(), motivo = left(coalesce(nullif(btrim(p_motivo), ''), 'Desligada sem motivo escrito.'), 200)
+         set ligada = false, mudada_em = privado.agora(), limpeza_pedida_em = privado.agora(),
+             motivo = left(coalesce(nullif(btrim(p_motivo), ''), 'Desligada sem motivo escrito.'), 200)
        where unica;
-      begin
-        insert into privado.denuncia_urgente_limpeza default values;
-      exception when others then
-        raise warning 'denúncia urgente: desligada, mas o pedido de limpeza não entrou (%)', sqlstate;
-      end;
       return;
     exception when lock_not_available then
       raise notice 'denúncia urgente: a chave está ocupada, tentativa % de 5', v_vez;
@@ -159,25 +167,27 @@ begin
     hint = 'A chave continua ligada. Rode de novo; se insistir, siga a saída de emergência de supabase/operacao/ligar-denuncia-urgente.md.';
 end $$;
 
--- Solta as fotos que esperavam pela comparação e esquece a confirmação da função. Ligada de novo antes disso, não há o que limpar.
+-- Solta as fotos que esperavam pela comparação e esquece a confirmação da função. Espera quem publicava com a chave ligada, e segura quem
+-- quer ligar. A linha da chave só é tocada no fim.
 create function privado.limpar_depois_de_desligar()
 returns boolean language plpgsql security definer set search_path to '' set lock_timeout to '2s' as $$
 begin
-  if not exists (select 1 from privado.denuncia_urgente_limpeza) then
+  if not exists (select 1 from privado.denuncia_urgente_chave c where not c.ligada and c.limpeza_pedida_em is not null) then
     return false;
   end if;
-  if (select c.ligada from privado.denuncia_urgente_chave c where c.unica for share) then
-    delete from privado.denuncia_urgente_limpeza;
+  perform pg_advisory_xact_lock(privado.trava_da_denuncia_urgente());
+  if not exists (select 1 from privado.denuncia_urgente_chave c where not c.ligada and c.limpeza_pedida_em is not null) then
     return false;
   end if;
-  delete from privado.denuncia_urgente_limpeza;
   perform privado.zerar_reenvio();
+  update privado.denuncia_urgente_chave set limpeza_pedida_em = null where unica;
   return true;
 end $$;
 comment on function privado.limpar_depois_de_desligar() is
   'A limpeza de quem desligou a denúncia urgente. O agendamento calcular_codigo_da_foto a chama a cada minuto; se falhar, o pedido fica e ela tenta de novo.';
 
-revoke all on function privado.desligar_denuncia_urgente(text), privado.limpar_depois_de_desligar() from public, anon, authenticated, service_role;
+revoke all on function privado.trava_da_denuncia_urgente(), privado.desligar_denuncia_urgente(text), privado.limpar_depois_de_desligar()
+  from public, anon, authenticated, service_role;
 
 do $chave$
 declare
@@ -194,6 +204,9 @@ begin
      E'detail = (select string_agg(c.codigo || '': '' || c.falta || ''. Para resolver: '' || c.como_resolver, E''\\n'')\n                  from privado.condicoes_da_denuncia_urgente() c where not c.cumprida),'),
     ('hint = ''Desenho da denúncia urgente, seção 8. Desligar é sempre possível.'';',
      'hint = ''Para rever: select * from privado.condicoes_da_denuncia_urgente(); Desligar é sempre possível.'';'),
+    -- Ligar espera quem está publicando antes de tocar na linha da chave, para não segurá-la enquanto espera.
+    (E'  update privado.denuncia_urgente_chave\n', E'  perform pg_advisory_xact_lock(privado.trava_da_denuncia_urgente());\n  update privado.denuncia_urgente_chave\n'),
+    ('motivo = btrim(p_motivo)', 'motivo = btrim(p_motivo), limpeza_pedida_em = null'),
     (E'perform privado.repor_preparo();\n  else\n    perform privado.zerar_reenvio();\n  end if;', E'perform privado.repor_preparo();\n  end if;')
   ) x (antes, depois) loop
     v_def := pg_get_functiondef('privado.mudar_denuncia_urgente(boolean,text)'::regprocedure);
@@ -204,9 +217,10 @@ begin
   end loop;
 end $chave$;
 comment on function privado.mudar_denuncia_urgente(boolean, text) is
-  'Liga ou desliga o esconder na hora da denúncia urgente. Ligar pede o motivo e todas as condições de privado.condicoes_da_denuncia_urgente, conferidas na hora. Desligar não confere nada, nem o motivo, e espera no máximo 5 segundos por quem está publicando. Desligar não devolve o que já saiu do ar. Só o service_role executa.';
+  'Liga ou desliga o esconder na hora da denúncia urgente. Ligar pede o motivo e todas as condições de privado.condicoes_da_denuncia_urgente, conferidas na hora. Desligar não confere nada, nem o motivo, e não espera quem está publicando. Desligar não devolve o que já saiu do ar. Só o service_role executa.';
 
--- ── 3b. Ligada, o vigia continua perguntando ──────────────────────────────────
+-- ── 3b. Ligada, as perguntas se repetem ───────────────────────────────────────
+-- Quem chama é o agendamento vigiar_denuncia_urgente (20261225388500).
 
 create function privado.vigiar_condicoes_da_denuncia()
 returns integer language plpgsql security definer set search_path to '' as $$
@@ -215,7 +229,7 @@ declare
   v_avisos integer := 0;
 begin
   if privado.reenvio_ligado() is not true then
-    if exists (select 1 from privado.denuncia_urgente_limpeza l where l.pedida_em <= privado.agora() - interval '15 minutes')
+    if exists (select 1 from privado.denuncia_urgente_chave k where not k.ligada and k.limpeza_pedida_em <= privado.agora() - interval '15 minutes')
        and privado.emitir_alerta('denuncia_urgente_limpeza_atrasada', 1) then
       v_avisos := 1;
     end if;
@@ -232,18 +246,6 @@ end $$;
 comment on function privado.vigiar_condicoes_da_denuncia() is
   'Com a denúncia urgente ligada, um alerta por condição que deixou de valer, no máximo um por hora de cada. Só avisa: quem desliga é uma pessoa.';
 revoke all on function privado.vigiar_condicoes_da_denuncia() from public, anon, authenticated, service_role;
-
-do $vigia$
-declare
-  c_vez constant text := 'v_alertas := v_alertas + privado.vigiar_avisos_sem_conta();';
-  v_def text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
-begin
-  if length(v_def) - length(replace(v_def, c_vez, '')) <> length(c_vez) then
-    raise exception 'verificar_saude mudou: confira onde entram as condições da denúncia urgente';
-  end if;
-  execute replace(v_def, c_vez, c_vez
-    || E'\n  begin\n    v_alertas := v_alertas + privado.vigiar_condicoes_da_denuncia();\n  exception when others then\n    perform privado.registrar_falha_execucao(''condicoes_da_denuncia'', ''erro'');\n  end;');
-end $vigia$;
 
 -- ── 4. Os apps ficam sabendo ──────────────────────────────────────────────────
 

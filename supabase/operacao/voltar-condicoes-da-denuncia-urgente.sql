@@ -54,6 +54,9 @@ begin
      E'detail = (select string_agg(c.codigo || '': '' || c.falta || ''. Para resolver: '' || c.como_resolver, E''\\n'')\n                  from privado.condicoes_da_denuncia_urgente() c where not c.cumprida),'),
     ('hint = ''Desenho da denúncia urgente, seção 8. Desligar é sempre possível.'';',
      'hint = ''Para rever: select * from privado.condicoes_da_denuncia_urgente(); Desligar é sempre possível.'';'),
+    -- Ligar espera quem está publicando antes de tocar na linha da chave, para não segurá-la enquanto espera.
+    (E'  update privado.denuncia_urgente_chave\n', E'  perform pg_advisory_xact_lock(privado.trava_da_denuncia_urgente());\n  update privado.denuncia_urgente_chave\n'),
+    ('motivo = btrim(p_motivo)', 'motivo = btrim(p_motivo), limpeza_pedida_em = null'),
     (E'perform privado.repor_preparo();\n  else\n    perform privado.zerar_reenvio();\n  end if;', E'perform privado.repor_preparo();\n  end if;')
   ) x (antes, depois) loop
     v_def := pg_get_functiondef('privado.mudar_denuncia_urgente(boolean,text)'::regprocedure);
@@ -78,21 +81,16 @@ $$;
 comment on function privado.confirmar_correio_das_decisoes() is
   'Cumpre a condição `decisao` da denúncia urgente. A Edge Function enviar-email a chama ao rodar. Voltou a publicar uma versão anterior dela? Desligue a chave antes.';
 
-do $vigia$
-declare
-  c_bloco constant text := E'\n  begin\n    v_alertas := v_alertas + privado.vigiar_condicoes_da_denuncia();\n  exception when others then\n    perform privado.registrar_falha_execucao(''condicoes_da_denuncia'', ''erro'');\n  end;';
-  v_def text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
-begin
-  if length(v_def) - length(replace(v_def, c_bloco, '')) <> length(c_bloco) then
-    raise exception 'verificar_saude mudou: tire o bloco das condições da denúncia urgente à mão';
-  end if;
-  execute replace(v_def, c_bloco, '');
-end $vigia$;
-
 -- A limpeza que ainda não rodou roda agora.
 select privado.limpar_depois_de_desligar();
-drop function privado.vigiar_condicoes_da_denuncia(), privado.limpar_depois_de_desligar(), privado.desligar_denuncia_urgente(text);
-drop table privado.denuncia_urgente_limpeza;
+create or replace function privado.reenvio_ligado_travado()
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  return (select c.ligada from privado.denuncia_urgente_chave c where c.unica for share);
+end $$;
+drop function privado.vigiar_condicoes_da_denuncia(), privado.limpar_depois_de_desligar(), privado.desligar_denuncia_urgente(text),
+  privado.trava_da_denuncia_urgente();
+alter table privado.denuncia_urgente_chave drop column limpeza_pedida_em;
 drop function privado.condicoes_da_denuncia_urgente(), privado.funcao_existe(text, text), privado.agendamento_ativo(text, text);
 
 delete from privado.denuncia_urgente_condicao where codigo = 'codigo_da_foto';

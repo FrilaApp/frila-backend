@@ -17,6 +17,7 @@ select codigo, falta, como_resolver from privado.condicoes_da_denuncia_urgente()
 | `sem_conta` | os limites do aviso e do recibo estão gravados e acima de zero, e o prazo está na rotina diária |
 | `copias` | esconder um texto tira também as cópias dele |
 | `guarda` | o prazo do conteúdo retirado está na rotina, os arquivos são apagados, e a equipe tem o comando de ver a foto |
+| `vigia` | o agendamento `vigiar_denuncia_urgente` está ativo |
 | `crianca` | o caso separado tem marca, comunicação e validação, e o vigia de saúde está ativo |
 | `contestacao` | a equipe tem o comando que registra a contestação recebida por e-mail |
 | `turnos` | retirar o endereço de uma vaga cuida dos turnos dela |
@@ -42,22 +43,22 @@ A resposta da `moderar-midia` vale 1 hora, e a da `enviar-email`, 24. Se o rotei
 
 ## Com a chave ligada
 
-O vigia de saúde refaz as mesmas perguntas a cada rodada e manda `denuncia_urgente_falta_<condição>` à equipe, no máximo um por hora de cada. Ele não desliga nada. Veja o que falta com a leitura de cima, resolva, e desligue se for demorar. As duas provas com prazo (a `enviar-email` e a `moderar-midia` terem rodado há pouco) só valem para ligar.
+O agendamento `vigiar_denuncia_urgente` refaz as mesmas perguntas a cada 5 minutos e manda `denuncia_urgente_falta_<condição>` à equipe, no máximo um por hora de cada. Ele não desliga nada. Se uma migração estiver segurando uma tabela, ele espera meio segundo, registra a falha e tenta na rodada seguinte; os outros alertas do servidor não param por isso. O vigia de saúde confere se ele está ativo (`denuncia_urgente_falta_vigia`). Veja o que falta com a leitura de cima, resolva, e desligue se for demorar. As duas provas com prazo (a `enviar-email` e a `moderar-midia` terem rodado há pouco) só valem para ligar.
 
 ## Desligar
 
 `select privado.mudar_denuncia_urgente(false, '<motivo>');` não confere nada, e aceita até sem motivo (`null`). A tela some dos apps na próxima leitura da configuração. O que já saiu do ar continua à espera da decisão.
 
-- Quem está publicando uma foto segura a chave por um instante. O comando espera 1 segundo, até cinco vezes. Se responder `chave_ocupada`, a chave **continua ligada**: rode de novo.
+- Não espera ninguém que esteja publicando. Só outra pessoa ligando ou uma migração na tabela da chave podem segurá-lo: ele tenta por 1 segundo. Se responder `chave_ocupada`, a chave **continua ligada**: rode de novo.
 - A limpeza (soltar as fotos que esperavam) roda sozinha no minuto seguinte. Se atrasar 15 minutos, a equipe recebe `denuncia_urgente_limpeza_atrasada`. Para rodar na hora: `select privado.limpar_depois_de_desligar();`.
 
 ### Saída de emergência
 
-Se o comando não responder ou der erro, desligue direto na chave, sem limpeza nenhuma:
+Se o comando não responder ou der erro, desligue direto na chave. A gravação não chama função nenhuma do produto; a limpeza fica pedida para depois:
 
 ```sql
 set lock_timeout = '5s';
-update privado.denuncia_urgente_chave set ligada = false, mudada_em = now(), motivo = 'Desligada pela saída de emergência' where unica;
+update privado.denuncia_urgente_chave set ligada = false, mudada_em = now(), limpeza_pedida_em = now(), motivo = 'Desligada pela saída de emergência' where unica;
 select ligada from privado.denuncia_urgente_chave;  -- tem de responder f
 ```
 
@@ -68,8 +69,6 @@ select distinct l.pid, a.state, a.xact_start from pg_locks l join pg_stat_activi
  where l.relation = 'privado.denuncia_urgente_chave'::regclass and l.pid <> pg_backend_pid() order by a.xact_start;
 select pg_terminate_backend(<pid>);
 ```
-
-Passado o susto, rode `select privado.mudar_denuncia_urgente(false, '<motivo>');`: é ele que pede a limpeza.
 
 ## Religar
 

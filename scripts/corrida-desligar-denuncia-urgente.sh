@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Desligar a denúncia urgente com alguém segurando a chave ou a limpeza (20261225388000). Cada caso usa conexões de verdade:
-#   1. quem publica solta a chave em 2,5 s: desligar tenta de novo e consegue;
-#   2. ninguém solta: desligar desiste em poucos segundos, com `chave_ocupada`, e não fica pendurado;
-#   3. a limpeza está presa e a sessão tem 1,5 s: a chave desliga e fica gravada, e a limpeza roda depois.
+# Desligar e vigiar a denúncia urgente com outra sessão no caminho (20261225388000 e 20261225388500), em conexões de verdade:
+#   1. alguém publica e não termina: desligar não espera por ele, nem com a sessão de 1 segundo;
+#   2. alguém publica e outro espera para ligar: desligar também não espera;
+#   3. a linha da chave está ocupada por 0,5 s: desligar tenta de novo e consegue;
+#   4. a limpeza está presa: a chave desliga, o pedido fica, e a limpeza roda depois;
+#   5. uma migração segura a lista da equipe: a conferência termina, registra a falha, e o vigia de saúde manda os alertas dele.
 # Uso: [DB_CONTAINER=…] ./scripts/corrida-desligar-denuncia-urgente.sh   (só banco local)
 set -uo pipefail
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
@@ -18,42 +20,81 @@ limpar() {
 delete from privado.foto_em_espera where midia_id = '$MIDIA';
 delete from privado.midia where id = '$MIDIA';
 delete from public.usuario where id = '$MIDIA';
-delete from privado.denuncia_urgente_limpeza;
-update privado.denuncia_urgente_chave set ligada = '$antes';
+delete from privado.falha_execucao where origem = 'condicoes_da_denuncia';
+update privado.denuncia_urgente_chave set ligada = '$antes', limpeza_pedida_em = null;
 SQL
 }
 trap limpar EXIT
 ligada() { um "select ligada from privado.denuncia_urgente_chave"; }
-ligar() { um "update privado.denuncia_urgente_chave set ligada = true; delete from privado.denuncia_urgente_limpeza" >/dev/null; }
-segurar() { um "begin; select privado.reenvio_ligado_travado(); select pg_sleep($1); commit" >/dev/null 2>&1 & sleep 0.5; }
-desligar() { um "$1 select privado.mudar_denuncia_urgente(false, 'corrida de desligar')" 2>&1; }
+preparar() { um "update privado.denuncia_urgente_chave set ligada = true, limpeza_pedida_em = null" >/dev/null; }
+publicar() { um "begin; select privado.reenvio_ligado_travado(); select pg_sleep($1); commit" >/dev/null 2>&1 & sleep 0.5; }
+desligar() { um "set statement_timeout = '$1'; select privado.mudar_denuncia_urgente(false, 'corrida de desligar')" 2>&1; }
 
-ligar; segurar 3
-desligar "" >/dev/null
-certo "a chave se solta no meio: desliga na nova tentativa" "$(ligada)" f
+preparar; publicar 6; QUEM=$!
+saida=$(desligar 1s)
+certo "com uma publicação em curso, desliga na hora" "$saida,$(ligada)" "f,f"
+certo "e a publicação ainda não tinha terminado" "$(kill -0 "$QUEM" 2>/dev/null && echo sim)" sim
+certo "a limpeza espera por ela, e o pedido fica" "$(um 'select privado.limpar_depois_de_desligar()' 2>&1 | grep -c 'lock timeout')$(um 'select limpeza_pedida_em is not null from privado.denuncia_urgente_chave')" 1t
 wait
 
-ligar; segurar 12
-inicio=$SECONDS
-saida=$(desligar "set statement_timeout = '10s';")
-certo "ninguém solta: responde chave_ocupada" "$(grep -c chave_ocupada <<<"$saida")" 1
-certo "e responde em menos de 9 segundos" "$((SECONDS - inicio < 9))" 1
-certo "e diz a verdade: continua ligada" "$(ligada)" t
+# A conferência é trocada e devolvida na mesma transação: aqui interessa a ordem das travas de quem liga.
+preparar; publicar 6
+psql >/dev/null 2>&1 <<'SQL' &
+begin;
+set local lock_timeout = '4s';
+do $ligar$
+declare v_def text := pg_get_functiondef('privado.falta_para_ligar_denuncia_urgente()'::regprocedure);
+begin
+  create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable as $f$ select '{}'::text[] $f$;
+  perform privado.mudar_denuncia_urgente(true, 'corrida de ligar');
+  execute v_def;
+end $ligar$;
+commit;
+SQL
+sleep 0.7
+certo "quem espera para ligar está mesmo na fila" "$(um "select count(*) from pg_locks where locktype = 'advisory' and not granted")" 1
+saida=$(desligar 1s)
+certo "com uma publicação em curso e outro esperando para ligar, desliga na hora" "$saida,$(ligada)" "f,f"
 wait
 
-# A foto que esperava está presa por outra sessão: é nela que a limpeza para.
+preparar
+um "begin; update privado.denuncia_urgente_chave set motivo = motivo; select pg_sleep(1); commit" >/dev/null 2>&1 & sleep 0.5
+saida=$(desligar 5s)
+certo "com a linha da chave ocupada por meio segundo, tenta de novo e consegue" "$(grep -c '^f$' <<<"$saida")$(grep -q 'tentativa 1 de 5' <<<"$saida" && echo repetiu),$(ligada)" "1repetiu,f"
+wait
+
+# A foto que esperava está presa por outra sessão, com a tabela inteira: é nela que a limpeza para.
 um "insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
     values ('$MIDIA', 'profissional', 'Conta Sintética', '$MIDIA@frila.test', '1990-01-01', '2026-11-13', now());
     insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
     values ('$MIDIA', '$MIDIA', 'profissional', 'foto_perfil', 'perfil/$MIDIA.jpg', 'image/jpeg', 1000, 'aprovada');
     insert into privado.foto_em_espera (midia_id) values ('$MIDIA')" >/dev/null || falhas=$((falhas + 1))
-ligar
-um "begin; select 1 from privado.foto_em_espera where midia_id = '$MIDIA' for update; select pg_sleep(6); commit" >/dev/null 2>&1 & sleep 0.5
-saida=$(desligar "set statement_timeout = '1500ms';")
-certo "limpeza presa e sessão curta: desliga sem erro" "$(grep -c ERROR <<<"$saida")" 0
-certo "e fica gravado" "$(ligada)" f
+preparar
+um "begin; lock table privado.foto_em_espera in access exclusive mode; select pg_sleep(5); commit" >/dev/null 2>&1 & sleep 0.5
+saida=$(desligar 500ms)
+certo "com a limpeza presa e a sessão de meio segundo, desliga" "$saida,$(ligada)" "f,f"
 um "select privado.limpar_depois_de_desligar()" >/dev/null 2>&1
-certo "a limpeza que não consegue deixa o pedido" "$(um 'select count(*) from privado.denuncia_urgente_limpeza')" 1
+certo "a limpeza que não consegue deixa o pedido" "$(um 'select limpeza_pedida_em is not null from privado.denuncia_urgente_chave')" t
 wait
-certo "e na vez seguinte limpa" "$(um 'select privado.limpar_depois_de_desligar()')$(um "select count(*) from privado.foto_em_espera where midia_id = '$MIDIA'")" t0
+certo "e na vez seguinte limpa" "$(um 'select privado.limpar_depois_de_desligar()')$(um "select count(*) from privado.foto_em_espera where midia_id = '$MIDIA'")$(um 'select limpeza_pedida_em is null from privado.denuncia_urgente_chave')" t0t
+
+preparar
+um "delete from privado.falha_execucao where origem = 'condicoes_da_denuncia'" >/dev/null
+um "begin; lock table privado.conta_equipe in access exclusive mode; select pg_sleep(9); commit" >/dev/null 2>&1 & sleep 0.5; QUEM=$!
+saida=$(um "set statement_timeout = '3s'; select privado.vigiar_denuncia_urgente() is not null" 2>&1)
+certo "com a lista da equipe presa, a conferência termina dentro do prazo" "$saida" t
+certo "e a falha fica registrada" "$(um "select count(*) from privado.falha_execucao where origem = 'condicoes_da_denuncia'")" 1
+# O vigia de saúde manda um alerta de teste dele (o agendamento do despacho parado) enquanto a trava dura. Nada fica gravado.
+saida=$(psql 2>&1 <<'SQL'
+begin;
+set local statement_timeout = '4s';
+delete from privado.alerta_emitido where codigo = 'job_despacho_parado';
+select cron.alter_job((select jobid from cron.job where jobname = 'reprocessar_despacho'), active := false);
+select privado.verificar_saude() > 0;
+select 'alerta ' || count(*) from privado.alerta_emitido where codigo = 'job_despacho_parado';
+rollback;
+SQL
+)
+certo "o vigia de saúde faz a rodada inteira e manda os alertas dele" "$(grep -c '^alerta 1$' <<<"$saida")" 1
+certo "e a trava ainda durava" "$(kill -0 "$QUEM" 2>/dev/null && echo sim)" sim
 exit $((falhas > 0))

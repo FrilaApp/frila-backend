@@ -10,18 +10,18 @@
 set local lock_timeout = '2s';
 
 select privado.mudar_denuncia_urgente(false, 'volta do agendamento do código da foto') from privado.denuncia_urgente_chave where ligada;
-select cron.unschedule('calcular_codigo_da_foto') where exists (select 1 from cron.job where jobname = 'calcular_codigo_da_foto');
+select cron.unschedule(j.jobname) from cron.job j where j.jobname in ('calcular_codigo_da_foto', 'vigiar_denuncia_urgente');
 
 do $vigia$
 declare
-  c_bloco constant text := E'\n  begin\n    v_alertas := v_alertas + privado.vigiar_codigo_da_foto();\n  exception when others then\n    perform privado.registrar_falha_execucao(''codigo_da_foto'', ''erro'');\n  end;';
+  c_bloco constant text := E'\n  begin\n    v_alertas := v_alertas + privado.conferir_vigia_da_denuncia();\n  exception when others then\n    perform privado.registrar_falha_execucao(''vigia_da_denuncia'', ''erro'');\n  end;';
   v_def text := pg_get_functiondef('privado.verificar_saude()'::regprocedure);
 begin
   if length(v_def) - length(replace(v_def, c_bloco, '')) <> length(c_bloco) then
-    raise exception 'verificar_saude mudou: tire o bloco do código da foto à mão';
+    raise exception 'verificar_saude mudou: tire o bloco do vigia da denúncia urgente à mão';
   end if;
   execute replace(v_def, c_bloco, '');
 end $vigia$;
 
-drop function privado.vigiar_codigo_da_foto(), privado.conferir_codigo_da_foto(), privado.disparar_codigo_da_foto(), privado.chave_do_codigo();
+drop function privado.vigiar_denuncia_urgente(), privado.conferir_vigia_da_denuncia(), privado.vigiar_codigo_da_foto(), privado.conferir_codigo_da_foto(), privado.disparar_codigo_da_foto(), privado.chave_do_codigo();
 update privado.denuncia_urgente_condicao set cumprida_em = null where codigo = 'codigo_da_foto';

@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 delete from vault.secrets where name in ('agendador_secret', 'moderar_midia_function_url', 'edge_function_url');
 set local frila.agendador_secret = 'segredo-de-teste-1032';
 set local frila.moderar_midia_function_url = 'http://funcoes.invalid/moderar-1032';
-select plan(42);
+select plan(47);
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
 select pg_temp.agora('2027-02-01 12:00:00');
 
@@ -53,6 +53,8 @@ create temp table antes as select pg_temp.moderacao() as t;
 -- ── A. O agendamento ──────────────────────────────────────────────────────────
 select is((select row(schedule, command, active)::text from cron.job where jobname = 'calcular_codigo_da_foto'),
   '("* * * * *","select privado.disparar_codigo_da_foto()",t)', 'A1 a cada minuto, com nome próprio');
+select is((select row(schedule, command, active)::text from cron.job where jobname = 'vigiar_denuncia_urgente'),
+  '("2-57/5 * * * *","select privado.vigiar_denuncia_urgente()",t)', 'A2 e a conferência a cada 5 minutos, noutro agendamento');
 
 -- ── B. Quando chama ───────────────────────────────────────────────────────────
 select pgmq.send('codigo_de_foto', jsonb_build_object('midia_id', pg_temp.id(51))) \g /dev/null
@@ -90,7 +92,9 @@ select is(privado.vigiar_codigo_da_foto(), 0, 'D3 e não repete na mesma hora');
 delete from privado.alerta_emitido;
 delete from pgmq.q_email;
 select privado.verificar_saude() \g /dev/null
-select is(pg_temp.alertas('codigo_da_foto_atrasado'), 1::numeric, 'D4 quem pergunta é o vigia de saúde');
+select is(pg_temp.alertas('codigo_da_foto_atrasado'), null, 'D4 o vigia de saúde não faz esta conferência');
+select privado.vigiar_denuncia_urgente() \g /dev/null
+select is(pg_temp.alertas('codigo_da_foto_atrasado'), 1::numeric, 'D4b quem faz é o agendamento próprio');
 delete from privado.alerta_emitido;
 update privado.denuncia_urgente_chave set mudada_em = privado.agora();
 select is(privado.vigiar_codigo_da_foto(), 0, 'D5 ligada agora, o que já estava escondido tem os seus 15 minutos');
@@ -119,7 +123,7 @@ select pg_temp.agora('2027-02-01 12:42:00');
 select privado.mudar_denuncia_urgente(false, 'Teste sintético') \g /dev/null
 select ok(exists (select 1 from privado.reenvio_confirmacao where parte = 'foto'), 'F1 desligar não limpa na hora');
 select is(privado.disparar_codigo_da_foto(), null, 'F2 desligada, o agendamento não chama a função');
-select ok(not exists (select 1 from privado.reenvio_confirmacao where parte = 'foto') and not exists (select 1 from privado.denuncia_urgente_limpeza), 'F3 e faz a limpeza que ficou pedida');
+select ok(not exists (select 1 from privado.reenvio_confirmacao where parte = 'foto') and (select limpeza_pedida_em is null from privado.denuncia_urgente_chave), 'F3 e faz a limpeza que ficou pedida');
 select is(privado.vigiar_codigo_da_foto(), 0, 'F4 com a chave desligada, foto sem código não é problema');
 select is((select bool_and(cumprida) from privado.condicoes_da_denuncia_urgente() where codigo = 'codigo_da_foto'), false, 'F5 a resposta de antes de desligar não serve para religar');
 
@@ -131,10 +135,22 @@ select is((select bool_and(cumprida) from privado.condicoes_da_denuncia_urgente(
 set local frila.agendador_secret = '';
 select is(privado.conferir_codigo_da_foto(), null, 'G5 sem o segredo do agendador, nulo');
 
--- ── H. O vigia não cai com ele ────────────────────────────────────────────────
-create or replace function privado.vigiar_codigo_da_foto() returns integer language plpgsql security definer set search_path to '' as $$ begin raise exception 'quebrado'; end $$;
-select lives_ok('select privado.verificar_saude()', 'H1 uma falha daqui não derruba o vigia');
-select ok(exists (select 1 from privado.falha_execucao where origem = 'codigo_da_foto'), 'H2 e fica registrada');
+-- ── H. O que falha numa conferência não alcança o resto ───────────────────────
+update privado.denuncia_urgente_chave set ligada = true;
+delete from privado.falha_execucao;
+delete from privado.alerta_emitido;
+delete from pgmq.q_email;
+create or replace function privado.vigiar_condicoes_da_denuncia() returns integer language plpgsql security definer set search_path to '' as $$ begin raise exception 'quebrada'; end $$;
+update privado.conteudo_escondido set codigo_em = null, escondido_em = privado.agora() - interval '1 day';
+update privado.denuncia_urgente_chave set mudada_em = privado.agora() - interval '1 day';
+select is(privado.vigiar_denuncia_urgente(), 1, 'H1 com a primeira conferência quebrada, a do código da foto ainda avisa');
+create or replace function privado.vigiar_codigo_da_foto() returns integer language plpgsql security definer set search_path to '' as $$ begin raise exception 'quebrada'; end $$;
+select is(privado.vigiar_denuncia_urgente(), 0, 'H2 com as duas quebradas, o agendamento termina');
+select is((select string_agg(distinct origem, ',' order by origem) from privado.falha_execucao), 'codigo_da_foto,condicoes_da_denuncia', 'H3 e as duas falhas ficam registradas');
+create or replace function privado.conferir_vigia_da_denuncia() returns integer language plpgsql security definer set search_path to '' as $$ begin raise exception 'quebrada'; end $$;
+select lives_ok('select privado.verificar_saude()', 'H4 e nem a do vigia de saúde o derruba');
+-- A disputa de verdade está em scripts/corrida-desligar-denuncia-urgente.sh.
+select ok('lock_timeout=500ms' = any (proconfig), 'H5 a conferência não espera sem fim por uma trava') from pg_proc where oid = 'privado.vigiar_denuncia_urgente()'::regprocedure;
 
 -- ── I. A moderação automática não foi tocada ──────────────────────────────────
 select is(pg_temp.moderacao(), (select t from antes), 'I1 o agendamento dela, a chave e a fila estão como estavam');
@@ -143,7 +159,7 @@ select is((select estado from privado.midia where id = pg_temp.id(54)), 'em_anal
 -- ── J. Quem pode ──────────────────────────────────────────────────────────────
 select ok(not bool_or(has_function_privilege(r, f, 'execute')), 'J1 o app não executa nada disto')
   from unnest(array['anon', 'authenticated']) r,
-       unnest(array['privado.chave_do_codigo()', 'privado.disparar_codigo_da_foto()', 'privado.conferir_codigo_da_foto()', 'privado.vigiar_codigo_da_foto()']) f;
+       unnest(array['privado.chave_do_codigo()', 'privado.disparar_codigo_da_foto()', 'privado.conferir_codigo_da_foto()', 'privado.vigiar_codigo_da_foto()', 'privado.vigiar_denuncia_urgente()', 'privado.conferir_vigia_da_denuncia()']) f;
 select ok(has_function_privilege('service_role', 'privado.chave_do_codigo()', 'execute') and has_function_privilege('service_role', 'privado.conferir_codigo_da_foto()', 'execute'), 'J2 o servidor executa o que precisa');
 
 select * from finish();
