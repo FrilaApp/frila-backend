@@ -3,6 +3,9 @@
 -- A tela mostra a frase e manda `regra_do_bloqueio` em `bloquear`. O servidor guarda conta, versão e hora, à parte do aceite
 -- dos Termos. O aceite nunca impede o bloqueio: versão desconhecida é ignorada e falha no registro vira aviso no log.
 -- O recurso `aceite_do_bloqueio` nasce desligado; ligar é passo separado (supabase/operacao/aceite-do-bloqueio.md).
+--
+-- A mesma chave liga a regra que a frase promete. Desligada, o bloqueio volta a fazer o que fazia antes da 20261224150000:
+-- o código de chegada e a vaga não abrem para as partes bloqueadas. Ligada, o turno já confirmado segue (0.2.133).
 
 select set_config('lock_timeout', '2s', true);
 
@@ -110,3 +113,58 @@ begin
   execute replace(v_def, c_config, c_config || E'case when privado.recurso_ligado(\'aceite_do_bloqueio\')\n'
     || E'                      then jsonb_build_object(\'aceite_do_bloqueio\', true) else \'{}\'::jsonb end || ');
 end $recurso$;
+
+-- ── A regra do turno confirmado passa a seguir a chave ───────────────────────
+-- Troca sobre a definição em vigor, e para se o trecho não estiver lá exatamente uma vez.
+
+do $regra$
+declare
+  v_alvo  record;
+  v_antes text;
+begin
+  for v_alvo in
+    select *
+      from (values
+        ('public.gerar_codigo_checkin(uuid)'::regprocedure,
+$a$  if not privado.eh_membro(v_estab) then
+$a$,
+$b$  if not privado.recurso_ligado('aceite_do_bloqueio')
+     and privado.bloqueado_com_estabelecimento(privado.usuario_do_profissional(v_pos.profissional_id), v_estab) then
+    perform public.erro(404, 'nao_encontrado');
+  end if;
+
+  if not privado.eh_membro(v_estab) then
+$b$),
+        ('public.validar_codigo_checkin(uuid,text,integer)'::regprocedure,
+$a$  perform privado.exigir_recurso_para('checkin_por_codigo', v_estab);
+$a$,
+$b$  if not privado.recurso_ligado('aceite_do_bloqueio')
+     and privado.bloqueado_com_estabelecimento(v_uid, v_estab) then
+    perform public.erro(404, 'nao_encontrado');
+  end if;
+
+  perform privado.exigir_recurso_para('checkin_por_codigo', v_estab);
+$b$),
+        ('public.detalhe_vaga(uuid)'::regprocedure,
+$a$     and not exists (select 1 from public.posicao x
+                      where x.vaga_id = v.id
+                        and (x.estado = 'confirmada'
+                             or (x.estado = 'cumprida' and privado.agora() <= x.fim_em + interval '60 minutes'))
+                        and x.profissional_id = privado.meu_profissional_id()) then
+$a$,
+$b$     and (not privado.recurso_ligado('aceite_do_bloqueio')
+          or not exists (select 1 from public.posicao x
+                          where x.vaga_id = v.id
+                            and (x.estado = 'confirmada'
+                                 or (x.estado = 'cumprida' and privado.agora() <= x.fim_em + interval '60 minutes'))
+                            and x.profissional_id = privado.meu_profissional_id())) then
+$b$)
+      ) t (funcao, trecho, novo)
+  loop
+    v_antes := pg_get_functiondef(v_alvo.funcao);
+    if (length(v_antes) - length(replace(v_antes, v_alvo.trecho, ''))) <> length(v_alvo.trecho) then
+      raise exception '%: o trecho do bloqueio não está como esperado', v_alvo.funcao;
+    end if;
+    execute replace(v_antes, v_alvo.trecho, v_alvo.novo);
+  end loop;
+end $regra$;

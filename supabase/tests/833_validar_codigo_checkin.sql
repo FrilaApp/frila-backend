@@ -176,6 +176,8 @@ select is(pg_temp.validar(pg_temp.u('a'), 'c8330000-0000-4000-8000-0000000000ee'
   'turno que não existe: 404');
 select is(pg_temp.validar(pg_temp.u('sem_posicao'), pg_temp.t('a'), '123456', 40), '404:nao_encontrado',
   'turno de outro profissional: 404, como o que não existe');
+-- A regra do turno confirmado segue a chave do aceite (0.2.156).
+update privado.recurso set ligado = true where chave = 'aceite_do_bloqueio';
 select is(pg_temp.v('bloqueado', '123456', 40), pg_temp.v('a', '123456', 40),
   'bloqueio entre o profissional e a casa: a resposta é a do turno sem bloqueio (0.2.133; o ciclo inteiro está no 955)');
 select is(pg_temp.v('a', '123456', 40), '403:sem_permissao:recurso_desligado', 'chave desligada no global: 403 recurso_desligado');

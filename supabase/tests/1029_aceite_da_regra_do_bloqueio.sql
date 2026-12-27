@@ -2,7 +2,7 @@
 -- registro fechado, exportação e exclusão de conta. O aceite nunca impede o bloqueio.
 
 begin;
-select plan(22);
+select plan(21);
 
 create function pg_temp.autenticar(conta uuid, email text) returns void
 language plpgsql as $$
@@ -109,12 +109,6 @@ select is((select privado.meus_dados(karen) -> 'aceites_do_bloqueio' from ids), 
   'e só o da própria conta');
 select privado.excluir_conta(ana) from ids;
 select is(pg_temp.aceites(ana), '', 'a exclusão de conta apaga o aceite') from ids;
-
--- ── A regra que a frase promete ──────────────────────────────────────────────
-select ok(position('bloqueado_com_estabelecimento' in
-    pg_get_functiondef('public.validar_codigo_checkin(uuid,text,integer)'::regprocedure)
-    || pg_get_functiondef('public.gerar_codigo_checkin(uuid)'::regprocedure)) = 0,
-  'o bloqueio não impede o código de um turno confirmado: é o que ligar-aceite-do-bloqueio.sql confere');
 
 select * from finish();
 rollback;
