@@ -48,7 +48,7 @@ begin
 end $$;
 create function pg_temp.convite(token text, casa int, para int, por int) returns void language sql as $$
   insert into privado.convite_membro (estabelecimento_id, email, papel, convidado_por, token_hash, expira_em, criado_em)
-  values (pg_temp.id(casa), 'p' || para || '@t1046.invalid', 'gestor', pg_temp.id(por),
+  values (pg_temp.id(casa), 'p' || para || '@t1046.invalid', 'operador', pg_temp.id(por),
           encode(sha256(convert_to(token, 'UTF8')), 'hex'), now() + interval '1 day', now())
 $$;
 create function pg_temp.aceitar(conta int, token text) returns jsonb language plpgsql as $$
