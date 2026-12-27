@@ -160,11 +160,12 @@ update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'analis
 -- ── D. Ligada: cada conteúdo some de toda leitura, e volta igual ──────────────
 select throws_ok('select privado.mudar_denuncia_urgente(true, null)', '22023', null, 'D1 ligar pede o motivo');
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1b com condição por cumprir, não liga');
-select is(privado.falta_para_ligar_denuncia_urgente(), array['contestacao', 'crianca', 'decisao', 'guarda', 'nome', 'reenvio'], 'D1c e diz quais faltam');
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'nome';
+select ok(privado.falta_para_ligar_denuncia_urgente() @> array['codigo_da_foto', 'decisao', 'reenvio'], 'D1c e diz quais faltam');
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select array['reenvio'] $$;
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'D1d basta uma');
 select ok(not privado.mudar_denuncia_urgente(false, 'Teste sintético'), 'D1e desligar não depende delas');
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo = 'nome';
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select ok((select ligada from privado.denuncia_urgente_chave), 'D2 com todas, liga');
 select pg_temp.agora('2027-01-11 15:00:00');
