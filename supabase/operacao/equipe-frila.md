@@ -647,6 +647,7 @@ Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a
 - Troca sem `nome-devolver` nem `nome-retirar` há mais de 24 horas avisa a equipe todo dia (`nome_sem_decisao_…`).
 - A contestação da retirada do nome não vale em caso separado ou com criança.
 - **Nome que não volta:** se a conta foi excluída ou já há um nome novo, `nome-devolver` não mexe na tela e responde `nome_nao_voltou`. Com `original_guardado`, o original fica na guarda enquanto algo o segura (caso aberto ou separado, ordem de autoridade, contestação) e sai 6 meses depois.
+- **Voltar as migrações do nome:** com original guardado depois de um `nome-devolver`, nem a volta desta regra (`voltar-nome-guarda-o-original.sql`) nem a anterior (`voltar-nome-em-analise.sql`) rodam, mesmo que a mensagem peça para devolver antes: já foi devolvido. A saída é esperar o original se soltar e passarem os 6 meses, ou consertar com uma migração nova.
 - O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
 
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
