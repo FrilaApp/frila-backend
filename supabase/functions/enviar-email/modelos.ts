@@ -130,6 +130,38 @@ const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurí
 
 // Aviso de quem não tem conta: o que veio aponta um perfil só, e o conteúdo não saiu do ar sozinho. Agir é rápido.
 const UM_PERFIL = "Há um perfil só com o que foi informado, e nada saiu do ar sozinho. Abra o caso agora.";
+const SEGUE_NO_AR = "O conteúdo SEGUE NO AR: o automático não o escondeu. Uma pessoa precisa decidir.";
+const FATO_NOVO = "Fato novo em um aviso sem conta. Abra o caso agora.";
+const DEFEITO_NA_PAGINA = "Vários avisos seguidos chegaram sem a origem. Pode ser defeito na página: sem a origem, nada sai do ar sozinho.";
+
+// Os alertas que juntam os avisos sem conta. Só números e uma data no formato da rotina: nada de texto livre.
+const numero = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+
+function linhaDoPrazo(prazo: unknown): string[] {
+  return typeof prazo === "string" && /^\d{2}\/\d{2} \d{2}:\d{2}$/.test(prazo) ? [`Prazo mais próximo: ${prazo}.`] : [];
+}
+
+function linhasDoJunto(detalhes: Record<string, unknown>): string[] {
+  const total = numero(detalhes.valor);
+  const noAr = numero(detalhes.no_ar);
+  const vitimas = numero(detalhes.vitimas);
+  return [
+    ...(total === null ? [] : [`Avisos sem conta esperando uma pessoa: ${total}.`]),
+    ...(noAr ? [`Destes, ${noAr} com o conteúdo SEGUINDO NO AR.`] : []),
+    ...(vitimas ? [`De quem é a vítima ou a representa, no ar: ${vitimas}.`] : []),
+    ...linhaDoPrazo(detalhes.prazo),
+  ];
+}
+
+// Sai na hora, quando os avisos de vítima passam do que cabe em alertas próprios.
+function linhasDasVitimas(detalhes: Record<string, unknown>): string[] {
+  const total = numero(detalhes.valor);
+  return [
+    "Há mais avisos de vítima do que cabe em um alerta para cada um. Abra a fila agora.",
+    ...(total === null ? [] : [`Avisos de vítima ou representante, com o conteúdo NO AR: ${total}.`]),
+    ...linhaDoPrazo(detalhes.prazo),
+  ];
+}
 
 // Fora dos motivos com prazo em lei, o prazo segue `privado.denuncia_prazo_ate`: 24 horas, menos o motivo `outro` sem foto, que
 // tem 5 dias úteis. O e-mail diz o mesmo prazo do alerta e da fila. Sem `com_foto` (banco anterior à coluna), diz os dois.
@@ -573,6 +605,7 @@ export function alertaParaEquipe(
   codigo: string,
   valor?: number,
   ambiente: string | null = null,
+  detalhes: Record<string, unknown> = {},
 ): Mensagem {
   const linhaValor = typeof valor === "number" && Number.isFinite(valor)
     ? `Valor: ${valor}`
@@ -588,6 +621,11 @@ export function alertaParaEquipe(
       ...(linhaValor ? [linhaValor] : []),
       ...(/^caso_separado_[0-9a-f]{8}$/.test(codigo) ? [ROTEIRO_PROPRIO] : []),
       ...(/^aviso_um_perfil_[0-9a-f]{8}$/.test(codigo) ? [UM_PERFIL] : []),
+      ...(/^aviso_segue_no_ar_[0-9a-f]{8}$/.test(codigo) ? [SEGUE_NO_AR] : []),
+      ...(/^aviso_fato_novo_[0-9a-f]{8}$/.test(codigo) ? [FATO_NOVO] : []),
+      ...(codigo === "aviso_possivel_defeito_na_pagina" ? [DEFEITO_NA_PAGINA] : []),
+      ...(codigo === "avisos_sem_conta" ? linhasDoJunto(detalhes) : []),
+      ...(codigo === "avisos_de_vitimas" ? linhasDasVitimas(detalhes) : []),
       "",
       ASSINATURA,
     ].join("\n"),

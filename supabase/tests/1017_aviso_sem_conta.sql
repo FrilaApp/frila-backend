@@ -4,12 +4,14 @@
 --   Contas: 1 é da casa 21; 2 é da casa 22; 3 é da equipe (operação); 4 e 5 são da área da equipe; 11 a 16 são profissionais.
 --   11 "Marina Sintetica Alves" e 12 "Marina Andrade" têm o mesmo nome curto. 13 "Joana Prado" é única. 14 "Rosa Lima" está suspensa.
 --   15 "Vera Dias" foi anonimizada. 16 "Trevo Dourado" tem o nome da casa 22.
+-- O que a segunda parte decide (limite, sem origem, depois de manter, alerta junto) está no 1021: aqui o limite é alto e todo aviso
+-- tem origem, para o esconder não depender dele.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1017';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(78);
+select plan(80);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -20,7 +22,7 @@ select pg_temp.agora('2027-01-11 12:00:00');
 
 -- O aviso, com o que o teste não disser preenchido. `k` é a chave, e também o apelido da ocorrência.
 create temp table aviso (k int primary key, r jsonb);
-create function pg_temp.avisar(k int, extra jsonb default '{}', ip text default null) returns jsonb language plpgsql as $$
+create function pg_temp.avisar(k int, extra jsonb default '{}', ip text default '189.6.9.9') returns jsonb language plpgsql as $$
 declare r jsonb;
 begin
   r := privado.notificar_conteudo(jsonb_strip_nulls(jsonb_build_object(
@@ -88,6 +90,7 @@ select pg_temp.id(v), pg_temp.id(21), (select id from public.funcao where nome =
        'Observação sintética', 'urgencia', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00', 'publicada'
   from unnest(array[31, 32]) v;
 update privado.denuncia_urgente_chave set ligada = true;
+select privado.mudar_limite_do_aviso(100, 100, 100, 100, 100, 100, 100, pg_temp.id(3), 'teste');
 
 -- ── A. Quem pode ──────────────────────────────────────────────────────────────
 select is((select count(*)::int from unnest(array['privado.notificar_conteudo(jsonb,text)', 'privado.perfis_do_aviso(text,text,text,text,text)',
@@ -172,7 +175,8 @@ select is(pg_temp.achados(13) + pg_temp.alertas('denuncia_urgente_', 13) + pg_te
 select pg_temp.avisar(14, '{"perfil_nome":"Marina A.","regiao":"Lago Sul"}');
 select is(pg_temp.achados(14) || ' ' || coalesce(pg_temp.fez(14), 'nada'), '2 nada', 'C27: mesmo nome e região de uma só: ninguém é escondido');
 select is((select estado::text from privado.midia where id = pg_temp.id(512)), 'aprovada', 'C28: a foto dela fica no ar');
-select is(pg_temp.alertas('denuncia_urgente_', 14), 1::bigint, 'C29: e a equipe é avisada');
+select is((select juntado::text || ' ' || pg_temp.alertas('denuncia_urgente_', 14) from privado.aviso_sem_conta where ocorrencia_id = pg_temp.oc(14)),
+          'true 0', 'C29: repete o que o aviso 2 já disse, e vai no alerta junto');
 select is((select count(*)::int from privado.perfis_do_aviso('foto_perfil', null, 'Joana Prado', 'plano piloto', null)), 1,
           'C30: um só com o nome, e a região confirma');
 
@@ -219,7 +223,8 @@ update privado.denuncia_urgente_chave set ligada = true;
 select ok((select count(*) from privado.moderacao_pendente() m where m.ocorrencia_id in (pg_temp.oc(1), pg_temp.oc(2))) = 2,
           'G1: a fila mostra o aviso achado e o não achado');
 select is((select (d ->> 'autor_pendente') || ' ' || coalesce(d ->> 'autor_email', 'sem') || ' ' || (d ->> 'equipe_pendente')
-             from privado.dados_do_email(pg_temp.oc(1)) d), 'false sem true', 'G2: o e-mail da equipe sai, sem autor');
+             from privado.dados_do_email(pg_temp.oc(2)) d), 'false sem true', 'G2: o e-mail da equipe sai, sem autor');
+select is((select d ->> 'equipe_pendente' from privado.dados_do_email(pg_temp.oc(1)) d), 'false', 'G2a: o que já saiu do ar não tem e-mail próprio');
 select ok((select privado.meus_dados_sem_documento(pg_temp.id(13))::text !~* 'quiteria|aviso\.invalid'),
           'G3: o arquivo de dados de quem foi denunciado não traz quem avisou');
 select is((select (x ->> 'papel') || ' ' || coalesce(x ->> 'motivo', 'sem motivo')
@@ -237,7 +242,9 @@ select is(pg_temp.tenta(format('select to_jsonb(privado.conferir_nota_da_foto(%L
 select is(pg_temp.tenta(format('select to_jsonb(privado.conferir_nota_da_foto(%L, %L))', 'A foto segue as regras', pg_temp.id(513))),
           '"A foto segue as regras"', 'H1b: sem nome, a nota passa');
 update public.usuario set email = 'quiteria@aviso.invalid' where id = pg_temp.id(3);
-select ok(privado.tem_relacao_com_a_denuncia(pg_temp.oc(6), pg_temp.id(3)), 'H2: quem avisou com o e-mail da própria conta é parte');
+select lives_ok(format('select privado.exigir_equipe_sem_relacao(%L, %L)', pg_temp.id(3), pg_temp.oc(6)),
+          'H2: o e-mail digitado no aviso não impede ninguém');
+select is((select operador_id from privado.aviso_citacao where ocorrencia_id = pg_temp.oc(6)), pg_temp.id(3), 'H2a: e fica anotado');
 update public.usuario set email = 'p3@t1017.invalid' where id = pg_temp.id(3);
 create temp table previa as select pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L)', pg_temp.oc(6), 'manter',
           'A foto está dentro das regras', pg_temp.id(3)))::jsonb ->> 'confirmacao' as c;
@@ -245,7 +252,7 @@ select lives_ok(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L,
           'A foto está dentro das regras', pg_temp.id(3), '{}', (select c from previa)), 'H3: a equipe mantém a foto de um aviso sem conta');
 select is((select estado::text from privado.midia where id = pg_temp.id(514)), 'aprovada', 'H4: e ela volta');
 select pg_temp.avisar(40, '{"perfil_nome":"Rosa Lima"}');
-select is(pg_temp.fez(40), 'ja_mantido', 'H5: o mesmo e-mail, de novo, não esconde o que foi mantido');
+select is(pg_temp.fez(40), 'contestacao', 'H5: o mesmo e-mail, de novo, é contestação e não esconde');
 
 -- ── I. Responder a quem denunciou e má-fé ─────────────────────────────────────
 select ok(privado.operacao_encerrar_denuncia(pg_temp.oc(2), 'Analisada, caso sintético', pg_temp.id(3)) is not null, 'I1: o não achado se encerra');
