@@ -134,12 +134,14 @@ begin
     ('privado.apagar_conteudo_retirado_vencido()',
      $a$where x ? 'local' and not (v_fica$a$,
      $b$where x ? 'local' and not privado.evento_segurado_por_outro((x ->> 'id')::uuid, e.id) and not (v_fica$b$),
+    -- A abertura e o fecho do case vão juntos: cada troca tem de deixar a função válida.
     ('privado.apagar_conteudo_retirado_vencido()',
-     $a$select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',$a$,
-     $b$select coalesce(jsonb_agg(case when privado.evento_segurado_por_outro((x ->> 'id')::uuid, e.id) then x else jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',$b$),
-    ('privado.apagar_conteudo_retirado_vencido()',
-     $a$then x -> 'local' end))), '[]')$a$,
-     $b$then x -> 'local' end)) end), '[]')$b$),
+     $a$select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',
+                   case when v_fica and exists (select 1 from public.vaga v where v.evento_id = (x ->> 'id')::uuid and privado.turno_no_prazo(v.id))
+                        then x -> 'local' end))), '[]')$a$,
+     $b$select coalesce(jsonb_agg(case when privado.evento_segurado_por_outro((x ->> 'id')::uuid, e.id) then x else jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',
+                   case when v_fica and exists (select 1 from public.vaga v where v.evento_id = (x ->> 'id')::uuid and privado.turno_no_prazo(v.id))
+                        then x -> 'local' end)) end), '[]')$b$),
     ('privado.anonimizar_contexto_das_vagas(uuid[])',
      $a$delete from privado.texto_da_vaga_ocultado
    where vaga_id = any(v_vagas);$a$,
