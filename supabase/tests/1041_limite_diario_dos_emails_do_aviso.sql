@@ -5,7 +5,7 @@
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(47);
+select plan(48);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -153,6 +153,14 @@ select is(array[pg_temp.saiu(32), pg_temp.gasto('2027-02-12')::text], array['pro
 select pg_temp.agora('2027-02-12 23:50:00') \g /dev/null
 select pg_temp.avisar(33, 24) \g /dev/null
 select is(array[pg_temp.gasto('2027-02-12'), pg_temp.gasto('2027-02-13')], array[7, 2], 'F4 perto da virada o e-mail conta nos dois dias, porque pode sair no seguinte');
+
+-- Cada alerta comum a todos sai uma vez por hora: o que não sai não gasta.
+select pg_temp.agora('2027-02-13 12:00:00') \g /dev/null
+select privado.mudar_limite_do_aviso(1000, 1000, 1000, 1000, 1000, 0, 1000, pg_temp.id(3), 'valores de teste') \g /dev/null
+select pg_temp.vitima(50, 27) \g /dev/null
+select pg_temp.vitima(51, 28) \g /dev/null
+select is(array[pg_temp.emails('avisos_de_vitimas'), pg_temp.gasto('2027-02-13')], array[2, 4], 'F5 a segunda vítima da hora não gasta o alerta que já saiu');
+select privado.mudar_limite_do_aviso(1000, 1000, 1000, 1000, 1000, 1000, 1000, pg_temp.id(3), 'valores de teste') \g /dev/null
 
 -- ── G. O e-mail a quem publicou ───────────────────────────────────────────────
 select pg_temp.agora('2027-02-14 12:00:00') \g /dev/null

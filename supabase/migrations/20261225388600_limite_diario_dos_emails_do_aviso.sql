@@ -39,9 +39,6 @@ declare
   v_linha privado.aviso_sem_conta_limite%rowtype;
 begin
   perform privado.operacao_exigir_operador(p_operador, null);
-  if not exists (select 1 from privado.conta_equipe c where c.usuario_id = p_operador) then
-    perform public.erro(403, 'sem_permissao', 'operador_id');
-  end if;
   if nullif(btrim(p_motivo), '') is null then
     perform public.erro(422, 'campo_obrigatorio', 'motivo');
   end if;
