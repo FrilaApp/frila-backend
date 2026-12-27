@@ -117,6 +117,9 @@ update privado.denuncia_detalhe d set automatico = 'limite' from caso c where d.
 update caso set esc = pg_temp.decide(oc, case when k = 'foto_mantida' then 'manter' else 'retirar' end) where k <> 'no_endereco';
 set local frila.problema_no_endereco = 'sim';
 update caso set esc = pg_temp.decide(oc) where k = 'no_endereco';
+-- O apagamento só vem com o aviso feito há 7 dias.
+select pg_temp.agora('2027-07-04 12:00:00');
+select privado.vigiar_contestacoes();
 
 savepoint fotos;
 -- ── B. Foto ──────────────────────────────────────────────────────────────────
