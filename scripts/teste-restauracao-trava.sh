@@ -101,7 +101,7 @@ destino comum d1 0 'OK: restaurado'
 destino trava d2 1 'SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check"'
 SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check" destino trava d2 0 'OK: restaurado'
 destino suplemento d3 1 'o suplemento falhou'
-destino comum d1 1 'há linha em public.agenda_de_teste public.outra_de_teste'
+destino comum d1 1 'há linha em public.outra_de_teste'
 SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check" destino duas d4 1 \
   'SEM_TRAVA="public.agenda_de_teste:agenda_de_teste_ate_check public.zz_de_teste:zz_de_teste_ate_check"'
 grep -q 'DESCARTE este destino' "$tmp/destino.log" || falhar "a segunda trava não mandou descartar o destino"
