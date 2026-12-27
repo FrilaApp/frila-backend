@@ -124,9 +124,7 @@ returns timestamptz language sql stable security definer set search_path to '' a
   select min(p.inicio_em)
     from privado.denuncia_detalhe d
     join public.ocorrencia o on o.id = d.ocorrencia_id and o.resolvido_em is null
-   cross join lateral (select x.v from privado.vagas_da_denuncia(d.ocorrencia_id) x (v)
-                       union
-                       select y.v from privado.vagas_do_registro(d.escondido_id) y (v)) g
+   cross join lateral privado.vagas_da_denuncia(d.ocorrencia_id) g (v)
     join public.posicao p on p.vaga_id = g.v and p.estado = 'confirmada'
    where d.ocorrencia_id = p_ocorrencia and d.conteudo = 'texto_vaga'
      and p.inicio_em > privado.agora() and p.inicio_em < p_ate

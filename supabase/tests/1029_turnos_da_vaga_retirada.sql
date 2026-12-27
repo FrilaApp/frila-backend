@@ -125,7 +125,7 @@ select is(jsonb_path_query_first(public.painel_estabelecimento(pg_temp.id(21), '
             '$.** ? (@.id == $p).cancelamento', jsonb_build_object('p', pg_temp.id(331))) - 'cancelada_em',
   '{"causa": "outro", "falta": false, "motivo": null}'::jsonb, 'C11 a casa também: não é a casa que cancelou');
 select set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(11), 'role', 'authenticated')::text, true);
-create temp table d2 as select public.denunciar(alvo_tipo => 'estabelecimento', alvo_id => pg_temp.id(21), motivo => 'assedio',
+create temp table d2 as select public.denunciar(alvo_tipo => 'estabelecimento', alvo_id => pg_temp.id(21), motivo => 'violencia_mulher',
   relato => 'Outro relato sintético', chave => gen_random_uuid(), turno_id => pg_temp.id(431), conteudo => 'motivo_cancelamento') as r;
 select set_config('request.jwt.claims', '{}', true);
 select is((select motivo from public.ocorrencia where tipo = 'cancelamento' and posicao_id = pg_temp.id(331)), 'vaga retirada pela equipe',

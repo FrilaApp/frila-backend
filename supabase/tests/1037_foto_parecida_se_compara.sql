@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1037';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(29);
+select plan(30);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -132,6 +132,8 @@ select is(pg_temp.abrir(560), 'nao_espera_comparacao midia_id', 'B4: a idêntica
 select ok(not pg_temp.caminho(561), 'B5: sem abrir, o arquivo não sai');
 select ok(pg_temp.abrir(561) like '%protocolo_do_caso%' and pg_temp.abrir(561) like '%"url"%', 'B6: a equipe abre, com o protocolo do caso');
 select ok(pg_temp.caminho(561) and not pg_temp.caminho(562), 'B7: o link vale para a que foi aberta');
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(29));
+select ok(not pg_temp.caminho(561, 29), 'B7b: e só para quem abriu');
 select pg_temp.agora('2027-02-11 12:11:00');
 select ok(not pg_temp.caminho(561), 'B8: e por 10 minutos');
 select is((select count(*)::int from privado.comparacao_de_parecida where midia_id = pg_temp.id(561) and acao = 'abriu' and operador_id = pg_temp.id(3)),
