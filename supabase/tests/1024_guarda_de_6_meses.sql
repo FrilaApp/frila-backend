@@ -37,7 +37,7 @@ insert into public.evento (id, estabelecimento_id, nome, data, local, chave, vag
 values (pg_temp.id(90), pg_temp.id(21), 'Evento Sintético 1024', '2027-01-12', 'Rua Sintética 1024, sala 1', gen_random_uuid(), array[pg_temp.id(31), pg_temp.id(33)]);
 insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
   inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
-select pg_temp.id(v), pg_temp.id(21), case when v <> 32 then pg_temp.id(90) end, (select id from public.funcao where nome = 'garçom'),
+select pg_temp.id(v), pg_temp.id(21), case when v in (31, 33) then pg_temp.id(90) end, (select id from public.funcao where nome = 'garçom'),
        '2027-01-12 21:00+00', '2027-01-13 02:00+00', local, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false,
        'Recebe Sintético', obs, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
   from (values (31, 'Rua Sintética 1024, sala 1', 'Texto sintético que expõe'), (33, 'Rua Sintética 1024, sala 1', 'Texto sintético que expõe'),
