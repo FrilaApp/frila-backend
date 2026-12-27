@@ -132,6 +132,8 @@ begin
   perform privado.tocar();
   insert into net._http_response (id, status_code, content) select pedido, status, '{"resultado": "enviado"}' from privado.toque;
 end $$;
+-- O começo do arquivo, sem canal, já mandou o seu.
+delete from privado.alerta_emitido where codigo = 'toque_falhou';
 -- O último toque teve resposta boa: sem ela, contaria como falha.
 insert into net._http_response (id, status_code, content) select pedido, 200, '{"resultado": "enviado"}' from privado.toque where pedido is not null;
 select pg_temp.responde(500, '2027-02-11 13:20:00');

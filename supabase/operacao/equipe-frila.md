@@ -721,8 +721,10 @@ Quem posta no Slack é a função `tocar-alerta`; o banco só a chama, com o seg
 servidor precisa, gravados à mão: a chave do robô como segredo das funções, `SLACK_TOQUE_TOKEN` (com `supabase secrets set
 --env-file`, lendo de um arquivo fora do repositório, nunca na linha de comando); o canal em `privado.toque.canal`; e os membros
 em `privado.toque_destino`. O endereço da função sai de `edge_function_url`, ou de `toque_function_url` se gravado. Faltando
-algum, não toca: registra "bloqueado". Só conta como enviado quando o Slack responde `"ok": true`; três falhas seguidas viram o
-alerta `toque_falhou` por e-mail. Para desligar na hora, esvazie `privado.toque_destino`.
+algum, não toca: registra "bloqueado", e o alerta `toque_falhou` vai por e-mail, com o que falta e o protocolo de cada caso à
+espera. Só conta como enviado quando o Slack responde `"ok": true`; três falhas seguidas mandam o mesmo alerta. Para conferir a
+chave sem postar nada: `select privado.conferir_toque();`. Sem ela conferida, a denúncia urgente não liga. Para calar o Slack na
+hora, esvazie `privado.toque_destino`: os casos à espera passam a ir por e-mail.
 Só no servidor de teste existe o segredo `SLACK_TOQUE_AVISO` = `teste`: o alerta começa com "TESTE, pode ignorar". No real
 ele não pode existir, para um alerta de verdade nunca sair marcado como teste.
 

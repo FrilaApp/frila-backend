@@ -73,6 +73,7 @@ create function pg_temp.tetos(e int, o int, h int) returns void language sql as 
   select privado.mudar_limite_do_recibo(e, o, h, pg_temp.id(3), 'valores de teste')
 $$;
 select pg_temp.tetos(3, 100, 100);
+select privado.mudar_limite_dos_emails_do_aviso(100000, 100000, 100000, 1, pg_temp.id(3), 'valores de teste');
 
 -- ── A. A porta está inteira ───────────────────────────────────────────────────
 select ok(not ('sem_conta' = any (privado.falta_para_ligar_denuncia_urgente())), 'A1: a condição do aviso sem conta está cumprida');
@@ -320,15 +321,15 @@ select pg_temp.agora('2029-03-05 12:00:00');
 delete from privado.alerta_emitido where codigo = 'aviso_recibos_no_teto';
 create temp table marca as select coalesce(max(msg_id), 0) as id from pgmq.q_email;
 create function pg_temp.cheios() returns text language sql as
-  $$ select coalesce(string_agg((select string_agg(k, ',' order by k) from jsonb_object_keys(m.message) k), ' '), '-')
+  $$ select coalesce(string_agg((select string_agg(k, ',' order by k) from jsonb_object_keys(m.message || (m.message -> 'detalhes')) k), ' '), '-')
        from pgmq.q_email m, marca where m.msg_id > marca.id and m.message ->> 'codigo' = 'aviso_recibos_no_teto' $$;
 select pg_temp.tetos(100, 100, 2);
 select pg_temp.avisar(105, null);
 select is(pg_temp.cheios(), '-', 'M20: com vaga no teto, sem alerta');
 select pg_temp.avisar(106, null);
-select is(pg_temp.cheios(), 'codigo,tipo,valor', 'M21: o teto encheu, a equipe é avisada, sem dado de quem avisou');
+select is(pg_temp.cheios(), 'codigo,detalhes,tipo,valor', 'M21: o teto encheu, a equipe é avisada, sem dado de quem avisou');
 select pg_temp.avisar(107, null);
-select is(pg_temp.cheios(), 'codigo,tipo,valor', 'M22: no máximo um por hora');
+select is(pg_temp.cheios(), 'codigo,detalhes,tipo,valor', 'M22: no máximo um por hora');
 select pg_temp.agora('2030-06-01 12:00:00');
 select privado.expurgar_avisos_sem_conta();
 select ok((select s.perfil_dito_motivo is null and s.perfil_dito_historico = '[]' and s.perfil_dito_por is not null from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(100)),
