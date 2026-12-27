@@ -156,8 +156,16 @@ select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'falta_liberar_o_caso 
 select ok(pg_temp.separar('antiga', true) like '%"separada": true%', 'A6 separa');
 select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'falta_liberar_o_caso regra', 'A7 separado: recusa');
 select is(pg_temp.arquivo(31), '[]', 'A8 e, enquanto está separado, o arquivo não traz a retirada');
+-- Desde 20261225372500, o "liberar" só solta caso separado que alguém marcou.
+create function pg_temp.olhar(oc uuid) returns void language sql as $$
+  insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+  select c.id, 'nao_menor', pg_temp.id(8), privado.agora(), 'Olhada por uma pessoa, caso sintético'
+    from privado.casos_do_conteudo(oc) c (id) join privado.denuncia_detalhe d on d.ocorrencia_id = c.id
+   where d.separada_em is not null
+  on conflict on constraint guarda_menor_pkey do update set marcado_em = excluded.marcado_em $$;
 create function pg_temp.liberar(k text, r text) returns text language sql as
-  $$ select pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.oc(k), 'Olhada por uma pessoa, caso sintético', pg_temp.id(8), r)) $$;
+  $$ select pg_temp.olhar(pg_temp.oc(k));
+     select pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.oc(k), 'Olhada por uma pessoa, caso sintético', pg_temp.id(8), r)) $$;
 select is(pg_temp.separar('antiga', false), 'falta_a_regra regra', 'A9 a foto já saiu: liberar sem dizer a regra é recusado');
 select is(array[privado.denuncia_separada(pg_temp.oc('antiga'))::text, pg_temp.arquivo(31)], array['true', '[]'], 'A9b o caso segue separado, e nada vai ao arquivo');
 select is(array[pg_temp.liberar('antiga', 'inventada'), pg_temp.liberar('antiga', ''), privado.denuncia_separada(pg_temp.oc('antiga'))::text],

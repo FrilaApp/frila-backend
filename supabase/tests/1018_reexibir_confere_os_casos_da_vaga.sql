@@ -108,6 +108,8 @@ select is(pg_temp.tenta(format('select privado.aplicar_decisao(%L, %L, %L, %L, %
             'O texto descreve o serviço da vaga', pg_temp.id(3), '{}')), 'conteudo_em_denuncia vaga_id', 'manter é recusado');
 select privado.operacao_separar_denuncia(pg_temp.id(110), 'Caso sintético, separado pela prova', pg_temp.id(3), true);
 select pg_temp.denuncia(111, vaga => 52);
+-- Desde 20261225372500, o "liberar" só solta caso separado que alguém marcou.
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo) values (pg_temp.id(110), 'nao_menor', pg_temp.id(3), privado.agora(), 'Olhado, caso sintético');
 select privado.operacao_liberar_com_regra(pg_temp.id(110), 'Caso sintético, liberado pela prova', pg_temp.id(3), 'sem-retirada');
 select is(array[privado.texto_da_vaga_oculto(pg_temp.id(51)), privado.texto_da_vaga_oculto(pg_temp.id(52))], array[true, true],
   'e o texto segue fora do ar: no manter e ao desfazer a separação de um caso, havendo outro');

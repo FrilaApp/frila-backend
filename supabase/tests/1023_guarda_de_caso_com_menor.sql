@@ -1,0 +1,342 @@
+-- 1023_guarda_de_caso_com_menor.sql
+--
+-- A marca do caso com criança ou adolescente e a espera pela decisão sobre o aviso a quem publicou (20261225370000 e 20261225370500), e a guarda dos registros de quem publicou (20261225372000).
+-- Nenhum registro de acesso é lido: só a guarda.
+--   Conta 3: operação da equipe. 11 a 18: profissionais, cada um com a sua foto; 19 a 26 para os ajustes (20261225372500). Só dados sintéticos.
+begin;
+insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
+set local frila.agendador_secret = 'segredo-de-teste-1023';
+set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
+select plan(81);
+alter table public.ocorrencia alter column criada_em set default privado.agora();
+
+create function pg_temp.id(n int) returns uuid language sql immutable as
+  $$ select ('10230000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
+select pg_temp.agora('2027-02-11 12:00:00');
+
+create function pg_temp.nome(n int) returns text language sql immutable as
+  $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta', 'Quilo', 'Lima', 'Mike', 'Novembro', 'Oscar', 'Papa', 'Romeu', 'Sierra', 'Tango', 'Uniforme'])[n - 10] || ' Sintetico' $$;
+create temp table aviso (k int primary key, r jsonb);
+create function pg_temp.avisar(k int, alvo int, extra jsonb default '{}', ip text default '189.6.9.9') returns text language plpgsql as $$
+declare r jsonb;
+begin
+  r := privado.notificar_conteudo(jsonb_build_object(
+         'nome', 'Quiteria Avisante', 'email', 'a' || k || '@aviso.invalid', 'papel', 'outra_pessoa', 'motivo', 'conteudo_intimo',
+         'conteudo', 'foto_perfil', 'relato', 'Relato sintético do aviso ' || k, 'chave', pg_temp.id(9000 + k),
+         'perfil_nome', case when alvo is null then 'Ninguém Deste Nome' else pg_temp.nome(alvo) end) || extra, ip);
+  insert into aviso values (k, r);
+  return r ->> 'status';
+end $$;
+create function pg_temp.oc(k int) returns uuid language sql stable as $$ select (r #>> '{corpo,protocolo}')::uuid from aviso where aviso.k = oc.k $$;
+create function pg_temp.escondido(k int) returns uuid language sql stable as
+  $$ select escondido_id from privado.denuncia_detalhe where ocorrencia_id = pg_temp.oc(k) $$;
+create function pg_temp.tenta(sql text) returns text language plpgsql as $$
+declare r jsonb;
+begin
+  execute sql into r;
+  return r::text;
+exception when sqlstate 'PGRST' then
+  return (sqlerrm::jsonb ->> 'code') || ' ' || coalesce(sqlerrm::jsonb ->> 'details', '-');
+end $$;
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1023.invalid',
+       now(), now(), false, false
+  from unnest(array[3] || array(select generate_series(11, 30))) n;
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1023.invalid',
+       '1990-01-01', '2026-11-13', now()
+  from unnest(array[3] || array(select generate_series(11, 30))) n;
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(1070), 'Casa Sintética 1023', '10230000001070', 'food_service', 'Rua Sintética 1023', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.profissional (id, usuario_id, ponto_base)
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 30) n;
+insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1023-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
+  from generate_series(11, 30) n;
+update privado.denuncia_urgente_chave set ligada = true;
+select privado.mudar_limite_do_aviso(100, 100, 100, 100, 100, 100, 100, pg_temp.id(3), 'valores de teste');
+-- A quem publicou: o que sairia agora, dos pedidos que estão na fila. "-" é nada.
+create function pg_temp.a_quem_publicou(k int) returns text language sql as $$
+  select coalesce(string_agg(distinct x.modelo, ',' order by x.modelo), '-')
+    from (select privado.dados_do_email_da_decisao(m.message ->> 'tipo', pg_temp.escondido(k)) ->> 'modelo' as modelo
+            from pgmq.q_email m where m.message ->> 'escondido_id' = pg_temp.escondido(k)::text) x
+$$;
+create function pg_temp.marcar(k int, marca text, aviso text default null) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L, %L, %L)', pg_temp.oc(k), marca, 'Olhado pela equipe', pg_temp.id(3),
+                                 coalesce(aviso, case when marca = 'sem_indicio' then 'foto' end))) $$;
+create function pg_temp.avisado(k int, decisao text) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_decidir_aviso_menor(%L, %L, %L, %L)', pg_temp.oc(k), decisao, 'Decisão registrada pela equipe', pg_temp.id(3))) $$;
+create function pg_temp.separada(k int) returns boolean language sql as $$ select privado.denuncia_separada(pg_temp.oc(k)) $$;
+create function pg_temp.marca(k int) returns text language sql as $$ select marca from privado.guarda_menor where ocorrencia_id = pg_temp.oc(k) $$;
+
+select pg_temp.avisar(1, 11, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.avisar(2, 12, '{"parece_menor":"sim"}');
+select pg_temp.avisar(3, 13, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.avisar(4, 14, '{"motivo":"violencia_mulher","parece_menor":"nao"}');
+select pg_temp.avisar(5, 15, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+
+select is(pg_temp.marcar(4, 'indicio'), 'caso_nao_separado -', 'B1: a marca é do caso separado');
+select is(pg_temp.marcar(2, 'sem_indicio'), 'use_indicio -', 'B2: imagem íntima não tem a saída sem indício');
+select is(pg_temp.a_quem_publicou(1), '-', 'B3: separado, nada sai a quem publicou');
+select ok(pg_temp.marcar(1, 'sem_indicio') like '%sem_indicio%', 'B4: sem indício');
+select ok((select e.decisao = 'retirar' and e.regra_aplicada = 'crianca' and e.decisao_motivo = 'aparece na foto uma criança ou um adolescente'
+             from privado.conteudo_escondido e where e.id = pg_temp.escondido(1))
+          and (select o.resolvido_em is not null from public.ocorrencia o where o.id = pg_temp.oc(1)), 'B5: a foto é retirada, com o motivo aprovado');
+select is(pg_temp.a_quem_publicou(1), '-', 'B6: e quem publicou não recebe nada, nem o "escondemos"');
+select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc(1)), null::jsonb, 'B7: nem quem avisou');
+-- O envio já leu o que estava na fila e arquivou sem mandar nada: o que sair agora tem de ser pedido de novo.
+delete from pgmq.q_email;
+select ok(pg_temp.avisado(1, 'nao_comunicar') like '%solto%', 'B8: decidido não comunicar');
+select is(pg_temp.a_quem_publicou(1), 'retirado', 'B9: sai só o aviso da retirada');
+select ok(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc(1)) ->> 'modelo' = 'denuncia_retirado'
+          and (select count(*) = 1 from pgmq.q_email m where m.message ->> 'tipo' = 'decisao_denuncia' and m.message ->> 'ocorrencia_id' = pg_temp.oc(1)::text), 'B10: também a quem avisou');
+select privado.registrar_email_da_decisao('decisao_conteudo', pg_temp.escondido(1));
+select is(pg_temp.a_quem_publicou(1), '-', 'B11: uma vez só');
+select is(pg_temp.avisado(1, 'nao_comunicar'), 'sem_aviso_esperando -', 'B12: decidido, não se decide de novo');
+
+select pg_temp.marcar(3, 'sem_indicio');
+create function pg_temp.liberar(k int) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.oc(k), 'Liberado pela equipe', pg_temp.id(3), 'sem-retirada')) $$;
+select is(pg_temp.liberar(3), 'caso_com_marca -', 'C0: o "liberar" não solta quem espera a decisão');
+select pg_temp.avisado(3, 'comunicar');
+select ok(pg_temp.marca(3) = 'indicio' and pg_temp.separada(3) and pg_temp.a_quem_publicou(3) = '-', 'C1: comunicar vira indício, e o aviso segue preso');
+select is(pg_temp.marcar(3, 'nao_menor'), 'conteudo_ja_decidido -', 'C2: depois da retirada, só se sobe');
+select is(pg_temp.liberar(3), 'caso_com_marca -', 'C3: nem o caso com indício');
+select ok(pg_temp.separada(3) and pg_temp.a_quem_publicou(3) = '-', 'C4: e nada sai a quem publicou');
+select pg_temp.marcar(5, 'nao_menor');
+select ok(not pg_temp.separada(5) and pg_temp.marca(5) = 'nao_menor', 'D1: não é menor libera o caso');
+
+select pg_temp.agora('2027-02-13 12:00:00');
+select pg_temp.avisar(6, 16, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.avisar(7, 17, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.marcar(6, 'sem_indicio');
+create function pg_temp.codigo(k int) returns text language sql as
+  $$ select 'caso_separado_prazo_' || left(replace(pg_temp.oc(k)::text, '-', ''), 8) $$;
+create function pg_temp.alertas(c text) returns bigint language sql as $$ select count(*) from pgmq.q_email m where m.message ->> 'codigo' = c $$;
+select pg_temp.agora('2027-02-13 23:00:00');
+select privado.vigiar_guarda_menor();
+select is(pg_temp.alertas(pg_temp.codigo(6)), 0::bigint, 'E1: antes de 12 horas, nada');
+select pg_temp.agora('2027-02-14 00:10:00');
+select privado.vigiar_guarda_menor();
+select pg_temp.agora('2027-02-14 03:00:00');
+select privado.vigiar_guarda_menor();
+select is(pg_temp.alertas(pg_temp.codigo(6)), 1::bigint, 'E2: às 12 horas, um');
+select pg_temp.agora('2027-02-14 13:00:00');
+select privado.vigiar_guarda_menor();
+select ok(pg_temp.alertas(pg_temp.codigo(6)) = 2 and pg_temp.a_quem_publicou(6) = '-', 'E3: depois de 24 horas repete, e nada sai sozinho');
+select pg_temp.agora('2027-02-15 00:00:00');
+select privado.vigiar_guarda_menor();
+select is(pg_temp.alertas('caso_separado_sem_marca'), 2::bigint, 'E4: o sem marca, um por dia');
+select ok(not has_function_privilege('authenticated', 'privado.operacao_marcar_menor(uuid, text, text, uuid, text)', 'execute')
+          and not has_function_privilege('authenticated', 'privado.operacao_decidir_aviso_menor(uuid, text, text, uuid)', 'execute'), 'F1: o app não marca');
+
+-- ── G. Comunicado, validado e o fim da guarda ─────────────────────────────────
+select pg_temp.agora('2027-03-01 12:00:00');
+create function pg_temp.comunicado(k int, em date) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_registrar_comunicacao(%L, %L, %L, %L)', pg_temp.oc(k), em, 'Formulário da autoridade', pg_temp.id(3))) $$;
+create function pg_temp.validado(k int, em date) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_registrar_validacao(%L, %L, %L)', pg_temp.oc(k), em, pg_temp.id(3))) $$;
+create function pg_temp.presa(k int) returns boolean language sql as $$ select privado.aviso_sem_conta_guardado(pg_temp.oc(k)) $$;
+-- 3 (já retirada, no comunicar), 6 e 7: indício. 6 valida tarde, 7 nunca.
+select is(pg_temp.comunicado(1, '2027-03-01'), 'sem_indicio_a_comunicar -', 'G1: sem indício não há o que comunicar');
+select is(pg_temp.validado(3, '2027-03-01'), 'sem_comunicacao_a_validar -', 'G2: nem se valida antes de comunicar');
+select pg_temp.avisado(6, 'comunicar');
+select pg_temp.marcar(7, 'indicio');
+delete from privado.alerta_emitido where codigo like 'caso_separado_comunicar_%';
+select privado.vigiar_guarda_menor();
+select is((select count(distinct m.message ->> 'codigo')::int from pgmq.q_email m where m.message ->> 'codigo' like 'caso_separado_comunicar_%'), 3, 'G3: indício sem comunicar avisa a equipe');
+select pg_temp.comunicado(3, '2027-03-01');
+select pg_temp.comunicado(6, '2027-03-01');
+select pg_temp.comunicado(7, '2027-03-01');
+select pg_temp.validado(3, '2027-03-01');
+select is(pg_temp.marcar(7, 'nao_menor'), 'conteudo_ja_decidido -', 'G17: comunicado, a marca não desce');
+select pg_temp.avisar(9, 18, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.marcar(9, 'indicio');
+select pg_temp.comunicado(9, '2027-03-01');
+select ok(pg_temp.validado(9, '2027-03-01') like '%2027-09-01%', 'G4: validado cedo, a guarda vai até 6 meses depois da comunicação');
+select ok((select o.resolvido_em is not null from public.ocorrencia o where o.id = pg_temp.oc(9))
+          and (select e.decisao = 'retirar' from privado.conteudo_escondido e where e.id = pg_temp.escondido(9)), 'G5: o conteúdo é retirado e o caso encerrado');
+select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.escondido(9)), null::jsonb, 'G6: sem avisar ninguém');
+select ok(pg_temp.presa(9) and pg_temp.oc(9) in (select caso from privado.casos_em_apuracao()), 'G7: encerrado, segue guardado');
+-- Quem publicou exclui a conta no meio: o nome e o e-mail vão para a guarda.
+select privado.excluir_conta(pg_temp.id(17));
+select is((select string_agg(g.origem, ',' order by g.origem) from privado.guarda_da_apuracao g where g.origem_id = pg_temp.id(17)),
+          'email,nome', 'G8: nome e e-mail de quem publicou ficam guardados');
+select pg_temp.agora('2027-09-02 12:00:00');
+select ok(not pg_temp.presa(9) and pg_temp.oc(9) not in (select caso from privado.casos_em_apuracao()), 'G9: passado o fim, solta');
+select ok(pg_temp.presa(7), 'G10: sem validação, nunca solta');
+select pg_temp.validado(6, '2027-09-02');
+select ok(pg_temp.presa(6), 'G11: validado tarde, segura o dia da validação');
+select pg_temp.agora('2027-09-03 12:00:00');
+select ok(not pg_temp.presa(6), 'G12: e solta no dia seguinte');
+insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+values ('ocorrencia', pg_temp.oc(9), 'Ofício sintético 1', array['ocorrencia'], pg_temp.id(3));
+select ok(pg_temp.presa(9), 'G13: com ordem de autoridade por cima, segue guardado');
+select pg_temp.agora('2028-04-01 12:00:00');
+select privado.expurgar_avisos_sem_conta();
+select ok((select s.email is null from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(6))
+          and (select s.email is not null from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(7))
+          and (select s.email is not null from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(9)),
+          'G14: a limpeza apaga o que acabou e deixa o sem validação e o com ordem');
+select ok(not has_function_privilege('authenticated', 'privado.operacao_registrar_comunicacao(uuid, date, text, uuid)', 'execute')
+          and not has_function_privilege('authenticated', 'privado.operacao_registrar_validacao(uuid, date, uuid)', 'execute'), 'G15: o app não registra');
+select is(pg_temp.validado(9, '2027-03-02'), 'sem_comunicacao_a_validar -', 'G16: validado não se valida de novo');
+
+-- ── H. A guarda dos registros de quem publicou ────────────────────────────────
+select pg_temp.agora('2028-05-01 12:00:00');
+select privado.vigiar_guarda_menor();
+create function pg_temp.guarda(conta int) returns text language sql as $$
+  select coalesce(string_agg(to_char(g.ate at time zone 'America/Sao_Paulo', 'YYYY-MM-DD'), ',' order by g.id), '-')
+    from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(conta) and g.so_registros
+$$;
+select is(pg_temp.guarda(17), '2029-05-01', 'H1: sem validação, a guarda é renovada');
+select ok((select count(*) = 1 and bool_and(g.referencia = pg_temp.oc(7)::text) from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(17)),
+          'H2: uma só, e a referência é só o protocolo');
+select is(pg_temp.guarda(16), '2027-09-03', 'H3: validado, vai até o fim da guarda do caso');
+select is(pg_temp.guarda(14), '-', 'H4: caso não separado não tem guarda');
+select pg_temp.marcar(2, 'nao_menor');
+select privado.vigiar_guarda_menor();
+select ok((select g.ate <= privado.agora() from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(12) and g.so_registros),
+          'H5: liberado o caso, a guarda acaba');
+-- A marca de uma sessão que acabou: a guarda só de registros não a segura; a pedida por autoridade, sim.
+insert into privado.registro_acesso_guarda (usuario_id, desde, ate, referencia)
+values (pg_temp.id(16), privado.agora() - interval '1 day', privado.agora() + interval '30 days', 'Ofício sintético 2');
+insert into privado.sessoes_verificadas (session_id, usuario_id, verificada_em)
+select pg_temp.id(900 + n), pg_temp.id(n), privado.agora() - interval '1 day' from unnest(array[16, 17]) n;
+select privado.apagar_marcas_de_sessao_encerrada();
+select is((select string_agg(s.usuario_id::text, ',') from privado.sessoes_verificadas s where s.usuario_id in (pg_temp.id(16), pg_temp.id(17))),
+          pg_temp.id(16)::text, 'H6: não segura sessão; a da autoridade segue segurando');
+select ok((select (length(p.prosrc) - length(replace(p.prosrc, 'where not so_registros) g', ''))) / length('where not so_registros) g') = 3
+             from pg_proc p where p.oid = 'privado.limpar_trilha_e_sessoes_auth(integer,integer)'::regprocedure), 'H7: nem a trilha de sessões');
+select ok(not has_function_privilege('authenticated', 'privado.cuidar_guarda_dos_registros()', 'execute'), 'H8: o app não chama');
+
+-- ── I. Os ajustes: o conteúdo inteiro, datas, autor, falha isolada e texto ────
+select pg_temp.agora('2029-06-01 12:00:00');
+create function pg_temp.dois(a int, b int, alvo int, motivo_b text default 'violencia_mulher') returns void language plpgsql as $$ begin
+  perform pg_temp.avisar(a, alvo, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+  perform pg_temp.avisar(b, alvo, jsonb_build_object('motivo', motivo_b, 'parece_menor', 'sim'));
+end $$;
+create function pg_temp.aberta(k int) returns boolean language sql as $$ select resolvido_em is null from public.ocorrencia where id = pg_temp.oc(k) $$;
+create function pg_temp.hoje() returns date language sql as $$ select (privado.agora() at time zone 'America/Sao_Paulo')::date $$;
+-- Item 1: não comunicar não passa por cima do indício de outro caso do mesmo conteúdo.
+select pg_temp.dois(20, 21, 19);
+select is(pg_temp.escondido(21), pg_temp.escondido(20), 'I1: os dois casos são do mesmo conteúdo');
+select pg_temp.marcar(20, 'sem_indicio');
+select pg_temp.marcar(21, 'indicio');
+select is(pg_temp.avisado(20, 'nao_comunicar'), 'outro_caso_no_conteudo -', 'I2: recusa com indício no outro caso');
+select ok(pg_temp.separada(20) and pg_temp.separada(21) and pg_temp.a_quem_publicou(20) = '-', 'I3: e ninguém é avisado');
+-- Item 2: imagem íntima em qualquer caso do conteúdo.
+select pg_temp.dois(22, 23, 20, 'conteudo_intimo');
+select is(pg_temp.marcar(22, 'sem_indicio'), 'use_indicio -', 'I4: o outro caso é de imagem íntima');
+-- Item 4: validar um caso não solta o outro.
+select pg_temp.dois(24, 25, 21);
+select pg_temp.marcar(24, 'indicio');
+select pg_temp.comunicado(24, pg_temp.hoje());
+select ok(pg_temp.validado(24, pg_temp.hoje()) like '%esperando_outro_caso%', 'I5: validado um, o outro caso segura');
+select pg_temp.agora('2030-02-01 12:00:00');
+select ok(pg_temp.presa(24) and pg_temp.presa(25) and pg_temp.aberta(25), 'I6: passados os meses, o conteúdo segue guardado e o outro aberto');
+select pg_temp.marcar(25, 'indicio');
+select pg_temp.comunicado(25, pg_temp.hoje());
+select pg_temp.validado(25, pg_temp.hoje());
+select pg_temp.agora('2030-09-01 12:00:00');
+select ok(not pg_temp.presa(24) and not pg_temp.presa(25), 'I7: com todos no fim, solta');
+-- Item 3: a data da comunicação.
+select pg_temp.avisar(26, 22, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.marcar(26, 'indicio');
+select is(pg_temp.comunicado(26, pg_temp.hoje() - 1), 'campo_invalido em', 'I8: nunca antes do caso');
+select is(pg_temp.comunicado(26, pg_temp.hoje() + 1), 'campo_invalido em', 'I9: nem no futuro');
+select pg_temp.agora('2030-09-20 12:00:00');
+select pg_temp.comunicado(26, pg_temp.hoje());
+select is(pg_temp.comunicado(26, pg_temp.hoje()), 'sem_indicio_a_comunicar -', 'I10: comunica uma vez');
+create function pg_temp.corrigir(k int, em date) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_corrigir_comunicacao(%L, %L, %L, %L, %L)', pg_temp.oc(k), em, 'Formulário da autoridade', 'A data foi digitada errada', pg_temp.id(3))) $$;
+select pg_temp.validado(26, pg_temp.hoje());
+select is(pg_temp.corrigir(26, date '2030-09-05'), pg_temp.corrigir(26, date '2030-09-05'), 'I11: a correção se repete sem erro');
+select ok((select g.comunicado_em = date '2030-09-05' and g.historico @> '[{"corrigido_de": "2030-09-20"}]'
+             from privado.guarda_menor g where g.ocorrencia_id = pg_temp.oc(26))
+          and privado.fim_da_guarda_menor(pg_temp.oc(26)) = date '2031-03-05', 'I12: corrige com histórico, e o fim acompanha');
+-- Itens 5 e 6: o autor do texto de uma vaga, também com a conta excluída.
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'c' || n || '@t1023.invalid', now(), now(), false, false
+  from unnest(array[1027, 1028]) n;
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), 'contratante', 'Contratante Sintética', 'c' || n || '@t1023.invalid', '1990-01-01', '2026-11-13', now()
+  from unnest(array[1027, 1028]) n;
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel, criado_em)
+values (pg_temp.id(1027), pg_temp.id(1070), 'administrador', '2029-01-01'), (pg_temp.id(1028), pg_temp.id(1070), 'administrador', '2029-01-02');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+                         inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+select pg_temp.id(1080 + n), pg_temp.id(1070), (select id from public.funcao where nome = 'garçom'), '2030-10-12 21:00+00', '2030-10-13 02:00+00',
+       'Rua Sintética 1023', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe Sintético', 'urgencia',
+       gen_random_uuid(), pg_temp.id(1027), '2030-09-20 10:00+00', 'publicada' from unnest(array[1, 2, 3]) n;
+create function pg_temp.caso_da_vaga(n int) returns uuid language plpgsql as $$
+declare v uuid := pg_temp.id(2000 + n);
+begin
+  insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, criada_em) values (v, 'denuncia', pg_temp.id(29), pg_temp.id(1070), 'violencia_mulher', privado.agora());
+  insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, parece_menor, separada_em) values (v, 'texto_vaga', pg_temp.id(1080 + n), 'sim', privado.agora());
+  return v;
+end $$;
+create temp table vagas_sep as select pg_temp.caso_da_vaga(1) as caso;
+select is((select d.autor_do_conteudo from privado.denuncia_detalhe d, vagas_sep v where d.ocorrencia_id = v.caso), pg_temp.id(1027), 'I13: o autor é gravado na separação');
+select privado.excluir_conta(pg_temp.id(1027));
+select is((select string_agg(g.origem, ',' order by g.origem) from privado.guarda_da_apuracao g where g.origem_id = pg_temp.id(1027)), 'email,nome',
+          'I14: excluída a conta de quem publicou pela casa, nome e e-mail ficam');
+select privado.vigiar_guarda_menor();
+select ok((select count(*) = 1 from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(1027) and g.so_registros)
+          and (select count(*) = 0 from privado.registro_acesso_guarda g where g.usuario_id = pg_temp.id(1028) and g.so_registros),
+          'I15: a guarda é de quem publicou, e não de outro administrador');
+select pg_temp.caso_da_vaga(2);
+select is((select d.autor_do_conteudo from privado.denuncia_detalhe d where d.ocorrencia_id = pg_temp.id(2002)), pg_temp.id(1027), 'I16: conta já excluída continua sendo a autora');
+-- Item 8 e a marca que solta só com todos olhados.
+select pg_temp.avisar(30, 23, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select is(pg_temp.liberar(30), 'marque_antes -', 'I17: separado sem marca, o "liberar" não solta');
+select pg_temp.dois(32, 33, 24);
+select ok(pg_temp.marcar(32, 'nao_menor') like '%esperando_outro_caso%' and pg_temp.separada(32), 'I18: não é menor num caso espera o outro');
+select pg_temp.marcar(33, 'nao_menor');
+select ok(not pg_temp.separada(32) and not pg_temp.separada(33), 'I19: olhados os dois, solta');
+-- Item 9: baixar o indício avisa a equipe.
+select pg_temp.avisar(31, 26, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.marcar(31, 'indicio');
+select is(pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L, %L)', pg_temp.oc(31), 'nao_menor', 'curto', pg_temp.id(3))), 'justificativa_insuficiente -', 'I20: só com motivo');
+select pg_temp.marcar(31, 'nao_menor');
+select is((select count(*)::int from pgmq.q_email m where m.message ->> 'codigo' = 'caso_separado_baixado_' || left(replace(pg_temp.oc(31)::text, '-', ''), 8)), 1,
+          'I21: a equipe é avisada');
+-- Item 12: texto, com o motivo aprovado escolhido.
+update public.profissional set apresentacao = 'Texto sintético de apresentação' where usuario_id = pg_temp.id(25);
+select pg_temp.avisar(34, 25, '{"motivo":"violencia_mulher","parece_menor":"sim","conteudo":"texto_perfil"}');
+select is(pg_temp.marcar(34, 'sem_indicio', 'foto'), 'campo_invalido aviso', 'I22: o motivo da foto não vale para texto');
+select ok(pg_temp.marcar(34, 'sem_indicio', 'trabalho') like '%sem_indicio%', 'I23: texto tem a saída sem indício');
+select pg_temp.avisado(34, 'nao_comunicar');
+select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.escondido(34)) ->> 'motivo', 'o texto fala de uma pessoa com menos de 18 anos trabalhando',
+          'I24: o e-mail leva o motivo aprovado');
+-- A marca tem de valer para cada caso separado do conteúdo, e para a separação de agora.
+select pg_temp.dois(35, 36, 27);
+select ok(pg_temp.marcar(35, 'nao_menor') like '%esperando_outro_caso%', 'I28: marcado um, falta o outro');
+select is(pg_temp.liberar(35), 'marque_antes -', 'I29: e o "liberar" não passa por cima do caso sem marca');
+select pg_temp.marcar(36, 'nao_menor');
+select ok(not pg_temp.separada(35) and not pg_temp.separada(36), 'I30: olhados os dois, solta');
+-- O relógio deste trecho já está em 2030: separa depois da marca.
+select pg_temp.agora('2030-12-01 12:00:00');
+select privado.operacao_separar_denuncia(pg_temp.oc(35), 'Nova suspeita, caso sintético', pg_temp.id(3), true);
+select is(pg_temp.liberar(35), 'marque_antes -', 'I31: separado de novo, a marca antiga não vale');
+-- Retirada ligada ao caso: "não é menor" não solta sozinho, porque falta a regra, e o "liberar" com ela solta.
+create temp table v3 as select pg_temp.caso_da_vaga(3) as caso;
+select privado.operacao_separar_denuncia((select caso from v3), 'Separado pela equipe, caso sintético', pg_temp.id(3), true);
+select privado.operacao_moderar_conteudo(pg_temp.id(1083), 'ocultar', 'Teste sintético', pg_temp.id(3));
+select ok(pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L, %L)', (select caso from v3), 'nao_menor', 'Olhado pela equipe', pg_temp.id(3)))
+          like '%falta_liberar_com_regra%', 'I32: com retirada ligada, a marca fica e falta a regra');
+select ok(pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', (select caso from v3), 'Liberado pela equipe', pg_temp.id(3), 'ofensa'))
+          like '%"separada": false%', 'I33: e o "liberar" com a regra solta');
+
+-- Item 7: a falha da guarda não derruba os outros alertas.
+delete from privado.alerta_emitido where codigo = 'caso_separado_guarda_falhou';
+create or replace function privado.cuidar_guarda_dos_registros() returns integer language plpgsql as $f$ begin raise exception 'falha de teste'; end $f$;
+select lives_ok('select privado.vigiar_guarda_menor()', 'I25: a falha na guarda não derruba a vigilância');
+select ok(exists (select 1 from pgmq.q_email m where m.message ->> 'codigo' = 'caso_separado_guarda_falhou'), 'I26: e a equipe é avisada');
+create or replace function privado.vigiar_guarda_menor() returns integer language plpgsql as $f$ begin raise exception 'falha de teste'; end $f$;
+select lives_ok('select privado.verificar_saude()', 'I27: nem os outros alertas do sistema');
+
+select * from finish();
+rollback;
