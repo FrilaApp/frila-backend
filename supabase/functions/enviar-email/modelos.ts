@@ -673,8 +673,8 @@ export function alertaParaEquipe(
       `Código: ${codigo}`,
       ...(linhaValor ? [linhaValor] : []),
       ...(/^caso_separado_[0-9a-f]{8}$/.test(codigo) ? [ROTEIRO_PROPRIO] : []),
-      ...(codigo.startsWith("caso_separado_prazo_") && typeof detalhes.prazo === "string" && /^\d\d\/\d\d \d\d:\d\d$/.test(detalhes.prazo)
-        ? [`Caso separado esperando decisão. Prazo: ${detalhes.prazo}.`]
+      ...(/^caso_separado_(prazo|comunicar)_/.test(codigo) && typeof detalhes.prazo === "string" && /^\d\d\/\d\d \d\d:\d\d$/.test(detalhes.prazo)
+        ? [`Caso separado esperando ${codigo.includes("_comunicar_") ? "comunicação" : "decisão"}. Prazo: ${detalhes.prazo}.`]
         : []),
       ...(codigo === "caso_separado_sem_marca" ? ["Há caso separado sem marca. Uma pessoa precisa olhar."] : []),
       ...(/^aviso_um_perfil_[0-9a-f]{8}$/.test(codigo) ? [UM_PERFIL] : []),
