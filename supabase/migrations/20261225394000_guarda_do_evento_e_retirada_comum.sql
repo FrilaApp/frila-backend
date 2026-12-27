@@ -93,7 +93,8 @@ begin
      'and privado.retirada_urgente(e.id) and not privado.conteudo_validado(e.id)',
      'and (privado.retirada_urgente(e.id) or privado.contestacao_pendente(e.id)) and not privado.conteudo_validado(e.id)'),
     ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)', 1,
-     $a$case when v_acao = 'respondida' and privado.retirada_urgente(v_e.id)$a$, $b$case when v_acao = 'respondida'$b$),
+     $a$case when v_acao = 'respondida' and privado.retirada_urgente(v_e.id)$a$,
+     $b$case when v_acao = 'respondida' and v_e.decisao = 'retirar'$b$),
     ('privado.aviso_do_original(uuid)', 1,
      'and privado.retirada_urgente(e.id) and privado.original_existe(e.id)', 'and privado.original_existe(e.id)'),
     -- O turno segura o endereço só sem ninguém ter apontado problema nele.
