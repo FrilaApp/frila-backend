@@ -70,6 +70,8 @@
 #      separação primeiro, b: o aceite primeiro), dez rodadas: nenhum 40P01, a chamada aceita e o recado fora do ar.
 #  32. Seis denúncias ao mesmo tempo em vagas diferentes de uma escala de dez, todas cópias umas das outras, soltas juntas
 #      por uma terceira conexão: nenhum 40P01, as dez fora do ar e um registro por texto guardado.
+#  34. Duas denúncias ao mesmo tempo em vagas do mesmo evento, com o mesmo endereço e textos diferentes, soltas juntas por uma
+#      terceira conexão: nenhum 40P01, e as três vagas do endereço ficam sem ele.
 #  33. Separar a denúncia de uma vaga espera também a republicação dela com o mesmo texto: com uma terceira conexão
 #      segurando a republicação, separar não termina.
 #
@@ -2158,5 +2160,53 @@ soltar "$n-%"; wait
 psql >/dev/null <<SQL
 delete from privado.denuncia_detalhe where ocorrencia_id = '$oc_a';
 SQL
+
+# ── 34. Duas denúncias em vagas irmãs de textos diferentes ────────────────────
+echo "▸ 34. duas denúncias ao mesmo tempo em vagas do mesmo endereço e textos diferentes"
+erros=0
+for i in $(seq 1 "$RODADAS"); do
+  m=$((760 + i))
+  montar_mundo "$m"
+  casa=$(id "$m" 1); p1=$(id "$m" 2); estab=$(id "$m" 10); evento=$(id "$m" 30)
+  v1=$(id "$m" 40); v2=$(id "$m" 41); v3=$(id "$m" 42); oc2=$(id "$m" 51); oc3=$(id "$m" 52)
+  psql >/dev/null <<SQL
+insert into public.evento (id, estabelecimento_id, nome, data, local, chave, vagas)
+values ('$evento', '$estab', 'Evento Sintético', current_date + 5, 'CLN 201', gen_random_uuid(), array['$v1'::uuid, '$v2'::uuid, '$v3'::uuid]);
+insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+  posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select x.id::uuid, '$estab', '$evento', (select id from public.funcao where nome = 'garçom'), now() + interval '5 days',
+       now() + interval '5 days 5 hours', 'CLN 201', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false,
+       'Maitre', x.obs, 'urgencia', 'publicada', gen_random_uuid(), '$casa', now()
+  from (values ('$v1', 'Texto sintético um'), ('$v2', 'Texto sintético dois'), ('$v3', 'Texto sintético três')) x (id, obs);
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato)
+values ('$oc2', 'denuncia', '$p1', '$estab', 'outro', 'Relato sintético'), ('$oc3', 'denuncia', '$p1', '$estab', 'outro', 'Relato sintético');
+insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id, conteudo) values ('$oc2', '$v2', 'texto_vaga'), ('$oc3', '$v3', 'texto_vaga');
+SQL
+  n="cc-$RUN-$m"
+  segurar "$n-x" "select 1 from public.vaga where id = '$v1' for update"
+  aguardar "$n-x" segurando || { falhou "34 rodada $i: não segurei a vaga"; soltar "$n-%"; wait; erros=$((erros + 1)); continue; }
+  lado_nomeado "$n-0" "" "select privado.esconder_conteudo('$oc2')"
+  lado_nomeado "$n-1" "" "select privado.esconder_conteudo('$oc3')"
+  parou=
+  for k in 0 1; do aguardar "$n-$k" travado || parou=$k; done
+  soltar "$n-x"
+  wait
+  respostas=$(for k in 0 1; do resultado "$TMP/$n-$k"; done | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+  fim=$(psql -c "select count(*) from public.vaga where evento_id = '$evento' and local = 'Texto não disponível';")
+  [ -z "$parou" ] && [ "$respostas" = " 2 ok;" ] && [ "$fim" = "3" ] \
+    || { falhou "34 rodada $i: respostas '$respostas', vagas sem endereço '$fim', parada '${parou:-não}'"; erros=$((erros + 1)); }
+  psql >/dev/null <<SQL
+delete from pgmq.q_email where message ->> 'escondido_id' in (select e.id::text from privado.conteudo_escondido e where e.referencia in ('$v1', '$v2', '$v3'));
+delete from privado.conteudo_escondido where referencia in ('$v1', '$v2', '$v3');
+delete from privado.denuncia_detalhe where ocorrencia_id in ('$oc2', '$oc3');
+delete from privado.texto_da_vaga_ocultado where vaga_id in ('$v1', '$v2', '$v3');
+delete from privado.endereco_da_vaga_ocultado where vaga_id in ('$v1', '$v2', '$v3');
+set session_replication_role = 'replica';
+delete from public.ocorrencia where id in ('$oc2', '$oc3');
+delete from public.vaga where evento_id = '$evento';
+delete from public.evento where id = '$evento';
+SQL
+done
+[ "$erros" = 0 ] && ok "em $RODADAS de $RODADAS rodadas, as duas denúncias terminam sem 40P01 e as três vagas ficam sem o endereço"
 
 exit "$falha"

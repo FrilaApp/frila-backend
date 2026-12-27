@@ -2,7 +2,9 @@
 --   * A equipe marca "há contestação em análise" (foto, texto e endereço), com motivo, por 30 dias, renovável.
 --   * Vencida, não apaga sozinha: avisa a equipe todo dia, até renovar ou marcar "respondida".
 --   * Respondida e mantida a retirada, vale o prazo de sempre.
---   * Sete dias antes de todo apagamento, um aviso pergunta se há contestação sem resposta no e-mail.
+--   * Sete dias antes de todo apagamento, um aviso pergunta se há contestação sem resposta no e-mail. Sem o aviso há 7 dias, não
+--     se apaga: o que já venceu recebe o aviso antes de sair.
+--   * Depois de apagado, não se marca mais.
 --   * Caso de criança ou adolescente segue a regra dele: não se marca, e o conteúdo validado não é segurado por aqui.
 --
 -- Volta: supabase/operacao/voltar-contestacao-segura-o-apagamento.sql.
@@ -29,6 +31,25 @@ alter table privado.equipe_registro
   add constraint equipe_registro_acao
   check (acao in ('abrir', 'assumir', 'mostrar_quem_denunciou', 'ver_foto', 'contestacao', 'contestacao_respondida')) not valid;
 alter table privado.equipe_registro validate constraint equipe_registro_acao;
+
+alter table privado.conteudo_escondido
+  add column if not exists aviso_de_apagamento_em timestamptz,
+  add column if not exists apagado_em             timestamptz;
+
+create function privado.apagamento_avisado(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.conteudo_escondido e
+                  where e.id = p_escondido and e.aviso_de_apagamento_em <= privado.agora() - interval '7 days')
+$$;
+
+create function privado.conteudo_ja_apagado(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.conteudo_escondido e
+                  where e.id = p_escondido and (e.apagado_em is not null
+                        or e.conteudo = 'foto_perfil' and not exists (
+                             select 1 from privado.midia m where m.id = e.referencia and m.estado <> 'expurgada'
+                                and (m.estado <> 'removida' or privado.foto_presa_a_caso(m.id)))))
+$$;
 
 create function privado.contestacao_pendente(p_escondido uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
@@ -61,6 +82,9 @@ begin
   end if;
 
   if v_acao = 'em_analise' then
+    if privado.conteudo_ja_apagado(v_e.id) then
+      perform public.erro(409, 'conteudo_apagado');
+    end if;
     if privado.conteudo_separado(v_e.id)
        or exists (select 1 from privado.denuncia_detalhe d join privado.guarda_menor g on g.ocorrencia_id = d.ocorrencia_id
                    where d.escondido_id = v_e.id and g.marca in ('indicio', 'sem_indicio')) then
@@ -86,7 +110,8 @@ begin
 
   return jsonb_strip_nulls(jsonb_build_object('ocorrencia_id', v_id, 'acao', v_acao, 'em_analise_ate', v_ate,
            'apaga_a_partir_de', case when v_acao = 'respondida' and privado.retirada_urgente(v_e.id)
-                                     then greatest(v_e.decidido_em + interval '6 months', privado.agora()) end));
+                                     then greatest(v_e.decidido_em + interval '6 months', privado.agora(),
+                                                  coalesce(v_e.aviso_de_apagamento_em, privado.agora()) + interval '7 days') end));
 end $$;
 
 -- A contestação vencida avisa todo dia; o apagamento que chega avisa uma vez, 7 dias antes.
@@ -109,24 +134,28 @@ begin
     end if;
   end loop;
 
+  -- Sem limite para trás: o que já venceu sem aviso é avisado agora, e só sai 7 dias depois.
   for v_c in
-    select 'apagamento_em_7_dias_' || left(replace(coalesce(p.id, e.id)::text, '-', ''), 8) as codigo
+    select e.id, 'apagamento_em_7_dias_' || left(replace(coalesce(p.id, e.id)::text, '-', ''), 8) as codigo
       from privado.conteudo_escondido e
       left join lateral (select d.ocorrencia_id as id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
                           where d.escondido_id = e.id order by o.criada_em, o.id limit 1) p on true
-     where e.decisao = 'retirar' and e.devolvido_em is null
-       and e.decidido_em <= v_agora - interval '6 months' + interval '7 days' and e.decidido_em > v_agora - interval '6 months'
+     where e.decisao = 'retirar' and e.devolvido_em is null and e.aviso_de_apagamento_em is null and e.apagado_em is null
+       and e.decidido_em <= v_agora - interval '6 months' + interval '7 days'
        and privado.retirada_urgente(e.id)
+     for no key update of e skip locked
   loop
-    if not exists (select 1 from privado.alerta_emitido a where a.codigo = v_c.codigo) then
-      v_total := v_total + privado.emitir_alerta(v_c.codigo, jsonb_build_object('valor', 1))::int;
+    if privado.emitir_alerta(v_c.codigo, jsonb_build_object('valor', 1)) then
+      update privado.conteudo_escondido e set aviso_de_apagamento_em = v_agora where e.id = v_c.id;
+      v_total := v_total + 1;
     end if;
   end loop;
   return v_total;
 end $$;
 
 revoke execute on function privado.contestacao_pendente(uuid), privado.operacao_marcar_contestacao(uuid, text, text, uuid),
-  privado.vigiar_contestacoes() from public, anon, authenticated;
+  privado.vigiar_contestacoes(), privado.apagamento_avisado(uuid),
+  privado.conteudo_ja_apagado(uuid) from public, anon, authenticated;
 
 do $ajustes$
 declare
@@ -140,7 +169,21 @@ begin
     -- A foto segue presa enquanto a contestação estiver aberta, mesmo passado o prazo.
     ('privado.foto_guardada_por_decisao(uuid)',
      $a$e.decidido_em > privado.agora() - interval '6 months'$a$,
-     $b$(e.decidido_em > privado.agora() - interval '6 months' or privado.contestacao_pendente(e.id))$b$),
+     $b$(e.decidido_em > privado.agora() - interval '6 months' or privado.contestacao_pendente(e.id)
+            or not privado.apagamento_avisado(e.id))$b$),
+    -- Sem o aviso há 7 dias, não se apaga. O conteúdo validado segue a regra própria.
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'or privado.retirada_ainda_presa(e.id);',
+     E'or privado.retirada_ainda_presa(e.id)\n      or not (privado.conteudo_validado(e.id) or privado.apagamento_avisado(e.id));'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'perform privado.pedir_expurgo_da_foto(e.referencia);',
+     E'perform privado.pedir_expurgo_da_foto(e.referencia);\n        update privado.conteudo_escondido c set apagado_em = coalesce(c.apagado_em, privado.agora()) where c.id = e.id;'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'if found or v_linhas > 0 then',
+     E'if found or v_linhas > 0 then\n      update privado.conteudo_escondido c set apagado_em = coalesce(c.apagado_em, privado.agora()) where c.id = e.id;'),
+    ('privado.retirada_vencida(uuid)',
+     'and not privado.retirada_ainda_presa(e.id))',
+     E'and not privado.retirada_ainda_presa(e.id)\n       and (privado.conteudo_validado(e.id) or privado.apagamento_avisado(e.id)))'),
     ('privado.verificar_saude()',
      'privado.conferir_original_apagado() + privado.vigiar_ordens()',
      'privado.conferir_original_apagado() + privado.vigiar_ordens() + privado.vigiar_contestacoes()')

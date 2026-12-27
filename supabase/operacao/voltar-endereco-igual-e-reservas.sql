@@ -71,6 +71,16 @@ begin
      $a$'locais', nullif(coalesce(e.original -> 'locais', '[]') || v_locais, '[]'),$a$,
      $b$'locais', nullif(coalesce(e.original -> 'locais', '[]') || v_locais, '[]'),
                 'enderecos', nullif(coalesce(e.original -> 'enderecos', '[]') || v_enderecos, '[]'),$b$),
+    -- A primeira trava de quem esconde, decide ou devolve texto de vaga pega as do mesmo evento ou origem, em ordem de id.
+    ('privado.esconder_conteudo(uuid)',
+     'perform 1 from public.vaga v where v.id in (select privado.vagas_do_mesmo_texto(v_ref)) order by v.id for no key update;',
+     'perform 1 from public.vaga v where v.id in (select privado.vagas_da_mesma_origem(v_ref)) order by v.id for no key update;'),
+    ('privado.travar_conteudo(text,uuid)',
+     'perform 1 from public.vaga v where v.id = p_referencia for no key update;',
+     'perform 1 from public.vaga v where v.id in (select privado.vagas_da_mesma_origem(p_referencia)) order by v.id for no key update;'),
+    ('privado.travar_vagas_da_denuncia(uuid)',
+     'cross join lateral privado.vagas_da_denuncia(x.oc) g (vaga))',
+     'cross join lateral privado.vagas_da_denuncia(x.oc) d (vaga) cross join lateral privado.vagas_da_mesma_origem(d.vaga) g (vaga))'),
     -- Devolver: o apagado recusa; o endereço sozinho volta se ninguém mais o segura.
     ('privado.devolver_texto_das_vagas(uuid,uuid,jsonb)',
      $a$  v_vagas := array(select p_vaga where p_original ? 'texto'$a$,
@@ -98,6 +108,21 @@ begin
     ('privado.conteudo_validado(uuid)',
      'where d.escondido_id = p_escondido and o.resolvido_em is null)',
      E'where d.escondido_id = p_escondido and o.resolvido_em is null)\n     and not privado.pendencia_no_registro(p_escondido)'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'where t.vaga_id in (select privado.vagas_do_registro(e.id)) and t.local is not null',
+     'where t.vaga_id in (select privado.vagas_do_registro(e.id)) and t.local is not null and not privado.dado_segurado_por_outro(t.vaga_id, e.id, false)'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'local = case when v_fica and privado.turno_no_prazo(t.vaga_id) then t.local end',
+     'local = case when v_fica and privado.turno_no_prazo(t.vaga_id) or privado.dado_segurado_por_outro(t.vaga_id, e.id, false) then t.local end'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'ponto = case when v_fica then t.ponto end',
+     'ponto = case when v_fica or privado.dado_segurado_por_outro(t.vaga_id, e.id, false) then t.ponto end'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'set responsavel_local = c_texto, traje = null, observacoes = null,',
+     E'set responsavel_local = case when privado.dado_segurado_por_outro(t.vaga_id, e.id, true) then t.responsavel_local else c_texto end,\n           traje = case when privado.dado_segurado_por_outro(t.vaga_id, e.id, true) then t.traje end,\n           observacoes = case when privado.dado_segurado_por_outro(t.vaga_id, e.id, true) then t.observacoes end,'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     E'where t.vaga_id in (select privado.vagas_do_registro(e.id))\n       and (t.responsavel_local',
+     E'where t.vaga_id in (select privado.vagas_do_texto(e.id))\n       and not (privado.dado_segurado_por_outro(t.vaga_id, e.id, true) and privado.dado_segurado_por_outro(t.vaga_id, e.id, false))\n       and (t.responsavel_local'),
     ('privado.apagar_conteudo_retirado_vencido()',
      'get diagnostics v_linhas = row_count;',
      E'get diagnostics v_linhas = row_count;\n    v_saiu := v_saiu + privado.apagar_enderecos(e.id, v_fica);'),
@@ -203,7 +228,8 @@ drop function privado.enderecos_do_arquivo(uuid, jsonb), privado.ponto_segue_a_o
   privado.turnos_no_endereco(uuid), privado.apagar_enderecos(uuid, boolean), privado.devolver_enderecos(uuid, jsonb, uuid[]),
   privado.juntar_endereco_ao_texto(uuid[]), privado.esconder_enderecos(uuid), privado.vagas_so_do_mesmo_endereco(uuid),
   privado.registros_que_alcancam(uuid[]), privado.endereco_comparavel(text), privado.vagas_derivadas(uuid[]),
-  privado.vagas_de_origem(uuid), privado.vagas_listadas(jsonb);
+  privado.vagas_de_origem(uuid), privado.vagas_listadas(jsonb), privado.vagas_do_texto(uuid), privado.retirada_vencida(uuid),
+  privado.dado_segurado_por_outro(uuid, uuid, boolean);
 drop table privado.endereco_da_vaga_ocultado;
 
 -- O ponto volta a seguir a regra de antes.

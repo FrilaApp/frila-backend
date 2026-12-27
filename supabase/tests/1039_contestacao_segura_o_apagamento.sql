@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1039';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(22);
+select plan(27);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10390000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -17,14 +17,14 @@ select pg_temp.agora('2027-01-11 12:00:00');
 -- 1 é da casa, 3 é da equipe; 12 é denunciado (a foto); 21 a 24 denunciam, um por caso.
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1039.invalid', now(), now(), false, false
-  from unnest(array[1, 3, 12, 21, 22, 23, 24]) n;
+  from unnest(array[1, 3, 12, 21, 22, 23, 24, 25]) n;
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Conta Sintética',
        'p' || n || '@t1039.invalid', '+55619990039' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now()
-  from unnest(array[1, 3, 12, 21, 22, 23, 24]) n;
+  from unnest(array[1, 3, 12, 21, 22, 23, 24, 25]) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[12, 21, 22, 23, 24]) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[12, 21, 22, 23, 24, 25]) n;
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
 values (pg_temp.id(21), 'Casa Sintética 1039', '99999999999900', 'food_service', 'Rua Sintética 1039', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador');
@@ -33,7 +33,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.id(v), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), '2027-01-12 21:00+00', '2027-01-13 02:00+00',
        'Rua Sintética 1039, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false, 'Recebe Sintético',
        'Texto sintético ' || v, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
-  from unnest(array[31, 32, 33]) v;
+  from unnest(array[31, 32, 33, 34]) v;
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 values (pg_temp.id(50), pg_temp.id(12), 'profissional', 'foto_perfil', 'perfil/1039.jpg', 'image/jpeg', 1000, 'aprovada');
 
@@ -73,6 +73,24 @@ create function pg_temp.alerta(prefixo text, k text) returns boolean language sq
   $$ select exists (select 1 from privado.alerta_emitido where codigo = prefixo || left(replace(pg_temp.oc(k)::text, '-', ''), 8)) $$;
 create function pg_temp.texto() returns text language sql as
   $$ select observacoes from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(31) $$;
+
+-- ── 0. O que já venceu sem aviso ─────────────────────────────────────────────
+savepoint vencido;
+create temp table v as select pg_temp.denuncia(25, 'estabelecimento', 21, 'texto_vaga', 34) as oc;
+select privado.aplicar_decisao((select oc from v), 'retirar', 'O conteúdo não segue as regras', pg_temp.id(3), '{}', false, 'ofensa');
+update privado.conteudo_escondido set decidido_em = privado.agora() - interval '7 months' where referencia = pg_temp.id(34);
+create function pg_temp.v() returns text language sql as $$ select observacoes from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(34) $$;
+select privado.apagar_conteudo_retirado_vencido();
+select is(pg_temp.v(), 'Texto sintético 34', 'V1: vencido e sem aviso, não se apaga');
+select privado.vigiar_contestacoes();
+select ok(exists (select 1 from privado.alerta_emitido where codigo = 'apagamento_em_7_dias_' || left(replace((select oc from v)::text, '-', ''), 8)),
+  'V2: o que já venceu recebe o aviso');
+select privado.apagar_conteudo_retirado_vencido();
+select is(pg_temp.v(), 'Texto sintético 34', 'V3: e não sai no mesmo dia');
+select pg_temp.agora('2027-01-18 12:00:00');
+select privado.apagar_conteudo_retirado_vencido();
+select is(pg_temp.v(), null::text, 'V4: sai 7 dias depois do aviso');
+rollback to savepoint vencido;
 
 -- ── A. Marcar ────────────────────────────────────────────────────────────────
 select is((pg_temp.marca('texto', 'em_analise') ->> 'em_analise_ate')::timestamptz, '2027-02-10 12:00+00'::timestamptz,
@@ -118,6 +136,7 @@ select privado.apagar_conteudo_retirado_vencido();
 select is(pg_temp.texto(), null::text, 'D4: e o texto sai');
 select ok(privado.foto_presa_a_caso(pg_temp.id(50)), 'D5: a foto, sem resposta, segue presa');
 select throws_like($$ select pg_temp.marca('texto', 'respondida') $$, '%sem_contestacao_aberta%', 'D6: responder duas vezes é recusado');
+select throws_like($$ select pg_temp.marca('texto', 'em_analise') $$, '%conteudo_apagado%', 'D7: depois de apagado não se marca mais');
 
 -- ── E. Registro, rotina e permissões ─────────────────────────────────────────
 select is((select string_agg(acao || ' ' || n, ', ' order by acao) from (select acao, count(*) as n from privado.equipe_registro
