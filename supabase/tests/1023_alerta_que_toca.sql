@@ -33,7 +33,7 @@ select pg_temp.oc(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), m, 'Relato que 
                (203, 'assedio', null, null), (204, 'assedio', null, null),
                (205, 'conteudo_intimo', privado.agora(), 'Caso sintético decidido'), (206, 'conteudo_intimo', null, null)) v (n, m, r, t);
 insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, separada_em)
-values (pg_temp.oc(201), 'nenhum', null), (pg_temp.oc(202), 'foto_perfil', null), (pg_temp.oc(203), 'nenhum', privado.agora()),
+values (pg_temp.oc(201), 'nenhum', null), (pg_temp.oc(202), 'nome', null), (pg_temp.oc(203), 'nenhum', privado.agora()),
        (pg_temp.oc(204), 'nenhum', null), (pg_temp.oc(205), 'nenhum', null), (pg_temp.oc(206), 'nenhum', privado.agora());
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal)
 values (pg_temp.oc(206), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético');
@@ -117,6 +117,8 @@ begin
   perform privado.tocar();
   insert into net._http_response (id, status_code) select pedido, status from privado.toque;
 end $$;
+-- O último toque teve resposta boa: sem ela, contaria como falha.
+insert into net._http_response (id, status_code) select pedido, 200 from privado.toque where pedido is not null;
 select pg_temp.responde(500, '2027-02-11 13:20:00');
 select pg_temp.responde(500, '2027-02-11 13:30:00');
 select pg_temp.responde(500, '2027-02-11 13:40:00');
