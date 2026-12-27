@@ -237,12 +237,11 @@ begin
   if v_menor = 'sim' then
     perform privado.avisar_caso_separado(v_id);
   end if;
-  perform pgmq.send('email', jsonb_build_object('tipo', 'denuncia', 'ocorrencia_id', v_id));
-
   v_esconde := v_achados = 1
     and (v_conteudo in ('foto_perfil', 'nome')
          or (v_conteudo = 'texto_perfil' and v_usuario is not null)
          or (v_conteudo = 'texto_vaga' and v_vaga is not null));
+  perform pgmq.send('email', jsonb_build_object('tipo', 'denuncia', 'ocorrencia_id', v_id));
   if v_esconde and (select c.ligada from privado.denuncia_urgente_chave c where c.unica) then
     v_fez := privado.esconder_pela_denuncia(v_id);
   end if;
