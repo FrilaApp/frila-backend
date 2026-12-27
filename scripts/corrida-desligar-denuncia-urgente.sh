@@ -12,6 +12,7 @@ psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERR
 um() { psql -c "$1" </dev/null; }
 falhas=0
 certo() { if [ "$2" = "$3" ]; then echo "✓ $1"; else echo "✗ $1: $2 (queria $3)" >&2; falhas=$((falhas + 1)); fi; }
+AMBIENTE=$(um "select count(*) from privado.ambiente")
 antes=$(um "select ligada from privado.denuncia_urgente_chave") || { echo "sem banco local em $DB" >&2; exit 2; }
 MIDIA=$(um "select gen_random_uuid()")
 limpar() {
@@ -23,6 +24,7 @@ delete from public.usuario where id = '$MIDIA';
 delete from privado.falha_execucao where origem = 'condicoes_da_denuncia';
 update privado.denuncia_urgente_chave set ligada = '$antes', limpeza_pedida_em = null;
 SQL
+  [ "$AMBIENTE" = 1 ] || um "delete from privado.ambiente" >/dev/null
 }
 trap limpar EXIT
 ligada() { um "select ligada from privado.denuncia_urgente_chave"; }
@@ -38,8 +40,8 @@ certo "a limpeza espera por ela, e o pedido fica" "$(um 'select privado.limpar_d
 wait
 
 # A conferência é trocada e devolvida na mesma transação: aqui interessa a ordem das travas de quem liga.
-ligar() {
-  psql 2>&1 <<'SQL'
+ligar() { # [comando antes]
+  { echo "${1:-}"; cat <<'SQL'; } | psql 2>&1
 begin;
 set local lock_timeout = '10s';
 do $ligar$
@@ -53,13 +55,23 @@ commit;
 SQL
 }
 SAIDA=$(mktemp)
-preparar; publicar 4
-ligar > "$SAIDA" & sleep 0.7
-certo "quem espera para ligar está mesmo na fila" "$(um "select count(*) from pg_locks where locktype = 'advisory' and not granted")" 1
-saida=$(desligar 1s)
-certo "com uma publicação em curso e outro esperando para ligar, desliga na hora" "$saida,$(ligada)" "f,f"
-wait
-certo "quem esperava para ligar é recusado, e a chave continua desligada" "$(grep -c chave_mudou "$SAIDA"),$(ligada)" "1,f"
+um "insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do nothing" >/dev/null
+FIXO="set frila.agora = '2027-03-01 12:00:00+00';"
+COMANDO="select privado.mudar_denuncia_urgente(false, 'corrida de desligar')"
+DIRETO="update privado.denuncia_urgente_chave set ligada = false, mudada_em = privado.agora(), limpeza_pedida_em = privado.agora() where unica returning ligada"
+no_meio() { # <nome> <relógio> <como desliga>
+  um "$2 update privado.denuncia_urgente_chave set ligada = true, mudada_em = privado.agora(), limpeza_pedida_em = null" >/dev/null
+  publicar 4
+  ligar "$2" > "$SAIDA" & sleep 0.7
+  certo "$1: quem espera para ligar está na fila" "$(um "select count(*) from pg_locks where locktype = 'advisory' and not granted")" 1
+  certo "$1: com alguém publicando e outro esperando para ligar, desliga na hora" "$(um "$2 set statement_timeout = '1s'; $3" 2>&1),$(ligada)" "f,f"
+  wait
+  certo "$1: quem esperava é recusado, a chave fica desligada e o pedido de limpeza também fica" \
+    "$(grep -c chave_mudou "$SAIDA"),$(um 'select ligada, limpeza_pedida_em is not null from privado.denuncia_urgente_chave')" "1,f|t"
+}
+no_meio "relógio andando" "" "$COMANDO"
+no_meio "relógio parado" "$FIXO" "$COMANDO"
+no_meio "relógio parado, saída de emergência" "$FIXO" "$DIRETO"
 publicar 1.5; ligar > "$SAIDA"
 certo "sem ninguém desligar no meio, quem esperou liga" "$(grep -c ERROR "$SAIDA"),$(ligada)" "0,t"
 wait; rm -f "$SAIDA"

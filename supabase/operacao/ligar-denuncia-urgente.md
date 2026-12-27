@@ -37,7 +37,7 @@ O servidor não enxerga se a `notificar-conteudo` e a web estão publicadas: con
 3. Rode a leitura de cima. Ela tem de voltar vazia.
 4. `select privado.mudar_denuncia_urgente(true, '<motivo, de 5 a 200 letras, sem dado pessoal>');`
 
-Ligar espera quem está publicando. Se responder `chave_mudou`, alguém ligou ou desligou nesse meio-tempo, e vale o que essa pessoa fez: confira com ela e, se ainda for o caso, rode de novo.
+Ligar espera quem está publicando. Se responder `chave_mudou`, a chave foi gravada nesse meio-tempo, e vale o que está lá: alguém ligou ou desligou, também pela saída de emergência, ou a limpeza rodou. Confira e, se ainda for o caso, rode de novo.
 
 A resposta da `moderar-midia` vale 1 hora, e a da `enviar-email`, 24. Se o roteiro demorar, repita o passo 2.
 

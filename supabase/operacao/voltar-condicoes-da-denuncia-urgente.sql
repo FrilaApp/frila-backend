@@ -46,9 +46,9 @@ declare
   v_def text;
 begin
   for r in select * from (values
-    ('v_falta text[] := privado.falta_para_ligar_denuncia_urgente();', E'v_falta text[];\n  v_antes timestamptz;'),
+    ('v_falta text[] := privado.falta_para_ligar_denuncia_urgente();', E'v_falta text[];\n  v_antes xid;'),
     (E'begin\n  if p_ligar is null or p_motivo is null',
-     E'begin\n  if p_ligar is false then\n    perform privado.desligar_denuncia_urgente(p_motivo);\n    return false;\n  end if;\n  v_antes := (select c.mudada_em from privado.denuncia_urgente_chave c where c.unica);\n  if p_ligar is null or p_motivo is null'),
+     E'begin\n  if p_ligar is false then\n    perform privado.desligar_denuncia_urgente(p_motivo);\n    return false;\n  end if;\n  v_antes := (select c.xmin from privado.denuncia_urgente_chave c where c.unica);\n  if p_ligar is null or p_motivo is null'),
     ('if p_ligar and cardinality(v_falta) > 0 then', E'v_falta := privado.falta_para_ligar_denuncia_urgente();\n  if cardinality(v_falta) > 0 then'),
     ('detail = array_to_string(v_falta, '', ''),',
      E'detail = (select string_agg(c.codigo || '': '' || c.falta || ''. Para resolver: '' || c.como_resolver, E''\\n'')\n                  from privado.condicoes_da_denuncia_urgente() c where not c.cumprida),'),
@@ -57,8 +57,9 @@ begin
     -- Ligar espera quem está publicando antes de tocar na linha da chave, para não segurá-la enquanto espera.
     (E'  update privado.denuncia_urgente_chave\n', E'  perform pg_advisory_xact_lock(privado.trava_da_denuncia_urgente());\n  update privado.denuncia_urgente_chave\n'),
     ('motivo = btrim(p_motivo)', 'motivo = btrim(p_motivo), limpeza_pedida_em = null'),
-    -- Quem desligou enquanto este esperava tem a última palavra.
-    ('where unica;', E'where unica and mudada_em is not distinct from v_antes;\n  if not found then\n    raise exception ''chave_mudou'' using errcode = ''55000'',\n      hint = ''Alguém ligou ou desligou enquanto este comando esperava, e isso vale. Confira a chave e rode de novo se ainda for o caso.'';\n  end if;'),
+    -- Quem desligou enquanto este esperava tem a última palavra. O xmin é a transação que gravou a linha: muda em toda gravação, também na
+    -- feita à mão, e não depende do relógio.
+    ('where unica;', E'where unica and xmin = v_antes;\n  if not found then\n    raise exception ''chave_mudou'' using errcode = ''55000'',\n      hint = ''Enquanto este comando esperava, alguém ligou ou desligou, ou a limpeza rodou. Confira a chave e rode de novo se ainda for o caso.'';\n  end if;'),
     (E'perform privado.repor_preparo();\n  else\n    perform privado.zerar_reenvio();\n  end if;', E'perform privado.repor_preparo();\n  end if;')
   ) x (antes, depois) loop
     v_def := pg_get_functiondef('privado.mudar_denuncia_urgente(boolean,text)'::regprocedure);
