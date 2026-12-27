@@ -1,0 +1,170 @@
+-- Nome em análise: numa denúncia sobre o nome, de motivo urgente ou em caso separado, uma pessoa da equipe troca o nome da pessoa
+-- ou da casa por "Nome em análise", e devolve. Nada troca sozinho.
+--   * O nome sai da linha (usuario.nome ou estabelecimento.nome), o único lugar em que ele existe: perfil, lista, vaga, chamada,
+--     turno, aviso e e-mail leem dali. Vale para todos, também no turno já confirmado, e para a própria pessoa.
+--   * O original fica na guarda (privado.conteudo_escondido, conteudo 'nome'). Devolvido, sai dela.
+--   * Devolver e retirar só mexem no nome que este comando pôs: nome novo, ou conta excluída no meio, ficam como estão.
+--   * Retirado, aparece "Nome retirado" até a equipe gravar o nome que a pessoa escolher. O original sai 6 meses depois, pela
+--     rotina que já apaga o conteúdo retirado, se nada o segurar.
+--
+-- Volta: supabase/operacao/voltar-nome-em-analise.sql.
+
+select set_config('lock_timeout', '2s', true);
+
+alter table privado.conteudo_escondido drop constraint conteudo_escondido_tipo;
+alter table privado.conteudo_escondido add constraint conteudo_escondido_tipo check (conteudo in
+  ('foto_perfil', 'texto_perfil', 'texto_vaga', 'recado_chamada', 'motivo_cancelamento', 'nome'));
+
+create table privado.troca_de_nome (
+  id            uuid primary key default gen_random_uuid(),
+  escondido_id  uuid not null references privado.conteudo_escondido (id) on delete cascade,
+  ocorrencia_id uuid not null,
+  acao          text not null check (acao in ('trocar', 'devolver', 'retirar', 'novo')),
+  operador_id   uuid not null,
+  motivo        text not null,
+  em            timestamptz not null default privado.agora()
+);
+alter table privado.troca_de_nome enable row level security;
+revoke all on privado.troca_de_nome from public, anon, authenticated;
+comment on table privado.troca_de_nome is 'Quem trocou, devolveu ou retirou um nome, em qual caso, quando e por quê. Nenhum papel do app lê.';
+
+create function privado.operacao_trocar_nome(p_ocorrencia uuid, p_operador uuid, p_acao text, p_motivo text, p_nome_novo text default null)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  c_analise  constant text := 'Nome em análise';
+  c_retirado constant text := 'Nome retirado';
+  v_motivo   text := btrim(coalesce(p_motivo, ''));
+  v_novo     text := btrim(coalesce(p_nome_novo, ''));
+  v_o        public.ocorrencia%rowtype;
+  v_caso     text;
+  v_casa     boolean;
+  v_ref      uuid;
+  v_nome     text;
+  v_encerrada boolean := false;
+  v_e        privado.conteudo_escondido%rowtype;
+  v_vai      text;
+begin
+  perform privado.exigir_equipe_sem_relacao(p_operador, p_ocorrencia);
+  if p_acao is null or p_acao not in ('trocar', 'devolver', 'retirar', 'novo') then
+    perform public.erro(422, 'campo_invalido', 'acao');
+  end if;
+  if v_motivo = '' then
+    perform public.erro(422, 'campo_obrigatorio', 'motivo');
+  end if;
+  select * into v_o from public.ocorrencia o where o.id = p_ocorrencia and o.tipo = 'denuncia';
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
+  end if;
+  v_caso := privado.motivo_do_caso(v_o.id);
+  v_casa := v_o.usuario_id is null;
+  v_ref  := coalesce(v_o.usuario_id, v_o.estabelecimento_id);
+
+  -- A linha do nome primeiro: duas pessoas da equipe, ou a exclusão da conta, esperam a vez.
+  if v_casa then
+    select c.nome into v_nome from public.estabelecimento c where c.id = v_ref for no key update;
+  else
+    select u.nome, u.estado = 'anonimizada' into v_nome, v_encerrada from public.usuario u where u.id = v_ref for no key update;
+  end if;
+  v_encerrada := v_encerrada or v_nome is null or v_nome = 'Conta encerrada';
+  select * into v_e from privado.conteudo_escondido e
+   where e.conteudo = 'nome' and e.referencia = v_ref and e.devolvido_em is null for no key update;
+
+  if p_acao = 'trocar' then
+    if not exists (select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.id and d.conteudo = 'nome')
+       or not (privado.motivo_urgente(v_caso) or privado.denuncia_separada(v_o.id)) then
+      perform public.erro(422, 'campo_invalido', 'ocorrencia_id');
+    end if;
+    if v_o.resolvido_em is not null and not privado.denuncia_separada(v_o.id) then
+      perform public.erro(409, 'denuncia_encerrada');
+    end if;
+    if v_encerrada then
+      perform public.erro(409, 'conta_encerrada');
+    end if;
+    if v_e.id is not null then
+      perform public.erro(409, 'nome_ja_trocado');
+    end if;
+    v_vai := c_analise;
+    insert into privado.conteudo_escondido (conteudo, referencia, original)
+    values ('nome', v_ref, jsonb_build_object('nome', v_nome, 'casa', v_casa, 'ocorrencia_id', v_o.id))
+    returning * into v_e;
+  else
+    if v_e.id is null then
+      perform public.erro(409, 'nome_nao_trocado');
+    end if;
+    if p_acao = 'devolver' then
+      if not v_encerrada and v_nome in (c_analise, c_retirado) then
+        v_vai := v_e.original ->> 'nome';
+      end if;
+      update privado.conteudo_escondido e
+         set devolvido_em = privado.agora(), original = e.original - 'nome', decisao = 'manter', decisao_motivo = v_motivo,
+             regra_aplicada = null, decidido_em = privado.agora(), decidido_por = p_operador
+       where e.id = v_e.id;
+    elsif p_acao = 'retirar' then
+      if v_e.decisao is not null then
+        perform public.erro(409, 'conteudo_ja_decidido');
+      end if;
+      if not v_encerrada and v_nome = c_analise then
+        v_vai := c_retirado;
+      end if;
+      update privado.conteudo_escondido e
+         set decisao = 'retirar', decisao_motivo = v_motivo, decidido_em = privado.agora(), decidido_por = p_operador,
+             regra = v_caso::public.motivo_denuncia,
+             regra_aplicada = case v_caso when 'conteudo_intimo' then 'conteudo_intimo' when 'violencia_mulher' then 'violencia' else 'ofensa' end
+       where e.id = v_e.id;
+    else
+      if v_e.decisao is distinct from 'retirar' or v_encerrada or v_nome <> c_retirado then
+        perform public.erro(409, 'nome_nao_retirado');
+      end if;
+      if v_novo = '' or v_novo in (c_analise, c_retirado, v_e.original ->> 'nome') then
+        perform public.erro(422, 'campo_invalido', 'nome');
+      end if;
+      v_vai := v_novo;
+    end if;
+  end if;
+
+  if v_vai is not null then
+    if v_casa then
+      update public.estabelecimento c set nome = v_vai where c.id = v_ref;
+    else
+      update public.usuario u set nome = v_vai where u.id = v_ref;
+    end if;
+  end if;
+  insert into privado.troca_de_nome (escondido_id, ocorrencia_id, acao, operador_id, motivo)
+  values (v_e.id, v_o.id, p_acao, p_operador, v_motivo);
+  -- Sem o nome original na resposta: ela vai para a tela de quem opera.
+  return jsonb_build_object('ocorrencia_id', v_o.id, 'acao', p_acao, 'de', case when v_casa then 'casa' else 'pessoa' end,
+                            'nome_mudou', v_vai is not null);
+end $$;
+comment on function privado.operacao_trocar_nome(uuid, uuid, text, text, text) is
+  'Troca o nome denunciado por "Nome em análise" (trocar), devolve (devolver), confirma a retirada (retirar) ou grava o nome que a pessoa escolheu (novo). Só a equipe sem relação com o caso, com motivo.';
+revoke execute on function privado.operacao_trocar_nome(uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function privado.operacao_trocar_nome(uuid, uuid, text, text, text) to service_role;
+
+-- O nome curto ("Maria L.") não abrevia as duas frases.
+do $ajustes$
+declare
+  r     record;
+  v_def text;
+begin
+  for r in select * from (values
+    ('privado.nome_curto(text)',
+     'select case when n.partes is null',
+     $b$select case when p_nome in ('Nome em análise', 'Nome retirado') then p_nome
+              when n.partes is null$b$),
+    -- Os 6 meses: o nome sai da guarda junto com os textos, e o caso aberto ou separado o segura.
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$'motivo', 'evento_nome'];$a$,
+     $b$'motivo', 'evento_nome', 'nome'];$b$),
+    ('privado.retirada_ainda_presa(uuid)',
+     'select privado.conteudo_separado(e.id)',
+     $b$select privado.conteudo_separado(e.id)
+      or e.conteudo = 'nome' and (privado.denuncia_separada((e.original ->> 'ocorrencia_id')::uuid)
+           or exists (select 1 from public.ocorrencia o where o.id = (e.original ->> 'ocorrencia_id')::uuid and o.resolvido_em is null))$b$)
+  ) x (funcao, antes, depois) loop
+    v_def := pg_get_functiondef(r.funcao::regprocedure);
+    if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
+      raise exception 'nome_em_analise: trecho esperado não encontrado uma vez em %', r.funcao;
+    end if;
+    execute replace(v_def, r.antes, r.depois);
+  end loop;
+end $ajustes$;

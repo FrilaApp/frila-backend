@@ -591,6 +591,16 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 Há decisão que só uma pessoa responde. O roteiro está no documento interno.
 
+### 5.3.1. Nome em análise
+
+Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a mulher, ou em caso separado. **Nada troca sozinho:** quem vê o alerta roda o comando, no mesmo prazo do caso. Quem opera é alguém da equipe sem relação com o caso, e o motivo fica anotado.
+
+- `./scripts/moderar.sh <banco> nome-trocar <protocolo> <uuid-do-operador> <motivo>`: o nome da pessoa ou da casa vira "Nome em análise" para todos, também para ela e em turno já confirmado. O turno se confere pela função, pelo horário, pelo endereço e pelo código de chegada.
+- **Não se confirmou:** `nome-devolver`, e depois `encerrar` o caso. `retirar` e `manter` não valem para o nome.
+- **Confirmou:** `nome-retirar` (aparece "Nome retirado") e depois `encerrar`. Peça à pessoa, por e-mail, o nome novo, e grave com `nome-novo <protocolo> <uuid-do-operador> "<nome>" <motivo>`. O app não deixa a pessoa trocar o nome.
+- O original fica guardado e sai 6 meses depois da retirada. Conta excluída no meio: nada volta.
+- O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
+
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
 Quando o prazo de 5 dias úteis do chamado de suporte expirar e nenhum e-mail tiver sido recebido na caixa postal:
 ```bash

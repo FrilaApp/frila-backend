@@ -1,0 +1,157 @@
+-- 1034_nome_em_analise.sql
+--
+-- O nome em análise (20261225389000): a equipe troca, devolve e retira. Ids `10340000`, só dados sintéticos.
+begin;
+insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
+set local frila.agendador_secret = 'segredo-de-teste-1034';
+update privado.denuncia_urgente_chave set ligada = true where unica;
+alter table public.ocorrencia alter column criada_em set default privado.agora();
+select plan(32);
+
+create function pg_temp.id(n int) returns uuid language sql immutable as
+  $$ select ('10340000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+create function pg_temp.como(n int) returns void language sql as
+  $$ select set_config('request.jwt.claims', case when n is null then '{}' else jsonb_build_object('sub', pg_temp.id(n), 'role', 'authenticated')::text end, true) $$;
+select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1034.invalid', now(), now(), false, false
+  from unnest(array[1, 3, 11, 12]) n;
+-- 1: dona da casa; 3: equipe; 11: a profissional denunciada; 12: quem denuncia a profissional.
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta,
+       case n when 11 then 'Zuleica Quirino Sintetica' else 'Conta Sintética' end,
+       'p' || n || '@t1034.invalid', '+55619990034' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now()
+  from unnest(array[1, 3, 11, 12]) n;
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
+insert into public.profissional (id, usuario_id, ponto_base)
+values (pg_temp.id(111), pg_temp.id(11), 'POINT(-47.8822 -15.7852)'), (pg_temp.id(112), pg_temp.id(12), 'POINT(-47.8822 -15.7852)');
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(21), 'Cantina Quirino', '99999999999900', 'food_service', 'Rua Sintética 1034', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador');
+-- Um turno já confirmado entre as duas.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, chave_cliente, publicado_por, publicado_em)
+values (pg_temp.id(31), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), '2027-01-12 21:00+00', '2027-01-13 02:00+00',
+  'Rua Sintética 1034', 'POINT(-47.9000 -15.8000)', 'Plano Piloto', 15000, 1, true, false, false, 'Recebe Sintético',
+  'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00');
+delete from public.posicao where vaga_id = pg_temp.id(31);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+values (pg_temp.id(331), pg_temp.id(31), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(111), '2027-01-10 13:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(431), pg_temp.id(331), 15000, 'pendente');
+
+-- Onde o texto aparece: toda coluna de texto ou JSON do banco, fora a guarda.
+create function pg_temp.onde(p_texto text) returns text[] language plpgsql as $$
+declare r record; v_achou boolean; v text[] := '{}';
+begin
+  for r in select c.table_schema s, c.table_name t, c.column_name k
+             from information_schema.columns c join information_schema.tables x using (table_schema, table_name)
+            where x.table_type = 'BASE TABLE' and c.table_schema in ('public', 'privado', 'auth', 'pgmq')
+              and c.data_type in ('text', 'character varying', 'jsonb', 'json', 'ARRAY', 'USER-DEFINED')
+              and (c.table_schema, c.table_name) <> ('privado', 'conteudo_escondido') loop
+    execute format('select exists (select 1 from %I.%I where %I::text ilike %L)', r.s, r.t, r.k, '%' || p_texto || '%') into v_achou;
+    if v_achou then v := v || (r.s || '.' || r.t || '.' || r.k); end if;
+  end loop;
+  return array(select distinct unnest(v) order by 1);
+end $$;
+
+-- O que cada lado lê do outro.
+create function pg_temp.leituras() returns text language plpgsql as $$
+declare v text;
+begin
+  perform pg_temp.como(1);
+  v := public.meus_turnos(null, null, pg_temp.id(21))::text || public.perfil_publico(pg_temp.id(111))::text;
+  perform pg_temp.como(11);
+  v := v || public.meus_turnos()::text || public.detalhe_vaga(pg_temp.id(31))::text || public.perfil_publico(pg_temp.id(21))::text;
+  perform pg_temp.como(null);
+  return v;
+end $$;
+select ok(pg_temp.leituras() like '%Zuleica%' and pg_temp.leituras() like '%Cantina Quirino%', 'A0: partida: cada lado lê o nome do outro');
+
+select pg_temp.como(12);
+create temp table p as select public.denunciar(alvo_tipo => 'profissional', alvo_id => pg_temp.id(111), motivo => 'violencia_mulher',
+  relato => 'Relato sintético do caso de teste', chave => gen_random_uuid(), conteudo => 'nome', parece_menor => 'nao', papel => 'outra_pessoa') as r;
+select pg_temp.como(11);
+create temp table c as select public.denunciar(alvo_tipo => 'estabelecimento', alvo_id => pg_temp.id(21), motivo => 'violencia_mulher',
+  relato => 'Outro relato sintético do caso', chave => gen_random_uuid(), conteudo => 'nome', parece_menor => 'nao', papel => 'outra_pessoa') as r;
+select pg_temp.como(null);
+select ok(pg_temp.leituras() like '%Zuleica%', 'A1: a denúncia sozinha não troca nada');
+create function pg_temp.p() returns uuid language sql as $$ select (r ->> 'ocorrencia_id')::uuid from p $$;
+create function pg_temp.c() returns uuid language sql as $$ select (r ->> 'ocorrencia_id')::uuid from c $$;
+create function pg_temp.troca(oc uuid, acao text, novo text default null, op int default 3, motivo text default 'motivo sintético') returns jsonb
+  language sql as $$ select privado.operacao_trocar_nome(oc, pg_temp.id(op), acao, motivo, novo) $$;
+create function pg_temp.nome() returns text language sql as $$ select nome from public.usuario where id = pg_temp.id(11) $$;
+create function pg_temp.casa() returns text language sql as $$ select nome from public.estabelecimento where id = pg_temp.id(21) $$;
+
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'trocar', op => 1) $$, '%sem_permissao%', 'B1: quem não é da equipe não troca');
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1)), (pg_temp.id(12));
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'trocar', op => 12) $$, '%sem_permissao%', 'B2: da equipe mas parte no caso não troca');
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'trocar', motivo => '  ') $$, '%campo_obrigatorio%', 'B3: sem motivo não troca');
+savepoint gate;
+update public.ocorrencia set motivo = 'assedio' where id = pg_temp.p();
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'trocar') $$, '%ocorrencia_id%', 'B4: motivo comum não troca');
+rollback to savepoint gate;
+update privado.denuncia_detalhe set conteudo = 'nenhum' where ocorrencia_id = pg_temp.p();
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'trocar') $$, '%ocorrencia_id%', 'B5: denúncia que não é sobre o nome não troca');
+rollback to savepoint gate;
+update public.ocorrencia set motivo = 'assedio' where id = pg_temp.p();
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
+select lives_ok($$ select pg_temp.troca(pg_temp.p(), 'trocar') $$, 'B6: caso separado troca, mesmo de motivo comum');
+rollback to savepoint gate;
+
+create temp table t as select pg_temp.troca(pg_temp.p(), 'trocar') as r;
+select pg_temp.troca(pg_temp.c(), 'trocar');
+select is(array[pg_temp.nome(), pg_temp.casa()], array['Nome em análise', 'Nome em análise'], 'C1: troca o nome da pessoa e o da casa');
+select is(pg_temp.onde('Zuleica'), '{}'::text[], 'C2: o nome da pessoa não está em nenhuma outra coluna do banco');
+select is(pg_temp.onde('Cantina Quirino'), '{}'::text[], 'C3: nem o da casa');
+select ok(pg_temp.leituras() not like '%Quirino%' and pg_temp.leituras() like '%Nome em análise%', 'C4: nas leituras, também do turno confirmado, só o nome em análise');
+select ok(privado.dados_do_email(pg_temp.p())::text not like '%Quirino%', 'C5: o e-mail gerado depois não traz o nome');
+select is(privado.nome_curto(pg_temp.nome()), 'Nome em análise', 'C6: o nome curto não abrevia a frase');
+select ok((select r::text not like '%Zuleica%' from t), 'C7: a resposta do comando não repete o original');
+-- Coluna nova de nome em qualquer tabela reprova aqui: pode ser uma cópia que a troca não alcança.
+select is(array(select table_schema || '.' || table_name || '.' || column_name from information_schema.columns
+                 where table_schema in ('public', 'privado') and column_name ~ 'nome'
+                   and table_name in (select table_name from information_schema.tables where table_type = 'BASE TABLE') order by 1),
+          array['privado.aviso_sem_conta.nome', 'privado.aviso_sem_conta.perfil_nome', 'public.estabelecimento.nome', 'public.evento.nome',
+                'public.funcao.nome', 'public.regiao_administrativa.nome', 'public.usuario.nome'],
+          'C8: não há coluna com cópia do nome de pessoa ou casa');
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'trocar') $$, '%nome_ja_trocado%', 'C9: não troca duas vezes');
+select is((select count(*)::int from privado.troca_de_nome where operador_id = pg_temp.id(3) and motivo = 'motivo sintético'), 2, 'C10: cada troca fica anotada');
+
+savepoint trocado;
+select pg_temp.troca(pg_temp.p(), 'devolver');
+select is(pg_temp.nome(), 'Zuleica Quirino Sintetica', 'D1: devolver volta ao original');
+select ok((select not original ? 'nome' from privado.conteudo_escondido where conteudo = 'nome' and referencia = pg_temp.id(11)), 'D2: devolvido, o original sai da guarda');
+rollback to savepoint trocado;
+update public.usuario set nome = 'Nome Novo Sintetico' where id = pg_temp.id(11);
+select pg_temp.troca(pg_temp.p(), 'devolver');
+select is(pg_temp.nome(), 'Nome Novo Sintetico', 'D3: nome mudado no meio vale');
+rollback to savepoint trocado;
+update public.usuario set nome = 'Conta encerrada', estado = 'anonimizada' where id = pg_temp.id(11);
+select pg_temp.troca(pg_temp.p(), 'devolver');
+select is(pg_temp.nome(), 'Conta encerrada', 'D4: conta excluída: nada volta');
+rollback to savepoint trocado;
+
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'novo', 'Outro Nome') $$, '%nome_nao_retirado%', 'E0: nome novo só depois da retirada');
+select pg_temp.troca(pg_temp.p(), 'retirar');
+select is(pg_temp.nome(), 'Nome retirado', 'E1: retirado aparece a frase');
+select is((select original ->> 'nome' from privado.conteudo_escondido where conteudo = 'nome' and referencia = pg_temp.id(11)),
+          'Zuleica Quirino Sintetica', 'E2: a retirada não apaga o original');
+select throws_like($$ select pg_temp.troca(pg_temp.p(), 'novo', 'Zuleica Quirino Sintetica') $$, '%campo_invalido%', 'E3: o nome novo não é o retirado');
+select pg_temp.troca(pg_temp.p(), 'novo', 'Zu Sintetica');
+select is(pg_temp.nome(), 'Zu Sintetica', 'E4: grava o nome que a pessoa escolheu');
+select set_config('frila.agora', '2027-07-12 12:00:00+00', true);
+select privado.apagar_conteudo_retirado_vencido();
+select ok((select original ? 'nome' from privado.conteudo_escondido where conteudo = 'nome' and referencia = pg_temp.id(11)),
+          'F1: com o caso aberto, os 6 meses não apagam');
+update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.p();
+select set_config('frila.agora', '2027-07-10 12:00:00+00', true);
+select privado.apagar_conteudo_retirado_vencido();
+select ok((select original ? 'nome' from privado.conteudo_escondido where conteudo = 'nome' and referencia = pg_temp.id(11)),
+          'F2: antes dos 6 meses o original fica');
+select set_config('frila.agora', '2027-07-12 12:00:00+00', true);
+select privado.apagar_conteudo_retirado_vencido();
+select ok((select not original ? 'nome' from privado.conteudo_escondido where conteudo = 'nome' and referencia = pg_temp.id(11)),
+          'F3: passados os 6 meses o original é apagado');
+
+select * from finish();
+rollback;
