@@ -16,11 +16,28 @@ begin
               when n.partes is null$b$,
      'select case when n.partes is null'),
     ('privado.apagar_conteudo_retirado_vencido()', $b$'motivo', 'evento_nome', 'nome'];$b$, $a$'motivo', 'evento_nome'];$a$),
-    ('privado.retirada_ainda_presa(uuid)',
-     $b$
-      or e.conteudo = 'nome' and (privado.denuncia_separada((e.original ->> 'ocorrencia_id')::uuid)
-           or exists (select 1 from public.ocorrencia o where o.id = (e.original ->> 'ocorrencia_id')::uuid and o.resolvido_em is null))$b$,
-     '')
+    ('privado.retirada_urgente(uuid)', $b$and (e.conteudo = 'nome' or e.regra::text in$b$, 'and (e.regra::text in'),
+    ('privado.retirada_ainda_presa(uuid)', $b$when 'nome' then exists (
+             select 1 from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+              where d.conteudo = 'nome' and coalesce(o.usuario_id, o.estabelecimento_id) = e.referencia
+                and (o.resolvido_em is null or privado.denuncia_separada(o.id)))
+           or exists (
+             select 1 from privado.ordem_de_autoridade m
+              where m.alvo = case when (e.original ->> 'casa')::boolean then 'estabelecimento' else 'conta' end
+                and m.alvo_id = e.referencia and m.encerrada_em is null
+                and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date))
+           else false$b$, 'else false'),
+    ('privado.operacao_encerrar_denuncia(uuid,text,uuid)', $b$if exists (
+    select 1 from privado.conteudo_escondido e join privado.denuncia_detalhe d on d.ocorrencia_id = v_d.id and d.conteudo = 'nome'
+     where e.conteudo = 'nome' and e.referencia = coalesce(v_d.usuario_id, v_d.estabelecimento_id)
+       and e.devolvido_em is null and e.decisao is null) then
+    perform public.erro(409, 'nome_em_analise', 'falta nome-devolver ou nome-retirar no protocolo ' || (
+      select e.original ->> 'ocorrencia_id' from privado.conteudo_escondido e
+       where e.conteudo = 'nome' and e.referencia = coalesce(v_d.usuario_id, v_d.estabelecimento_id)
+         and e.devolvido_em is null and e.decisao is null limit 1));
+  end if;
+
+  update public.ocorrencia o$b$, 'update public.ocorrencia o')
   ) x (funcao, depois, antes) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if position(r.depois in v_def) = 0 then
@@ -28,6 +45,15 @@ begin
     end if;
     execute replace(v_def, r.depois, r.antes);
   end loop;
+  if to_regprocedure('privado.operacao_marcar_contestacao(uuid,text,text,uuid)') is not null then
+    v_def := pg_get_functiondef('privado.operacao_marcar_contestacao(uuid,text,text,uuid)'::regprocedure);
+    execute replace(v_def, $b$
+  if not found then
+    select e.* into v_e from privado.conteudo_escondido e
+     where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = v_id::text
+     order by e.escondido_em desc limit 1 for no key update;
+  end if;$b$, '');
+  end if;
 end $volta$;
 drop function privado.operacao_trocar_nome(uuid, uuid, text, text, text);
 drop table privado.troca_de_nome;

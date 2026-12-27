@@ -5,7 +5,9 @@
 --   * O original fica na guarda (privado.conteudo_escondido, conteudo 'nome'). Devolvido, sai dela.
 --   * Devolver e retirar só mexem no nome que este comando pôs: nome novo, ou conta excluída no meio, ficam como estão.
 --   * Retirado, aparece "Nome retirado" até a equipe gravar o nome que a pessoa escolher. O original sai 6 meses depois, pela
---     rotina que já apaga o conteúdo retirado, se nada o segurar.
+--     rotina que já apaga o conteúdo retirado, se nada o segurar: outro caso aberto ou separado sobre o nome, ordem de
+--     autoridade sobre a conta ou a casa, ou contestação em análise.
+--   * Com o nome trocado sem devolver nem retirar, o caso não se encerra.
 --
 -- Volta: supabase/operacao/voltar-nome-em-analise.sql.
 
@@ -43,6 +45,7 @@ declare
   v_encerrada boolean := false;
   v_e        privado.conteudo_escondido%rowtype;
   v_vai      text;
+  v_turnos   integer;
 begin
   perform privado.exigir_equipe_sem_relacao(p_operador, p_ocorrencia);
   if p_acao is null or p_acao not in ('trocar', 'devolver', 'retirar', 'novo') then
@@ -66,8 +69,13 @@ begin
     select u.nome, u.estado = 'anonimizada' into v_nome, v_encerrada from public.usuario u where u.id = v_ref for no key update;
   end if;
   v_encerrada := v_encerrada or v_nome is null or v_nome = 'Conta encerrada';
+  -- Trocar olha o que ainda está sem decisão sobre este nome. O resto só mexe na troca deste caso: outro caso sobre o mesmo
+  -- nome não grava por cima da retirada de um anterior.
   select * into v_e from privado.conteudo_escondido e
-   where e.conteudo = 'nome' and e.referencia = v_ref and e.devolvido_em is null for no key update;
+   where e.conteudo = 'nome' and e.referencia = v_ref and e.devolvido_em is null
+     and case when p_acao = 'trocar' then e.decisao is null else e.original ->> 'ocorrencia_id' = v_o.id::text end
+   order by (e.decisao is null) desc, e.escondido_em desc, e.id
+   limit 1 for no key update;
 
   if p_acao = 'trocar' then
     if not exists (select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.id and d.conteudo = 'nome')
@@ -80,7 +88,7 @@ begin
     if v_encerrada then
       perform public.erro(409, 'conta_encerrada');
     end if;
-    if v_e.id is not null then
+    if v_e.id is not null or v_nome in (c_analise, c_retirado) then
       perform public.erro(409, 'nome_ja_trocado');
     end if;
     v_vai := c_analise;
@@ -131,9 +139,16 @@ begin
   end if;
   insert into privado.troca_de_nome (escondido_id, ocorrencia_id, acao, operador_id, motivo)
   values (v_e.id, v_o.id, p_acao, p_operador, v_motivo);
+  -- A troca vale também para o turno confirmado: quem opera avisa os dois lados.
+  select count(*) into v_turnos
+    from public.posicao p join public.vaga v on v.id = p.vaga_id
+    left join public.profissional f on f.id = p.profissional_id
+   where p.estado = 'confirmada' and p.fim_em > privado.agora() and p.inicio_em < privado.agora() + interval '48 hours'
+     and case when v_casa then v.estabelecimento_id = v_ref else f.usuario_id = v_ref end;
   -- Sem o nome original na resposta: ela vai para a tela de quem opera.
   return jsonb_build_object('ocorrencia_id', v_o.id, 'acao', p_acao, 'de', case when v_casa then 'casa' else 'pessoa' end,
-                            'nome_mudou', v_vai is not null);
+                            'nome_mudou', v_vai is not null,
+                            'turnos_confirmados_48h', v_turnos);
 end $$;
 comment on function privado.operacao_trocar_nome(uuid, uuid, text, text, text) is
   'Troca o nome denunciado por "Nome em análise" (trocar), devolve (devolver), confirma a retirada (retirar) ou grava o nome que a pessoa escolheu (novo). Só a equipe sem relação com o caso, com motivo.';
@@ -151,15 +166,40 @@ begin
      'select case when n.partes is null',
      $b$select case when p_nome in ('Nome em análise', 'Nome retirado') then p_nome
               when n.partes is null$b$),
-    -- Os 6 meses: o nome sai da guarda junto com os textos, e o caso aberto ou separado o segura.
+    -- Os 6 meses: o nome retirado, de qualquer motivo, sai da guarda junto com os textos.
+    ('privado.retirada_urgente(uuid)',
+     'and (e.regra::text in',
+     $b$and (e.conteudo = 'nome' or e.regra::text in$b$),
     ('privado.apagar_conteudo_retirado_vencido()',
      $a$'motivo', 'evento_nome'];$a$,
      $b$'motivo', 'evento_nome', 'nome'];$b$),
+    -- Segura: caso aberto ou separado sobre o mesmo nome, também um aberto depois, e ordem sobre a conta ou a casa. O trecho é
+    -- o fim da função, que as outras condições não mudam.
     ('privado.retirada_ainda_presa(uuid)',
-     'select privado.conteudo_separado(e.id)',
-     $b$select privado.conteudo_separado(e.id)
-      or e.conteudo = 'nome' and (privado.denuncia_separada((e.original ->> 'ocorrencia_id')::uuid)
-           or exists (select 1 from public.ocorrencia o where o.id = (e.original ->> 'ocorrencia_id')::uuid and o.resolvido_em is null))$b$)
+     'else false',
+     $b$when 'nome' then exists (
+             select 1 from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
+              where d.conteudo = 'nome' and coalesce(o.usuario_id, o.estabelecimento_id) = e.referencia
+                and (o.resolvido_em is null or privado.denuncia_separada(o.id)))
+           or exists (
+             select 1 from privado.ordem_de_autoridade m
+              where m.alvo = case when (e.original ->> 'casa')::boolean then 'estabelecimento' else 'conta' end
+                and m.alvo_id = e.referencia and m.encerrada_em is null
+                and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date))
+           else false$b$),
+    ('privado.operacao_encerrar_denuncia(uuid,text,uuid)',
+     'update public.ocorrencia o',
+     $b$if exists (
+    select 1 from privado.conteudo_escondido e join privado.denuncia_detalhe d on d.ocorrencia_id = v_d.id and d.conteudo = 'nome'
+     where e.conteudo = 'nome' and e.referencia = coalesce(v_d.usuario_id, v_d.estabelecimento_id)
+       and e.devolvido_em is null and e.decisao is null) then
+    perform public.erro(409, 'nome_em_analise', 'falta nome-devolver ou nome-retirar no protocolo ' || (
+      select e.original ->> 'ocorrencia_id' from privado.conteudo_escondido e
+       where e.conteudo = 'nome' and e.referencia = coalesce(v_d.usuario_id, v_d.estabelecimento_id)
+         and e.devolvido_em is null and e.decisao is null limit 1));
+  end if;
+
+  update public.ocorrencia o$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
@@ -167,4 +207,20 @@ begin
     end if;
     execute replace(v_def, r.antes, r.depois);
   end loop;
+  -- A contestação em análise vale também para o nome, que não se liga à denúncia pelo conteúdo escondido. Só onde a
+  -- operação de contestação já existe.
+  if to_regprocedure('privado.operacao_marcar_contestacao(uuid,text,text,uuid)') is not null then
+    v_def := pg_get_functiondef('privado.operacao_marcar_contestacao(uuid,text,text,uuid)'::regprocedure);
+    if (length(v_def) - length(replace(v_def, 'where d.ocorrencia_id = v_id for no key update of e;', '')))
+       <> length('where d.ocorrencia_id = v_id for no key update of e;') then
+      raise exception 'nome_em_analise: trecho esperado não encontrado na contestação';
+    end if;
+    execute replace(v_def, 'where d.ocorrencia_id = v_id for no key update of e;',
+      $b$where d.ocorrencia_id = v_id for no key update of e;
+  if not found then
+    select e.* into v_e from privado.conteudo_escondido e
+     where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = v_id::text
+     order by e.escondido_em desc limit 1 for no key update;
+  end if;$b$);
+  end if;
 end $ajustes$;

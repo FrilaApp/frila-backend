@@ -599,6 +599,10 @@ Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a
 - **Não se confirmou:** `nome-devolver`, e depois `encerrar` o caso. `retirar` e `manter` não valem para o nome.
 - **Confirmou:** `nome-retirar` (aparece "Nome retirado") e depois `encerrar`. Peça à pessoa, por e-mail, o nome novo, e grave com `nome-novo <protocolo> <uuid-do-operador> "<nome>" <motivo>`. O app não deixa a pessoa trocar o nome.
 - O original fica guardado e sai 6 meses depois da retirada. Conta excluída no meio: nada volta.
+- **Antes de `encerrar`:** com o nome trocado, o caso só se encerra depois de `nome-devolver` ou `nome-retirar`.
+- **Turno marcado:** a resposta do comando diz quantos turnos confirmados há nas próximas 48 horas (`turnos_confirmados_48h`). Havendo algum, avise os dois lados pelo suporte: o nome aparece "em análise" e o turno continua valendo, conferido pelo código de chegada.
+- **Confira o mesmo nome em outros lugares**, que o comando não troca: texto da vaga, nome do evento, apresentação do perfil e a foto ou o logo. Para cada um, siga a decisão de conteúdo (5.3).
+- O original segue guardado enquanto houver outro caso aberto sobre o nome, ordem de autoridade sobre a conta ou a casa, ou contestação em análise.
 - O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
 
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
