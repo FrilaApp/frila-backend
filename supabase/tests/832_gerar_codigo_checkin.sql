@@ -130,6 +130,8 @@ select is(pg_temp.recusa((select suspenso from ids), pg_temp.t('a')), 'sem_permi
 select is(pg_temp.recusa((select dono from ids), null), 'campo_obrigatorio:turno_id', 'sem turno_id: 422');
 select is(pg_temp.recusa((select dono from ids), 'c8320000-0000-4000-8000-0000000000ee'), 'nao_encontrado',
   'turno que não existe: 404');
+-- A regra do turno confirmado segue a chave do aceite (0.2.156).
+update privado.recurso set ligado = true where chave = 'aceite_do_bloqueio';
 select is(pg_temp.recusa((select dono from ids), pg_temp.t('bloqueado')), pg_temp.recusa((select dono from ids), pg_temp.t('a')),
   'bloqueio entre o profissional e a casa: a resposta é a do turno sem bloqueio (0.2.133; o ciclo inteiro está no 955)');
 select is(pg_temp.recusa((select usuario from turnos where nome = 'a'), pg_temp.t('a')), 'sem_permissao',

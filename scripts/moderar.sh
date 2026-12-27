@@ -57,6 +57,8 @@
 #   ./scripts/moderar.sh <banco> foto-recusar    <midia> <operador> <foto_inadequada|texto_ou_dado_pessoal|nao_e_pessoa_ou_servico> [nota…]
 #   ./scripts/moderar.sh <banco> denuncia-foto   <protocolo> <operador> <motivo…>
 #
+# Nos comandos de denúncia, <protocolo> é o inteiro ou o começo dele (8 letras ou mais), como vem no e-mail e no alerta.
+#
 # <banco> é `local` (o Supabase deste computador, `supabase start`) ou o nome de um serviço do psql que liga ao servidor
 # (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
 # comando e não são impressos. Como criar o serviço: supabase/operacao/equipe-frila.md, 1.1.
@@ -286,6 +288,53 @@ select format('FALTA RESPONDER a quem denunciou (%s): ', ocorrencia_id)
   from privado.denuncias_a_responder() where ocorrencia_id = :'id'::uuid;
 SQL
 }
+# O e-mail e o alerta mostram o começo do protocolo. Ele vira o inteiro aqui, para todo comando de denúncia, antes de
+# qualquer outra consulta. O que foi digitado não é repetido na recusa.
+inteiro() {
+  local p=${1//-/} achados
+  [ "${#p}" -ne 32 ] || { printf '%s\n' "$1"; return; }
+  [[ "$p" =~ ^[0-9A-Fa-f]{8,31}$ ]] ||
+    { echo "Nada foi feito: isso não é um protocolo. Use o inteiro, ou as 8 primeiras letras ou mais." >&2; return 1; }
+  achados=$(psql -qtA -v p="$p" <<<"select id from public.ocorrencia where tipo = 'denuncia' and replace(id::text, '-', '') like lower(:'p') || '%' limit 2") || return 1
+  case "$achados" in
+    '') echo "Nada foi feito: nenhuma denúncia deste banco começa com esse protocolo." >&2; return 1 ;;
+    *$'\n'*) echo "Nada foi feito: mais de uma denúncia começa assim. Use o protocolo inteiro." >&2; return 1 ;;
+  esac
+  printf '▸ Protocolo inteiro: %s\n' "$achados" >&2
+  printf '%s\n' "$achados"
+}
+args=("$@")
+protocolo_na() { # <posição em args>
+  [ -n "${args[$1]:-}" ] || return 0
+  local achado
+  achado=$(inteiro "${args[$1]}") || exit 2
+  args[$1]=$achado
+}
+case "$1" in
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir) protocolo_na 1 ;;
+  encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
+  retirar|manter|fora)
+    if [ -n "${2:-}" ]; then
+      IFS=, read -ra partes <<<"$2"
+      lista=""
+      for parte in ${partes[@]+"${partes[@]}"}; do
+        achado=$(inteiro "${parte// /}") || exit 2
+        lista="$lista${lista:+,}$achado"
+      done
+      # O banco quer na frente uma denúncia que se decide (imagem íntima, violência contra a mulher ou foto): a ordem digitada não importa.
+      if [ "$1" != fora ] && [[ "$lista" == *,* ]]; then
+        principal=$(psql -qtA -v ids="{$lista}" <<<"select x.id from unnest(:'ids'::uuid[]) with ordinality x (id, n) where privado.denuncia_se_decide(x.id) order by x.n limit 1") || exit 2
+        if [ -n "$principal" ] && [[ "$lista" != "$principal",* ]]; then
+          resto=",$lista,"; resto=${resto/,$principal,/,}; resto=${resto#,}
+          lista="$principal,${resto%,}"
+          printf '▸ Começando por %s: é a denúncia que pede a decisão.\n' "$principal" >&2
+        fi
+      fi
+      args[1]=$lista
+    fi ;;
+esac
+set -- "${args[@]}"
+
 case "$1" in
   encerrar) avisar_falta "${2:?protocolo}" ;;
   retirar|manter|fora)
@@ -647,6 +696,15 @@ select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
        || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
        || case when :'r'::jsonb ? 'decisao_anterior' then '. A decisão que já havia sobre o conteúdo continua valendo.' else '' end
        || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end;
+-- Solta a separação e o conteúdo ainda espera decisão: liberar e encerrar recusariam, então diga o comando que vale.
+select '=> A separação acabou, e o conteúdo ainda espera a decisão. Rode: manter (ou retirar) '
+       || string_agg(o.id::text, ',' order by privado.denuncia_se_decide(o.id) desc, o.criada_em, o.id) || ' <operador> "<motivo>"'
+  from privado.denuncia_detalhe esta
+  join privado.denuncia_detalhe d on d.escondido_id = esta.escondido_id
+  join public.ocorrencia o on o.id = d.ocorrencia_id and o.resolvido_em is null
+ where esta.ocorrencia_id = :'denuncia'::uuid and not privado.denuncia_separada(esta.ocorrencia_id)
+   and privado.denuncia_espera_decisao(o.id) and not privado.denuncia_separada(o.id)
+having count(*) > 0;
 SQL
     ;;
 
