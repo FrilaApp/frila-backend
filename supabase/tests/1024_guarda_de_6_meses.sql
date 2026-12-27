@@ -192,7 +192,7 @@ select is(concat_ws(' / ', pg_temp.vaga_guardada(31), pg_temp.vaga_guardada(33),
   'A6: um dia depois sai o texto, da vaga e da cópia; o endereço fica só onde houve turno');
 select is((select string_agg(c.k || ' ' || (e.original ?| array['apresentacao', 'evento_nome'] or e.original::text like '%Evento Sintético%')::text, ', ' order by c.k)
              from privado.conteudo_escondido e join caso c on c.esc = e.id where c.k in ('com_turno', 'perfil', 'comum')),
-  'com_turno false, comum true, perfil false', 'A7: sai o original do perfil e o nome do evento; o de outro motivo fica');
+  'com_turno false, comum false, perfil false', 'A7: sai o original do perfil e o nome do evento, também o da retirada por outro motivo');
 select is((select count(*)::int from privado.conteudo_escondido e join caso c on c.esc = e.id
             where c.k in ('com_turno', 'sem_turno', 'perfil') and e.decisao = 'retirar' and e.decidido_por = pg_temp.id(3)
               and e.decisao_motivo is not null and e.decidido_em is not null), 3, 'A8: o registro da decisão fica');
