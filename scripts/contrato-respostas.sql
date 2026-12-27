@@ -468,6 +468,9 @@ update privado.recurso set ligado = true where chave in ('chamada_direta', 'busc
 select pg_temp.como('cc000000-0000-4000-8000-000000000003',
   $$ select public.definir_preferencia_chamadas(aceita_chamadas => true, versao_texto_busca => 'busca-2026-11') $$);
 update privado.recurso r set ligado = a.ligado from recurso_antes_da_exportacao a where a.chave = r.chave;
+-- Um aceite da regra do bloqueio, para o item de `aceites_do_bloqueio` não sair conferido sobre lista vazia.
+insert into privado.aceite_regra_bloqueio (usuario_id, versao, aceito_em)
+values ('cc000000-0000-4000-8000-000000000003', '2026-12-27', privado.agora());
 select pg_temp.guarda('exportarMeusDados', privado.meus_dados('cc000000-0000-4000-8000-000000000003'));
 
 -- ── Avaliar e o perfil público ────────────────────────────────────────────────

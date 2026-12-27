@@ -82,6 +82,7 @@ begin
 end \$\$;
 delete from public.bloqueio where autor_id in (select id from contas) or bloqueado_id in (select id from contas);
 delete from public.equipe_confianca where estabelecimento_id in (select id from casas) or profissional_id in (select id from profs);
+delete from privado.aceite_regra_bloqueio where usuario_id in (select id from contas);
 delete from privado.convite_membro where estabelecimento_id in (select id from casas);
 delete from public.turno where posicao_id in (select id from posicoes);
 delete from public.posicao where id in (select id from posicoes);
@@ -312,6 +313,30 @@ cenario 9 "entra na casa sem bloqueio e segura · ele mesmo bloqueia o profissio
   c2 aceitar:4 ok       c2 bloq_prof ok
 cenario 10 "bloqueia o profissional da equipe e segura · entra na casa (aceitar_convite_membro)" sim \
   c2 bloq_prof ok       c2 aceitar:4 ok
+
+# 11. A exclusão de conta segura a linha e a conta repete um bloqueio antigo, agora com o aceite (0.2.156). O bloqueio tem de
+# responder sem esperar, e nenhum registro pode sobrar na conta anonimizada.
+echo "▸ 11. a exclusão da conta segura · a conta repete o bloqueio com o aceite"
+erros=0
+for i in $(seq 1 "$RODADAS"); do
+  m=$(( 1100 + 2 * i ))   # par: foi a 1ª conta quem bloqueou o profissional
+  montar_mundo "$m" nao || { falhou "rodada $i: não montei o mundo"; erros=$((erros + 1)); continue; }
+  nome_a="ceq_${RUN}_${m}_a"; nome_b="ceq_${RUN}_${m}_b"
+  segura "$nome_a" "$TMP/$m-a" "" "select privado.excluir_conta('$(id "$m" 3)')" "$nome_b"
+  if ! esperar_segurando "$nome_a"; then
+    wait; falhou "rodada $i: a exclusão não chegou a segurar ($(head -c 300 "$TMP/$m-a"))"
+    erros=$((erros + 1)); continue
+  fi
+  chega "$nome_b" "$TMP/$m-b" "$(id "$m" 3)" "select public.bloquear('profissional', '$(id "$m" 20)', '2026-12-27')"
+  wait
+  ra=$(resposta "$TMP/$m-a"); rb=$(resposta "$TMP/$m-b"); va=$(visto "$TMP/$m-a")
+  sobrou=$(psql -c "select count(*) from privado.aceite_regra_bloqueio where usuario_id = '$(id "$m" 3)';")
+  if [ "$ra" != ok ] || [ "$rb" != ok ] || [ "$va" != visto:nao ] || [ "$sobrou" != 0 ]; then
+    falhou "rodada $i: exclusão '$ra', bloqueio '$rb', $va, registros na conta excluída $sobrou"
+    erros=$((erros + 1))
+  fi
+done
+[ "$erros" = 0 ] && ok "em $RODADAS de $RODADAS rodadas, o bloqueio respondeu sem esperar e nada ficou na conta excluída"
 
 echo "▸ tempo: $(( SECONDS - inicio )) s"
 exit "$falha"
