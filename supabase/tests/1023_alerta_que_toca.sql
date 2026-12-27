@@ -9,7 +9,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
-select plan(30);
+select plan(33);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10230000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -142,6 +142,12 @@ select ok(not exists (select 1 from unnest(array['anon', 'authenticated']) r,
   and not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) r,
     unnest(array['privado.toque', 'privado.toque_destino', 'privado.toque_posse']) t where has_table_privilege(r, t, 'select, insert, update, delete')),
   'F2 ninguém de fora chama nem lê');
+
+-- ── O que as tabelas recusam ─────────────────────────────────────────────────
+select throws_ok($$ insert into privado.toque_destino (membro) values ('fulano') $$, '23514', null,
+  'G1 só entra ID de membro do Slack: nome ou canal não');
+select throws_ok($$ update privado.toque set resultado = 'talvez' $$, '23514', null, 'G2 o resultado é enviado ou bloqueado');
+select throws_ok($$ insert into privado.toque (unico) values (false) $$, '23514', null, 'G3 o registro do toque é um só');
 
 select * from finish();
 rollback;
