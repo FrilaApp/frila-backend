@@ -1,4 +1,4 @@
--- 1018_aviso_sem_conta_limites.sql
+-- 1021_aviso_sem_conta_limites.sql
 --
 -- Quando o aviso de quem não tem conta NÃO tira do ar sozinho, e como a equipe é avisada (20261225362000).
 --   Conta 3: operação da equipe. 11 a 23: profissionais, um por conteúdo, cada um com a sua foto.
@@ -6,13 +6,13 @@
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-set local frila.agendador_secret = 'segredo-de-teste-1018';
+set local frila.agendador_secret = 'segredo-de-teste-1021';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 select plan(48);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
-  $$ select ('10180000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+  $$ select ('10210000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
 select pg_temp.agora('2027-02-11 12:00:00');
 
@@ -58,18 +58,18 @@ begin
 end $$;
 
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
-select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1018.invalid',
+select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1021.invalid',
        now(), now(), false, false
   from unnest(array[3] || array(select generate_series(11, 23))) n;
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
-select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1018.invalid',
+select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1021.invalid',
        '1990-01-01', '2026-11-13', now()
   from unnest(array[3] || array(select generate_series(11, 23))) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
 select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 23) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1018-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
+select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1021-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
   from generate_series(11, 23) n;
 update privado.denuncia_urgente_chave set ligada = true;
 
@@ -150,7 +150,7 @@ select pg_temp.avisar(28, 20, '{"motivo":"violencia_mulher"}');
 select pg_temp.manter(28);
 update privado.midia set estado = 'removida' where id = pg_temp.id(520);
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-values (pg_temp.id(720), pg_temp.id(20), null, 'profissional', 'foto_perfil', 'perfil/1018-20b.jpg', 'image/jpeg', 1000, 'aprovada');
+values (pg_temp.id(720), pg_temp.id(20), null, 'profissional', 'foto_perfil', 'perfil/1021-20b.jpg', 'image/jpeg', 1000, 'aprovada');
 select pg_temp.avisar(29, 20, '{"motivo":"violencia_mulher"}');
 select is(pg_temp.fez(29), 'escondeu', 'E14: conteúdo mudado conta como novo');
 

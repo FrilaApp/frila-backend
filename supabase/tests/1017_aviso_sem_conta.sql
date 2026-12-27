@@ -4,7 +4,7 @@
 --   Contas: 1 é da casa 21; 2 é da casa 22; 3 é da equipe (operação); 4 e 5 são da área da equipe; 11 a 16 são profissionais.
 --   11 "Marina Sintetica Alves" e 12 "Marina Andrade" têm o mesmo nome curto. 13 "Joana Prado" é única. 14 "Rosa Lima" está suspensa.
 --   15 "Vera Dias" foi anonimizada. 16 "Trevo Dourado" tem o nome da casa 22.
--- O que a segunda parte decide (limite, sem origem, depois de manter, alerta junto) está no 1018: aqui o limite é alto e todo aviso
+-- O que a segunda parte decide (limite, sem origem, depois de manter, alerta junto) está no 1021: aqui o limite é alto e todo aviso
 -- tem origem, para o esconder não depender dele.
 -- Só dados sintéticos.
 begin;

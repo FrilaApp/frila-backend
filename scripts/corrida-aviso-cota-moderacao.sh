@@ -152,4 +152,5 @@ done
 [ "$ruins" = 0 ] && ok "em $RODADAS de $RODADAS rodadas com teto diferente por conexão saiu um único aviso" \
   || falhou "$ruins de $RODADAS rodadas com teto diferente sem exatamente um aviso e uma marca"
 
+BANCO="$DB_NAME" "$(dirname "${BASH_SOURCE[0]}")/corrida-aviso-sem-conta.sh" || falha=1   # aviso sem conta: entra na CI por aqui
 exit "$falha"
