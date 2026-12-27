@@ -42,13 +42,15 @@ returns boolean language sql stable security definer set search_path to '' as $$
                   where e.id = p_escondido and e.aviso_de_apagamento_em <= privado.agora() - interval '7 days')
 $$;
 
+-- O que vale é o original ainda existir, e não a marca apagado_em: ela não está no que saiu antes dela e é gravada também
+-- quando sai só uma parte.
 create function privado.conteudo_ja_apagado(p_escondido uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
-  select exists (select 1 from privado.conteudo_escondido e
-                  where e.id = p_escondido and (e.apagado_em is not null
-                        or e.conteudo = 'foto_perfil' and not exists (
-                             select 1 from privado.midia m where m.id = e.referencia and m.estado <> 'expurgada'
-                                and (m.estado <> 'removida' or privado.foto_presa_a_caso(m.id)))))
+  select not privado.original_existe(p_escondido)
+     and not exists (select 1 from privado.conteudo_escondido e
+                      cross join lateral jsonb_array_elements(coalesce(e.original -> 'eventos', '[]')
+                                                              || coalesce(e.original -> 'eventos_retidos', '[]')) x
+                     where e.id = p_escondido and x ? 'nome')
 $$;
 
 create function privado.contestacao_pendente(p_escondido uuid)

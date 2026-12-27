@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1039';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(27);
+select plan(29);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10390000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -36,6 +36,7 @@ select pg_temp.id(v), pg_temp.id(21), (select id from public.funcao where nome =
   from unnest(array[31, 32, 33, 34]) v;
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 values (pg_temp.id(50), pg_temp.id(12), 'profissional', 'foto_perfil', 'perfil/1039.jpg', 'image/jpeg', 1000, 'aprovada');
+insert into storage.objects (bucket_id, name) values ('midia-perfil', 'perfil/1039.jpg') on conflict do nothing;
 
 create function pg_temp.denuncia(conta int, alvo_tipo text, alvo int, conteudo text, vaga int, menor text default 'nao') returns uuid
 language plpgsql as $$
@@ -93,6 +94,10 @@ select is(pg_temp.v(), null::text, 'V4: sai 7 dias depois do aviso');
 rollback to savepoint vencido;
 
 -- ── A. Marcar ────────────────────────────────────────────────────────────────
+savepoint parcial;
+update privado.conteudo_escondido set apagado_em = privado.agora() where id = pg_temp.esc('texto');
+select lives_ok($$ select pg_temp.marca('texto', 'em_analise') $$, 'A8: saiu só uma parte e o original ainda está lá: contesta-se');
+rollback to savepoint parcial;
 select is((pg_temp.marca('texto', 'em_analise') ->> 'em_analise_ate')::timestamptz, '2027-02-10 12:00+00'::timestamptz,
   'A1: a marca vale 30 dias');
 select pg_temp.marca('foto', 'em_analise');
@@ -137,6 +142,8 @@ select is(pg_temp.texto(), null::text, 'D4: e o texto sai');
 select ok(privado.foto_presa_a_caso(pg_temp.id(50)), 'D5: a foto, sem resposta, segue presa');
 select throws_like($$ select pg_temp.marca('texto', 'respondida') $$, '%sem_contestacao_aberta%', 'D6: responder duas vezes é recusado');
 select throws_like($$ select pg_temp.marca('texto', 'em_analise') $$, '%conteudo_apagado%', 'D7: depois de apagado não se marca mais');
+update privado.conteudo_escondido set apagado_em = null, aviso_de_apagamento_em = null where id = pg_temp.esc('texto');
+select throws_like($$ select pg_temp.marca('texto', 'em_analise') $$, '%conteudo_apagado%', 'D8: e sem a marca também não');
 
 -- ── E. Registro, rotina e permissões ─────────────────────────────────────────
 select is((select string_agg(acao || ' ' || n, ', ' order by acao) from (select acao, count(*) as n from privado.equipe_registro

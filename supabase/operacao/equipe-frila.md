@@ -155,7 +155,7 @@ A marca vale 30 dias e se renova pelo mesmo comando, com o motivo. Vencida, o co
 Se o comando recusar:
 
 - `sem_retirada_para_contestar`: esse protocolo não tem uma retirada em vigor. Confira em `pendentes` e `retiradas` se o número é o certo. Sem decisão ainda, decida primeiro e marque em seguida. Conteúdo mantido ou já devolvido não tem o que contestar.
-- `conteudo_apagado`: o original já foi apagado e não volta. Não marque; responda à pessoa e leve o caso ao Jurídico se ela insistir.
+- `conteudo_apagado`: o original já não existe e não volta. Não marque; responda à pessoa e leve o caso ao Jurídico se ela insistir.
 - `caso_separado`: siga o roteiro próprio do caso.
 - `sem_contestacao_aberta` (em `contestacao-respondida`): não há contestação marcada nesse protocolo. Confira o número.
 

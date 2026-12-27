@@ -126,6 +126,20 @@ begin
     ('privado.apagar_conteudo_retirado_vencido()',
      'get diagnostics v_linhas = row_count;',
      E'get diagnostics v_linhas = row_count;\n    v_saiu := v_saiu + privado.apagar_enderecos(e.id, v_fica);'),
+    -- Do evento que outro registro ainda guarda não saem o nome nem o local.
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$'motivo', 'evento_nome'];$a$,
+     $b$'motivo']
+      - case when privado.evento_segurado_por_outro((e.original ->> 'evento_id')::uuid, e.id) then '{}'::text[] else array['evento_nome'] end;$b$),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$where x ? 'local' and not (v_fica$a$,
+     $b$where x ? 'local' and not privado.evento_segurado_por_outro((x ->> 'id')::uuid, e.id) and not (v_fica$b$),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',$a$,
+     $b$select coalesce(jsonb_agg(case when privado.evento_segurado_por_outro((x ->> 'id')::uuid, e.id) then x else jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',$b$),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$then x -> 'local' end))), '[]')$a$,
+     $b$then x -> 'local' end)) end), '[]')$b$),
     ('privado.anonimizar_contexto_das_vagas(uuid[])',
      $a$delete from privado.texto_da_vaga_ocultado
    where vaga_id = any(v_vagas);$a$,
@@ -220,7 +234,7 @@ begin
 end $$;
 
 drop function privado.enderecos_do_arquivo(uuid, jsonb), privado.ponto_segue_a_origem(), privado.pendencia_no_registro(uuid),
-  privado.apagar_enderecos(uuid, boolean), privado.devolver_enderecos(uuid, jsonb, uuid[]),
+  privado.apagar_enderecos(uuid, boolean), privado.evento_segurado_por_outro(uuid, uuid), privado.devolver_enderecos(uuid, jsonb, uuid[]),
   privado.juntar_endereco_ao_texto(uuid[]), privado.esconder_enderecos(uuid), privado.vagas_so_do_mesmo_endereco(uuid),
   privado.registros_que_alcancam(uuid[]), privado.endereco_comparavel(text), privado.vagas_derivadas(uuid[]),
   privado.vagas_de_origem(uuid), privado.vagas_listadas(jsonb), privado.vagas_do_texto(uuid), privado.retirada_vencida(uuid),

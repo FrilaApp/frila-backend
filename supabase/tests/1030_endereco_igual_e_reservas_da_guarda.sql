@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1030';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(30);
+select plan(33);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -117,6 +117,11 @@ select is(pg_temp.vaga_texto(32) || ' · ' || pg_temp.ponto(32) || ' · ' || pg_
 rollback to savepoint antes;
 
 create temp table r as select pg_temp.decide((select oc from d), 'retirar') as r;
+savepoint segunda;
+create temp table s as select pg_temp.denuncia(23, 32) as oc;
+select ok(pg_temp.no_arquivo(11, 'candidaturas') in ('Texto não disponível', 'Endereço após a confirmação'),
+  'B3: decidido que o problema é o endereço, outra denúncia pendente não o devolve ao arquivo');
+rollback to savepoint segunda;
 select is((select r -> 'outras_vagas_com_o_mesmo_texto' ->> 'quantas' from r), '1', 'A6: e aponta a solta que tem só o endereço igual');
 select is(pg_temp.ponto(32) || ' ' || pg_temp.ponto(35), 'centro/aberto centro/aberto', 'C2: com o problema no endereço, o centro vale nelas todas');
 select pg_temp.vaga(36, null, 'Rua Sintética 1030, outra', 'Sétimo texto sintético', null, 35);
@@ -199,6 +204,11 @@ begin
   perform pg_temp.agora('2027-07-13 12:00:00');
   perform privado.apagar_conteudo_retirado_vencido();
 end $$;
+create function pg_temp.evento_guardado(oc uuid) returns integer language sql as $$
+  select count(*)::int from privado.conteudo_escondido e
+   cross join lateral jsonb_array_elements(coalesce(e.original -> 'eventos', '[]')) x
+   where e.id = pg_temp.esc_de(oc) and x ? 'nome' and x ? 'local'
+$$;
 savepoint cruzado;
 -- Primeiro a 61, depois a 62.
 create temp table h as select pg_temp.denuncia(23, 61) as a;
@@ -217,11 +227,13 @@ select is(concat_ws(' / ', pg_temp.texto_guardado(61), pg_temp.texto_guardado(62
   'H2: vencida a primeira, sai o texto dela; o texto e o endereço que a contestada guarda ficam');
 select is((select count(*)::int from privado.endereco_da_vaga_ocultado where vaga_id = pg_temp.id(63) and local is not null), 1,
   'H3: e o endereço que as duas dividem também fica');
+select is(pg_temp.evento_guardado((select a from h)), 1, 'H6: o nome e o local do evento ficam enquanto a contestada guarda vaga dele');
 select privado.operacao_marcar_contestacao((select b from h), 'respondida', 'Respondida no teste sintético', pg_temp.id(3));
 select privado.apagar_conteudo_retirado_vencido();
 select is(concat_ws(' / ', coalesce(nullif(pg_temp.texto_guardado(61), ''), 'nada'), coalesce(nullif(pg_temp.texto_guardado(62), ''), 'nada'),
             (select count(*)::text from privado.endereco_da_vaga_ocultado where vaga_id = pg_temp.id(63))), 'nada / nada / 0',
   'H4: respondida, sai tudo');
+select is(pg_temp.evento_guardado((select a from h)), 0, 'H7: e o evento junto');
 rollback to savepoint cruzado;
 -- A outra ordem: primeiro a 62, depois a 61, e a contestação na segunda.
 select pg_temp.agora('2027-01-11 15:00:00');

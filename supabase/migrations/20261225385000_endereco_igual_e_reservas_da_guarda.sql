@@ -182,6 +182,14 @@ returns boolean language sql stable security definer set search_path to '' as $$
             or not p_texto and r.endereco_no_problema is false and privado.turno_no_prazo(p_vaga)))
 $$;
 
+-- O nome e o local do evento são uma cópia só, no registro que os tirou primeiro: ficam nele enquanto outro registro guarda
+-- alguma vaga do evento.
+create function privado.evento_segurado_por_outro(p_evento uuid, p_id uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from public.vaga v where v.evento_id = p_evento
+                  and (privado.dado_segurado_por_outro(v.id, p_id, true) or privado.dado_segurado_por_outro(v.id, p_id, false)))
+$$;
+
 create function privado.apagar_enderecos(p_id uuid, p_fica boolean)
 returns integer language plpgsql security definer set search_path to '' as $$
 declare
@@ -241,10 +249,13 @@ returns jsonb language sql stable security definer set search_path to '' as $$
       from (select vaga_id, local, oculto_em from privado.texto_da_vaga_ocultado
              union all select vaga_id, local, oculto_em from privado.endereco_da_vaga_ocultado) g
      cross join lateral (
-        select min(e.escondido_em) as em, bool_or(e.decisao is null) as sem_decisao from privado.conteudo_escondido e
+        select min(e.escondido_em) as em, bool_or(e.decisao is null) as sem_decisao,
+               -- Já decidido que o problema é o endereço: outra denúncia pendente não o faz voltar ao arquivo.
+               coalesce(bool_or(e.decisao = 'retirar' and e.endereco_no_problema is not false), false) as no_problema
+          from privado.conteudo_escondido e
          where e.conteudo = 'texto_vaga' and e.devolvido_em is null
            and (e.referencia = g.vaga_id or g.vaga_id = any (privado.vagas_listadas(e.original)))) r
-     where g.local is not null and r.sem_decisao
+     where g.local is not null and r.sem_decisao and not r.no_problema
   ), pode as (
     select g.vaga_id, g.local from guardado g
      where exists (select 1 from public.vaga v join public.membro_estabelecimento m on m.estabelecimento_id = v.estabelecimento_id
@@ -376,7 +387,7 @@ revoke execute on function privado.vagas_do_texto(uuid), privado.retirada_vencid
   privado.endereco_comparavel(text), privado.vagas_so_do_mesmo_endereco(uuid), privado.esconder_enderecos(uuid),
   privado.juntar_endereco_ao_texto(uuid[]), privado.devolver_enderecos(uuid, jsonb, uuid[]), privado.apagar_enderecos(uuid, boolean),
   privado.enderecos_do_arquivo(uuid, jsonb), privado.registros_que_alcancam(uuid[]), privado.ponto_segue_a_origem(),
-  privado.pendencia_no_registro(uuid)
+  privado.pendencia_no_registro(uuid), privado.evento_segurado_por_outro(uuid, uuid)
   from public, anon, authenticated;
 
 -- ── 6. Os pontos das funções em vigor. Cada um tem de estar uma vez só. ──────
@@ -469,6 +480,20 @@ begin
     ('privado.apagar_conteudo_retirado_vencido()',
      'get diagnostics v_linhas = row_count;',
      E'get diagnostics v_linhas = row_count;\n    v_saiu := v_saiu + privado.apagar_enderecos(e.id, v_fica);'),
+    -- Do evento que outro registro ainda guarda não saem o nome nem o local.
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$'motivo', 'evento_nome'];$a$,
+     $b$'motivo']
+      - case when privado.evento_segurado_por_outro((e.original ->> 'evento_id')::uuid, e.id) then '{}'::text[] else array['evento_nome'] end;$b$),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$where x ? 'local' and not (v_fica$a$,
+     $b$where x ? 'local' and not privado.evento_segurado_por_outro((x ->> 'id')::uuid, e.id) and not (v_fica$b$),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',$a$,
+     $b$select coalesce(jsonb_agg(case when privado.evento_segurado_por_outro((x ->> 'id')::uuid, e.id) then x else jsonb_strip_nulls(jsonb_build_object('id', x -> 'id', 'local',$b$),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     $a$then x -> 'local' end))), '[]')$a$,
+     $b$then x -> 'local' end)) end), '[]')$b$),
     ('privado.anonimizar_contexto_das_vagas(uuid[])',
      $a$delete from privado.texto_da_vaga_ocultado
    where vaga_id = any(v_vagas);$a$,
