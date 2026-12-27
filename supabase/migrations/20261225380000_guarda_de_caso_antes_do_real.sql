@@ -1,6 +1,8 @@
 -- Caso separado: o que precisa estar no servidor antes de o caso separado ir ao real.
 --   * "Não comunicar" não solta caso separado do mesmo conteúdo que ninguém olhou.
 --   * Denúncia repetida sobre conteúdo já decidido se liga ao caso decidido e se encerra, sem marcar indício de novo.
+--     A de imagem íntima não se liga a caso "sem indício": é mais grave, e segue como "indício".
+--   * Conteúdo retirado por decisão comum não obriga a marcar indício no aviso que chega depois.
 --   * Corrigir a data da comunicação para antes avisa a equipe.
 --   * Suspender uma conta com caso separado avisa quem opera.
 
@@ -37,6 +39,11 @@ begin
                                    where g.ocorrencia_id = v_caso
                                      and (g.marca = 'sem_indicio' or (g.marca = 'indicio' and g.comunicado_em is not null))) then
     perform public.erro(409, 'caso_sem_decisao', 'caso_id');
+  end if;
+  -- Imagem íntima é mais grave que o caso "sem indício": não entra como repetida dele.
+  if privado.motivo_do_caso(v_id) = 'conteudo_intimo'
+     and exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = v_caso and g.marca = 'sem_indicio') then
+    perform public.erro(409, 'use_indicio');
   end if;
   -- O mesmo conteúdo, e não outro da mesma conta.
   if not exists (select 1 from privado.denuncia_detalhe r join privado.denuncia_detalhe k on k.escondido_id = r.escondido_id
@@ -124,7 +131,29 @@ begin
     -- O repetido de caso comunicado e ainda não validado se encerra com o conteúdo sem decisão: quem o segura é o outro caso.
     ('privado.denuncia_exige_decisao()',
      'if privado.denuncia_espera_decisao(new.id) then',
-     'if privado.denuncia_espera_decisao(new.id) and coalesce(current_setting(''privado.guarda_menor'', true), '''') <> ''on'' then')
+     'if privado.denuncia_espera_decisao(new.id) and coalesce(current_setting(''privado.guarda_menor'', true), '''') <> ''on'' then'),
+    -- Só a retirada feita como de criança ou adolescente obriga a subir para "indício". A decisão comum deixa as outras saídas.
+    ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
+     'if v_marca <> ''indicio'' and (v_antes.comunicado_em is not null or v_e.decisao is not null) then',
+     E'if v_marca <> ''indicio'' and (v_antes.comunicado_em is not null or (v_e.decisao is not null\n       and (v_e.regra_aplicada = ''crianca''\n            or exists (select 1 from privado.retiradas() t where t.retirada = v_e.id and t.classificacao = ''crianca'')))) then'),
+    -- "Sem indício" sobre o que já saiu: a retirada comum continua como está, sem nova decisão.
+    ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
+     $antes$    perform set_config('privado.guarda_menor', 'on', true);
+    perform privado.aplicar_decisao(v_id, 'retirar', v_texto, v_op,
+      array(select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
+             where d.escondido_id = v_e.id and o.resolvido_em is null and o.id <> v_id), false, 'crianca');
+    perform set_config('privado.guarda_menor', '', true);$antes$,
+     $depois$    if v_e.decisao is distinct from 'retirar' then
+    perform set_config('privado.guarda_menor', 'on', true);
+    perform privado.aplicar_decisao(v_id, 'retirar', v_texto, v_op,
+      array(select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
+             where d.escondido_id = v_e.id and o.resolvido_em is null and o.id <> v_id), false, 'crianca');
+    perform set_config('privado.guarda_menor', '', true);
+    end if;$depois$),
+    -- "Não é menor" sobre conteúdo com decisão comum: o caso deixa de ser separado, e a decisão fica como estava.
+    ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
+     'if exists (select 1 from privado.retiradas_ligadas(v_id)) then',
+     E'if v_e.decisao is not null then\n      perform set_config(''frila.regra_na_liberacao'', v_id::text, true);\n      perform privado.operacao_separar_denuncia(v_id, v_motivo, v_op, false);\n      perform set_config(''frila.regra_na_liberacao'', '''', true);\n      return jsonb_build_object(''ocorrencia_id'', v_id, ''marca'', v_marca, ''decisao_anterior'', v_e.decisao);\n    end if;\n    if exists (select 1 from privado.retiradas_ligadas(v_id)) then')
   ) v (funcao, antes, depois)
   loop
     v_def := pg_get_functiondef(t.funcao::regprocedure);

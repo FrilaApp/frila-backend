@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(96);
+select plan(106);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -386,6 +386,41 @@ select pg_temp.avisar(53, 34, '{"motivo":"violencia_mulher","parece_menor":"sim"
 select ok(pg_temp.repetido(53, 52) like '%"marca": "repetido"%', 'I47: conteúdo retirado sem indício também');
 -- A suspensão fica sabendo.
 select ok(privado.conta_com_caso_separado(pg_temp.id(32)) and not privado.conta_com_caso_separado(pg_temp.id(30)), 'I48: a conta com caso separado é dita');
+
+-- Imagem íntima que repete um caso "sem indício" é mais grave: não se encerra como repetida.
+select pg_temp.avisar(65, 35, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select pg_temp.marcar(65, 'sem_indicio');
+select pg_temp.avisar(66, 35, '{"motivo":"conteudo_intimo","parece_menor":"sim"}');
+select is(pg_temp.repetido(66, 65), 'use_indicio -', 'K1: imagem íntima não se liga a caso sem indício');
+select is(pg_temp.avisado(65, 'nao_comunicar'), 'outro_caso_no_conteudo -', 'K2: e o "não comunicar" segue preso');
+
+-- Conteúdo retirado por decisão comum, e depois um aviso de criança.
+create function pg_temp.retirado_comum(k int, n int) returns void language plpgsql as $$ begin
+  perform pg_temp.avisar(k, n, '{"motivo":"violencia_mulher","parece_menor":"nao"}');
+  perform privado.aplicar_decisao(pg_temp.oc(k), 'retirar', 'O texto ameaça uma pessoa', pg_temp.id(3), '{}', false, 'ofensa');
+end $$;
+select pg_temp.retirado_comum(67, 36);
+select pg_temp.avisar(68, 36, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select ok(pg_temp.separada(68) and pg_temp.escondido(68) = pg_temp.escondido(67), 'K3: o aviso de criança chega separado, sobre o que já saiu');
+select ok(pg_temp.marcar(68, 'nao_menor') like '%decisao_anterior%', 'K4: e pode ser marcado como não sendo menor');
+select ok(not pg_temp.separada(68)
+          and (select e.decisao = 'retirar' and e.regra_aplicada = 'ofensa' and e.devolvido_em is null from privado.conteudo_escondido e where e.id = pg_temp.escondido(68)),
+          'K5: o conteúdo continua retirado pela decisão comum, sem mudar a regra');
+
+select pg_temp.retirado_comum(69, 37);
+select pg_temp.avisar(70, 37, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select ok(pg_temp.marcar(70, 'sem_indicio') like '%sem_indicio%', 'K6: ou como criança sem indício');
+select is((select e.regra_aplicada from privado.conteudo_escondido e where e.id = pg_temp.escondido(70)), 'ofensa', 'K7: sem decidir de novo');
+select ok(pg_temp.avisado(70, 'nao_comunicar') like '%solto%', 'K8: e a decisão sobre o aviso fecha o caso');
+
+-- Se a retirada foi como de criança, segue só o "indício".
+select pg_temp.avisar(71, 34, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select is(pg_temp.marcar(71, 'nao_menor'), 'conteudo_ja_decidido -', 'K9: retirada de criança não vira "não é menor"');
+select pg_temp.retirado_comum(72, 38);
+select set_config('frila.troca_de_classificacao', 'correcao', true);
+update privado.conteudo_escondido set classificacao = 'crianca' where id = pg_temp.escondido(72);
+select pg_temp.avisar(73, 38, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
+select is(pg_temp.marcar(73, 'nao_menor'), 'conteudo_ja_decidido -', 'K10: nem a que foi classificada assim');
 
 -- Item 7: a falha da guarda não derruba os outros alertas.
 delete from privado.alerta_emitido where codigo = 'caso_separado_guarda_falhou';

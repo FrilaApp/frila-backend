@@ -643,6 +643,7 @@ SQL
 select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid, nullif(:'aviso', '')) as r \gset
 select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
        || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
+       || case when :'r'::jsonb ? 'decisao_anterior' then '. A decisão que já havia sobre o conteúdo continua valendo.' else '' end
        || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end;
 SQL
     ;;
