@@ -430,7 +430,7 @@ Ao aprovar qualquer outra foto, o servidor confere de novo: `foto_nao_conferida`
 | Alerta | O que fazer |
 | --- | --- |
 | `reenvio_sem_codigo` | Um caso de foto ficou sem código por mais de 30 minutos, ou o arquivo não pôde ser lido. Confira o caso: sem código, a mesma foto entra de novo. |
-| `foto_parecida_sem_comparar_<foto>` | Barrada só parecida sem comparação há mais de 24 horas. Compare hoje, como acima. |
+| `foto_parecida_sem_comparar_<fim do id da foto>` | Barrada só parecida sem comparação há mais de 24 horas. Compare hoje, como acima. |
 | `foto_barrada_sem_apagar` | O arquivo de uma foto barrada passou de 72 horas. Veja a rotina de expurgo e a fila `expurgo_midia`. |
 | `texto_retirado_em_outra_conta` | Um texto marcado é usado também por outra conta ou casa. Confira os outros usos (seção 3.7). |
 | `codigos_de_reenvio_para_rever` | Há código com 11 meses sem revisão. Faça a revisão anual (seção 3.8). |

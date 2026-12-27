@@ -173,10 +173,11 @@ select ok(not pg_temp.presa(570), 'E2: o caso que termina como "não é menor" a
 -- ── F. O repetido que solta o apagamento avisa ───────────────────────────────
 select pg_temp.com_arquivo('13');
 select pg_temp.avisar(3, 13, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
-select pg_temp.avisar(4, 13, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
 select pg_temp.marcar(3, 'indicio');
 select pg_temp.comunicar(3);
 select pg_temp.validar(3);
+-- O repetido chega com o original ainda no armazenamento: aberto, ele segura o apagamento.
+select pg_temp.avisar(4, 13, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
 select ok(pg_temp.tenta(format('select privado.operacao_encerrar_repetido(%L, %L, %L, %L)', pg_temp.oc(4), pg_temp.oc(3), 'Mesmo conteúdo, caso sintético', pg_temp.id(3)))
           like '%"apaga_depois": true%', 'F1: quem encerra o último repetido fica sabendo');
 

@@ -140,7 +140,7 @@ declare
   v_cod   text;
 begin
   for v_p in select s.midia_id from privado.parecidas_sem_comparar() s where s.barrada_em <= privado.agora() - interval '24 hours' loop
-    v_cod := 'foto_parecida_sem_comparar_' || left(replace(v_p.midia_id::text, '-', ''), 8);
+    v_cod := 'foto_parecida_sem_comparar_' || right(v_p.midia_id::text, 8);
     if not exists (select 1 from privado.alerta_emitido a where a.codigo = v_cod and a.ultimo_em > privado.agora() - interval '23 hours') then
       v_total := v_total + privado.emitir_alerta(v_cod, 1)::int;
     end if;

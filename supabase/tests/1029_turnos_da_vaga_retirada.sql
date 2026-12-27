@@ -9,7 +9,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1029';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(37);
+select plan(33);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10290000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -39,7 +39,7 @@ create function pg_temp.vaga(n int, origem int, inicio timestamptz, fim timestam
 $$;
 select pg_temp.vaga(31, null, '2027-01-12 22:00+00', '2027-01-13 03:00+00', 3, 'Texto sintético');
 select pg_temp.vaga(32, 31, '2027-01-13 22:00+00', '2027-01-14 03:00+00', 1, 'Texto sintético');
-select pg_temp.vaga(33, 31, '2027-01-11 10:00+00', '2027-01-11 15:00+00', 1, 'Texto sintético');
+select pg_temp.vaga(33, 32, '2027-01-11 10:00+00', '2027-01-11 15:00+00', 1, 'Texto sintético');
 select pg_temp.vaga(34, null, '2027-01-15 22:00+00', '2027-01-16 03:00+00', 1, 'Outro texto sintético');
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
@@ -130,6 +130,8 @@ create temp table d2 as select public.denunciar(alvo_tipo => 'estabelecimento', 
 select set_config('request.jwt.claims', '{}', true);
 select is((select motivo from public.ocorrencia where tipo = 'cancelamento' and posicao_id = pg_temp.id(331)), 'vaga retirada pela equipe',
   'C12 o código do servidor não é escondido como texto de alguém');
+
+delete from public.membro_estabelecimento where usuario_id = pg_temp.id(3);
 
 -- Decidir de novo não repete nada.
 select set_config('frila.problema_no_endereco', 'sim', true);
