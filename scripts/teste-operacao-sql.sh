@@ -1114,26 +1114,6 @@ SQL
   grep -qF "travada" <<<"$linha" || falhou "moderar.sh casas-sem-ninguem: não mostrou a trava" "$saida"
   echo "  ✓ documento sem ninguém: lista sem o número, conferência, troca desfeita e suspensão marcada"
 
-  # ── Teste 6h: validar um caso separado apaga, e pede o começo do protocolo ──
-  caso_sep=$(uuid_gen)
-  psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;
-    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem) values ('$caso_sep', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app');
-    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, parece_menor, separada_em) values ('$caso_sep', 'texto_perfil', 'sim', now());" >/dev/null
-  psql_cmd -c "select privado.operacao_marcar_menor('$caso_sep', 'indicio', 'Olhado pela equipe do teste', '$OPERADOR_ID');
-    select privado.operacao_registrar_comunicacao('$caso_sep', (now() at time zone 'America/Sao_Paulo')::date, 'Canal do teste', '$OPERADOR_ID');" >/dev/null
-  hoje=$(psql_cmd -tAc "select (now() at time zone 'America/Sao_Paulo')::date")
-  validadas() { psql_cmd -tAc "select count(*) from privado.guarda_menor where ocorrencia_id = '$caso_sep' and validado_em is not null"; }
-  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local validado "$caso_sep" "$OPERADOR_ID" "$hoje" 2>&1) \
-    && falhou "moderar.sh validado aceitou CONFIRMO no lugar do protocolo" "$saida"
-  grep -qF "Protocolo $caso_sep: texto do perfil (é texto). Comunicado em " <<<"$saida" && grep -qF "por: Canal do teste" <<<"$saida" \
-    || falhou "moderar.sh validado: a prévia não mostrou o caso" "$saida"
-  ! grep -qE "Alvo Teste Operacao|Publicador Teste Operacao" <<<"$saida" || falhou "moderar.sh validado: a prévia traz nome de pessoa" "$saida"
-  [ "$(validadas)" = 0 ] || falhou "moderar.sh validado: gravou sem a confirmação" "$saida"
-  saida=$(echo "${caso_sep:0:8}" | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local validado "$caso_sep" "$OPERADOR_ID" "$hoje" 2>&1) \
-    || falhou "moderar.sh validado: não aceitou o começo do protocolo" "$saida"
-  [ "$(validadas)" = 1 ] || falhou "moderar.sh validado: não registrou a validação" "$saida"
-  echo "  ✓ moderar.sh validado: mostra o caso, sem nome, e só grava com o começo do protocolo"
-
   # ── Teste 6h: o protocolo curto, o do e-mail e do alerta, nos comandos de denúncia ──
   psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, origem) values
     ('bbbbbbbb-0000-4000-8000-000000000001', 'denuncia', '$ALVO_ID', '$ESTAB_ID', 'outro', 'relato sintetico', 'app'),
@@ -1173,6 +1153,26 @@ SQL
     || falhou "moderar.sh manter na ordem trocada: não reordenou" "$saida"
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id in ('$comum', '$intima'); delete from privado.conteudo_escondido where id = '$local_texto'; commit" >/dev/null
   echo "  ✓ moderar.sh: solta a separação e diz o próximo comando, e o manter aceita qualquer ordem"
+
+  # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
+  caso_sep=$(uuid_gen)
+  psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem) values ('$caso_sep', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, parece_menor, separada_em) values ('$caso_sep', 'texto_perfil', 'sim', now());" >/dev/null
+  psql_cmd -c "select privado.operacao_marcar_menor('$caso_sep', 'indicio', 'Olhado pela equipe do teste', '$OPERADOR_ID');
+    select privado.operacao_registrar_comunicacao('$caso_sep', (now() at time zone 'America/Sao_Paulo')::date, 'Canal do teste', '$OPERADOR_ID');" >/dev/null
+  hoje=$(psql_cmd -tAc "select (now() at time zone 'America/Sao_Paulo')::date")
+  validadas() { psql_cmd -tAc "select count(*) from privado.guarda_menor where ocorrencia_id = '$caso_sep' and validado_em is not null"; }
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local validado "$caso_sep" "$OPERADOR_ID" "$hoje" 2>&1) \
+    && falhou "moderar.sh validado aceitou CONFIRMO no lugar do protocolo" "$saida"
+  grep -qF "Protocolo $caso_sep: texto do perfil (é texto). Comunicado em " <<<"$saida" && grep -qF "por: Canal do teste" <<<"$saida" \
+    || falhou "moderar.sh validado: a prévia não mostrou o caso" "$saida"
+  ! grep -qE "Alvo Teste Operacao|Publicador Teste Operacao" <<<"$saida" || falhou "moderar.sh validado: a prévia traz nome de pessoa" "$saida"
+  [ "$(validadas)" = 0 ] || falhou "moderar.sh validado: gravou sem a confirmação" "$saida"
+  saida=$(echo "${caso_sep:0:8}" | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local validado "$caso_sep" "$OPERADOR_ID" "$hoje" 2>&1) \
+    || falhou "moderar.sh validado: não aceitou o começo do protocolo" "$saida"
+  [ "$(validadas)" = 1 ] || falhou "moderar.sh validado: não registrou a validação" "$saida"
+  echo "  ✓ moderar.sh validado: mostra o caso, sem nome, e só grava com o começo do protocolo"
 
   # ── Teste 7: a equipe segue o manual ────────────────────────────────────────
   MANUAL=supabase/operacao/equipe-frila.md
