@@ -12,11 +12,11 @@
 # C. Denunciar × decidir (20261224300000): duas conexões, por SEGUNDOS, com os mesmos três conteúdos. Nenhuma cai em impasse, nenhuma
 #    denúncia se encerra sem ter sido lida por quem decidiu, e cada uma tem um pedido de e-mail só.
 # D. Decidir × decidir: duas pessoas da equipe decidem o contrário ao mesmo tempo, com o conteúdo escondido e com ele no ar. Vale uma.
-# E. Separar × ocultar: uma pessoa separa a denúncia comum de um turno enquanto outra oculta o texto daquela vaga. O caso separado não se
-#    encerra.
+# E. Separar × ocultar: uma pessoa separa a denúncia comum de um turno enquanto outra oculta o texto daquela vaga. Ocultar tira o texto e
+#    não encerra denúncia nenhuma: o caso separado segue aberto e separado.
 # F. 1ª denúncia × outra foto entrando no ar (20261224310000): duas conexões, por SEGUNDOS. Uma denuncia por motivo comum a foto da casa que
-#    está no ar, a outra põe uma foto nova no lugar, como a Edge Function moderar-midia. Nenhuma cai em impasse, a foto escondida não volta
-#    sozinha, e a casa nunca fica com duas.
+#    está no ar, a outra põe uma foto nova no lugar, pelas mesmas funções da Edge Function moderar-midia: confere a foto e, noutra
+#    transação, publica. Nenhuma cai em impasse, a foto escondida não volta sozinha, e a casa nunca fica com duas.
 # G. O limite do dia: a mesma conta denuncia dez fotos por motivo comum em duas conexões. Saem do ar cinco, nem mais nem menos.
 # H. A mesma conta e a mesma foto em duas conexões, por SEGUNDOS: uma diz qual é a foto, a outra não. A fila da conta vem antes de gravar a
 #    denúncia; depois, uma seguraria a foto e a outra a fila, e cairiam em impasse.
@@ -71,6 +71,8 @@ delete from privado.marca_da_proxima_retirada where referencia in ($CONTEUDOS) o
 delete from privado.retirada_ligada_a_denuncia where ocorrencia_id in (select id from denuncias);
 delete from privado.retirada_de_foto_sensivel where midia_id = '$FOTO' or midia_id in (select id from fotos);
 delete from privado.decisao_da_foto where midia_id = '$FOTO' or midia_id in (select id from fotos);
+delete from privado.foto_conferida where midia_id in (select id from fotos);
+delete from privado.foto_em_espera where midia_id in (select id from fotos);
 delete from privado.midia where id in (select id from fotos);
 delete from public.turno where id = '$TURNO';
 delete from public.posicao where id = '$TURNO';
@@ -296,11 +298,13 @@ for rodada in $(seq 1 "$RODADAS"); do
   psql -c "select pg_sleep_until(timestamptz '$largada' + interval '0.5 seconds')" -c "select 'ocultou' from privado.operacao_moderar_texto('$VAGA', 'ocultar', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null > "$TMP/ocultar" 2>&1 &
   wait
   fim=$(psql -c "select resolvido_em is null, privado.denuncia_separada(id) from public.ocorrencia where id = '$denuncia'" </dev/null)
-  if [ "$fim" != "t|t" ] || ! grep -q '"code" : "caso_separado"' "$TMP/ocultar"; then falhou "separar × ocultar, rodada $rodada: aberta|separada = $fim"; cat "$TMP/separar" "$TMP/ocultar" >&2; fi
+  oculto=$(psql -c "select privado.texto_da_vaga_oculto('$VAGA')" </dev/null)
+  if [ "$fim" != "t|t" ] || [ "$oculto" != t ] || ! grep -q '^ocultou$' "$TMP/ocultar"; then falhou "separar × ocultar, rodada $rodada: aberta|separada = $fim, texto oculto: $oculto"; cat "$TMP/separar" "$TMP/ocultar" >&2; fi
   psql -c "select privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'sem-retirada')" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
-  psql -c "select privado.operacao_moderar_texto('$VAGA', 'reexibir', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null >/dev/null 2>&1
+  psql -c "select privado.operacao_moderar_texto('$VAGA', 'reexibir', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null >/dev/null 2>"$TMP/reexibir" \
+    || { falhou "separar × ocultar, rodada $rodada: não reexibiu depois de liberado e encerrado"; cat "$TMP/reexibir" >&2; }
 done
-[ "$falha" = 0 ] && echo "✓ separar × ocultar: em $RODADAS disputas, o caso separado não se encerrou"
+[ "$falha" = 0 ] && echo "✓ separar × ocultar: em $RODADAS disputas, o texto saiu e o caso separado seguiu aberto"
 
 # F. As duas funções imitam cada lado numa transação. A que denuncia zera antes a conta do dia de quem denuncia: aqui se mede a trava, e não o
 #    limite. Metade das vezes, sem dizer qual é a foto.
@@ -320,14 +324,20 @@ begin
            else (select m.estado from privado.midia m where m.id = v_foto) <> 'aprovada' end;
 end \$\$;
 create function privado.corrida_trocar_$RUN() returns boolean language plpgsql set search_path = '' as \$\$
-declare v_nova uuid := gen_random_uuid();
+declare v_nova uuid; v_r text;
 begin
-  insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-  values (v_nova, '$DONO', '$CASA', 'estabelecimento', 'foto_perfil', 'perfil/corrida-' || v_nova || '.jpg', 'image/jpeg', 1000, 'em_analise');
-  perform 1 from privado.midia m where m.id = v_nova for update;
-  update privado.midia m set estado = 'removida', motivo_codigo = 'trocada' where m.id in (select x.id from privado.midia x where x.estabelecimento_id = '$CASA' and x.estado = 'aprovada' and x.id <> v_nova for update);
-  update privado.midia m set estado = 'aprovada' where m.id = v_nova and m.estado = 'em_analise';
-  return true;
+  select m.id into v_nova from privado.midia m join privado.foto_conferida f on f.midia_id = m.id
+   where m.estabelecimento_id = '$CASA' and m.estado = 'em_analise' limit 1;
+  if v_nova is null then
+    v_nova := gen_random_uuid();
+    insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+    values (v_nova, '$DONO', '$CASA', 'estabelecimento', 'foto_perfil', 'perfil/corrida-' || v_nova || '.jpg', 'image/jpeg', 1000, 'em_analise');
+    v_r := privado.conferir_foto(v_nova, array[md5(v_nova::text) || md5(v_nova::text)], substr(md5(v_nova::text), 1, 16));
+    if v_r <> 'segue' then raise exception 'a conferência respondeu %', v_r; end if;
+    return null;
+  end if;
+  -- Sem mensagem de fila: o número não existe, e a função só a apaga.
+  return privado.concluir_foto(-1, v_nova, true) = 'publicada';
 end \$\$;
 SQL
 nome="1ª denúncia × foto nova"
