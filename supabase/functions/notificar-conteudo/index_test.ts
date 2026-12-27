@@ -1,11 +1,11 @@
 import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
 import {
+  BYTES_MAXIMOS,
   handler,
   HandlerDeps,
   lerCorpo,
   PISO_PADRAO_MS,
   Resultado,
-  TAMANHO_MAXIMO,
 } from "./index.ts";
 
 // Dados sintéticos. A chave de assinatura é inventada para o teste.
@@ -65,7 +65,11 @@ function pedido(
 ): Request {
   return new Request("http://funcoes.invalid/functions/v1/notificar-conteudo", {
     method: metodo,
-    headers: { "Content-Type": "application/json", ...cabecalhos },
+    headers: {
+      "Content-Type": "application/json",
+      "apikey": "chave-publicavel-de-teste",
+      ...cabecalhos,
+    },
     body: metodo === "POST"
       ? (typeof corpo === "string" ? corpo : JSON.stringify(corpo))
       : undefined,
@@ -228,8 +232,7 @@ Deno.test("aviso: corpo que não se lê é 422 e não chega ao banco", async () 
     "[]",
     '"texto"',
     "null",
-    JSON.stringify({ ...AVISO, relato: "com\u0000nulo" }),
-    "a".repeat(TAMANHO_MAXIMO + 1),
+    "a".repeat(BYTES_MAXIMOS + 1),
   ];
   for (const texto of casos) {
     const a = ambiente();
@@ -238,7 +241,127 @@ Deno.test("aviso: corpo que não se lê é 422 e não chega ao banco", async () 
     assertEquals((await r.json()).details, "corpo");
     assertEquals(a.chamadas, []);
   }
-  assert(lerCorpo(JSON.stringify({ ...AVISO, relato: "é".repeat(2_000) })));
+  assert(
+    "corpo" in
+      lerCorpo(JSON.stringify({ ...AVISO, relato: "é".repeat(2_000) })),
+  );
+});
+
+Deno.test("aviso: o teto é de bytes, e não de letras", async () => {
+  const a = ambiente();
+  const r = await handler(
+    pedido(JSON.stringify({ ...AVISO, relato: "é".repeat(BYTES_MAXIMOS / 2) })),
+    a.deps,
+  );
+  assertEquals(r.status, 422);
+  await r.body?.cancel();
+  assertEquals(a.chamadas, []);
+});
+
+function emFluxo(origem: UnderlyingDefaultSource<Uint8Array>): Request {
+  return new Request("http://funcoes.invalid/functions/v1/notificar-conteudo", {
+    method: "POST",
+    headers: { "apikey": "chave-publicavel-de-teste" },
+    body: new ReadableStream(origem),
+  });
+}
+
+Deno.test("aviso: quem passa do teto em blocos é cortado sem ser lido até o fim", async () => {
+  let blocos = 0;
+  let cancelado = false;
+  const a = ambiente();
+  const r = await handler(
+    emFluxo({
+      pull(controle) {
+        // Um fim distante: sem o teto, o teste termina e falha, em vez de ficar lendo para sempre.
+        if (++blocos > 100) return controle.close();
+        controle.enqueue(new Uint8Array(8_192).fill(97));
+      },
+      cancel() {
+        cancelado = true;
+      },
+    }),
+    a.deps,
+  );
+  assertEquals(r.status, 422);
+  await r.body?.cancel();
+  assert(cancelado);
+  assert(blocos < 10, `leu ${blocos} blocos`);
+  assertEquals(a.chamadas, []);
+});
+
+Deno.test("aviso: corpo que não termina no prazo é recusado", async () => {
+  const a = ambiente();
+  let fechar = () => {};
+  const resposta = handler(
+    emFluxo({
+      start(controle) {
+        controle.enqueue(new TextEncoder().encode('{"nome":"'));
+        fechar = () => {
+          try {
+            controle.close();
+          } catch {
+            // A função já desistiu dele.
+          }
+        };
+      },
+    }),
+    { ...a.deps, prazoCorpoMs: 100 },
+  );
+  // Vigia: sem o prazo, o corpo só terminaria aqui, e o tempo gasto denuncia.
+  const inicio = performance.now();
+  const vigia = setTimeout(() => fechar(), 2_000);
+  const r = await resposta;
+  clearTimeout(vigia);
+  assert(performance.now() - inicio < 1_500, "esperou o corpo além do prazo");
+  assertEquals(r.status, 422);
+  await r.body?.cancel();
+  assertEquals(a.chamadas, []);
+});
+
+Deno.test("aviso: controle, inversor de direção e par solto são 422 com o nome do campo", async () => {
+  const casos: [string, string][] = [
+    ["nome", "Ana\\u0000"],
+    ["nome", "Ana\\nMaria"],
+    ["perfil_nome", "Joana \\u202eodarP"],
+    ["relato", "relato com \\u2066 isolado"],
+    ["relato", "relato com par \\ud800 solto"],
+    ["email", "a\\u007f@aviso.invalid"],
+    ["link", "https://frilabr.com/\\u200f"],
+  ];
+  for (const [campo, escrito] of casos) {
+    const a = ambiente();
+    // O escape vai escrito no texto do pedido, como chegaria de fora.
+    const texto = JSON.stringify({ ...AVISO, [campo]: "MARCA" }).replace(
+      "MARCA",
+      escrito,
+    );
+    const r = await handler(pedido(texto), a.deps);
+    assertEquals(r.status, 422, `${campo} ${escrito}`);
+    assertEquals((await r.json()).details, campo, `${campo} ${escrito}`);
+    assertEquals(a.chamadas, []);
+  }
+});
+
+Deno.test("aviso: quebra de linha e tabulação valem no relato, e um emoji inteiro também", async () => {
+  const a = ambiente();
+  const r = await handler(
+    pedido({ ...AVISO, relato: "linha um\r\nlinha\tdois 🙂" }),
+    a.deps,
+  );
+  assertEquals(r.status, 200);
+  await r.body?.cancel();
+  assertEquals(a.chamadas.length, 1);
+});
+
+Deno.test("aviso: sem a chave publicável não se processa", async () => {
+  for (const apikey of ["", "   "]) {
+    const a = ambiente();
+    const r = await handler(pedido(AVISO, { apikey }), a.deps);
+    assertEquals(r.status, 422);
+    assertEquals((await r.json()).details, "apikey");
+    assertEquals(a.chamadas, []);
+  }
 });
 
 Deno.test("aviso: chave que não é texto não quebra a conferência da origem", async () => {

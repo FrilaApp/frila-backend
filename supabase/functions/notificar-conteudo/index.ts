@@ -31,6 +31,8 @@ export interface HandlerDeps {
   sqlClient?: SqlClient;
   dbUrl?: string;
   timeoutMs?: number;
+  /** Quanto se espera o corpo do pedido chegar inteiro. */
+  prazoCorpoMs?: number;
   /** Tempo mínimo de uma resposta que passou pelo banco. */
   pisoMs?: number;
   relogio?: () => number;
@@ -38,8 +40,29 @@ export interface HandlerDeps {
   ip?: OpcoesIpVisitante;
 }
 
-/** Cabem os 2.000 caracteres do relato e os demais campos, com folga. */
-export const TAMANHO_MAXIMO = 32_000;
+/** Cabem os 2.000 caracteres do relato, mesmo escritos como escapes, e os demais campos, com folga. */
+export const BYTES_MAXIMOS = 32_768;
+export const PRAZO_DO_CORPO_MS = 5_000;
+
+// Caractere de controle, marca que inverte a direção do texto e metade solta de um par não entram: enganam quem lê o caso, e o
+// nulo o banco nem guarda. No relato, quebra de linha e tabulação valem.
+const INVISIVEIS =
+  /[\p{Cc}\p{Surrogate}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+const CAMPOS = [
+  "nome",
+  "email",
+  "papel",
+  "representacao",
+  "parece_menor",
+  "motivo",
+  "conteudo",
+  "perfil_tipo",
+  "perfil_nome",
+  "regiao",
+  "link",
+  "relato",
+  "chave",
+];
 
 // Esconder demora mais que não achar, e a diferença diria se o perfil existe. A espera fica aqui, fora da transação, sem trava
 // nenhuma segurada. O piso tem de ficar um pouco acima do caminho mais lento MEDIDO no ambiente; `AVISO_SEM_CONTA_PISO_MS`
@@ -80,26 +103,77 @@ function criarSqlClient(dbUrl: string, timeoutMs: number): SqlClient {
   };
 }
 
-/** O corpo como objeto, ou nulo: grande demais, não é JSON, não é objeto, ou tem o caractere nulo, que o banco não guarda. */
-export function lerCorpo(texto: string): Record<string, unknown> | null {
-  if (texto.length > TAMANHO_MAXIMO) return null;
-  let temNulo = false;
+/** O texto do corpo, ou nulo: passou do tamanho, não chegou inteiro no prazo, ou não é UTF-8. Lido em blocos, e cortado no teto. */
+export async function lerTexto(
+  req: Request,
+  prazoMs = PRAZO_DO_CORPO_MS,
+): Promise<string | null> {
+  if (Number(req.headers.get("content-length") ?? "0") > BYTES_MAXIMOS) {
+    await req.body?.cancel();
+    return null;
+  }
+  const leitor = req.body?.getReader();
+  if (!leitor) return "";
+  let venceu = false;
+  const prazo = setTimeout(() => {
+    venceu = true;
+    leitor.cancel().catch(() => {});
+  }, prazoMs);
+  const partes: Uint8Array[] = [];
+  let lidos = 0;
+  try {
+    while (true) {
+      const { done, value } = await leitor.read();
+      if (done) break;
+      lidos += value.byteLength;
+      if (lidos > BYTES_MAXIMOS) {
+        await leitor.cancel();
+        return null;
+      }
+      partes.push(value);
+    }
+    if (venceu) return null;
+    const tudo = new Uint8Array(lidos);
+    let posicao = 0;
+    for (const parte of partes) {
+      tudo.set(parte, posicao);
+      posicao += parte.byteLength;
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(tudo);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(prazo);
+  }
+}
+
+/** O corpo como objeto, ou o campo que não se aceita (`corpo` quando não é um objeto JSON). */
+export function lerCorpo(
+  texto: string,
+): { corpo: Record<string, unknown> } | { campo: string } {
+  let recusado: string | null = null;
   let corpo: unknown;
   try {
     corpo = JSON.parse(texto, (chave, valor) => {
+      const conferido = chave === "relato" && typeof valor === "string"
+        ? valor.replace(/[\t\r\n]/g, "")
+        : valor;
       if (
-        chave.includes("\u0000") ||
-        (typeof valor === "string" && valor.includes("\u0000"))
-      ) temNulo = true;
+        INVISIVEIS.test(chave) ||
+        (typeof conferido === "string" && INVISIVEIS.test(conferido))
+      ) {
+        recusado ??= CAMPOS.includes(chave) ? chave : "corpo";
+      }
       return valor;
     });
   } catch {
-    return null;
+    return { campo: "corpo" };
   }
-  if (temNulo || !corpo || typeof corpo !== "object" || Array.isArray(corpo)) {
-    return null;
+  if (recusado) return { campo: recusado };
+  if (!corpo || typeof corpo !== "object" || Array.isArray(corpo)) {
+    return { campo: "corpo" };
   }
-  return corpo as Record<string, unknown>;
+  return { corpo: corpo as Record<string, unknown> };
 }
 
 /** O endereço do visitante, só quando a assinatura feita para este aviso confere. Nunca vira recusa. */
@@ -129,13 +203,15 @@ export async function handler(
   const timeoutMs = deps.timeoutMs ?? 8_000;
   if (!deps.sqlClient && !dbUrl) return recusa(503, "indisponivel");
 
-  let corpo: Record<string, unknown> | null = null;
-  try {
-    corpo = lerCorpo(await req.text());
-  } catch {
-    corpo = null;
+  // A chave publicável vai em toda chamada legítima. Sem ela, nada é lido.
+  if (!req.headers.get("apikey")?.trim()) {
+    await req.body?.cancel();
+    return recusa(422, "campo_obrigatorio", "apikey");
   }
-  if (!corpo) return recusa(422, "campo_invalido", "corpo");
+  const texto = await lerTexto(req, deps.prazoCorpoMs);
+  const lido = texto === null ? { campo: "corpo" } : lerCorpo(texto);
+  if ("campo" in lido) return recusa(422, "campo_invalido", lido.campo);
+  const { corpo } = lido;
 
   const relogio = deps.relogio ?? (() => performance.now());
   const esperar = deps.esperar ??
