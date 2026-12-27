@@ -679,6 +679,7 @@ export function alertaParaEquipe(
       ...(codigo === "caso_separado_sem_marca" ? ["Há caso separado sem marca. Uma pessoa precisa olhar."] : []),
       ...(codigo.startsWith("caso_separado_baixado_") ? ["Caso separado: a marca de indício foi baixada. Confira."] : []),
       ...(codigo === "caso_separado_guarda_falhou" ? ["A guarda do caso separado falhou na rotina. Olhe hoje."] : []),
+      ...(codigo.startsWith("caso_separado_prazo_menor_") ? ["Caso separado: o fim da guarda diminuiu com a correção da data. Confira."] : []),
       ...(/^aviso_um_perfil_[0-9a-f]{8}$/.test(codigo) ? [UM_PERFIL] : []),
       ...(/^aviso_segue_no_ar_[0-9a-f]{8}$/.test(codigo) ? [SEGUE_NO_AR] : []),
       ...(/^aviso_fato_novo_[0-9a-f]{8}$/.test(codigo) ? [FATO_NOVO] : []),
