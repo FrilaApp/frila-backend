@@ -65,6 +65,8 @@ export interface SqlClient {
    * método, nenhum aviso `chamada_*` sai (fechado por padrão).
    */
   aparelhosQueRecebemChamada?: (aparelhos: AparelhoParaVersao[]) => Promise<string[]>;
+  /** Dos aparelhos informados, os que NÃO devem receber porque a sessão que os registrou acabou. */
+  aparelhosDeSessaoEncerrada?: (ids: string[]) => Promise<string[]>;
 }
 
 export interface AparelhoParaVersao {
@@ -763,6 +765,20 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         await sql.end({ timeout: 2 });
       }
     },
+    async aparelhosDeSessaoEncerrada(ids: string[]): Promise<string[]> {
+      if (ids.length === 0) return [];
+      const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
+      try {
+        const res = await sql`
+          select x.id
+            from privado.aparelhos_de_sessao_encerrada(
+                   array(select v::uuid from jsonb_array_elements_text(${sql.json(ids)}) v)) as x(id)
+        `;
+        return res.map((r) => String(r.id));
+      } finally {
+        await sql.end({ timeout: 2 });
+      }
+    },
     async removerTokenFcm(token: string): Promise<number> {
       const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
       try {
@@ -1090,6 +1106,27 @@ export async function processarEnvioPush(
         detalhe: "erro_transitorio: leitura_de_aparelho",
       });
       continue;
+    }
+
+    // Aparelho cuja sessão acabou não recebe. Só sai quem o banco aponta: se a conferência falhar ou passar do prazo, o aviso
+    // sai para todos.
+    if (aparelhos.length > 0 && sqlClient.aparelhosDeSessaoEncerrada) {
+      let prazo: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const fora = new Set(
+          await Promise.race([
+            sqlClient.aparelhosDeSessaoEncerrada(aparelhos.map((a) => a.id)),
+            new Promise<never>((_, falhar) => {
+              prazo = setTimeout(() => falhar(new Error("prazo")), prazoLeituraMs);
+            }),
+          ]),
+        );
+        aparelhos = aparelhos.filter((a) => !fora.has(a.id));
+      } catch (_e) {
+        console.warn("conferencia_de_sessao_falhou");
+      } finally {
+        clearTimeout(prazo);
+      }
     }
 
     // B5e / CD-RF13, revisto na 0.2.66 (portão (c) do corte por versão): o aviso de chamada direta só
