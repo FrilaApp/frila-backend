@@ -2281,6 +2281,7 @@ delete from pgmq.q_email where message ->> 'ocorrencia_id' in (select id::text f
 delete from privado.denuncia_detalhe where ocorrencia_id in (select id from denuncias);
 delete from public.ocorrencia where id in (select id from denuncias);
 delete from pgmq.q_moderacao_midia where message ->> 'midia_id' in ('$velha', '$nova');
+delete from pgmq.q_expurgo_midia where message ->> 'verificacao_id' in ('$velha', '$nova');
 delete from privado.revisao_de_foto where midia_id in ('$velha', '$nova');
 delete from privado.decisao_da_foto where midia_id in ('$velha', '$nova');
 delete from privado.midia where id in ('$velha', '$nova');
