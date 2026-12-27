@@ -219,11 +219,11 @@ select ok((select not ((e -> 'profissional') ?| array['foto_url','foto_id']) fro
             where e -> 'profissional' ->> 'id' = 'c8250000-0000-4000-8000-000000000012'),
   'candidatos_da_vaga: candidato com foto em análise não traz as chaves');
 update public.usuario set estado = 'suspensa' where id = 'c8250000-0000-4000-8000-000000000007';
-select ok((select not ((e -> 'profissional') ?| array['foto_url','foto_id'])
+select is((select count(*)::int
              from jsonb_array_elements(pg_temp.como('c8250000-0000-4000-8000-000000000003',
                format('select public.candidatos_da_vaga(%L::uuid)', pg_temp.vaga_x()))) e
-            where e -> 'profissional' ->> 'id' = 'c8250000-0000-4000-8000-000000000017'),
-  'candidatos_da_vaga: candidato suspenso com foto aprovada não traz as chaves');
+            where e -> 'profissional' ->> 'id' = 'c8250000-0000-4000-8000-000000000017'), 0,
+  'candidatos_da_vaga: candidato suspenso não aparece, nem com a foto');
 update public.usuario set estado = 'ativa' where id = 'c8250000-0000-4000-8000-000000000007';
 
 -- ── 6. detalhe_chamada ────────────────────────────────────────────────────────
