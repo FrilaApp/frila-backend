@@ -110,8 +110,12 @@ rollback to savepoint ordem;
 -- ── B. Só o turno no prazo ───────────────────────────────────────────────────
 select privado.apagar_conteudo_retirado_vencido();
 select is(pg_temp.evento('turno', 'nome'), 0, 'B1: o turno no prazo não segura o nome do evento');
-select is(pg_temp.evento('turno', 'local') || ' ' || pg_temp.endereco(41), '1 Rua Sintética 1047, galpão 2 · ponto',
-  'B2: e segura o local e o endereço quando ninguém apontou problema nele');
+-- O ponto exato só vai para a guarda quando o problema é no endereço: aqui ele segue na vaga.
+select is(concat_ws(' | ', pg_temp.evento('turno', 'local'), pg_temp.endereco(41),
+            (select extensions.st_equals(ponto::extensions.geometry, 'SRID=4326;POINT(-47.8822 -15.7942)'::extensions.geometry)::text
+               from public.vaga where id = pg_temp.id(41))),
+  '1 | Rua Sintética 1047, galpão 2 | true',
+  'B2: e segura o local e o endereço quando ninguém apontou problema nele, com o ponto na vaga');
 
 -- ── C. O "sim" de um registro vence o "não" do outro ─────────────────────────
 select is(pg_temp.endereco(31), '', 'C1: apontado no mesmo evento, o endereço da própria vaga sai, com o ponto, mesmo com turno');
