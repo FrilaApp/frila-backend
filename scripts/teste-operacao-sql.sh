@@ -609,6 +609,8 @@ PYTHON
   moderar_local() { vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local "$@" </dev/null; }
 
   recusa "moderar.sh sem banco" "Diga em qual banco" ./scripts/moderar.sh
+  # Comando fora das listas do moderar.sh só mostra a ajuda: chegar à recusa do banco prova que ele é reconhecido.
+  recusa "moderar.sh assumir com protocolo inválido" "campo_invalido" moderar_local assumir zzz "$OPERADOR_ID"
   recusa "moderar.sh pendentes sem banco" "Faltou dizer o banco" ./scripts/moderar.sh pendentes
   recusa "moderar.sh com endereço no lugar do banco" "não vão na linha de comando" \
     ./scripts/moderar.sh "postgresql://postgres:senha-de-exemplo@db.exemplo.invalid:5432/postgres" pendentes
