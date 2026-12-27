@@ -6,11 +6,12 @@
 --   A  quem pode listar e cancelar, e a ordem das recusas
 --   B  aceito e vencido têm recusa própria; o cancelado some, com o e-mail, e o código dele não vale mais
 --   C  casa que ficou sem ninguém, com convite pendente
+--   D  cancelado, o código deixa de valer sempre
 -- A corrida com o aceite, em duas conexões, está em scripts/corrida-cancelar-convite.sh.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agora = '2027-01-10 12:00:00+00';
-select plan(26);
+select plan(32);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10450000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -103,6 +104,28 @@ select lives_ok($$ select privado.excluir_conta(pg_temp.id(5)) $$, 'C1: quem adm
 select is(pg_temp.cancelar(5, 5) #>> '{}', 'nao_autenticado', 'C2: a conta excluída não cancela');
 select is(pg_temp.cancelar(1, 5), '"nao_encontrado"'::jsonb, 'C3: e ninguém de fora alcança o convite dela');
 select is(pg_temp.aceitar(6, 5) #>> '{}', 'convite_invalido', 'C4: o convite pendente da casa sem ninguém não se aceita');
+
+-- ── D. Cancelado, o código deixa de valer sempre ─────────────────────────────
+-- Vale também quando a linha não sai na hora, o que aqui se força.
+insert into privado.convite_membro (id, estabelecimento_id, email, papel, convidado_por, token_hash, criado_em, expira_em)
+select pg_temp.id(200 + n), pg_temp.id(101), 'p6@t1045.invalid', 'operador', pg_temp.id(1),
+       encode(sha256(convert_to('tok-1045-' || n, 'UTF8')), 'hex'), '2027-01-10 09:00+00', '2027-01-17 09:00+00'
+  from unnest(array[8, 9]) n;
+create or replace function privado.guardar_peca(p_origem text, p_id uuid, p_vaga uuid, p_dados jsonb, p_nunca_antes_de timestamptz)
+returns boolean language plpgsql security definer set search_path to '' as $$ begin raise exception 'guarda_fora'; end $$;
+
+select is(pg_temp.cancelar(1, 8), jsonb_build_object('convite_id', pg_temp.id(208), 'cancelado', true), 'D1: responde cancelado');
+select ok(pg_temp.existe(8), 'D2: a linha ficou');
+select is(pg_temp.aceitar(6, 8) #>> '{}', 'convite_invalido', 'D3: e o código não abre');
+select ok(not exists (select 1 from public.membro_estabelecimento where estabelecimento_id = pg_temp.id(101) and usuario_id = pg_temp.id(6)),
+          'D4: ninguém entrou');
+select ok(not exists (select 1 from jsonb_array_elements(pg_temp.listar(1, 1)) x where x ->> 'convite_id' = pg_temp.id(208)::text),
+          'D5: nem aparece entre os pendentes');
+
+-- Se o código não puder deixar de valer, a resposta não diz que cancelou.
+create function pg_temp.segura() returns trigger language plpgsql as $$ begin return null; end $$;
+create trigger t1045_segura before update on privado.convite_membro for each row execute function pg_temp.segura();
+select throws_ok('select pg_temp.cancelar(1, 9)', 'P0001', 'convite_nao_cancelado', 'D6: sem o código morrer, não há "cancelado"');
 
 select * from finish();
 rollback;

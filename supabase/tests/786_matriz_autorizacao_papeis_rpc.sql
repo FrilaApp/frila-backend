@@ -28,7 +28,7 @@ set local frila.agendador_secret = 'segredo-de-teste';
 -- funcao levanta segredo_ausente, de proposito (RN14, cartao 86CC7PW3).
 select vault.create_secret('jwt-sintetico-da-matriz-786-com-mais-de-32-caracteres', 'storage_jwt_secret');
 
-select plan(297);
+select plan(305);
 
 -- 2. Censo rigoroso do catalogo de rotinas publicas
 select is(
@@ -36,8 +36,8 @@ select is(
    where p.pronamespace = 'public'::regnamespace
      and p.prosecdef = true
      and p.proname not in ('rls_auto_enable')),
-  83::bigint,
-  'censo de RPCs: schema public contem exatamente 83 RPCs expostas (inclui valores_para_comparar, 0.2.142)'
+  85::bigint,
+  'censo de RPCs: schema public contem exatamente 85 RPCs expostas (inclui convites_do_estabelecimento e cancelar_convite_membro, 0.2.158)'
 );
 
 -- 3. Fixtures e contas representativas da matriz
@@ -555,6 +555,19 @@ select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-0
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.valores_para_comparar()'), '42501_SEM_EXECUTE', 'valores_para_comparar [anon]: anon nao possui EXECUTE em valores_para_comparar');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.valores_para_comparar()'), 'AUTORIZADO', 'valores_para_comparar [contratante]: contratante le a tabela');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.valores_para_comparar()'), 'AUTORIZADO', 'valores_para_comparar [profissional]: profissional tambem le');
+
+-- --- convites_do_estabelecimento e cancelar_convite_membro (0.2.158) ---
+insert into privado.convite_membro (id, estabelecimento_id, email, papel, convidado_por, token_hash, criado_em, expira_em)
+values ('78600000-0000-4000-8000-000000000050', '78600000-0000-4000-8000-000000000010', 'convidado786@teste.com', 'operador',
+        '78600000-0000-4000-8000-000000000001', 'resumo-sintetico-786', '2026-11-20 21:00+00', '2026-11-27 21:00+00');
+select is(pg_temp.testar_autorizacao('anon', null, 'select public.convites_do_estabelecimento(''78600000-0000-4000-8000-000000000010'')'), '42501_SEM_EXECUTE', 'convites_do_estabelecimento [anon]: anon nao possui EXECUTE');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.convites_do_estabelecimento(''78600000-0000-4000-8000-000000000010'')'), '422_PERFIL_INCOMPATIVEL', 'convites_do_estabelecimento [profissional]: recusado pelo perfil');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.convites_do_estabelecimento(''78600000-0000-4000-8000-000000000010'')'), '403_SEM_PERMISSAO', 'convites_do_estabelecimento [outro contratante]: casa alheia recusada');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.convites_do_estabelecimento(''78600000-0000-4000-8000-000000000010'')'), 'AUTORIZADO', 'convites_do_estabelecimento [dono]: quem administra a casa');
+select is(pg_temp.testar_autorizacao('anon', null, 'select public.cancelar_convite_membro(''78600000-0000-4000-8000-000000000050'')'), '42501_SEM_EXECUTE', 'cancelar_convite_membro [anon]: anon nao possui EXECUTE');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', 'select public.cancelar_convite_membro(''78600000-0000-4000-8000-000000000050'')'), '422_PERFIL_INCOMPATIVEL', 'cancelar_convite_membro [profissional]: recusado pelo perfil');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', 'select public.cancelar_convite_membro(''78600000-0000-4000-8000-000000000050'')'), '404_NAO_ENCONTRADO', 'cancelar_convite_membro [outro contratante]: casa alheia recusada');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', 'select public.cancelar_convite_membro(''78600000-0000-4000-8000-000000000050'')'), 'AUTORIZADO', 'cancelar_convite_membro [dono]: quem administra a casa');
 
 -- --- republicar_posicoes_restantes ---
 select is(pg_temp.testar_autorizacao('anon', null, 'select public.republicar_posicoes_restantes(''78600000-0000-4000-8000-000000000100''::uuid, gen_random_uuid())'), '42501_SEM_EXECUTE', 'republicar_posicoes_restantes [anon]: anon nao possui EXECUTE em republicar_posicoes_restantes');

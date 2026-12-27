@@ -1,5 +1,6 @@
 -- O convite da casa que ainda não foi aceito se cancela (contrato 0.2.158).
 -- · `convites_do_estabelecimento`: os pendentes, para quem administra. Sem o token, que o banco não guarda.
+-- · Cancelado, o código deixa de valer sempre.
 -- · `cancelar_convite_membro`: só quem pode convidar. O convite é apagado, com o e-mail do convidado; o código dele
 --   passa a responder `422 convite_invalido`. A guarda de dados em apuração, que já vale ao apagar, continua valendo.
 -- · Travas na ordem do aceite (a casa, depois o convite): ou a pessoa entrou, ou o convite foi cancelado, nunca os dois.
@@ -82,7 +83,14 @@ begin
     perform public.erro(409, 'convite_expirado');
   end if;
 
+  -- O código deixa de valer antes de a linha sair.
+  update privado.convite_membro c set expira_em = privado.agora() where c.id = v_convite.id;
   delete from privado.convite_membro c where c.id = v_convite.id;
+  -- "Cancelado" só se o convite de fato não abre mais.
+  if exists (select 1 from privado.convite_membro c
+              where c.id = v_convite.id and c.usado_em is null and c.expira_em > privado.agora()) then
+    raise exception 'convite_nao_cancelado';
+  end if;
 
   return jsonb_build_object('convite_id', v_convite.id, 'cancelado', true);
 end $$;
