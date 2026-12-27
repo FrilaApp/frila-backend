@@ -68,6 +68,10 @@
 #      depois e recebe 409 vaga_encerrada, sem estado misto.
 #  31. Separar o caso do recado x aceitar a chamada, com a ordem forçada por uma terceira conexão que segura a chamada (a: a
 #      separação primeiro, b: o aceite primeiro), dez rodadas: nenhum 40P01, a chamada aceita e o recado fora do ar.
+#  32. Seis denúncias ao mesmo tempo em vagas diferentes de uma escala de dez, todas cópias umas das outras, soltas juntas
+#      por uma terceira conexão: nenhum 40P01, as dez fora do ar e um registro por texto guardado.
+#  33. Separar a denúncia de uma vaga espera também a republicação dela com o mesmo texto: com uma terceira conexão
+#      segurando a republicação, separar não termina.
 #
 # Uso: ./scripts/corrida-chamada.sh        RODADAS=4 ./scripts/corrida-chamada.sh
 set -uo pipefail
@@ -2058,5 +2062,101 @@ SQL
   done
 done
 [ "$erros" = 0 ] && ok "em 10 de 10 rodadas, a separação e o aceite se esperam: nenhum 40P01"
+
+# ── 32. Seis denúncias ao mesmo tempo numa escala de dez ──────────────────────
+echo "▸ 32. seis denúncias ao mesmo tempo em vagas iguais de uma escala de dez"
+erros=0
+for i in $(seq 1 "$RODADAS"); do
+  m=$((720 + i))
+  montar_mundo "$m"
+  casa=$(id "$m" 1); p1=$(id "$m" 2); estab=$(id "$m" 10); evento=$(id "$m" 30)
+  psql >/dev/null <<SQL
+insert into public.evento (id, estabelecimento_id, nome, data, local, chave, vagas)
+values ('$evento', '$estab', 'Evento Sintético', current_date + 5, 'CLN 201', gen_random_uuid(),
+        array(select ('$(id "$m" 40)'::uuid)) );
+insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+  posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select ('$(id "$m" 40)'::uuid::text)::uuid, '$estab', '$evento', (select id from public.funcao where nome = 'garçom'),
+       now() + interval '5 days', now() + interval '5 days 5 hours', 'CLN 201', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false,
+       'Maitre', 'Texto sintético repetido', 'urgencia', 'publicada', gen_random_uuid(), '$casa', now();
+insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+  posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select gen_random_uuid(), estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+  posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, gen_random_uuid(), publicado_por, publicado_em
+  from public.vaga, generate_series(1, 9) where id = '$(id "$m" 40)';
+SQL
+  ocs=()
+  # Os ids vêm pelo descritor 3: o `docker exec -i` do psql leria o resto da lista na entrada padrão.
+  while IFS= read -r v <&3; do
+    oc=$(psql -c "select gen_random_uuid();")
+    psql >/dev/null <<SQL
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato) values ('$oc', 'denuncia', '$p1', '$estab', 'outro', 'Relato sintético');
+insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id, conteudo) values ('$oc', '$v', 'texto_vaga');
+SQL
+    ocs+=("$oc")
+  done 3< <(psql -c "select id from public.vaga where evento_id = '$evento' order by id desc limit 6;")
+  n="cc-$RUN-$m"
+  segurar "$n-x" "select 1 from public.vaga where evento_id = '$evento' order by id limit 1 for update"
+  aguardar "$n-x" segurando || { falhou "32 rodada $i: não segurei a vaga"; soltar "$n-%"; wait; erros=$((erros + 1)); continue; }
+  for k in 0 1 2 3 4 5; do lado_nomeado "$n-$k" "" "select privado.esconder_conteudo('${ocs[$k]}')"; done
+  parou=
+  for k in 0 1 2 3 4 5; do aguardar "$n-$k" travado || parou=$k; done
+  soltar "$n-x"
+  wait
+  respostas=$(for k in 0 1 2 3 4 5; do resultado "$TMP/$n-$k"; done | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+  fim=$(psql -c "select (select count(*) from public.vaga where evento_id = '$evento' and local = 'Texto não disponível') || ' ' ||
+                        (select count(*) from privado.conteudo_escondido e join public.vaga v on v.id = e.referencia where v.evento_id = '$evento');")
+  [ -z "$parou" ] && [ "$respostas" = " 6 ok;" ] && [ "$fim" = "10 1" ] \
+    || { falhou "32 rodada $i: respostas '$respostas', fora do ar e registros '$fim', parada '${parou:-não}'"; erros=$((erros + 1)); }
+  psql >/dev/null <<SQL
+delete from pgmq.q_email where message ->> 'escondido_id' in (select e.id::text from privado.conteudo_escondido e join public.vaga v on v.id = e.referencia where v.evento_id = '$evento');
+delete from privado.conteudo_escondido where referencia in (select id from public.vaga where evento_id = '$evento');
+delete from privado.denuncia_detalhe where vaga_id in (select id from public.vaga where evento_id = '$evento');
+delete from privado.texto_da_vaga_ocultado where vaga_id in (select id from public.vaga where evento_id = '$evento');
+set session_replication_role = 'replica';
+delete from public.vaga where evento_id = '$evento';
+delete from public.evento where id = '$evento';
+SQL
+done
+[ "$erros" = 0 ] && ok "em $RODADAS de $RODADAS rodadas, as seis denúncias terminam sem 40P01, as dez vagas fora do ar e um registro"
+
+# ── 33. Separar uma denúncia espera também a vaga que é cópia ─────────────────
+echo "▸ 33. separar a denúncia de uma vaga espera também a republicação dela, com o mesmo texto"
+m=730
+montar_mundo "$m"
+casa=$(id "$m" 1); p1=$(id "$m" 2); equipe=$(id "$m" 3); estab=$(id "$m" 10)
+vaga_a=$(id "$m" 41); vaga_b=$(id "$m" 42); oc_a=$(id "$m" 51)
+psql >/dev/null <<SQL
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+  posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, chave_cliente, publicado_por, publicado_em)
+select v.id::uuid, '$estab', (select id from public.funcao where nome = 'garçom'), now() + interval '6 days', now() + interval '6 days 5 hours',
+       'CLN 201', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Maitre', 'urgencia', 'publicada', gen_random_uuid(), '$casa', now()
+  from (values ('$vaga_a'), ('$vaga_b')) v (id);
+update public.vaga set republicada_de = '$vaga_a' where id = '$vaga_b';
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato)
+values ('$oc_a', 'denuncia', '$p1', '$estab', 'outro', 'Relato sintético');
+insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id) values ('$oc_a', '$vaga_a');
+SQL
+n="cc-$RUN-$m"
+segurar "$n-x" "select 1 from public.vaga where id = '$vaga_b' for update"
+if aguardar "$n-x" segurando; then
+  espera=$(psql 2>&1 <<SQL
+begin;
+set local lock_timeout = '1s';
+select privado.operacao_separar_denuncia('$oc_a', 'Caso sintético separado na corrida', '$equipe', true) ->> 'separada';
+commit;
+SQL
+)
+  case "$espera" in
+    *'lock timeout'*) ok "separar espera também a republicação com o mesmo texto" ;;
+    *) falhou "33: separou sem esperar a cópia: $(head -c 200 <<<"$espera")" ;;
+  esac
+else
+  falhou "33: não segurei a vaga"
+fi
+soltar "$n-%"; wait
+psql >/dev/null <<SQL
+delete from privado.denuncia_detalhe where ocorrencia_id = '$oc_a';
+SQL
 
 exit "$falha"

@@ -34,7 +34,7 @@ DB=${DB_CONTAINER:-supabase_db_frila-backend}
 RODADAS=${RODADAS:-10}
 PESSOAS=${PESSOAS:-6}      # de 2 a 6
 SEGUNDOS=${SEGUNDOS:-5}
-psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
+psql() { docker exec -i -e PGOPTIONS="-c frila.problema_no_endereco=sim" "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
 
 TMP=$(mktemp -d)
 falha=0

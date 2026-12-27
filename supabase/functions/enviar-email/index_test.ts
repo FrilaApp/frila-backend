@@ -2639,7 +2639,11 @@ Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no t
   const menor = alertaParaEquipe("caso_separado_prazo_menor_0123abcd", 1);
   assertStringIncludes(menor.texto, "Caso separado: o fim da guarda diminuiu com a correção da data. Confira.");
   assert(!menor.texto.includes("Prazo:"));
-  for (const m of [prazo, comunicar, semMarca, baixado, falhou]) assert(!/crian|adolescente|menor/i.test(m.assunto + m.texto), m.texto);
+  const ficou = alertaParaEquipe("caso_separado_arquivo_ficou_0123abcd", 1);
+  assertStringIncludes(ficou.texto, "o arquivo original ainda existe");
+  assertStringIncludes(alertaParaEquipe("ordem_sem_juiz_0123abcd", 1).texto, "sem ordem judicial há 60 dias");
+  assertStringIncludes(alertaParaEquipe("ordem_sem_data_0123abcd", 1).texto, "revisão de 6 meses");
+  for (const m of [prazo, comunicar, semMarca, baixado, falhou, ficou]) assert(!/crian|adolescente|menor/i.test(m.assunto + m.texto), m.texto);
   assert(!alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "texto livre" }).texto.includes("Prazo:"));
 });
 
