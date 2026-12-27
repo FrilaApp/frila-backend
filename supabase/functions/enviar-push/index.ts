@@ -185,6 +185,9 @@ export interface VariaveisDoTexto {
   falta?: boolean;
   // A pessoa chamada direto saiu do turno, e o lugar reabriu sem ser oferecido a ninguém (RN35).
   saiuDaVagaDireta?: boolean;
+  // O turno foi cancelado pela equipe do Frila, com a retirada do texto da vaga: o texto leva o dia e o horário.
+  canceladoPelaEquipe?: boolean;
+  data?: string;
   // RN23: quantidade de vagas agrupadas
   quantidade?: number;
   // Quem recebe é conta da casa. Só se lê nos tipos que chegam aos dois lados com o mesmo payload.
@@ -247,6 +250,35 @@ export function formatarHorario(iso: string): string | undefined {
     hourCycle: "h23",
     timeZone: "America/Sao_Paulo",
   }).format(d);
+}
+
+// Dia do turno em Brasília ("12/01").
+export function formatarDia(iso: string): string | undefined {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }).format(d);
+}
+
+// Cancelamento pela equipe: o motivo gravado é próprio, e o texto, um para cada lado. Sem leitura, nulo ou vazio: o push
+// sai com o texto genérico.
+async function canceladoPelaEquipe(
+  posicaoId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<VariaveisDoTexto | null> {
+  const ocoRes = await consultar(
+    `ocorrencia?posicao_id=eq.${posicaoId}&tipo=eq.cancelamento&motivo=eq.${
+      encodeURIComponent("vaga retirada pela equipe")
+    }&select=id&limit=1`,
+  );
+  if (!ocoRes.ok) return null;
+  const linhas = await ocoRes.json();
+  if (!Array.isArray(linhas) || linhas.length === 0) return null;
+  const posRes = await consultar(`posicao?id=eq.${posicaoId}&select=inicio_em`);
+  if (!posRes.ok) return {};
+  const [posicao] = await posRes.json();
+  const data = posicao?.inicio_em ? formatarDia(posicao.inicio_em) : undefined;
+  const horario = posicao?.inicio_em ? formatarHorario(posicao.inicio_em) : undefined;
+  return data && horario ? { canceladoPelaEquipe: true, data, horario } : {};
 }
 
 // O cancelamento avisa sempre a outra parte: quando quem cancelou foi a própria pessoa do turno, quem lê é a casa. Só a
@@ -330,6 +362,11 @@ export async function buscarVariaveisDoTexto(
       if (!ocoRes.ok) return {};
       const linhas = await ocoRes.json();
       if (!Array.isArray(linhas) || linhas.length === 0) {
+        // A equipe nunca reabre o lugar que cancela.
+        if (payload?.reaberta === false) {
+          const pelaEquipe = await canceladoPelaEquipe(posicaoId, consultar);
+          if (pelaEquipe) return pelaEquipe;
+        }
         const saiuDaVagaDireta = payload?.reaberta === true && await pessoaSaiuDaVagaDireta(posicaoId, consultar);
         return saiuDaVagaDireta ? { reaberturaPorAtraso: false, saiuDaVagaDireta } : { reaberturaPorAtraso: false };
       }
@@ -552,6 +589,17 @@ export function titulosECorposPorTipo(
           body: variaveis.falta
             ? "O estabelecimento cancelou a sua participação neste turno por atraso. Isso conta como falta."
             : "O estabelecimento cancelou a sua participação neste turno por atraso. Isso não conta como falta.",
+        };
+      }
+      if (variaveis.canceladoPelaEquipe && variaveis.lado) {
+        const turno = `turno de ${variaveis.data}, às ${variaveis.horario},`;
+        return {
+          title: "Turno cancelado",
+          body: variaveis.lado === "contratante"
+            ? `O ${turno} foi cancelado pela equipe do Frila, sem falta para ninguém. O profissional também recebe um aviso. ` +
+              "Se ainda precisar de alguém, publique uma nova vaga, de acordo com as Regras da Comunidade."
+            : `O seu ${turno} foi cancelado pela equipe do Frila. Você não precisa ir, e isso não conta como falta. ` +
+              "Se tiver dúvida, fale com o suporte.",
         };
       }
       // Falta o desenho final do texto. Diz o que a casa não tem como adivinhar: a vaga reabriu, mas ninguém a vê.
@@ -1103,7 +1151,7 @@ export async function processarEnvioPush(
     const consultar = (caminho: string) =>
       fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders, signal: AbortSignal.timeout(prazoLeituraMs) });
     const variaveis = await buscarVariaveisDoTexto(n.tipo, payloadCompleto, consultar);
-    if (TIPOS_QUE_DEPENDEM_DO_LADO.has(n.tipo)) {
+    if (TIPOS_QUE_DEPENDEM_DO_LADO.has(n.tipo) || variaveis.canceladoPelaEquipe) {
       const lado = await perfilDaConta(n.usuario_id, consultar);
       variaveis.paraACasa = lado === "contratante";
       if (lado) variaveis.lado = lado;

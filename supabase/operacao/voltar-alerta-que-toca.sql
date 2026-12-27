@@ -21,4 +21,5 @@ end $troca$;
 drop function privado.operacao_assumir_toque(text, uuid);
 drop function privado.tocar();
 drop function privado.toque_casos();
+drop function if exists privado.toque_no_ar(uuid);
 drop table privado.toque_posse, privado.toque, privado.toque_destino;

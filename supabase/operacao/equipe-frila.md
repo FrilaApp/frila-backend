@@ -96,7 +96,7 @@ Os blocos de SQL deste manual rodam no `psql` aberto no serviço:
 psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>"
 ```
 
-**Do protocolo curto ao `ocorrencia_id`.** O assunto do e-mail traz só os 8 primeiros caracteres, e os comandos pedem o `ocorrencia_id` inteiro (é o que eles chamam de `<protocolo>`). No e-mail de denúncia à equipe, o corpo já traz o id inteiro. Nos outros, ache por aqui:
+**O protocolo curto.** Nos comandos de denúncia do `moderar.sh`, `<protocolo>` pode ser o `ocorrencia_id` inteiro ou o começo dele, com 8 letras ou mais, como vem no assunto do e-mail e no alerta. O script mostra o inteiro que usou, e recusa sem gravar nada quando o começo serve a mais de uma denúncia ou a nenhuma. O `regra`, o `tirar-do-arquivo`, o `marcar-suporte` e o SQL pedem o `ocorrencia_id` inteiro; para achá-lo:
 
 ```sql
 select o.id as ocorrencia_id, o.tipo, o.motivo, to_char(o.criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as aberta,
@@ -132,13 +132,32 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 
 Ao retirar texto de vaga, o comando pergunta se o problema está no endereço: ofensa escrita nele, ou a casa de uma vítima. Na dúvida, responda que sim; sem resposta, o servidor recusa. Com "sim", o endereço é apagado junto com o texto 6 meses depois; com "não", o de uma vaga que teve turno fica 5 anos depois do fim do turno.
 
-Denúncia de texto de vaga com o problema no endereço, passo recomendado:
+**Os turnos, ao retirar texto de vaga.** Antes do `CONFIRMO`, o comando diz quantos turnos serão cancelados, quantos continuam confirmados e quantos estão em andamento, na vaga e nas cópias.
 
-1. `retirar`;
-2. à pergunta do endereço, responda que sim;
-3. tire a vaga inteira: `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`. Ela sai da vitrine, do detalhe, da candidatura e do despacho, sem ser cancelada; quem já tem turno confirmado continua com ele.
+- **Problema no endereço:** o turno que ainda não começou é cancelado, sem reabrir o lugar e sem falta. Os dois lados são avisados, a vaga sai com as candidaturas pendentes, e o e-mail da decisão a quem publicou diz que houve cancelamento. Não é preciso `ocultar`.
+- **Turno em andamento não é cancelado, nem o de quem já marcou a chegada.** A vaga dessa pessoa não sai; só os lugares vazios e as candidaturas dela se fecham. Fale agora com o profissional e com a casa e, se houver risco, diga para não ir ou sair do local. O ponto no mapa vira o centro da região: a chegada e a saída longe dele ficam registradas à espera da casa. Ninguém pode levar falta por isso: depois do turno, confira e, se ficou falta, anule com `anular-falta.sql`. Se a vaga em andamento ainda tem lugar aberto, tire-a do ar com `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`.
+- **Sem problema no endereço:** nada é cancelado. Se houver risco, fale com os dois lados.
+- **Caso separado:** nada é cancelado e ninguém é avisado. Vale antes de tudo o que está acima: primeiro o roteiro do caso separado, e só depois o contato, sem dizer o motivo.
+
+**Qual decidir primeiro.** `pendentes` põe na frente o caso com turno que começa antes do prazo, com o horário na coluna `turno_antes_do_prazo`: decida antes de ele começar. Nas denúncias de texto de vaga, leia o relato: se ele diz que o problema é o local, decida essa na frente, mesmo sem turno marcado.
 
 Depois da decisão, o arquivo de dados de quem teve turno naquela vaga mostra "Texto não disponível" no lugar do endereço. Se a pessoa pedir pelo suporte, informe o endereço, a não ser que o problema esteja nele: aí informe só a região e o ponto no mapa e, se for a casa de uma vítima, chame o Jurídico antes.
+
+**Contestação em análise.** Chegou contestação de uma retirada (foto, texto ou endereço), marque na hora: enquanto ela não tiver resposta, nada é apagado.
+
+```bash
+./scripts/moderar.sh <banco> contestacao            <protocolo> <operador> <motivo…>
+./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
+```
+
+A marca vale 30 dias e se renova pelo mesmo comando, com o motivo. Vencida, o conteúdo continua guardado e a equipe recebe o alerta `contestacao_vencida_<protocolo>` todo dia, até renovar ou marcar `contestacao-respondida`. Respondida e mantida a retirada, vale o prazo de sempre; aceita a contestação, devolva o conteúdo. Sete dias antes de cada apagamento vem o alerta `apagamento_em_7_dias_<protocolo>`: confira se há contestação sem resposta no e-mail. Caso com criança ou adolescente não se marca: segue o roteiro próprio.
+
+Se o comando recusar:
+
+- `sem_retirada_para_contestar`: esse protocolo não tem uma retirada em vigor. Confira em `pendentes` e `retiradas` se o número é o certo. Sem decisão ainda, decida primeiro e marque em seguida. Conteúdo mantido ou já devolvido não tem o que contestar.
+- `conteudo_apagado`: o original já não existe e não volta. Não marque; responda à pessoa e leve o caso ao Jurídico se ela insistir.
+- `caso_separado`: siga o roteiro próprio do caso.
+- `sem_contestacao_aberta` (em `contestacao-respondida`): não há contestação marcada nesse protocolo. Confira o número.
 
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
@@ -146,6 +165,7 @@ Depois da decisão, o arquivo de dados de quem teve turno naquela vaga mostra "T
 - **A regra de crianças e adolescentes** é para a foto ou o texto que alguém já olhou, sem sinal de crime. Rode `separar` e depois `marca … sem-indicio <foto|dados|trabalho>`: o conteúdo sai com essa regra, e o aviso espera o `decidir-aviso`. Não fale em crime. Na dúvida, o caso fica separado. Se é a própria pessoa da conta que parece ter menos de 18 anos, não use esta regra: a regra é a dos 18 anos.
 - **Outras denúncias do mesmo conteúdo:** a recusa `outras_denuncias_abertas` lista os protocolos. Leia cada uma e repita com todos, separados por vírgula.
 - **Encerrar não decide.** Com o conteúdo escondido, `encerrar` é recusado (`conteudo_sem_decisao`).
+- **Se o comando falhar com impasse** (`deadlock detected`, código `40P01`), nada foi gravado: rode o mesmo comando de novo. Se repetir, avise quem cuida do banco.
 - **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila por 24 horas. O e-mail da equipe diz se quem denunciou já recebeu o motivo da decisão anterior. **Recebeu:** leia; se houver fato novo, decida, e o motivo novo vai por e-mail; se não houver, encerre. **Não recebeu:** decida, para a pessoa ter resposta.
 - **O motivo pode ser reaproveitado?** Ao manter, o comando pergunta se ele cita alguém, ou algo que só aquela denúncia contou. Na dúvida, responda `s`: quem repetir recebe só o recebimento.
 - **Quem publicou apagou ou trocou antes:** `manter` vale do mesmo jeito. Cada lado recebe o texto próprio para esse caso, sem dizer quem apagou.
@@ -402,13 +422,32 @@ O pedido de revisão dela, pelo app ou pelo suporte, entra na mesma fila da seç
 - `foto-recusar`: é a última palavra nela. O motivo é sempre `foto_inadequada`, e o arquivo sai 24 horas depois.
 - O pedido da barrada vai sempre a uma pessoa, também com a chave desligada: a conferência automática não a publica.
 - Na resposta à pessoa e no registro que ela pedir, nada diz que a foto foi barrada: vale "nova análise no app" ou "pedido ao suporte", conforme por onde ela pediu, e "foto inadequada para o perfil".
-- A barrada igual à foto de um caso separado não é apagada: segue o prazo do caso. A revisão dela se decide como as outras. `foto-ver` mostra o aviso `parecida com conteúdo de um caso separado`, que é só para quem decide. Mantida a recusa, o arquivo fica até o caso sair; aprovada, ela sai do caso e é publicada.
+- A barrada **idêntica** à foto de um caso separado não é apagada: segue o prazo do caso. A revisão dela se decide como as outras. `foto-ver` mostra o aviso `parecida com conteúdo de um caso separado`, que é só para quem decide. Mantida a recusa, o arquivo fica até o caso sair; aprovada, ela sai do caso e é publicada.
+- **A só parecida é comparada por uma pessoa da equipe em até 24 horas** (abaixo). Se não for do caso, é desligada dele e segue o prazo comum. Se for, é marcada e segue o prazo do caso.
+
+**Comparar a só parecida.** Parecida não quer dizer de outra pessoa: a mesma imagem cortada, comprimida ou reenviada também cai aqui.
+
+```bash
+./scripts/moderar.sh <banco> parecidas
+./scripts/moderar.sh <banco> parecida-ver <foto> <operador>
+./scripts/moderar.sh <banco> parecida <foto> <operador> nao-e|do-caso "<o que viu>"
+```
+
+- Olhe primeiro a barrada, e não baixe nem copie. Cada abertura fica anotada, e o `parecida` só aceita a resposta depois de o arquivo ter carregado pelo link. A foto do caso separado não se abre por aqui.
+- **Claramente outra** (`nao-e`): desliga na hora e sai no prazo comum de 72 horas da recusa, respeitada a revisão.
+- **A mesma imagem, mesmo cortada ou editada** (`do-caso`): sai com a validação da autoridade, como a idêntica. De outra conta, é fato novo: preserve a conta e os registros dela e chame o Jurídico.
+- **Outra foto que também pode mostrar menor:** abra um caso próprio, pelo roteiro de caso separado.
+- **Na dúvida, não marque:** ela continua ligada ao caso. Chame o Jurídico, que opina em até 24 horas.
+- **Ninguém comparou:** nada se apaga sozinho. O alerta chega às 24 horas e depois todo dia.
+- Caso que termina como "não é menor" solta a parecida, que segue o prazo comum.
+- A quem teve a foto barrada não se diz que houve denúncia, que existe um caso nem com o que ela se parece.
 
 Ao aprovar qualquer outra foto, o servidor confere de novo: `foto_nao_conferida` quer dizer que a fila ainda não leu o arquivo (espere alguns minutos); a resposta `barrada` quer dizer que uma igual foi retirada no meio, e a foto foi barrada.
 
 | Alerta | O que fazer |
 | --- | --- |
 | `reenvio_sem_codigo` | Um caso de foto ficou sem código por mais de 30 minutos, ou o arquivo não pôde ser lido. Confira o caso: sem código, a mesma foto entra de novo. |
+| `foto_parecida_sem_comparar_<fim do id da foto>` | Barrada só parecida sem comparação há mais de 24 horas. Compare hoje, como acima. |
 | `foto_barrada_sem_apagar` | O arquivo de uma foto barrada passou de 72 horas. Veja a rotina de expurgo e a fila `expurgo_midia`. |
 | `texto_retirado_em_outra_conta` | Um texto marcado é usado também por outra conta ou casa. Confira os outros usos (seção 3.7). |
 | `codigos_de_reenvio_para_rever` | Há código com 11 meses sem revisão. Faça a revisão anual (seção 3.8). |
@@ -668,7 +707,7 @@ A pessoa suspensa que procurar o suporte precisa saber da suspensão e de como c
 ### O alerta que toca no celular
 
 Enquanto houver denúncia urgente sem decisão, ou caso separado, sem ninguém cuidando, o Slack recebe uma mensagem a cada 10
-minutos, com o tipo, o prazo e o protocolo curto de cada caso. O e-mail de alerta continua igual, por outro caminho.
+minutos, com o prazo e o protocolo curto de cada caso. O tipo não vai na mensagem: aparece ao abrir o caso. O e-mail de alerta continua igual, por outro caminho.
 
 ```bash
 ./scripts/moderar.sh <banco> assumir <protocolo> <operador>
@@ -678,8 +717,14 @@ Assumir cala o alerta daquele caso. Com a peça ainda no ar, por 30 minutos; for
 4 horas, conforme o prazo. Decidir o caso encerra o alerta. O caso separado já comunicado também para de tocar: dali em diante
 só se espera a validação.
 
-Cada servidor precisa, gravados à mão: o segredo `slack_toque_url` no cofre do banco (o endereço de entrada do canal) e os
-membros em `privado.toque_destino`. Sem um dos dois, não toca. Para desligar na hora, esvazie a tabela.
+Quem posta no Slack é a função `tocar-alerta`; o banco só a chama, com o segredo do agendador, e não vê a chave do robô. Cada
+servidor precisa, gravados à mão: a chave do robô como segredo das funções, `SLACK_TOQUE_TOKEN` (com `supabase secrets set
+--env-file`, lendo de um arquivo fora do repositório, nunca na linha de comando); o canal em `privado.toque.canal`; e os membros
+em `privado.toque_destino`. O endereço da função sai de `edge_function_url`, ou de `toque_function_url` se gravado. Faltando
+algum, não toca: registra "bloqueado". Só conta como enviado quando o Slack responde `"ok": true`; três falhas seguidas viram o
+alerta `toque_falhou` por e-mail. Para desligar na hora, esvazie `privado.toque_destino`.
+Só no servidor de teste existe o segredo `SLACK_TOQUE_AVISO` = `teste`: o alerta começa com "TESTE, pode ignorar". No real
+ele não pode existir, para um alerta de verdade nunca sair marcado como teste.
 
 ---
 
@@ -860,7 +905,7 @@ O banco guarda só a data, o modelo e quem registrou, sem cópia do e-mail, pelo
 - Conte o que houve com o conteúdo e com a falta de quem denunciou. Advertência, suspensão ou falta de outra pessoa, não.
 - Responda na mesma conversa, se houver. Sem conversa, o assunto é `[Frila] Protocolo PROTOCOLO`.
 - Em risco, assédio ou ameaça, ponha antes da assinatura, nos três: "Se você estiver em perigo, ligue 190."
-- **Caso separado:** registre a marca com `./scripts/moderar.sh <banco> marca <protocolo> <uuid> <nao-menor|indicio> <motivo>` ou `marca <protocolo> <uuid> sem-indicio <foto|dados|trabalho> <motivo>`. Na dúvida, `indicio`; texto com teor sexual sobre menor é sempre `indicio`; menção que não identifica ninguém é `nao-menor`. `sem-indicio` retira a foto ou o texto e não avisa ninguém até a decisão, registrada com `decidir-aviso <protocolo> <uuid> <nao-comunicar|comunicar> <motivo>`, em até 24 horas; imagem íntima não aceita essa saída. `nao-comunicar` quer dizer que o caso não segue o roteiro de comunicação de violência: se foi a outro canal (trabalho de menor, por exemplo), escreva no motivo qual e quando. Se a foto for da própria pessoa da conta, vale a regra dos 18 anos, e não esta. **Antes de `liberar` um caso separado, marque cada caso separado do conteúdo** (senão a resposta é `marque_antes`); separado de novo, marque de novo. `nao-menor` já solta; se responder que falta a regra (há retirada ligada ao caso), rode `liberar` com a regra. **Denúncia repetida** do mesmo conteúdo de um caso já comunicado, ou já retirado como `sem-indicio`: não marque indício de novo; rode `encerrar-repetido <protocolo repetido> <uuid> <protocolo do caso decidido> <motivo>`. O mesmo vale quando o `decidir-aviso nao-comunicar` responde `outro_caso_no_conteudo` por um caso já retirado junto e sem marca. Repetido de **imagem íntima** sobre caso `sem-indicio` não se liga: é mais grave, marque `indicio`. Aviso que chega depois de o conteúdo ter saído por uma denúncia comum aceita `nao-menor` e `sem-indicio`: a retirada continua como estava. `sem-indicio` e `validado` valem para o caso separado seja qual for o motivo da denúncia. Se o comando não aceitar, chame o Jurídico. Com indício: comunique a autoridade e registre `comunicado <protocolo> <uuid> <AAAA-MM-DD> <canal>`; data errada se acerta com `corrigir-comunicado <protocolo> <uuid> <AAAA-MM-DD> <canal> <motivo>`. Quando ela validar, `validado <protocolo> <uuid> <AAAA-MM-DD>`: o comando mostra o protocolo inteiro, o tipo do conteúdo, a data e o canal da comunicação e o que vai apagar (a foto, com as cópias barradas idênticas, ou o texto original), e pede que você digite as 8 primeiras letras do protocolo, porque **não tem volta**. Confira se é o caso certo. Cópia só parecida não se apaga, e a idêntica com revisão aberta ou com menos de 72 horas sai depois. Quando `marca` ou `decidir-aviso` soltam o último caso, o comando avisa a partir de quando a rotina diária apaga o original. Sem a validação, nada do caso se apaga. Se o arquivo não sair em um dia, chega o alerta `caso_separado_arquivo_ficou_<protocolo>`: confira a fila de expurgo. **Pedido de autoridade sem ordem judicial** é lembrado aos 60 dias, e sem data, a cada 6 meses; havendo ordem judicial, registre com `select privado.operacao_marcar_ordem_judicial(<ordem>, <uuid>)`. Com mais de um caso do mesmo conteúdo, olhe todos: o conteúdo só é solto ou encerrado quando todos tiverem fim.
+- **Caso separado:** registre a marca com `./scripts/moderar.sh <banco> marca <protocolo> <uuid> <nao-menor|indicio> <motivo>` ou `marca <protocolo> <uuid> sem-indicio <foto|dados|trabalho> <motivo>`. Na dúvida, `indicio`; texto com teor sexual sobre menor é sempre `indicio`; menção que não identifica ninguém é `nao-menor`. `sem-indicio` retira a foto ou o texto e não avisa ninguém até a decisão, registrada com `decidir-aviso <protocolo> <uuid> <nao-comunicar|comunicar> <motivo>`, em até 24 horas; imagem íntima não aceita essa saída. `nao-comunicar` quer dizer que o caso não segue o roteiro de comunicação de violência: se foi a outro canal (trabalho de menor, por exemplo), escreva no motivo qual e quando. Se a foto for da própria pessoa da conta, vale a regra dos 18 anos, e não esta. **Antes de `liberar` um caso separado, marque cada caso separado do conteúdo** (senão a resposta é `marque_antes`); separado de novo, marque de novo. `nao-menor` já solta; se responder que falta a regra (há retirada ligada ao caso), rode `liberar` com a regra. **Denúncia repetida** do mesmo conteúdo de um caso já comunicado, ou já retirado como `sem-indicio`: não marque indício de novo; rode `encerrar-repetido <protocolo repetido> <uuid> <protocolo do caso decidido> <motivo>`. O mesmo vale quando o `decidir-aviso nao-comunicar` responde `outro_caso_no_conteudo` por um caso já retirado junto e sem marca. Quando o encerramento solta o apagamento do original, o comando avisa antes e pede `CONFIRMO`. Repetido de **imagem íntima** sobre caso `sem-indicio` não se liga: é mais grave, marque `indicio`. Aviso que chega depois de o conteúdo ter saído por uma denúncia comum aceita `nao-menor` e `sem-indicio`: a retirada continua como estava. `sem-indicio` e `validado` valem para o caso separado seja qual for o motivo da denúncia. Se o comando não aceitar, chame o Jurídico. Com indício: comunique a autoridade e registre `comunicado <protocolo> <uuid> <AAAA-MM-DD> <canal>`; data errada se acerta com `corrigir-comunicado <protocolo> <uuid> <AAAA-MM-DD> <canal> <motivo>`. Quando ela validar, `validado <protocolo> <uuid> <AAAA-MM-DD>`: o comando mostra o protocolo inteiro, o tipo do conteúdo, a data e o canal da comunicação e o que vai apagar (a foto, com as cópias barradas idênticas, ou o texto original), e pede que você digite as 8 primeiras letras do protocolo, porque **não tem volta**. Confira se é o caso certo. Cópia só parecida não se apaga, e a idêntica com revisão aberta ou com menos de 72 horas sai depois. Quando `marca` ou `decidir-aviso` soltam o último caso, o comando avisa a partir de quando a rotina diária apaga o original. Sem a validação, nada do caso se apaga. Se o arquivo não sair em um dia, chega o alerta `caso_separado_arquivo_ficou_<protocolo>`: confira a fila de expurgo. **Pedido de autoridade sem ordem judicial** é lembrado aos 60 dias, e sem data, a cada 6 meses; havendo ordem judicial, registre com `select privado.operacao_marcar_ordem_judicial(<ordem>, <uuid>)`. Com mais de um caso do mesmo conteúdo, olhe todos: o conteúdo só é solto ou encerrado quando todos tiverem fim.
 - **Contestação enquanto a análise não termina:** responda em até 24 horas: "Recebemos a sua contestação. O conteúdo continua fora do ar enquanto a análise não termina."
 - **Aviso de quem não tem conta, sem dar para saber qual é o conteúdo** (só o nome e a região, por exemplo): não use "manteve" nem "não está no Frila". Peça o dado com `./scripts/moderar.sh <banco> pedir-dado <protocolo> <uuid-do-operador>`: o texto aprovado vai a quem avisou, e o caso continua aberto. Quando a resposta disser de quem é, rode `./scripts/moderar.sh <banco> dizer-o-perfil <protocolo> <uuid-do-operador> <usuario|casa> <id> <foto|texto|-> <motivo>` e só então decida. Vale também no caso separado, em que quem esconde é o `separar`. Disse o perfil errado e nada saiu do ar: rode de novo com o certo, ou com `nenhum - -` para limpar.
 - **F3 não encerra o caso.** Mande dentro do prazo de análise e não adie medida de proteção. Sem retorno, use o F2 e troque "não encontrou descumprimento das regras do Frila" por "não encontrou informação suficiente para confirmar um descumprimento".

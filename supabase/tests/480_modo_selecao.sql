@@ -429,7 +429,7 @@ update public.usuario set estado = 'suspensa' where id = pg_temp.p(6);
 select throws_ok(
   format($$ select pg_temp.escolher('c9000000-0000-4000-8000-0000000000d1', %L) $$,
          pg_temp.cand(6, (select s4 from vagas))),
-  'PGRST', pg_temp.erro('inelegivel', 'perfil_suspenso'),
+  'PGRST', pg_temp.erro('candidatura_indisponivel'),
   'RN13: candidato suspenso depois de se candidatar não é escolhido');
 select pg_temp.candidatar(4, (select s4 from vagas));
 select pg_temp.como('c9000000-0000-4000-8000-0000000000d1',

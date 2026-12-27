@@ -67,7 +67,7 @@ As funções em `supabase/functions/`:
 | Avisos | `despachar`, `enviar-push`, `enviar-email` |
 | Fotos | `enviar-midia`, `ler-midia`, `moderar-midia` |
 | Dados da pessoa e relatórios | `excluir-conta`, `exportar-meus-dados`, `exportar-turnos` |
-| Manutenção | `saude`, `limpar-contas-orfas`, `expurgar-midias` |
+| Manutenção | `saude`, `limpar-contas-orfas`, `expurgar-midias`, `tocar-alerta` |
 
 ## Ambientes
 

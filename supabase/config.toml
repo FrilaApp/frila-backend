@@ -469,6 +469,11 @@ verify_jwt = false
 # Invocada pelo agendador, que manda o segredo no cabeçalho x-agendador-secret (validado na
 # própria Edge Function). verify_jwt fica desligado porque quem chama é o Postgres, que não
 # tem sessão de usuário; com ele ligado, o gateway recusa a chamada antes de a função rodar.
+# Posta o alerta de casos urgentes. Quem chama é o banco, com o segredo do agendador: sem sessão de usuário.
+[functions.tocar-alerta]
+enabled = true
+verify_jwt = false
+
 [functions.expurgar-midias]
 enabled = true
 verify_jwt = false

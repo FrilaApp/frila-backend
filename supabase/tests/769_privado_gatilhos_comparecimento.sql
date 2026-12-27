@@ -31,8 +31,9 @@ select plan(17);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
--- Relógio fixo ANTES dos dados (docs/TESTES-PGTAP-PADROES.md, seção 3).
-select set_config('frila.agora', '2026-10-20 12:00:00+00', true);
+-- Relógio fixo ANTES dos dados (docs/TESTES-PGTAP-PADROES.md, seção 3), depois do fim de todos os turnos do cenário:
+-- turno em andamento ainda não conta (1027).
+select set_config('frila.agora', '2026-10-24 12:00:00+00', true);
 
 insert into public.usuario (id, perfil, nome, telefone, email, nascimento, estado, termos_versao, termos_aceite_em) values
   ('76900000-0000-4000-8000-0000000000a1', 'contratante',  'Dono 769', '+5561976900001', 'dono-769@t.test', '1980-01-01', 'ativa', '2026-09-22', '2026-09-22 12:00:00+00'),
