@@ -12,7 +12,7 @@
 
 begin;
 set local frila.agendador_secret = 'segredo-de-teste';
-select plan(26);
+select plan(28);
 -- Fluxo legado do check-in (geolocalizado a até 200 m, verificado na hora): desde 20261112230000 a chave
 -- checkin_por_codigo nasce ligada para todas as casas; este teste prova o fluxo sem o código, então a desliga aqui.
 update privado.recurso set ligado = false where chave = 'checkin_por_codigo';
@@ -187,18 +187,18 @@ select isnt(
   (select t2.checkin_recebido_em from public.turno t2 where t2.id = (select perto from t)),
   'a hora do toque e a hora em que o servidor recebeu são guardadas separadas');
 
--- Presença verificada atualiza a taxa de comparecimento.
+-- O turno ainda não acabou: a presença verificada só entra na conta depois.
 select is(
   (select p.taxa_comparecimento from public.profissional p
     where p.usuario_id = 'af000000-0000-4000-8000-0000000000e1'),
-  1.000::numeric,
-  'presença verificada atualiza a taxa de comparecimento');
+  null,
+  'no meio do turno, a presença verificada ainda não muda a taxa');
 
 select is(
   (select p.turnos_realizados from public.profissional p
     where p.usuario_id = 'af000000-0000-4000-8000-0000000000e1'),
-  1,
-  'e conta o turno realizado');
+  0,
+  'nem conta como turno realizado');
 
 -- ── Reenviar ──────────────────────────────────────────────────────────────────
 select is(
@@ -251,8 +251,8 @@ select is(
 select is(
   (select p.taxa_comparecimento from public.profissional p
     where p.usuario_id = 'af000000-0000-4000-8000-0000000000e2'),
-  1.000::numeric,
-  'e a taxa de comparecimento passa a contar o turno');
+  null,
+  'e, no meio do turno, a confirmação também não muda a taxa');
 
 select throws_ok(
   format($$ select pg_temp.como('af000000-0000-4000-8000-0000000000d1',
@@ -308,6 +308,23 @@ select is(
     where p.usuario_id = 'af000000-0000-4000-8000-0000000000e2'),
   null,
   'RN22: turno não verificado fica fora do numerador e do denominador');
+
+-- O turno acaba e é marcado como cumprido: aí a presença conta.
+select set_config('frila.agora', (select (fim + interval '1 minute')::text from quando), true);
+update public.posicao set estado = 'cumprida'
+ where id = (select posicao_id from public.turno where id = (select perto from t));
+
+select is(
+  (select p.taxa_comparecimento from public.profissional p
+    where p.usuario_id = 'af000000-0000-4000-8000-0000000000e1'),
+  1.000::numeric,
+  'depois do fim, a presença verificada entra na taxa de comparecimento');
+
+select is(
+  (select p.turnos_realizados from public.profissional p
+    where p.usuario_id = 'af000000-0000-4000-8000-0000000000e1'),
+  1,
+  'e conta o turno realizado');
 
 select set_config('frila.agora', '', true);
 
