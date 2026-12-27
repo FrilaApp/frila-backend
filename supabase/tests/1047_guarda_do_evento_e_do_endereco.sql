@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1047';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(11);
+select plan(13);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10470000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -28,8 +28,10 @@ insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, 
 values (pg_temp.id(21), 'Casa Sintética 1047', '99999999999900', 'food_service', 'Rua Sintética 1047', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador');
 -- Evento 90: 31, 32 e 34 no endereço do evento, com textos diferentes. Evento 91: 41. A 31 e a 41 tiveram turno.
+-- A 36, também do evento 90, tem outro endereço: a publicação não faz isso (a escala usa um endereço só). Ela existe para que
+-- a denúncia e a ordem sobre ela não entrem em registro nenhum, e só a conferência do evento possa segurar o nome e o local.
 insert into public.evento (id, estabelecimento_id, nome, data, local, chave, vagas) values
-  (pg_temp.id(90), pg_temp.id(21), 'Evento Sintético A', '2027-01-12', 'Rua Sintética 1047, casa 7', gen_random_uuid(), array[pg_temp.id(31), pg_temp.id(32), pg_temp.id(34)]),
+  (pg_temp.id(90), pg_temp.id(21), 'Evento Sintético A', '2027-01-12', 'Rua Sintética 1047, casa 7', gen_random_uuid(), array[pg_temp.id(31), pg_temp.id(32), pg_temp.id(34), pg_temp.id(36)]),
   (pg_temp.id(91), pg_temp.id(21), 'Evento Sintético B', '2027-01-12', 'Rua Sintética 1047, galpão 2', gen_random_uuid(), array[pg_temp.id(41)]);
 insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
   inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
@@ -37,13 +39,17 @@ select pg_temp.id(v), pg_temp.id(21), pg_temp.id(ev), (select id from public.fun
        '2027-01-12 21:00+00', '2027-01-13 02:00+00', local, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false,
        'Recebe Sintético', obs, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
   from (values (31, 90, 'Rua Sintética 1047, casa 7', 'Texto sintético um'), (32, 90, 'Rua Sintética 1047, casa 7', 'Texto sintético dois'),
-               (34, 90, 'Rua Sintética 1047, casa 7', 'Texto sintético três'), (41, 91, 'Rua Sintética 1047, galpão 2', 'Texto sintético quatro')) x (v, ev, local, obs);
+               (34, 90, 'Rua Sintética 1047, casa 7', 'Texto sintético três'), (41, 91, 'Rua Sintética 1047, galpão 2', 'Texto sintético quatro'),
+               (36, 90, 'Rua Sintética 1047, sala 2', 'Texto sintético seis')) x (v, ev, local, obs);
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 values (pg_temp.id(331), pg_temp.id(31), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(112), '2027-01-10 13:00+00');
 insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(431), pg_temp.id(331), 15000, 'pendente');
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 values (pg_temp.id(341), pg_temp.id(41), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(113), '2027-01-10 13:00+00');
 insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(441), pg_temp.id(341), 15000, 'pendente');
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+values (pg_temp.id(336), pg_temp.id(36), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(122), '2027-01-10 13:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(436), pg_temp.id(336), 15000, 'pendente');
 create function pg_temp.denuncia(conta int, alvo_tipo text, alvo int, conteudo text, motivo text, vaga int) returns uuid
 language plpgsql as $$
 declare
@@ -106,6 +112,22 @@ values ('vaga', pg_temp.id(34), 'Ofício sintético 1047', array['vaga'], pg_tem
 select privado.apagar_conteudo_retirado_vencido();
 select is(pg_temp.evento('nao', 'nome') || ' ' || pg_temp.evento('nao', 'local'), '1 1', 'A3: pedido de autoridade em aberto também segura');
 rollback to savepoint ordem;
+
+-- Só a conferência do evento: o registro é processado (o endereço da 31 sai) e mesmo assim o nome e o local ficam.
+savepoint so_denuncia;
+insert into public.ocorrencia (id, tipo, turno_id, estabelecimento_id, motivo, relato)
+values (pg_temp.id(802), 'denuncia', pg_temp.id(436), pg_temp.id(21), 'outro', 'Relato sintético sobre o turno da vaga de outro endereço');
+select privado.apagar_conteudo_retirado_vencido();
+select is(concat_ws(' | ', pg_temp.evento('nao', 'nome'), pg_temp.evento('nao', 'local'), pg_temp.endereco(31)), '1 | 1 | ',
+  'A6: a denúncia aberta, sozinha, segura o nome e o local');
+rollback to savepoint so_denuncia;
+savepoint so_ordem;
+insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+values ('vaga', pg_temp.id(36), 'Ofício sintético 1047 B', array['vaga'], pg_temp.id(3));
+select privado.apagar_conteudo_retirado_vencido();
+select is(concat_ws(' | ', pg_temp.evento('nao', 'nome'), pg_temp.evento('nao', 'local'), pg_temp.endereco(31)), '1 | 1 | ',
+  'A7: o pedido de autoridade em aberto, sozinho, também segura');
+rollback to savepoint so_ordem;
 
 -- A contestação de outro conteúdo de uma vaga do evento: o motivo do cancelamento de um turno.
 savepoint contestado;
