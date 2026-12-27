@@ -6,7 +6,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1034';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(79);
+select plan(82);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10340000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -231,6 +231,14 @@ select ok(not privado.operacao_marcar_contestacao(pg_temp.p(), 'respondida', 'co
 select is(pg_temp.limpa(), '-', 'L17: respondida, sai na rotina seguinte');
 rollback to savepoint trocado;
 
+-- Separado, encerrado e ainda sem marca.
+select pg_temp.troca_o_nome();
+select pg_temp.fecha();
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
+select is(pg_temp.devolve(), 'true/true/true', 'L20: separado, encerrado e sem marca: segura');
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L21: e a rotina não apaga');
+rollback to savepoint trocado;
+
 -- Outro caso confirma a violação: vale o prazo dele.
 select pg_temp.troca_o_nome();
 select pg_temp.devolve();
@@ -322,6 +330,9 @@ update privado.conteudo_escondido set regra = 'assedio', regra_aplicada = 'ofens
 select is(pg_temp.passa_a_limpeza('2027-07-12 12:00:00+00'), 0, 'H2: retirada de motivo comum também apaga aos 6 meses');
 rollback to savepoint encerrado;
 
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
+select is(pg_temp.passa_a_limpeza('2027-07-12 12:00:00+00'), 1, 'H8: retirada em caso separado, encerrado e sem marca, segura aos 6 meses');
+rollback to savepoint encerrado;
 -- Caso separado com criança: o fim é o da marca.
 update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
