@@ -7,7 +7,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(140);
+select plan(144);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -270,7 +270,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
                          inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(1080 + n), pg_temp.id(1070), (select id from public.funcao where nome = 'garçom'), '2030-10-12 21:00+00', '2030-10-13 02:00+00',
        'Rua Sintética 1023', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe Sintético', 'urgencia',
-       gen_random_uuid(), pg_temp.id(1027), '2030-09-20 10:00+00', 'publicada' from unnest(array[1, 2, 3, 4, 5, 6, 7]) n;
+       gen_random_uuid(), pg_temp.id(1027), '2030-09-20 10:00+00', 'publicada' from unnest(array[1, 2, 3, 4, 5, 6, 7, 8]) n;
 create function pg_temp.caso_da_vaga(n int) returns uuid language plpgsql as $$
 declare v uuid := pg_temp.id(2000 + n);
 begin
@@ -383,7 +383,7 @@ select is(pg_temp.repetido(51, 48), 'caso_com_marca -', 'I46: caso já olhado n�
 select pg_temp.avisar(52, 34, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
 select pg_temp.marcar(52, 'sem_indicio');
 select pg_temp.avisar(53, 34, '{"motivo":"violencia_mulher","parece_menor":"sim"}');
-select ok(pg_temp.repetido(53, 52) like '%"marca": "repetido"%', 'I47: conteúdo retirado sem indício também');
+select is(pg_temp.repetido(53, 52), 'use_indicio -', 'I47: aviso novo de violência não entra como repetido de "sem indício"');
 -- A suspensão fica sabendo.
 select ok(privado.conta_com_caso_separado(pg_temp.id(32)) and not privado.conta_com_caso_separado(pg_temp.id(30)), 'I48: a conta com caso separado é dita');
 
@@ -573,6 +573,31 @@ select ok(pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L,
 select is(pg_temp.decidir_direto(2, 'retirar'), 'campo_invalido ocorrencia_id', 'K14: depois dele, o caso volta a não se decidir');
 select pg_temp.caso_comum(3, 6, false);
 select is(pg_temp.decidir_direto(3, 'retirar'), 'campo_invalido ocorrencia_id', 'K15: sem separar, continua recusado');
+
+-- Motivo comum que chega depois de "sem indício" se liga; violência e risco, não.
+create function pg_temp.repetido_direto(k int, c int) returns text language sql as
+  $$ select pg_temp.tenta(format('select privado.operacao_encerrar_repetido(%L, %L, %L, %L)', pg_temp.c(k), pg_temp.c(c), 'Mesmo conteúdo, caso sintético', pg_temp.id(3))) $$;
+select pg_temp.caso_comum(6, 5);
+select ok(pg_temp.repetido_direto(6, 2) like '%"marca": "repetido"%', 'K16: motivo comum, conteúdo retirado sem indício: liga');
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, criada_em) values (pg_temp.id(3103), 'denuncia', pg_temp.id(29), pg_temp.id(1070), 'risco_seguranca', privado.agora());
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, parece_menor) values (pg_temp.id(3103), 'texto_vaga', pg_temp.id(1085), 'sim');
+select privado.operacao_separar_denuncia(pg_temp.id(3103), 'Separado pela equipe, caso sintético', pg_temp.id(3), true);
+insert into comum values (7, pg_temp.id(3103));
+select is(pg_temp.repetido_direto(7, 2), 'use_indicio -', 'K17: risco à segurança em aviso novo não liga');
+
+-- Decisão comum sobre o texto da vaga, e depois a vaga também ocultada à mão: a regra tem de ser escolhida.
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, criada_em) values (pg_temp.id(3101), 'denuncia', pg_temp.id(29), pg_temp.id(1070), 'violencia_mulher', privado.agora());
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, parece_menor) values (pg_temp.id(3101), 'texto_vaga', pg_temp.id(1088), 'nao');
+select set_config('frila.problema_no_endereco', 'sim', true);
+select privado.aplicar_decisao(pg_temp.id(3101), 'retirar', 'O texto ameaça uma pessoa', pg_temp.id(3), '{}', false, 'ofensa');
+insert into comum values (8, pg_temp.id(3102));
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, criada_em) values (pg_temp.id(3102), 'denuncia', pg_temp.id(29), pg_temp.id(1070), 'violencia_mulher', privado.agora());
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, parece_menor) values (pg_temp.id(3102), 'texto_vaga', pg_temp.id(1088), 'sim');
+select privado.operacao_separar_denuncia(pg_temp.id(3102), 'Separado pela equipe, caso sintético', pg_temp.id(3), true);
+select privado.operacao_moderar_conteudo(pg_temp.id(1088), 'ocultar', 'Teste sintético', pg_temp.id(3));
+select ok(pg_temp.tenta(format('select privado.operacao_marcar_menor(%L, %L, %L, %L)', pg_temp.id(3102), 'nao_menor', 'Olhado pela equipe', pg_temp.id(3)))
+          like '%falta_liberar_com_regra%', 'K18: com a vaga também ocultada à mão, falta escolher a regra');
+select ok(privado.denuncia_separada(pg_temp.id(3102)), 'K19: e o caso segue separado até lá');
 
 -- Item 7: a falha da guarda não derruba os outros alertas.
 delete from privado.alerta_emitido where codigo = 'caso_separado_guarda_falhou';

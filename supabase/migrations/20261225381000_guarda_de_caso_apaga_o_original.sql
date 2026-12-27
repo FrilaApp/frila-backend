@@ -204,6 +204,17 @@ begin
            select 1 from privado.midia p where p.tipo = 'foto_perfil' and p.estado in ('aprovada', 'ocultada', 'em_analise')
               and (p.estabelecimento_id = o.estabelecimento_id or (p.estabelecimento_id is null and p.dono_usuario_id = o.usuario_id))));
   -- O mesmo conteúdo, e não outro da mesma conta.$depois$)
+    ,
+    -- Aviso novo por violência ou risco não entra como repetido de caso "sem indício": é fato novo, como a imagem íntima.
+    ('privado.operacao_encerrar_repetido(uuid,uuid,text,uuid)',
+     $antes$if privado.motivo_do_caso(v_id) = 'conteudo_intimo'$antes$,
+     $depois$if (privado.motivo_do_caso(v_id) = 'conteudo_intimo'
+       or privado.motivo_do_caso(v_id) in ('violencia_mulher', 'risco_seguranca')
+          and exists (select 1 from public.ocorrencia o where o.id = v_id and o.resolvido_em is null))$depois$),
+    -- Com outra retirada ligada ao caso, além da decisão sobre ele, "não é menor" não solta sozinho: falta escolher a regra.
+    ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
+     'if v_e.decisao is not null then',
+     'if v_e.decisao is not null and not exists (select 1 from privado.retiradas_ligadas(v_id) r (id) where r.id is distinct from v_e.id) then')
   ) v (funcao, antes, depois)
   loop
     v_def := pg_get_functiondef(t.funcao::regprocedure);
