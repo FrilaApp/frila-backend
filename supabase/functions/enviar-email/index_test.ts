@@ -2602,3 +2602,10 @@ Deno.test("denúncia, para quem denuncia: assunto e primeira linha não dizem qu
     assertStringIncludes(m.texto, OCORRENCIA);
   }
 });
+
+Deno.test("alerta: o aviso sem conta com um perfil só diz isso a quem abre", () => {
+  const frase = "Há um perfil só com o que foi informado, e nada saiu do ar sozinho. Abra o caso agora.";
+  assert(alertaParaEquipe("aviso_um_perfil_0123abcd", 1).texto.includes(frase));
+  assert(!alertaParaEquipe("denuncia_urgente_0123abcd", 1).texto.includes(frase));
+});
+
