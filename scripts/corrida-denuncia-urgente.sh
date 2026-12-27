@@ -16,7 +16,8 @@
 #    não encerra denúncia nenhuma: o caso separado segue aberto e separado.
 # F. 1ª denúncia × outra foto entrando no ar (20261224310000): duas conexões, por SEGUNDOS. Uma denuncia por motivo comum a foto da casa que
 #    está no ar, a outra põe uma foto nova no lugar, pelas mesmas funções da Edge Function moderar-midia: confere a foto e, noutra
-#    transação, publica. Nenhuma cai em impasse, a foto escondida não volta sozinha, e a casa nunca fica com duas.
+#    transação, publica. Enquanto a escondida espera a decisão, a nova não entra, e a equipe a devolve para a disputa seguir. Nenhuma cai
+#    em impasse, a foto escondida não volta sozinha, e a casa nunca fica com duas.
 # G. O limite do dia: a mesma conta denuncia dez fotos por motivo comum em duas conexões. Saem do ar cinco, nem mais nem menos.
 # H. A mesma conta e a mesma foto em duas conexões, por SEGUNDOS: uma diz qual é a foto, a outra não. A fila da conta vem antes de gravar a
 #    denúncia; depois, uma seguraria a foto e a outra a fila, e cairiam em impasse.
@@ -337,7 +338,15 @@ begin
     return null;
   end if;
   -- Sem mensagem de fila: o número não existe, e a função só a apaga.
-  return privado.concluir_foto(-1, v_nova, true) = 'publicada';
+  v_r := privado.concluir_foto(-1, v_nova, true);
+  if v_r = 'publicada' then return true; end if;
+  -- Com outra foto da casa à espera da decisão, a nova não entra: é a regra. A equipe devolve a que espera, e a disputa segue.
+  if v_r = 'espera' and privado.foto_espera_decisao(v_nova) then
+    perform privado.devolver_conteudo(e.id) from privado.conteudo_escondido e join privado.midia m on m.id = e.referencia
+      where e.conteudo = 'foto_perfil' and e.devolvido_em is null and m.estabelecimento_id = '$CASA';
+    return null;
+  end if;
+  return false;
 end \$\$;
 SQL
 nome="1ª denúncia × foto nova"
