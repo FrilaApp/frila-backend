@@ -2636,6 +2636,9 @@ Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no t
   assertStringIncludes(baixado.texto, "Caso separado: a marca de indício foi baixada. Confira.");
   const falhou = alertaParaEquipe("caso_separado_guarda_falhou", 1);
   assertStringIncludes(falhou.texto, "A guarda do caso separado falhou na rotina. Olhe hoje.");
+  const menor = alertaParaEquipe("caso_separado_prazo_menor_0123abcd", 1);
+  assertStringIncludes(menor.texto, "Caso separado: o fim da guarda diminuiu com a correção da data. Confira.");
+  assert(!menor.texto.includes("Prazo:"));
   for (const m of [prazo, comunicar, semMarca, baixado, falhou]) assert(!/crian|adolescente|menor/i.test(m.assunto + m.texto), m.texto);
   assert(!alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "texto livre" }).texto.includes("Prazo:"));
 });

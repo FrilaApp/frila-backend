@@ -26,6 +26,7 @@
 #   ./scripts/moderar.sh <banco> comunicado     <protocolo> <operador> <AAAA-MM-DD> <canal…>
 #   ./scripts/moderar.sh <banco> corrigir-comunicado <protocolo> <operador> <AAAA-MM-DD> <canal> <motivo…>
 #   ./scripts/moderar.sh <banco> validado       <protocolo> <operador> <AAAA-MM-DD>
+#   ./scripts/moderar.sh <banco> encerrar-repetido <protocolo repetido> <operador> <protocolo do caso decidido> <motivo…>
 #   ./scripts/moderar.sh <banco> pedir-dado     <protocolo do aviso sem conta> <operador>
 #   ./scripts/moderar.sh <banco> dizer-o-perfil <protocolo do aviso sem conta> <operador> <usuario|casa|nenhum> <id|-> <foto|texto|-> <motivo…>
 #   ./scripts/moderar.sh <banco> a-responder
@@ -163,7 +164,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -643,6 +644,7 @@ SQL
 select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid, nullif(:'aviso', '')) as r \gset
 select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
        || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
+       || case when :'r'::jsonb ? 'decisao_anterior' then '. A decisão que já havia sobre o conteúdo continua valendo.' else '' end
        || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end;
 SQL
     ;;
@@ -667,6 +669,14 @@ SQL
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v em="${4:?AAAA-MM-DD}" -v canal="${5:?canal}" -v motivo="${*:6}" <<'SQL'
 select privado.operacao_corrigir_comunicacao(:'denuncia'::uuid, :'em'::date, :'canal', :'motivo', :'operador'::uuid) as r \gset
 select '=> data e canal corrigidos.';
+SQL
+    ;;
+
+  encerrar-repetido)
+    # O mesmo conteúdo de um caso já comunicado ou já retirado como "sem indício": liga e encerra, sem marcar indício de novo.
+    rodar -v denuncia="${2:?protocolo repetido}" -v operador="${3:?operador}" -v caso="${4:?protocolo do caso decidido}" -v motivo="${*:5}" <<'SQL'
+select privado.operacao_encerrar_repetido(:'denuncia'::uuid, :'caso'::uuid, :'motivo', :'operador'::uuid) as r \gset
+select '=> repetido ligado ao caso e encerrado. Ninguém foi avisado.';
 SQL
     ;;
 
@@ -927,6 +937,11 @@ SQL
     previa=$(suspensao rollback) || exit 1
     IFS='|' read -r ja turnos vagas candidaturas marca <<<"$previa"
     [ "$ja" != sim ] || { echo "A conta já está suspensa: nada a fazer."; exit 0; }
+    separado=$(rodar -v id="$usuario" <<'SQL'
+select '=> ' || privado.conta_com_caso_separado(:'id'::uuid);
+SQL
+    ) || exit 1
+    [ "$separado" != true ] || printf '\nATENÇÃO: há caso separado desta conta. O aviso de suspensão pode alertar a pessoa antes da hora. Confira o roteiro antes de confirmar.\n'
     printf '\nO que a pessoa vai ler, no app e no arquivo dos dados dela:\n  "%s"\n' "$motivo"
     while :; do
       printf 'O que vai acontecer:\n  turnos futuros cancelados: %s\n  vagas que saem: %s\n  candidaturas retiradas: %s\n' "$turnos" "$vagas" "$candidaturas"
