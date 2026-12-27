@@ -21,7 +21,7 @@ on conflict (id) do update set eh_teste = true;
 
 set local frila.agora = '2026-10-16 12:00:00-03';
 
-select plan(32);
+select plan(33);
 
 -- Funções auxiliares temporárias para autenticação e isolamento de contexto JWT
 create function pg_temp.autenticar(conta uuid, email text) returns void
@@ -298,11 +298,20 @@ select is(
   'turno no banco passa a verificado e checkin_confirmado_em reflete o instante T1 da confirmacao'
 );
 
--- 18. Recalcular comparecimento foi acionado e atualizou taxa da Ana
+-- 18. A confirmação no meio do turno não conta ainda; depois do fim, o recálculo conta a presença da Ana
+select is(
+  (select taxa_comparecimento from public.profissional where id = (select prof_ana from ids)),
+  null,
+  'no meio do turno, a presença confirmada ainda não muda a taxa'
+);
+
+set local frila.agora = '2026-10-16 23:30:00+00';
+select privado.recalcular_comparecimento((select prof_ana from ids));
+
 select is(
   (select taxa_comparecimento from public.profissional where id = (select prof_ana from ids)),
   1.000::numeric,
-  'confirmar_checkin_manual recalculou comparecimento da profissional para 1.000'
+  'depois do fim, o comparecimento da profissional é 1.000'
 );
 
 -- 19. IDEMPOTÊNCIA E PRESERVAÇÃO TEMPORAL (MATA MUTANTE M1):
