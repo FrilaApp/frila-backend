@@ -96,7 +96,7 @@ Os blocos de SQL deste manual rodam no `psql` aberto no serviço:
 psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>"
 ```
 
-**Do protocolo curto ao `ocorrencia_id`.** O assunto do e-mail traz só os 8 primeiros caracteres, e os comandos pedem o `ocorrencia_id` inteiro (é o que eles chamam de `<protocolo>`). No e-mail de denúncia à equipe, o corpo já traz o id inteiro. Nos outros, ache por aqui:
+**O protocolo curto.** Nos comandos de denúncia do `moderar.sh`, `<protocolo>` pode ser o `ocorrencia_id` inteiro ou o começo dele, com 8 letras ou mais, como vem no assunto do e-mail e no alerta. O script mostra o inteiro que usou, e recusa sem gravar nada quando o começo serve a mais de uma denúncia ou a nenhuma. O `regra`, o `tirar-do-arquivo`, o `marcar-suporte` e o SQL pedem o `ocorrencia_id` inteiro; para achá-lo:
 
 ```sql
 select o.id as ocorrencia_id, o.tipo, o.motivo, to_char(o.criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as aberta,
@@ -651,7 +651,7 @@ A pessoa suspensa que procurar o suporte precisa saber da suspensão e de como c
 ### O alerta que toca no celular
 
 Enquanto houver denúncia urgente sem decisão, ou caso separado, sem ninguém cuidando, o Slack recebe uma mensagem a cada 10
-minutos, com o tipo, o prazo e o protocolo curto de cada caso. O e-mail de alerta continua igual, por outro caminho.
+minutos, com o prazo e o protocolo curto de cada caso. O tipo não vai na mensagem: aparece ao abrir o caso. O e-mail de alerta continua igual, por outro caminho.
 
 ```bash
 ./scripts/moderar.sh <banco> assumir <protocolo> <operador>
@@ -661,8 +661,14 @@ Assumir cala o alerta daquele caso. Com a peça ainda no ar, por 30 minutos; for
 4 horas, conforme o prazo. Decidir o caso encerra o alerta. O caso separado já comunicado também para de tocar: dali em diante
 só se espera a validação.
 
-Cada servidor precisa, gravados à mão: o segredo `slack_toque_url` no cofre do banco (o endereço de entrada do canal) e os
-membros em `privado.toque_destino`. Sem um dos dois, não toca. Para desligar na hora, esvazie a tabela.
+Quem posta no Slack é a função `tocar-alerta`; o banco só a chama, com o segredo do agendador, e não vê a chave do robô. Cada
+servidor precisa, gravados à mão: a chave do robô como segredo das funções, `SLACK_TOQUE_TOKEN` (com `supabase secrets set
+--env-file`, lendo de um arquivo fora do repositório, nunca na linha de comando); o canal em `privado.toque.canal`; e os membros
+em `privado.toque_destino`. O endereço da função sai de `edge_function_url`, ou de `toque_function_url` se gravado. Faltando
+algum, não toca: registra "bloqueado". Só conta como enviado quando o Slack responde `"ok": true`; três falhas seguidas viram o
+alerta `toque_falhou` por e-mail. Para desligar na hora, esvazie `privado.toque_destino`.
+Só no servidor de teste existe o segredo `SLACK_TOQUE_AVISO` = `teste`: o alerta começa com "TESTE, pode ignorar". No real
+ele não pode existir, para um alerta de verdade nunca sair marcado como teste.
 
 ---
 
