@@ -3,6 +3,8 @@
 -- As cópias do texto denunciado somem junto (20261225373000): o endereço escrito, as vagas do mesmo evento e as ligadas por
 -- origem, o nome do evento e o motivo repetido nos turnos; devolver repõe tudo; retirar deixa fora. Ids `e1019000`.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 set local frila.agendador_secret = 'segredo-de-teste-1019';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 select plan(32);

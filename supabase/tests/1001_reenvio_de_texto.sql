@@ -5,6 +5,8 @@
 --   Contas: 1 administra a casa 21; 2, a casa 22; 8 é da equipe; 9 é da equipe e da casa 21; 11 a 17 são de profissionais.
 -- Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1001';
 select plan(87);

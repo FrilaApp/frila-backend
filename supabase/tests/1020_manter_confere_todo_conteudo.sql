@@ -3,6 +3,8 @@
 -- `manter` confere os casos separados sobre o mesmo conteúdo ou a mesma peça do perfil, em qualquer tipo, e o nome do evento
 -- confere todas as vagas dele (20261225373000 e 20261225374000). Ids próprios (`e1020000`). Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 set local frila.agendador_secret = 'segredo-de-teste-1020';
 select plan(9);
 

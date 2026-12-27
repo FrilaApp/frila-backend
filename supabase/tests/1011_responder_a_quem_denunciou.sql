@@ -3,6 +3,8 @@
 -- A quem falta responder, com os dois prazos, o registro da resposta e do pedido de informação, o e-mail automático que não saiu
 -- e o que a exportação traz (20261225290000). Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2027-01-11 12:00:00+00', true);
 set local frila.agendador_secret = 'segredo-de-teste-1011';

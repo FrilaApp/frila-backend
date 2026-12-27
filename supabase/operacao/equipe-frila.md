@@ -130,6 +130,16 @@ Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retira
 ./scripts/moderar.sh <banco> manter  <protocolo> <operador> "<motivo concreto>"
 ```
 
+Ao retirar texto de vaga, o comando pergunta se o problema está no endereço: ofensa escrita nele, ou a casa de uma vítima. Na dúvida, responda que sim; sem resposta, o servidor recusa. Com "sim", o endereço é apagado junto com o texto 6 meses depois; com "não", o de uma vaga que teve turno fica 5 anos depois do fim do turno.
+
+Denúncia de texto de vaga com o problema no endereço, passo recomendado:
+
+1. `retirar`;
+2. à pergunta do endereço, responda que sim;
+3. tire a vaga inteira: `./scripts/moderar.sh <banco> ocultar <vaga> <operador> "<motivo>"`. Ela sai da vitrine, do detalhe, da candidatura e do despacho, sem ser cancelada; quem já tem turno confirmado continua com ele.
+
+Depois da decisão, o arquivo de dados de quem teve turno naquela vaga mostra "Texto não disponível" no lugar do endereço. Se a pessoa pedir pelo suporte, informe o endereço, a não ser que o problema esteja nele: aí informe só a região e o ponto no mapa e, se for a casa de uma vítima, chame o Jurídico antes.
+
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
 - **Ao retirar, escolha a regra.** O comando mostra os itens da seção 1 das Regras da Comunidade e pede o número. Quem publicou lê essa regra no e-mail e no arquivo dos dados. Escolha pelo que o conteúdo mostra, e nunca pelo motivo marcado na denúncia.

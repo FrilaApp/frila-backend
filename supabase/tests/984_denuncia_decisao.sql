@@ -5,6 +5,8 @@
 --   11 tem foto (51) e textos; 12 recebeu a chamada 41 da casa 21; 13 desistiu do turno; 14 e 15 só denunciam.
 -- `correio` faz o papel da Edge Function: lê o pedido, pergunta os dados, registra e arquiva. Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-984';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';

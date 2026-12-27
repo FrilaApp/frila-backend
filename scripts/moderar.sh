@@ -700,11 +700,12 @@ SQL
   retirar|manter|fora)
     decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
     decidir() {
-      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" <<'SQL'
+      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" -v endereco="$endereco" <<'SQL'
+select set_config('frila.problema_no_endereco', :'endereco', false) \gset
 select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', ''), string_to_array(nullif(replace(:'campos', ' ', ''), ''), ',')));
 SQL
     }
-    publico=false regra="" campos=""
+    publico=false regra="" campos="" endereco=""
     if [ "$decisao" = retirar ]; then
       lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
       printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
@@ -716,6 +717,9 @@ SQL
       [ -n "$regra" ] || { echo "Nada foi feito: escolha um número da lista." >&2; exit 1; }
       printf 'Se for texto, quais campos não podem ser escritos de novo? Marque só o que descumpre a regra: apresentacao, onde_trabalhei, cursos, descricao_pacote, inclui, responsavel_local, traje, observacoes, evento_nome, recado ou motivo, separados por vírgula. Vazio: nenhum.\nCampos: '
       read -r campos
+      printf 'Se for texto de vaga: o problema está no endereço escrito (ofensa nele, ou a casa de uma vítima)? Na dúvida, s. (s/n) '
+      read -r no_endereco
+      case "$no_endereco" in s) endereco=sim ;; n) endereco=nao ;; esac
     fi
     if [ "$decisao" = manter ]; then
       printf 'Quem denunciar o mesmo conteúdo depois pode receber este motivo na hora. Ele cita alguém, ou algo que só esta denúncia contou? (s/n) '
