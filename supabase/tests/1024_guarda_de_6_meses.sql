@@ -8,7 +8,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1024';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(23);
+select plan(24);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10240000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -120,6 +120,10 @@ update caso set esc = pg_temp.decide(oc) where k = 'no_endereco';
 -- O apagamento só vem com o aviso feito há 7 dias.
 select pg_temp.agora('2027-07-04 12:00:00');
 select privado.vigiar_contestacoes();
+select ok(not privado.arquivo_da_foto_existe(pg_temp.id(64))
+          and exists (select 1 from privado.conteudo_escondido e join caso c on c.esc = e.id
+                       where c.k = 'foto_sem_troca' and e.aviso_de_apagamento_em is not null),
+  'B0: a foto de motivo urgente é avisada também quando o arquivo já não existe');
 
 savepoint fotos;
 -- ── B. Foto ──────────────────────────────────────────────────────────────────
