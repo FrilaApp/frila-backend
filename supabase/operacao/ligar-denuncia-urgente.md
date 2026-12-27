@@ -44,7 +44,7 @@ Ligar espera quem está publicando. Se responder `chave_mudou`, a chave foi grav
 
 A resposta da `moderar-midia` vale 1 hora, e as da `enviar-email` e da `tocar-alerta`, 24. A da `tocar-alerta` cai antes se o alerta parar.
 
-A conferência da `tocar-alerta` prova só que o Slack aceita a chave. **Não prova que o robô está no canal:** isso só um toque de verdade prova. Faça um antes de ligar. Se o roteiro demorar, repita o passo 2.
+A conferência da `tocar-alerta` prova só que o Slack aceita a chave. **Não prova que o robô está no canal:** isso só um toque de verdade prova. Antes de ligar, faça um no servidor de teste, com o mesmo robô e o mesmo canal. No servidor de produção não se cria caso fictício. Se o roteiro demorar, repita o passo 2.
 
 **Antes de voltar a `moderar-midia` ou a `enviar-email` a uma versão anterior, desligue a chave.** Sempre. A versão anterior da `moderar-midia` não conhece o pedido de só tirar o código, e pode publicar uma foto igual à que foi retirada.
 
