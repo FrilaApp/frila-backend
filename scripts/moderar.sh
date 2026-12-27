@@ -19,6 +19,8 @@
 #   ./scripts/moderar.sh <banco> classificar    <retirada> <operador> <regra|termos|fora>
 #   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
+#   ./scripts/moderar.sh <banco> marca          <protocolo> <operador> <nao-menor|sem-indicio|indicio> <motivo…>
+#   ./scripts/moderar.sh <banco> juridico       <protocolo> <operador> <nao-comunicar|comunicar> <motivo…>
 #   ./scripts/moderar.sh <banco> pedir-dado     <protocolo do aviso sem conta> <operador>
 #   ./scripts/moderar.sh <banco> dizer-o-perfil <protocolo do aviso sem conta> <operador> <usuario|casa|nenhum> <id|-> <foto|texto|-> <motivo…>
 #   ./scripts/moderar.sh <banco> a-responder
@@ -156,7 +158,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
-MUDAM=' pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
+MUDAM=' marca juridico pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -620,6 +622,22 @@ SQL
 select privado.operacao_dizer_o_perfil(:'denuncia'::uuid, nullif(:'usuario', '')::uuid, nullif(:'casa', '')::uuid, :'operador'::uuid,
                                        :'motivo', nullif(:'conteudo', '')) as r \gset
 select '=> anotado no caso. Nada saiu do ar e ninguém foi avisado. No caso com criança ou adolescente, esconda com separar; nos outros, decida com retirar, manter ou fora.';
+SQL
+    ;;
+
+  marca)
+    case "${4:?nao-menor, sem-indicio ou indicio}" in nao-menor|sem-indicio|indicio) ;; *) echo "Diga nao-menor, sem-indicio ou indicio." >&2; exit 2 ;; esac
+    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v marca="${4//-/_}" -v motivo="${*:5}" <<'SQL'
+select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid) as r \gset
+select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca');
+SQL
+    ;;
+
+  juridico)
+    case "${4:?nao-comunicar ou comunicar}" in nao-comunicar|comunicar) ;; *) echo "Diga nao-comunicar ou comunicar." >&2; exit 2 ;; esac
+    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v decisao="${4//-/_}" -v motivo="${*:5}" <<'SQL'
+select privado.operacao_decidir_aviso_menor(:'denuncia'::uuid, :'decisao', :'motivo', :'operador'::uuid) as r \gset
+select '=> decisão registrada. ' || case when :'r'::jsonb ->> 'aviso' = 'solto' then 'O aviso da retirada vai aos dois lados.' else 'O caso segue como indício; ninguém é avisado.' end;
 SQL
     ;;
 
