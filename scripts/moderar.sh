@@ -468,12 +468,13 @@ case "$1" in
     lista -v horas="$horas" -v banco="$ALVO" <<'SQL'
 \pset border 2
 \pset expanded auto
-\pset title 'Denúncias abertas e o prazo do tipo (24 h; 5 dias úteis só para outro sem foto)'
+\pset title 'Denúncias abertas e o prazo do tipo (24 h; 5 dias úteis só para outro sem foto). Primeiro as com turno que começa antes do prazo'
 -- O alvo de cada caso, sem quem denunciou e sem o relato. A vaga vem da denúncia, do turno ou da chamada.
 select p.ocorrencia_id          as protocolo,
        to_char(p.criada_em  at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as aberta,
        to_char(p.tratar_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as tratar_ate,
        case when p.vencida then 'VENCIDA' else 'no prazo' end as prazo,
+       to_char(h.inicio at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as turno_antes_do_prazo,
        p.motivo,
        -- Contra um profissional, a casa da vaga é quem denunciou: a coluna diz só de onde veio.
        case when o.usuario_id is not null then case when o.turno_id is not null then 'de um turno' when o.chamada_id is not null then 'de uma chamada' else 'não ligada a uma vaga' end
@@ -484,6 +485,7 @@ select p.ocorrencia_id          as protocolo,
        case when u.id is not null then format('%s · %s', u.id, u.nome) end as conta
   from privado.moderacao_pendente((:'horas' || ' hours')::interval) p
   join public.ocorrencia o on o.id = p.ocorrencia_id
+ cross join lateral (select privado.turno_antes_da_decisao(p.ocorrencia_id, p.tratar_ate) as inicio) h
   left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
   left join public.vaga v on v.id = coalesce(d.vaga_id,
          (select q.vaga_id from public.turno t join public.posicao q on q.id = t.posicao_id where t.id = o.turno_id),
@@ -492,7 +494,7 @@ select p.ocorrencia_id          as protocolo,
   left join public.estabelecimento ev on ev.id = v.estabelecimento_id
   left join public.estabelecimento e on e.id = o.estabelecimento_id
   left join public.usuario u on u.id = o.usuario_id
- order by p.criada_em;
+ order by h.inicio nulls last, p.criada_em;
 SQL
     ;;
 
