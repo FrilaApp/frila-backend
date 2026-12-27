@@ -1352,6 +1352,16 @@ Deno.test("PDF: o turno cancelado sai como cancelado, e nada sai sem acento", as
   assertEquals(textos.filter((texto) => ESPERADAS.includes(texto)), ESPERADAS);
   for (const esperado of ["Frila - Relatório Consolidado de Turnos", "Função", "Início", "Check-in", "Check-out"]) assert(textos.includes(esperado), esperado);
   assert(textos.some((texto) => texto.startsWith("Período: ")));
-  assert(textos.includes("O valor exibido é o acordado e registrado entre as partes, nunca um pagamento processado pelo Frila (RN09)."));
+  assert(textos.includes("O valor exibido é o acordado e registrado entre as partes, nunca um pagamento processado pelo Frila."));
+  assert(!textos.some((texto) => texto.includes("RN09")), "código interno não vai para quem usa");
   assert(!textos.some((texto) => /Relatorio|Periodo|Funcao|Inicio|Nao verificado|exibido e o/.test(texto)));
+});
+
+Deno.test("PDF: o turno cancelado fica fora do valor, e a linha diz quantos", async () => {
+  const turno = (cancelado: boolean): TurnoExportacao => ({ ...TURNOS_MOCK[0], valor_acordado_centavos: 18000, cancelado });
+  const total = async (cancelados: boolean[]) =>
+    (await textosDoPdf(cancelados.map(turno))).find((texto) => texto.startsWith("Total: "));
+  assertEquals(await total([false, false, true, true, false]), "Total: 5 turnos | Valor acordado: R$ 540,00 | 2 cancelados, fora do valor");
+  assertEquals(await total([true]), "Total: 1 turno | Valor acordado: R$ 0,00 | 1 cancelado, fora do valor");
+  assertEquals(await total([false, false]), "Total: 2 turno(s) | Valor total acordado: R$ 360,00");
 });

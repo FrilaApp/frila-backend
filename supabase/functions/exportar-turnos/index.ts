@@ -320,6 +320,7 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
   desenharCabecalho();
 
   let totalCentavos = 0;
+  let cancelados = 0;
 
   for (const t of turnos) {
     if (y < 60) {
@@ -331,7 +332,9 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
     const valCentavos = typeof t.valor_acordado_centavos === "string"
       ? parseInt(t.valor_acordado_centavos, 10)
       : t.valor_acordado_centavos;
-    totalCentavos += isNaN(valCentavos) ? 0 : valCentavos;
+    // Turno cancelado não aconteceu: o valor dele não entra no total de quem confere o pagamento.
+    if (t.cancelado) cancelados++;
+    else totalCentavos += isNaN(valCentavos) ? 0 : valCentavos;
 
     const dataFmt = formatarDataLocal(t.data);
     const inicioFmt = formatarHoraLocal(t.inicio_em);
@@ -374,11 +377,14 @@ export async function gerarPdf(turnos: TurnoExportacao[], deStr: string, ateStr:
   });
   y -= 10;
 
-  const resumo = `Total: ${turnos.length} turno(s) | Valor total acordado: ${formatarCentavosReais(totalCentavos)}`;
+  const resumo = cancelados === 0
+    ? `Total: ${turnos.length} turno(s) | Valor total acordado: ${formatarCentavosReais(totalCentavos)}`
+    : `Total: ${turnos.length} turno${turnos.length === 1 ? "" : "s"} | Valor acordado: ${formatarCentavosReais(totalCentavos)}` +
+      ` | ${cancelados} cancelado${cancelados === 1 ? "" : "s"}, fora do valor`;
   pagina.drawText(resumo, { x: margemX, y, size: 8.5, font: fontBold, color: corTexto });
 
   y -= 14;
-  const notaRn09 = "O valor exibido é o acordado e registrado entre as partes, nunca um pagamento processado pelo Frila (RN09).";
+  const notaRn09 = "O valor exibido é o acordado e registrado entre as partes, nunca um pagamento processado pelo Frila.";
   pagina.drawText(notaRn09, { x: margemX, y, size: 7.5, font: fontRegular, color: corCinza });
 
   return await doc.save();

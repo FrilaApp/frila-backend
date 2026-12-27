@@ -85,6 +85,8 @@ export interface Dependencias {
   sqlClient?: SqlClient;
   // Relógio injetável, só para o teste controlar a expiração do token em cache.
   agoraMs?: () => number;
+  /** Prazo de cada leitura usada no texto do aviso. */
+  prazoLeituraMs?: number;
 }
 
 const AGENDADOR_SECRET = Deno.env.get("AGENDADOR_SECRET");
@@ -189,6 +191,9 @@ export interface VariaveisDoTexto {
 // Confirmação e fim sem check-out vão à casa e ao profissional com o mesmo payload (turno e vaga): quem diz o lado é o
 // perfil da conta. Os outros tipos dos dois lados têm texto que serve aos dois, ou trazem o estabelecimento no payload.
 const TIPOS_QUE_DEPENDEM_DO_LADO = new Set(["confirmacao", "fim_sem_checkout"]);
+
+// Vencido, o aviso sai com o texto de sempre, como em qualquer falha de leitura.
+export const PRAZO_DE_LEITURA_MS = 5_000;
 
 // Só a coluna `perfil`. Sem leitura, falso: o push sai com o texto de sempre em vez de não sair.
 export async function contaDaCasa(
@@ -763,6 +768,7 @@ export async function processarEnvioPush(
     throw new Error("SUPABASE_SERVICE_ROLE_KEY é obrigatório e deve estar configurado no ambiente.");
   }
   const fetchFn = deps.fetchFn || fetch;
+  const prazoLeituraMs = deps.prazoLeituraMs ?? PRAZO_DE_LEITURA_MS;
 
   if (!segredoValido(req, deps.agendadorSecret)) {
     return new Response(JSON.stringify({ ok: false, erro: "nao_autorizado" }), {
@@ -1046,7 +1052,9 @@ export async function processarEnvioPush(
       urgente: n.urgente || (n.payload?.urgente === true),
       referencia_id: n.referencia_id,
     };
-    const consultar = (caminho: string) => fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders });
+    // O lote sai um por vez: uma leitura sem prazo seguraria todos os avisos de trás. O sinal vale também para o corpo.
+    const consultar = (caminho: string) =>
+      fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders, signal: AbortSignal.timeout(prazoLeituraMs) });
     const variaveis = await buscarVariaveisDoTexto(n.tipo, payloadCompleto, consultar);
     if (TIPOS_QUE_DEPENDEM_DO_LADO.has(n.tipo)) {
       variaveis.paraACasa = await contaDaCasa(n.usuario_id, consultar);

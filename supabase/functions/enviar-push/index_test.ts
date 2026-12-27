@@ -4815,3 +4815,108 @@ Deno.test("Envio: aviso que só um lado recebe não lê a conta", async () => {
     assertEquals((await textoEnviado(tipo, "contratante")).leiturasDaConta, [], tipo);
   }
 });
+
+// Um lote de duas confirmações em que a leitura do perfil da primeira conta trava. O `fetch` de verdade, contra um servidor local,
+// é o que prova que o prazo cobre a chegada da resposta e a leitura do corpo.
+async function loteComLeituraPresa(oQueTrava: "a resposta" | "o corpo") {
+  const PRESA = "e8b00000-0000-4000-8000-0000000000a1";
+  const CASA = "e8b00000-0000-4000-8000-0000000000a2";
+  const sa = await gerarContaDeServicoTeste();
+  let soltar = () => {};
+  const solto = new Promise<void>((ok) => soltar = ok);
+  const servidor = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async () => {
+    if (oQueTrava === "a resposta") {
+      await solto;
+      return new Response("[]");
+    }
+    return new Response(
+      new ReadableStream({
+        async start(controle) {
+          controle.enqueue(new TextEncoder().encode("["));
+          await solto;
+          try {
+            controle.close();
+          } catch {
+            // Quem lia já desistiu.
+          }
+        },
+      }),
+    );
+  });
+  const enviados: { token: string; title?: string }[] = [];
+  const json = (corpo: unknown) => Promise.resolve(new Response(JSON.stringify(corpo)));
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url === "http://mock-oauth/token") return json({ access_token: "token-ok", token_type: "Bearer", expires_in: 3600 });
+    if (url.includes("/rest/v1/notificacao?")) {
+      return json([PRESA, CASA].map((usuario_id, i) => ({
+        id: `e8b00000-0000-4000-8000-00000000000${i + 1}`,
+        usuario_id,
+        tipo: "confirmacao",
+        referencia_id: "e8b00000-0000-4000-8000-0000000000f1",
+        payload: {},
+        tentativas: 0,
+        estado_entrega: "pendente",
+      })));
+    }
+    if (url.includes(`/rest/v1/usuario?id=eq.${PRESA}`)) {
+      return fetch(`http://127.0.0.1:${servidor.addr.port}/`, { signal: init?.signal });
+    }
+    if (url.includes("/rest/v1/usuario?")) return json([{ perfil: "contratante" }]);
+    if (url.includes("/rest/v1/dispositivo?")) {
+      const conta = url.includes(PRESA) ? "presa" : "casa";
+      return json([{ id: conta, token_fcm: `token-${conta}`, plataforma: "ios" }]);
+    }
+    if (url.includes("/messages:send")) {
+      const { message } = JSON.parse(String(init?.body));
+      enviados.push({ token: message.token, title: message.apns?.payload?.aps?.alert?.title });
+      return json({ name: "projects/frila-test-project/messages/1" });
+    }
+    if (url.includes("/rest/v1/rpc/")) return json(url.includes("notificacao_expirada") ? false : null);
+    throw new Error(`URL não tratada no mock: ${url}`);
+  };
+
+  let vigia: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const lote = processarEnvioPush(
+      new Request("http://localhost/enviar-push", {
+        method: "POST",
+        headers: { "x-agendador-secret": SEGREDO_TESTE, "Content-Type": "application/json" },
+        body: "{}",
+      }),
+      {
+        supabaseUrl: "http://mock-supabase",
+        serviceRoleKey: "service-role-de-teste",
+        agendadorSecret: SEGREDO_TESTE,
+        serviceAccount: sa,
+        fetchFn: mockFetch,
+        fcmApiUrl: "http://mock-fcm/messages:send",
+        sqlClient: criarMockSqlClient({ notificacaoExpirada: false }),
+        prazoLeituraMs: 100,
+      },
+    );
+    const travou = new Promise<"travou">((ok) => vigia = setTimeout(() => ok("travou"), 3_000));
+    const fim = await Promise.race([lote, travou]);
+    if (fim === "travou") {
+      soltar();
+      await (await lote).body?.cancel();
+      throw new Error("o lote ficou preso na leitura que não termina");
+    }
+    await fim.body?.cancel();
+    return enviados;
+  } finally {
+    clearTimeout(vigia);
+    soltar();
+    await servidor.shutdown();
+  }
+}
+
+for (const oQueTrava of ["a resposta", "o corpo"] as const) {
+  Deno.test(`Envio: leitura em que ${oQueTrava} nunca termina não segura o lote`, async () => {
+    const enviados = await loteComLeituraPresa(oQueTrava);
+    assertEquals(enviados.map((e) => e.token), ["token-presa", "token-casa"]);
+    assert(enviados[0].title !== "Profissional confirmado", "sem a leitura, o texto de sempre");
+    assertEquals(enviados[1].title, "Profissional confirmado");
+  });
+}
+
