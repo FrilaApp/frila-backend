@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1047';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(9);
+select plan(11);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10470000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -27,7 +27,7 @@ select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', 'Apresent
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
 values (pg_temp.id(21), 'Casa Sintética 1047', '99999999999900', 'food_service', 'Rua Sintética 1047', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador');
--- Evento 90: 31 e 32 no mesmo endereço com textos diferentes; 34 em outro endereço. Evento 91: 41. A 31 e a 41 tiveram turno.
+-- Evento 90: 31, 32 e 34 no endereço do evento, com textos diferentes. Evento 91: 41. A 31 e a 41 tiveram turno.
 insert into public.evento (id, estabelecimento_id, nome, data, local, chave, vagas) values
   (pg_temp.id(90), pg_temp.id(21), 'Evento Sintético A', '2027-01-12', 'Rua Sintética 1047, casa 7', gen_random_uuid(), array[pg_temp.id(31), pg_temp.id(32), pg_temp.id(34)]),
   (pg_temp.id(91), pg_temp.id(21), 'Evento Sintético B', '2027-01-12', 'Rua Sintética 1047, galpão 2', gen_random_uuid(), array[pg_temp.id(41)]);
@@ -37,7 +37,7 @@ select pg_temp.id(v), pg_temp.id(21), pg_temp.id(ev), (select id from public.fun
        '2027-01-12 21:00+00', '2027-01-13 02:00+00', local, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false,
        'Recebe Sintético', obs, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
   from (values (31, 90, 'Rua Sintética 1047, casa 7', 'Texto sintético um'), (32, 90, 'Rua Sintética 1047, casa 7', 'Texto sintético dois'),
-               (34, 90, 'Rua Sintética 1047, sala 2', 'Texto sintético três'), (41, 91, 'Rua Sintética 1047, galpão 2', 'Texto sintético quatro')) x (v, ev, local, obs);
+               (34, 90, 'Rua Sintética 1047, casa 7', 'Texto sintético três'), (41, 91, 'Rua Sintética 1047, galpão 2', 'Texto sintético quatro')) x (v, ev, local, obs);
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 values (pg_temp.id(331), pg_temp.id(31), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(112), '2027-01-10 13:00+00');
 insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(431), pg_temp.id(331), 15000, 'pendente');
@@ -106,6 +106,42 @@ values ('vaga', pg_temp.id(34), 'Ofício sintético 1047', array['vaga'], pg_tem
 select privado.apagar_conteudo_retirado_vencido();
 select is(pg_temp.evento('nao', 'nome') || ' ' || pg_temp.evento('nao', 'local'), '1 1', 'A3: pedido de autoridade em aberto também segura');
 rollback to savepoint ordem;
+
+-- A contestação de outro conteúdo de uma vaga do evento: o motivo do cancelamento de um turno.
+savepoint contestado;
+select pg_temp.agora('2027-01-11 12:00:00');
+insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos,
+  posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+values (pg_temp.id(35), pg_temp.id(21), pg_temp.id(90), (select id from public.funcao where nome = 'garçom'), '2027-01-12 21:00+00', '2027-01-13 02:00+00',
+  'Rua Sintética 1047, casa 7', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false, 'Recebe Sintético', 'Texto sintético cinco',
+  'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00');
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+values (pg_temp.id(335), pg_temp.id(35), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(121), '2027-01-10 13:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(435), pg_temp.id(335), 15000, 'pendente');
+create function pg_temp.como(conta int, sql text) returns jsonb language plpgsql as $$
+declare r jsonb; v_claims text := jsonb_build_object('sub', pg_temp.id(conta), 'role', 'authenticated')::text;
+begin
+  perform set_config('request.jwt.claims', v_claims, true);
+  set local role authenticated;
+  execute sql into r;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  return r;
+end $$;
+select pg_temp.como(1, format('select to_jsonb(public.cancelar_vaga(%L, %L))', pg_temp.id(35), 'Motivo sintético que expõe')) \g /dev/null
+create temp table motivo as select (pg_temp.como(21, format('select public.denunciar(alvo_tipo => %L, alvo_id => %L, motivo => %L, relato => %L,
+    chave => gen_random_uuid(), conteudo => %L, turno_id => %L, parece_menor => %L)', 'estabelecimento', pg_temp.id(21), 'violencia_mulher',
+  'Relato sintético sobre o motivo do cancelamento', 'motivo_cancelamento', pg_temp.id(435), 'nao')) ->> 'ocorrencia_id')::uuid as oc;
+select pg_temp.decide((select oc from motivo)) \g /dev/null
+select pg_temp.agora('2027-07-12 12:00:00');
+select privado.operacao_marcar_contestacao((select oc from motivo), 'em_analise', 'Contestação sintética do teste', pg_temp.id(3)) \g /dev/null
+select privado.apagar_conteudo_retirado_vencido();
+select is(pg_temp.evento('nao', 'nome') || ' ' || pg_temp.evento('nao', 'local'), '1 1',
+  'A4: contestação sem resposta do motivo de um cancelamento segura o nome e o local do evento');
+select privado.operacao_marcar_contestacao((select oc from motivo), 'respondida', 'Contestação sintética respondida', pg_temp.id(3)) \g /dev/null
+select privado.apagar_conteudo_retirado_vencido();
+select is(pg_temp.evento('nao', 'nome') || ' ' || pg_temp.evento('nao', 'local'), '0 0', 'A5: respondida, saem');
+rollback to savepoint contestado;
 
 -- ── B. Só o turno no prazo ───────────────────────────────────────────────────
 select privado.apagar_conteudo_retirado_vencido();

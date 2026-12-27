@@ -1,8 +1,9 @@
 -- O prazo do conteúdo retirado, o nome e o local do evento e o endereço.
 --   * Toda retirada decidida vence aos 6 meses, com as mesmas proteções: o aviso há pelo menos 7 dias, a contestação e a
 --     denúncia aberta. A foto retirada por outro motivo fica guardada enquanto a contestação estiver aberta.
---   * Denúncia aberta, caso separado sem fim e pedido de autoridade em aberto sobre qualquer vaga do evento, ou outro registro que
---     ainda guarda alguma, seguram o nome e o local do evento. Turno no prazo não segura o nome.
+--   * Denúncia aberta, contestação sem resposta (também de motivo de cancelamento ou de recado), caso separado sem fim e pedido
+--     de autoridade em aberto sobre qualquer vaga do evento, ou outro registro que ainda guarda alguma, seguram o nome e o local
+--     do evento. Turno no prazo não segura o nome.
 --   * O turno no prazo segura o endereço só quando nenhum registro do mesmo evento ou origem apontou problema nele.
 --   * A contestação é aceita enquanto sobrar algo do original, também quando é só o endereço guardado.
 --
@@ -37,6 +38,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
                    left join privado.guarda_menor g on g.ocorrencia_id = o.id
                   where o.tipo = 'denuncia'
                     and (o.resolvido_em is null
+                         or privado.contestacao_pendente(d.escondido_id)
                          or d.separada_em is not null and case when g.marca is null then true
                                                                when g.marca = 'indicio' then g.validado_em is null
                                                                when g.marca = 'sem_indicio' then g.aviso_decisao is null
