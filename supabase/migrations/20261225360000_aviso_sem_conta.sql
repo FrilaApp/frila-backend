@@ -635,3 +635,54 @@ begin
   end if;
   return null;
 end $function$;
+
+-- A nota sobre a foto também não pode dizer o nome de quem avisou sem conta sobre o dono dela.
+CREATE OR REPLACE FUNCTION privado.conferir_nota_da_foto(p_nota text, p_midia uuid)
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_nota text := nullif(btrim(regexp_replace(coalesce(p_nota, ''), '\s+', ' ', 'g')), '');
+  v_liso text;
+begin
+  if v_nota is null then
+    return null;
+  end if;
+  if length(v_nota) > 200 then
+    perform public.erro(422, 'campo_invalido', 'nota');
+  end if;
+  if not privado.texto_sem_contato_ou_pix(v_nota) then
+    perform public.erro(422, 'motivo_revela', 'contato');
+  end if;
+  v_liso := ' ' || privado.normalizar(v_nota) || ' ';
+  if v_liso ~ ' (casos?|protocolo|denunci[a-z]*) ' or v_nota ~* '\m[0-9a-f]{8}\M' then
+    perform public.erro(422, 'motivo_revela', 'caso');
+  end if;
+  if exists (
+    select 1 from privado.midia m
+      join public.usuario u on u.id = m.dono_usuario_id
+        or u.id in (select o.autor_id from public.ocorrencia o where o.tipo = 'denuncia' and o.midia_id = m.id)
+        or u.id in (select x.usuario_id from public.membro_estabelecimento x where x.estabelecimento_id = m.estabelecimento_id)
+     cross join lateral regexp_split_to_table(privado.normalizar(u.nome), ' ') n (parte)
+     where m.id = p_midia and length(n.parte) >= 3 and n.parte not in ('das', 'dos') and v_liso like '% ' || n.parte || ' %'
+  ) or exists (
+    select 1 from privado.midia m join public.estabelecimento e on e.id = m.estabelecimento_id
+     where m.id = p_midia and length(privado.normalizar(e.nome)) >= 3 and v_liso like '% ' || privado.normalizar(e.nome) || ' %'
+  ) then
+    perform public.erro(422, 'motivo_revela', 'nome');
+  end if;
+  if exists (
+    select 1
+      from privado.midia m
+      join public.ocorrencia o on o.estabelecimento_id = m.estabelecimento_id
+        or (m.estabelecimento_id is null and o.usuario_id = m.dono_usuario_id)
+      join privado.aviso_sem_conta s on s.ocorrencia_id = o.id
+     cross join lateral regexp_split_to_table(privado.normalizar(s.nome), ' ') n (parte)
+     where m.id = p_midia and length(n.parte) >= 3 and n.parte not in ('das', 'dos') and v_liso like '% ' || n.parte || ' %'
+  ) then
+    perform public.erro(422, 'motivo_revela', 'nome');
+  end if;
+  return v_nota;
+end $function$;

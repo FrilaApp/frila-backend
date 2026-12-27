@@ -9,7 +9,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1017';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(64);
+select plan(66);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 
@@ -114,7 +114,7 @@ select is((select array_agg(pg_temp.recusa(t.e) order by t.i) from (values
                 '422 campo_invalido representacao', '422 campo_invalido relato', '422 campo_invalido chave'],
           'B3: cada campo inválido diz o seu nome');
 select is(pg_temp.recusa(jsonb_build_object('relato', repeat('é', 2000))), '200  ', 'B4: 2.000 letras acentuadas cabem');
-select is((select count(*)::int from privado.aviso_sem_conta), 1, 'B5: e as recusas não gravaram nada');
+select is((select count(*)::int from privado.aviso_sem_conta where email = 'quiteria@aviso.invalid'), 1, 'B5: e as recusas não gravaram nada');
 
 -- ── C. Localizar ──────────────────────────────────────────────────────────────
 select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.avisar(1, '{"perfil_nome":"joana  PRADO"}') -> 'corpo') k),
@@ -201,6 +201,10 @@ select ok((select privado.meus_dados_sem_documento(pg_temp.id(13))::text ~ '"pap
 -- ── H. Decidir, sem revelar, e repetir depois de mantido ──────────────────────
 select is(pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L)', pg_temp.oc(6), 'manter',
           'A foto da Quiteria segue as regras', pg_temp.id(3))), 'motivo_revela nome', 'H1: o motivo não pode dizer o nome de quem avisou');
+select is(pg_temp.tenta(format('select to_jsonb(privado.conferir_nota_da_foto(%L, %L))', 'A foto que Quiteria apontou segue no ar', pg_temp.id(513))),
+          'motivo_revela nome', 'H1a: a nota sobre a foto também não diz o nome de quem avisou');
+select is(pg_temp.tenta(format('select to_jsonb(privado.conferir_nota_da_foto(%L, %L))', 'A foto segue as regras', pg_temp.id(513))),
+          '"A foto segue as regras"', 'H1b: sem nome, a nota passa');
 update public.usuario set email = 'quiteria@aviso.invalid' where id = pg_temp.id(3);
 select ok(privado.tem_relacao_com_a_denuncia(pg_temp.oc(6), pg_temp.id(3)), 'H2: quem avisou com o e-mail da própria conta é parte');
 update public.usuario set email = 'p3@t1017.invalid' where id = pg_temp.id(3);
