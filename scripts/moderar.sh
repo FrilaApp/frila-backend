@@ -2,6 +2,7 @@
 # Moderação de conteúdo denunciado — a porta da Equipe Frila para a diretriz 1.2.
 #
 #   ./scripts/moderar.sh <banco> pendentes [horas]
+#   ./scripts/moderar.sh <banco> assumir        <protocolo do alerta> <operador>
 #   ./scripts/moderar.sh <banco> vagas          <casa_id>
 #   ./scripts/moderar.sh <banco> casas-sem-ninguem
 #   ./scripts/moderar.sh <banco> conferir-casa  <casa_id> <operador> <justificativa…>
@@ -164,7 +165,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -824,6 +825,13 @@ SQL
   separar)
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v justificativa="${*:4}" <<'SQL'
 select jsonb_pretty(privado.operacao_separar_denuncia(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, true));
+SQL
+    ;;
+
+  # "Assumi": cala o alerta que toca. Com a peça ainda no ar, só por 30 minutos.
+  assumir)
+    psql -tA -v protocolo="${2:?protocolo}" -v operador="${3:?operador}" <<'SQL'
+select jsonb_pretty(privado.operacao_assumir_toque(:'protocolo', :'operador'::uuid));
 SQL
     ;;
 

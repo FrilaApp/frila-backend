@@ -647,6 +647,24 @@ Antes de conferir, veja se houve suspensão de quem era da equipe (a coluna `alg
 
 A pessoa suspensa que procurar o suporte precisa saber da suspensão e de como contestar (Termos). Nunca diga quem denunciou.
 
+### O alerta que toca no celular
+
+Enquanto houver denúncia urgente sem decisão, ou caso separado, sem ninguém cuidando, o Slack recebe uma mensagem a cada 10
+minutos, com o tipo, o prazo e o protocolo curto de cada caso. O e-mail de alerta continua igual, por outro caminho.
+
+```bash
+./scripts/moderar.sh <banco> assumir <protocolo> <operador>
+```
+
+Assumir cala o alerta daquele caso. Com a peça ainda no ar, por 30 minutos; fora do ar, a posse vence sozinha, de 30 minutos a
+4 horas, conforme o prazo. Decidir o caso encerra o alerta. O caso separado já comunicado também para de tocar: dali em diante
+só se espera a validação.
+
+Cada servidor precisa, gravados à mão: o segredo `slack_toque_url` no cofre do banco (o endereço de entrada do canal) e os
+membros em `privado.toque_destino`. Sem um dos dois, não toca. Para desligar na hora, esvazie a tabela.
+
+---
+
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
 O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art. 6º, III; art. 18; RN15, RF25, D9, SU-RN11):
