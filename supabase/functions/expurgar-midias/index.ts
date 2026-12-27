@@ -34,6 +34,8 @@ const LOTE_PADRAO = 20;
 const VISIBILIDADE_SEGUNDOS = 120;
 /** Leituras repetidas da mesma mensagem viram sinal: algo não sai do bucket. */
 const LEITURAS_PARA_ALERTA = 5;
+/** Pedido recusado sai da frente da fila por este tempo, sem sair dela. */
+const ADIAMENTO_RECUSA_SEGUNDOS = 24 * 60 * 60;
 
 export interface Erro {
   code: string;
@@ -55,6 +57,7 @@ export interface SqlClient {
   validarExpurgo?: (verificacaoId: string, origem?: string, bucket?: string, caminhos?: string[]) => Promise<boolean>;
   confirmarExpurgo: (verificacaoId: string, origem?: string) => Promise<boolean>;
   removerDaFila: (msgId: number) => Promise<void>;
+  adiarNaFila?: (msgId: number, segundos: number) => Promise<void>;
 }
 
 export interface HandlerDeps {
@@ -173,6 +176,14 @@ export function criarSqlClient(deps?: HandlerDeps): SqlClient {
         await sql.end({ timeout: 2 });
       }
     },
+    async adiarNaFila(msgId: number, segundos: number): Promise<void> {
+      const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
+      try {
+        await sql`select pgmq.set_vt('expurgo_midia', ${msgId}::bigint, ${segundos}::integer)`;
+      } finally {
+        await sql.end({ timeout: 2 });
+      }
+    },
   };
 }
 
@@ -274,6 +285,18 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   const pendentes: Array<{ verificacao_id: string; msg_id: number; status: number; read_ct: number }> = [];
   const alertas: Array<{ verificacao_id: string; msg_id: number; read_ct: number }> = [];
 
+  // A fila entrega as mais antigas primeiro: sem o adiamento, um lote de recusadas voltaria em toda rodada e nenhuma
+  // foto nova seria apagada. Não apaga nem arquiva, porque a foto ainda precisa sair quando a recusa deixar de valer.
+  const adiarRecusada = async (msgId: number) => {
+    // Falha aqui não perde nada: a mensagem só volta mais cedo.
+    await sqlClient.adiarNaFila?.(msgId, ADIAMENTO_RECUSA_SEGUNDOS).catch(() => {});
+  };
+  const alertarSeRepetida = (msg: MensagemExpurgo) => {
+    if (msg.read_ct >= LEITURAS_PARA_ALERTA) {
+      alertas.push({ verificacao_id: msg.verificacao_id, msg_id: msg.msg_id, read_ct: msg.read_ct });
+    }
+  };
+
   for (const msg of mensagens) {
     if (!msg.verificacao_id) {
       // Mensagem sem id não tem o que confirmar, e ficar relendo não conserta: sai da fila
@@ -287,10 +310,12 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
     // Confere mídia, estado elegível, bucket e caminhos antes de qualquer exclusão no Storage.
     if (sqlClient.validarExpurgo) {
       let elegivel = false;
+      let validadorFalhou = false;
       try {
         elegivel = await sqlClient.validarExpurgo(msg.verificacao_id, msg.origem, msg.bucket, msg.caminhos);
       } catch {
-        elegivel = false;
+        // Erro de banco não é recusa: fica na fila sem adiamento.
+        validadorFalhou = true;
       }
       if (!elegivel) {
         pendentes.push({
@@ -299,6 +324,8 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
           status: 409,
           read_ct: msg.read_ct,
         });
+        alertarSeRepetida(msg);
+        if (!validadorFalhou) await adiarRecusada(msg.msg_id);
         continue;
       }
     }
@@ -326,9 +353,7 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
         status: ultimoStatus,
         read_ct: msg.read_ct,
       });
-      if (msg.read_ct >= LEITURAS_PARA_ALERTA) {
-        alertas.push({ verificacao_id: msg.verificacao_id, msg_id: msg.msg_id, read_ct: msg.read_ct });
-      }
+      alertarSeRepetida(msg);
       continue;
     }
 
@@ -341,6 +366,8 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
           status: 409,
           read_ct: msg.read_ct,
         });
+        alertarSeRepetida(msg);
+        await adiarRecusada(msg.msg_id);
         continue;
       }
     } catch (_err) {
