@@ -1,0 +1,167 @@
+// Posta no Slack o alerta de casos urgentes. Quem chama é o banco (privado.tocar), com o segredo do agendador.
+//
+// A chave do robô é segredo desta função (SLACK_TOQUE_TOKEN): o banco nunca a vê. O pedido traz só quantos casos há e, de
+// cada um, o prazo e o protocolo curto. O texto é montado aqui, e canal e menções vêm da configuração no banco, nunca do
+// pedido: este caminho não serve para mandar outro recado. A resposta diz só "enviado", "falhou" (com um código curto) ou
+// "bloqueado": nunca o corpo do Slack nem a chave. Não repete sozinha.
+
+import postgres from "npm:postgres@3.4.4";
+import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
+
+export interface Configuracao {
+  canal: string | null;
+  membros: string[];
+}
+
+export interface Pedido {
+  quantos: number;
+  casos: { prazo: string | null; protocolo: string }[];
+}
+
+export interface HandlerDeps {
+  agendadorSecret?: string;
+  slackToken?: string;
+  dbUrl?: string;
+  fetchFn?: typeof fetch;
+  lerConfiguracao?: () => Promise<Configuracao>;
+  prazoMs?: number;
+}
+
+const URL_SLACK = "https://slack.com/api/chat.postMessage";
+const PRAZO = /^\d{2}\/\d{2} \d{2}:\d{2}$/;
+const PROTOCOLO = /^[0-9a-f]{8}$/;
+const MAXIMO = 15;
+
+function variavel(nome: string, injetada?: string): string {
+  return (injetada ?? Deno.env.get(nome) ?? "").trim();
+}
+
+function soChaves(o: unknown, chaves: string[]): o is Record<string, unknown> {
+  return typeof o === "object" && o !== null && !Array.isArray(o) &&
+    Object.keys(o).sort().join() === [...chaves].sort().join();
+}
+
+/** O pedido com exatamente estes campos; qualquer outro, ou fora do formato, é recusado. */
+export function lerPedido(corpo: unknown): Pedido | null {
+  if (!soChaves(corpo, ["quantos", "casos"])) return null;
+  const { quantos, casos } = corpo;
+  if (!Number.isInteger(quantos) || (quantos as number) < 1 || (quantos as number) > 100000) {
+    return null;
+  }
+  if (!Array.isArray(casos) || casos.length < 1 || casos.length > MAXIMO) return null;
+  if (casos.length > (quantos as number)) return null;
+  for (const c of casos) {
+    if (!soChaves(c, ["prazo", "protocolo"])) return null;
+    if (c.prazo !== null && !(typeof c.prazo === "string" && PRAZO.test(c.prazo))) return null;
+    if (!(typeof c.protocolo === "string" && PROTOCOLO.test(c.protocolo))) return null;
+  }
+  return { quantos: quantos as number, casos: casos as Pedido["casos"] };
+}
+
+/** Uma linha igual para todo caso: o tipo só aparece ao abrir o caso. */
+export function montarTexto(pedido: Pedido, membros: string[]): string {
+  const linhas = pedido.casos.map((c) =>
+    `caso urgente · decidir até ${c.prazo ?? "sem prazo"} · protocolo ${c.protocolo}`
+  );
+  const resto = pedido.quantos - pedido.casos.length;
+  return [
+    membros.map((m) => `<@${m}>`).join(" "),
+    `URGENTE sem dono (${pedido.quantos})`,
+    ...linhas,
+    ...(resto > 0 ? [`e mais ${resto}`] : []),
+  ].join("\n");
+}
+
+async function configuracaoDoBanco(deps?: HandlerDeps): Promise<Configuracao> {
+  const sql = postgres(variavel("SUPABASE_DB_URL", deps?.dbUrl), { max: 1, connect_timeout: 2 });
+  try {
+    const [linha] = await sql`
+      select t.canal,
+             coalesce((select array_agg(d.membro order by d.membro) from privado.toque_destino d), '{}') as membros
+        from privado.toque t where t.unico`;
+    return { canal: linha?.canal ?? null, membros: linha?.membros ?? [] };
+  } finally {
+    await sql.end({ timeout: 1 });
+  }
+}
+
+async function postar(
+  canal: string,
+  texto: string,
+  chave: string,
+  deps?: HandlerDeps,
+): Promise<string | null> {
+  try {
+    const resposta = await (deps?.fetchFn ?? fetch)(URL_SLACK, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Authorization": `Bearer ${chave}`,
+      },
+      body: JSON.stringify({ channel: canal, text: texto }),
+      signal: AbortSignal.timeout(deps?.prazoMs ?? 3500),
+    });
+    if (!resposta.ok) {
+      await resposta.body?.cancel();
+      return `http_${resposta.status}`;
+    }
+    let corpo: { ok?: unknown; error?: unknown };
+    try {
+      corpo = await resposta.json();
+    } catch {
+      return "resposta_invalida";
+    }
+    // O Slack responde 200 também quando recusa: só "ok": true é envio.
+    if (corpo?.ok === true) return null;
+    return typeof corpo?.error === "string" && /^[a-z_]{1,40}$/.test(corpo.error)
+      ? corpo.error
+      : "recusado";
+  } catch {
+    return "sem_resposta";
+  }
+}
+
+export async function handler(req: Request, deps?: HandlerDeps): Promise<Response> {
+  const json = (corpo: unknown, status = 200) =>
+    new Response(JSON.stringify(corpo), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  if (req.method !== "POST") return json({ resultado: "falhou", codigo: "metodo" }, 405);
+  if (!segredoAgendadorValido(req, variavel("AGENDADOR_SECRET", deps?.agendadorSecret))) {
+    return json({ resultado: "falhou", codigo: "nao_autorizado" }, 401);
+  }
+  const pedido = lerPedido(await req.json().catch(() => null));
+  if (!pedido) return json({ resultado: "falhou", codigo: "pedido_invalido" }, 400);
+
+  const chave = variavel("SLACK_TOQUE_TOKEN", deps?.slackToken);
+  if (!chave) return json({ resultado: "bloqueado" });
+
+  let configuracao: Configuracao;
+  try {
+    configuracao = await (deps?.lerConfiguracao ?? (() => configuracaoDoBanco(deps)))();
+  } catch {
+    console.error("tocar-alerta: não li a configuração");
+    return json({ resultado: "falhou", codigo: "banco" });
+  }
+  if (!configuracao.canal || configuracao.membros.length === 0) {
+    return json({ resultado: "bloqueado" });
+  }
+
+  const codigo = await postar(
+    configuracao.canal,
+    montarTexto(pedido, configuracao.membros),
+    chave,
+    deps,
+  );
+  if (codigo) {
+    console.error(`tocar-alerta: ${codigo}`);
+    return json({ resultado: "falhou", codigo });
+  }
+  return json({ resultado: "enviado" });
+}
+
+if (import.meta.main) {
+  Deno.serve((req: Request) => handler(req));
+}

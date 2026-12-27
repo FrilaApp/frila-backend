@@ -1,7 +1,7 @@
 -- 1023_alerta_que_toca.sql
 --
--- O alerta que toca no Slack enquanto houver caso urgente sem dono (20261225378000). Nada sai daqui: o pedido fica na fila do
--- pg_net e a transação é desfeita. 1: dona da casa 30. 2: profissional que denuncia. 3 e 4: operação da equipe.
+-- O alerta que toca no Slack enquanto houver caso urgente sem dono (20261225378000, 20261225378500). O banco pede o envio à
+-- função tocar-alerta. Nada sai daqui: o pedido fica na fila do pg_net e a transação é desfeita. 1: dona da casa 30. 2: profissional que denuncia. 3 e 4: operação da equipe.
 --   201: imagem íntima sem peça. 202: violência contra a mulher com a peça no ar. 203: assédio, caso separado.
 --   204: assédio comum (não toca). 205: imagem íntima já decidida (não toca).
 --   206: imagem íntima separada e já comunicada (não toca: só se espera a validação de fora).
@@ -9,7 +9,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
-select plan(34);
+select plan(35);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10230000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -33,7 +33,7 @@ select pg_temp.oc(n), 'denuncia', pg_temp.id(2), pg_temp.id(30), m, 'Relato que 
                (203, 'assedio', null, null), (204, 'assedio', null, null),
                (205, 'conteudo_intimo', privado.agora(), 'Caso sintético decidido'), (206, 'conteudo_intimo', null, null)) v (n, m, r, t);
 insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, separada_em)
-values (pg_temp.oc(201), 'nenhum', null), (pg_temp.oc(202), 'foto_perfil', null), (pg_temp.oc(203), 'nenhum', privado.agora()),
+values (pg_temp.oc(201), 'nenhum', null), (pg_temp.oc(202), 'nome', null), (pg_temp.oc(203), 'nenhum', privado.agora()),
        (pg_temp.oc(204), 'nenhum', null), (pg_temp.oc(205), 'nenhum', null), (pg_temp.oc(206), 'nenhum', privado.agora());
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal)
 values (pg_temp.oc(206), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética de teste', '2027-02-11', 'Canal sintético');
@@ -46,9 +46,13 @@ $$;
 insert into privado.toque_posse (ocorrencia_id, com, assumido_em)
 select c.ocorrencia_id, pg_temp.id(3), '2030-01-01' from privado.toque_casos() c where c.ocorrencia_id::text not like '%-1023-%';
 
-create function pg_temp.pedidos() returns bigint language sql as $$ select count(*) from net.http_request_queue where url = 'http://slack.invalid/toque' $$;
-create function pg_temp.texto() returns text language sql as $$
-  select convert_from(body, 'UTF8')::jsonb ->> 'text' from net.http_request_queue where url = 'http://slack.invalid/toque' order by id desc limit 1
+-- Endereço que não existe: nada sai, a transação é desfeita antes de o pg_net ler a fila.
+create function pg_temp.pedidos() returns bigint language sql as $$ select count(*) from net.http_request_queue where url = 'http://funcao.invalid/tocar-alerta' $$;
+create function pg_temp.corpo() returns jsonb language sql as $$
+  select convert_from(body, 'UTF8')::jsonb from net.http_request_queue where url = 'http://funcao.invalid/tocar-alerta' order by id desc limit 1
+$$;
+create function pg_temp.protocolos() returns text language sql as $$
+  select string_agg(c ->> 'protocolo', ' ' order by c ->> 'protocolo') from jsonb_array_elements(pg_temp.corpo() -> 'casos') c
 $$;
 create function pg_temp.cala(n int) returns timestamptz language sql as $$ select cala_ate from privado.toque_casos() where ocorrencia_id = pg_temp.oc(n) $$;
 create function pg_temp.tenta(sql text) returns text language plpgsql as $$
@@ -62,24 +66,35 @@ end $$;
 select is(pg_temp.lista(), 'aaaaa201 imagem íntima | aaaaa202 violência contra a mulher | aaaaa203 caso separado',
   'A1 entram o urgente sem decisão e o separado; o comum, o decidido e o já comunicado ficam de fora');
 
--- ── Sem destino ou sem segredo, não toca ─────────────────────────────────────
-delete from vault.secrets where name = 'slack_toque_url';
-select is(privado.tocar(), 0, 'B1 sem destino e sem segredo, não toca');
+-- ── Sem destino, sem endereço ou sem segredo, não toca ───────────────────────
+delete from vault.secrets where name in ('toque_function_url', 'edge_function_url', 'agendador_secret');
+select is(privado.tocar(), 0, 'B1 sem canal e sem destino, não toca');
 select is((select resultado from privado.toque), 'bloqueado', 'B2 e registra bloqueado');
 select is(pg_temp.pedidos(), 0::bigint, 'B3 nada vai para a fila de envio');
-select vault.create_secret('http://slack.invalid/toque', 'slack_toque_url');
+update privado.toque set canal = 'C0000000001';
+insert into privado.toque_destino (membro) values ('U0000000001'), ('U0000000002');
 select pg_temp.agora('2027-02-11 12:10:00');
-select is(privado.tocar(), 0, 'B4 com segredo e sem destino, não toca');
-select is(pg_temp.pedidos(), 0::bigint, 'B5 nada vai para a fila de envio');
+select is(privado.tocar(), 0, 'B4 com canal e destino e sem endereço da função, não toca');
+select vault.create_secret('http://funcao.invalid/despachar', 'edge_function_url');
+set local frila.agendador_secret = '';
+update privado.toque set tocado_em = null;
+select pg_temp.agora('2027-02-11 12:15:00');
+select is(privado.tocar(), 0, 'B5 com endereço e sem o segredo do agendador, não toca');
+select is(pg_temp.pedidos(), 0::bigint, 'B6 nada vai para a fila de envio');
+set local frila.agendador_secret = 'segredo-de-teste-1023';
 
 -- ── Toca ─────────────────────────────────────────────────────────────────────
-insert into privado.toque_destino (membro) values ('U0000000001'), ('U0000000002');
+update privado.toque set tocado_em = null;
 select pg_temp.agora('2027-02-11 12:20:00');
-select is(privado.tocar(), 1, 'C1 com destino e segredo, toca');
-select is(split_part(pg_temp.texto(), E'\n', 1) || ' / ' || split_part(pg_temp.texto(), E'\n', 2), '<@U0000000001> <@U0000000002> / URGENTE sem dono (3)',
-  'C2 menciona os destinos e diz quantos');
-select ok(pg_temp.texto() ~ '• caso separado · decidir até [0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2} · protocolo aaaaa203', 'C3 tipo, prazo e protocolo curto');
-select ok(pg_temp.texto() !~* 'relato|assedio|assédio|sintétic|criança|http', 'C4 nada de relato, motivo do separado, nome ou link');
+select is(privado.tocar(), 1, 'C1 com tudo, toca: chama a função');
+select is((select headers ->> 'x-agendador-secret' from net.http_request_queue where url = 'http://funcao.invalid/tocar-alerta'),
+  'segredo-de-teste-1023', 'C2 com o segredo do agendador, no endereço derivado do despacho');
+select ok(pg_temp.corpo() ->> 'quantos' = '3' and pg_temp.protocolos() = 'aaaaa201 aaaaa202 aaaaa203', 'C3 manda quantos e um item por caso');
+select ok((select bool_and((select string_agg(k, ',' order by k) from jsonb_object_keys(c) k) = 'prazo,protocolo'
+                           and c ->> 'prazo' ~ '^[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}$')
+             from jsonb_array_elements(pg_temp.corpo() -> 'casos') c)
+          and (select string_agg(k, ',' order by k) from jsonb_object_keys(pg_temp.corpo()) k) = 'casos,quantos',
+  'C4 só quantos, prazo e protocolo: nada de tipo, relato, nome, canal ou chave');
 select is(privado.tocar(), 0, 'C5 na mesma hora, não repete');
 select pg_temp.agora('2027-02-11 12:28:00');
 select is(privado.tocar(), 0, 'C6 com 8 minutos, ainda não');
@@ -105,9 +120,9 @@ select pg_temp.agora('2027-02-11 12:45:00');
 select is(privado.tocar(), 0, 'D7 todos assumidos: silêncio');
 select pg_temp.agora('2027-02-11 13:01:00');
 select is(privado.tocar(), 1, 'D8 passados os 30 minutos, a peça no ar volta a tocar');
-select ok(pg_temp.texto() ~ 'aaaaa202' and pg_temp.texto() !~ 'aaaaa201', 'D9 e só ela');
+select ok(pg_temp.protocolos() ~ 'aaaaa202' and pg_temp.protocolos() !~ 'aaaaa201', 'D9 e só ela');
 
--- ── Decidido sai; resposta ruim do Slack vira e-mail ─────────────────────────
+-- ── Decidido sai; envio que falha vira e-mail ─────────────────────────
 update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Caso sintético decidido' where id = pg_temp.oc(202);
 select is(pg_temp.lista(), 'aaaaa201 imagem íntima | aaaaa203 caso separado', 'E1 decidido, sai da lista');
 create function pg_temp.responde(status int, em text) returns void language plpgsql as $$
@@ -115,8 +130,10 @@ begin
   delete from privado.toque_posse where ocorrencia_id = pg_temp.oc(201);
   perform pg_temp.agora(em);
   perform privado.tocar();
-  insert into net._http_response (id, status_code) select pedido, status from privado.toque;
+  insert into net._http_response (id, status_code, content) select pedido, status, '{"resultado": "enviado"}' from privado.toque;
 end $$;
+-- O último toque teve resposta boa: sem ela, contaria como falha.
+insert into net._http_response (id, status_code, content) select pedido, 200, '{"resultado": "enviado"}' from privado.toque where pedido is not null;
 select pg_temp.responde(500, '2027-02-11 13:20:00');
 select pg_temp.responde(500, '2027-02-11 13:30:00');
 select pg_temp.responde(500, '2027-02-11 13:40:00');
