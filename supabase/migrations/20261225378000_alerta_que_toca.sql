@@ -52,7 +52,7 @@ declare
   v_area  timestamptz;
 begin
   for r in
-    select o.id, o.motivo, o.criada_em, privado.denuncia_decidir_ate(o.id) as ate, privado.denuncia_separada(o.id) as separado,
+    select o.id, privado.motivo_do_caso(o.id) as motivo, o.criada_em, privado.denuncia_decidir_ate(o.id) as ate, privado.denuncia_separada(o.id) as separado,
            coalesce(privado.aviso_no_ar(o.id),
                     d.conteudo is not null and d.conteudo <> 'nenhum' and not privado.denuncia_esconde(o.id)) as no_ar
       from public.ocorrencia o
@@ -61,7 +61,8 @@ begin
        -- Já comunicado: não há o que a equipe fazer agora, e o alerta só toca quando há.
        and not exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = o.id and g.comunicado_em is not null)
        and (privado.denuncia_separada(o.id)
-            or (privado.motivo_urgente(o.motivo)
+            -- O motivo do caso, e não o da linha: a exclusão da conta de quem denunciou apaga o da linha.
+            or (privado.motivo_urgente(privado.motivo_do_caso(o.id))
                 and not exists (select 1 from privado.conteudo_escondido e
                                  where e.id = d.escondido_id and (e.decisao is not null or e.devolvido_em is not null))))
      order by 4 nulls last, 1

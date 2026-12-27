@@ -9,7 +9,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1023';
-select plan(33);
+select plan(34);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10230000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -133,6 +133,11 @@ values (pg_temp.oc(203), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sint�
 select is(pg_temp.lista(), 'aaaaa201 imagem íntima | aaaaa203 caso separado', 'E5 marcado e ainda não comunicado, segue na lista');
 update privado.guarda_menor set comunicado_em = '2027-02-11', canal = 'Canal sintético' where ocorrencia_id = pg_temp.oc(203);
 select is(pg_temp.lista(), 'aaaaa201 imagem íntima', 'E6 comunicado, sai da lista');
+-- Como a limpeza faz: só ela troca o motivo, com o sinal ligado.
+set local privado.retencao = 'on';
+update public.ocorrencia set motivo = '[removido por exclusão de conta]' where id = pg_temp.oc(201);
+reset privado.retencao;
+select is(pg_temp.lista(), 'aaaaa201 imagem íntima', 'E7 quem denunciou excluiu a conta: o urgente sem decisão segue na lista');
 
 -- ── O vigia e as permissões ──────────────────────────────────────────────────
 select ok(pg_get_functiondef('privado.verificar_saude()'::regprocedure) ~ 'perform privado\.tocar\(\)', 'F1 o vigia chama o toque, sem agendamento novo');
