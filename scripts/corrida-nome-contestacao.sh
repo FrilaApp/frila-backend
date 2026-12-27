@@ -115,7 +115,8 @@ exigir "$(original)" "Pessoa Sintética" "o original fica"
 
 echo "▸ B. limpeza primeiro"
 corrida "$LIMPAR" "$CONTESTAR"
-exigir "$(grep -c 'sem_retirada_para_contestar' <<<"$segundo")" 1 "a contestação é recusada"
+grep -q 'sem_retirada_para_contestar' <<<"$segundo"
+exigir "$?" 0 "a contestação é recusada"
 exigir "$(original)" apagado "o original saiu"
 
 [ "$falha" = 0 ] && echo "✓ corrida do nome: limpeza e contestação" || echo "✗ a corrida falhou" >&2

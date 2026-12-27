@@ -647,8 +647,8 @@ Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a
 - Troca sem `nome-devolver` nem `nome-retirar` há mais de 24 horas avisa a equipe todo dia (`nome_sem_decisao_…`).
 - A contestação da retirada do nome não vale em caso separado ou com criança.
 - **Nome que não volta:** se a conta foi excluída ou já há um nome novo, `nome-devolver` não mexe na tela e responde `nome_nao_voltou`. O original sai na rotina diária seguinte, salvo se algo o segura (`segurado`): outro caso aberto sobre o nome, caso separado, ordem de autoridade, contestação em análise ou outro caso que confirmou a violação, pelo prazo dele. Quando o último acabar, sai na rotina seguinte. O próprio caso não segura, salvo se estiver separado: caso separado segura até o fim da marca, também antes de ela existir.
-- **Quem denunciou contestou o "não se confirmou":** rode `contestacao <protocolo> <uuid-do-operador> <motivo>` antes da próxima rotina diária, que pode ser em minutos, e `contestacao-respondida` depois de responder.
-- **Voltar as migrações do nome:** com original guardado depois de um `nome-devolver`, nem a volta desta regra (`voltar-nome-guarda-o-original.sql`) nem a anterior (`voltar-nome-em-analise.sql`) rodam, mesmo que a mensagem peça para devolver antes: já foi devolvido. A saída é esperar o que o segura acabar e a rotina diária passar, ou consertar com uma migração nova.
+- **Quem denunciou contestou o "não se confirmou":** rode `contestacao <protocolo> <uuid-do-operador> <motivo>` antes da próxima rotina diária, que pode ser em minutos, e `contestacao-respondida` depois de responder. Depois dessa passagem não se abre contestação nova, mesmo com o original ainda guardado; as já abertas se respondem.
+- **Voltar as migrações do nome:** com original guardado depois de um `nome-devolver`, nem a volta desta regra (`voltar-nome-guarda-o-original.sql`) nem a anterior (`voltar-nome-em-analise.sql`) rodam, mesmo que a mensagem peça para devolver antes: já foi devolvido. A saída é esperar o que o segura acabar e a rotina diária passar, ou consertar com uma migração nova. Não rode comandos de nome durante a volta.
 - O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
 
 #### Avisar quem teve o nome trocado
@@ -671,7 +671,14 @@ O aviso **não sai sozinho**: mande pelo suporte, para o e-mail da conta (no cas
 
 > **Retirado:** A equipe analisou e retirou o seu nome do Frila. Motivo: [motivo]. As Regras da Comunidade [regra]. Responda a este e-mail com o nome novo. Se você discorda, conteste em até 5 dias úteis respondendo a este e-mail. Respondemos em até 24 horas.
 
-- Se o nome não voltou à tela (`nome_nao_voltou`), não use a frase "voltou a aparecer": conta excluída não recebe e-mail; com nome novo já gravado, diga só que a análise terminou e que o nome está de acordo com as Regras.
+- **Não se confirmou, mas já há outro nome** (`nome_nao_voltou`): não use "Voltou". Mesmo assunto e mesma primeira frase, e um destes textos. **Não prometa devolver o nome antigo:** depois de `nome-devolver`, o `nome-novo` é recusado. Conta excluída não recebe e-mail.
+
+> **Pessoa:** A equipe terminou a análise do seu nome anterior no Frila. Ele está de acordo com as Regras da Comunidade. Como o seu nome foi trocado por outro durante a análise, continua valendo o nome novo, e o anterior não volta a aparecer. Você não precisa fazer nada.
+
+> **Casa:** A equipe terminou a análise do nome anterior do seu estabelecimento no Frila. Ele está de acordo com as Regras da Comunidade. Como o nome foi trocado por outro durante a análise, continua valendo o nome novo, e o anterior não volta a aparecer. Você não precisa fazer nada.
+
+- **Quem denunciou:** mande a decisão no mesmo atendimento.
+- **Contestação que o comando recusa** (o original já saiu, ou a rotina diária já passou pela decisão): analise pelo relato e pelo motivo registrado, responda em até 24 horas e anote no caso.
 - **Não escreva:** o nome trocado, o protocolo, quem denunciou nem o motivo que essa pessoa escolheu. O motivo da decisão também não repete o nome, porque fica registrado.
 
 **Quando não avisar na troca:**

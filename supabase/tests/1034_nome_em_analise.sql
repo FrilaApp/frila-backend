@@ -6,7 +6,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1034';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(82);
+select plan(86);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10340000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -229,6 +229,25 @@ select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L15: contestação em a
 select ok(not privado.operacao_marcar_contestacao(pg_temp.p(), 'respondida', 'contestação respondida', pg_temp.id(3)) ? 'apaga_a_partir_de',
   'L16: respondida, não há prazo de retirada a anunciar');
 select is(pg_temp.limpa(), '-', 'L17: respondida, sai na rotina seguinte');
+rollback to savepoint trocado;
+
+-- Contestação nova só antes de a rotina passar pela devolução.
+create temp table q (sql text);
+insert into q values ($q$select privado.operacao_marcar_contestacao(pg_temp.p(), 'em_analise', 'contestação sintética', pg_temp.id(3))$q$);
+select pg_temp.troca_o_nome();
+insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+values ('conta', pg_temp.id(11), 'oficio sintetico 1034', array['vaga'], pg_temp.id(3));
+select pg_temp.devolve();
+savepoint devolvida;
+select pg_temp.limpa();
+select throws_like((select sql from q), '%prazo_de_contestar_encerrado%', 'M1: depois da passagem não se abre contestação, mesmo com o original guardado');
+rollback to savepoint devolvida;
+select privado.operacao_marcar_contestacao(pg_temp.p(), 'em_analise', 'contestação sintética', pg_temp.id(3));
+select pg_temp.limpa();
+select lives_ok((select sql from q), 'M2: a já aberta se renova depois da passagem');
+select lives_ok($$ select privado.operacao_marcar_contestacao(pg_temp.p(), 'respondida', 'contestação respondida', pg_temp.id(3)) $$,
+  'M3: e se responde');
+select throws_like((select sql from q), '%prazo_de_contestar_encerrado%', 'M4: respondida, não se abre outra');
 rollback to savepoint trocado;
 
 -- Separado, encerrado e ainda sem marca.

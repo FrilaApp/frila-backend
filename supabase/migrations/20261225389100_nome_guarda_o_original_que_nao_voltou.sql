@@ -5,6 +5,8 @@
 --   * O próprio caso, aberto ou encerrado, não segura, salvo separado.
 --   * Caso separado segura até o fim da marca, também enquanto ela não existe. Vale também para a retirada de 6 meses.
 --   * A limpeza trava uma linha por vez e confere de novo antes de apagar.
+--   * Depois da primeira passagem da rotina pela devolução não se abre contestação nova, mesmo que algo ainda segure o original.
+--     As já abertas se renovam e se respondem.
 --   * A retirada confirmada continua com os 6 meses.
 --
 -- Volta: supabase/operacao/voltar-nome-guarda-o-original.sql.
@@ -59,7 +61,12 @@ begin
             where c.conteudo = 'nome' and c.devolvido_em is not null and c.original ? 'nome'
             order by c.id for no key update skip locked loop
     -- Com a linha travada, a pergunta é feita de novo: a contestação que entrou antes já é vista.
-    continue when privado.nome_devolvido_segurado(e.id);
+    if privado.nome_devolvido_segurado(e.id) then
+      -- A primeira passagem fica anotada no que se guarda.
+      update privado.conteudo_escondido c set original = c.original || jsonb_build_object('passou_em', privado.agora())
+       where c.id = e.id and not c.original ? 'passou_em';
+      continue;
+    end if;
     update privado.conteudo_escondido c set original = c.original - 'nome', apagado_em = coalesce(c.apagado_em, privado.agora())
      where c.id = e.id;
     v_n := v_n + 1;
@@ -81,6 +88,14 @@ begin
                           select 1 from privado.guarda_menor g where g.ocorrencia_id = o.id
                              and not (g.marca = 'indicio' and g.validado_em is null
                                   or g.marca = 'sem_indicio' and g.aviso_decisao is null))$b$)
+    ,
+    ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)',
+     'if privado.conteudo_ja_apagado(v_e.id) then',
+     $b$if v_e.original ? 'passou_em' and not exists (
+          select 1 from privado.contestacao_da_retirada c where c.escondido_id = v_e.id and c.respondida_em is null) then
+      perform public.erro(409, 'prazo_de_contestar_encerrado');
+    end if;
+    if privado.conteudo_ja_apagado(v_e.id) then$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
