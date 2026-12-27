@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.154
+  version: 0.2.155
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -122,11 +122,25 @@ info:
     | 409 | `caso_nao_esta_com_voce` | Área da equipe (0.2.152): a ação é de quem está com o caso |
     | 409 | `caso_encerrado` | Área da equipe (0.2.152): o caso já foi encerrado |
     | 409 | `suspensao_decidida_por_voce` | Área da equipe (0.2.152): quem decidiu a suspensão não decide a contestação |
+    | 409 | `acao_nao_cabe` | Área da equipe (0.2.155): a ação não vale para este tipo de caso |
+    | 409 | `ja_oculto` / `nao_oculto` | Área da equipe (0.2.155): já está fora do ar por decisão da equipe, ou não há o que reexibir |
+    | 409 | `vaga_nao_se_oculta` | Área da equipe (0.2.155): só vaga publicada ou preenchida se oculta inteira |
+    | 409 | `conteudo_em_denuncia` | Área da equipe (0.2.155): o texto está fora do ar por uma denúncia sem decisão |
+    | 409 | `previa_mudou` | Área da equipe (0.2.155): o que foi conferido já não é o que seria feito. Nada foi feito |
+    | 422 | `justificativa_insuficiente` / `motivo_revela` | Área da equipe (0.2.155): texto curto demais; ou a frase que a pessoa vai ler cita, conforme `details`, `denuncia`, `contato`, `nome` ou `relato` |
     | 422 | `codigo_invalido` | Área da equipe (0.2.152), em `/equipe/codigo/confirmar`: código de entrada errado ou vencido. O mesmo `code` do check-in, noutra operação |
     | 429 | `limite_excedido` | Limite de requisições |
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.155, de 26/12/2026.** Só acréscimo: nada do que existe muda de sentido.
+    - **Área da equipe, parte 2:** ocultar e reexibir a vaga ou o texto, e separar o caso com criança ou adolescente, sempre em dois
+      passos (conferir e confirmar), e a lista das vagas quando a denúncia não diz qual. O Frila passa a enviar o e-mail de vaga ou
+      texto ocultos e o de volta, e a resposta diz como o envio está. Não é usada pelos apps.
+    - **Campos opcionais novos:** `ocultado` no caso aberto e `emails` em `feito_por_mim`.
+    - **Códigos na área:** `409 acao_nao_cabe`, `ja_oculto`, `nao_oculto`, `vaga_nao_se_oculta`, `conteudo_em_denuncia` e
+      `previa_mudou`; `422 justificativa_insuficiente` e `motivo_revela`.
 
     **Versão 0.2.154, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`definir_preferencia_chamadas`:** na hora de gravar, uma pausa guardada cujo dia já passou vale como sem pausa, e "até
@@ -2489,7 +2503,7 @@ tags:
     description: Eventos do dicionário de métricas, só com identificadores (RN15).
   - name: Equipe
     description: |
-      0.2.152. Operações internas da Equipe Frila, usadas só pela web. Valem para todas as operações desta etiqueta.
+      0.2.155. Operações internas da Equipe Frila, usadas só pela web. Valem para todas as operações desta etiqueta.
 
       **Quem não pode ver.** Quem não está autorizado, quem não tem sessão e quem manda sessão vencida recebem o mesmo `404` de
       uma rota que não existe (`RotaInexistente`): mesmo status, mesmo corpo, mesmos cabeçalhos e tempo de resposta equivalente,
@@ -2514,6 +2528,10 @@ tags:
       ações sobre um caso levam `versao` (a que a tela mostrou) e `chave` (uma por envio): com versão antiga nada é feito e volta o
       caso atual; com a mesma chave volta o resultado da primeira vez, **mas o caso que vai junto obedece à permissão de agora**.
       O relato nunca vai para registro de erro, alerta ou e-mail interno.
+
+      **Ações em dois passos (0.2.155).** `.../conferir` não grava nada e devolve o resumo com uma `confirmacao`; a ação leva essa
+      `confirmacao`, a `versao` e a `chave`. Os e-mails saem do Frila, só depois de a ação dar certo, iguais ao que foi conferido, uma
+      vez, e a resposta chega à caixa do suporte. A tela nunca mostra endereço, e nenhum e-mail conta quem denunciou.
   - name: Catálogo
     description: Dados de referência lidos direto da tabela.
 
@@ -10056,6 +10074,3814 @@ paths:
                       "hint": null
                     }
 
+  /equipe/caso/vagas:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeVagasDoCaso
+      summary: "Vagas da casa, quando a denúncia não diz qual"
+      description: |
+        Só quem está com o caso, e só quando o caso é contra um estabelecimento e não diz a vaga (`conteudo.vaga` nulo). Traz as vagas do
+        estabelecimento que ainda podem ser ocultadas, inteiras ou só o texto, da que começa primeiro para a última. Cada resposta fica no
+        registro de abertura.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipeIdDoCaso'
+            examples:
+              caso:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1"
+                  }
+      responses:
+        '200':
+          description: "As vagas."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeVagasDoCaso'
+              examples:
+                com_vagas:
+                  summary: "Duas vagas"
+                  value:
+                    {
+                      "vagas": [
+                        {
+                          "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                          "funcao": "Garçom",
+                          "inicio": "2026-12-29T21:00:00Z",
+                          "observacoes": "Texto de exemplo."
+                        },
+                        {
+                          "id": "1f6c2a88-9e30-4b5d-b7a1-4c2e8d0f6a95",
+                          "funcao": "Cumim",
+                          "inicio": "2026-12-30T21:00:00Z",
+                          "observacoes": null
+                        }
+                      ]
+                    }
+                sem_vagas:
+                  summary: "Nada a ocultar"
+                  value:
+                    {
+                      "vagas": []
+                    }
+        '409':
+          description: "O estado do caso não permite."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Quem não assumiu não age"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                acao_nao_cabe:
+                  summary: "O caso não é contra um estabelecimento sem vaga definida"
+                  value:
+                    {
+                      "code": "acao_nao_cabe",
+                      "message": "acao_nao_cabe",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o caso"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "id",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Campo fora do formato"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "id",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/ocultar/conferir:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeConferirOcultar
+      summary: "Ocultar: conferir antes"
+      description: |
+        Primeiro passo. **Não grava nada nem envia nada.** Devolve o que sai do ar, quantos confirmados e candidaturas a vaga tem, o e-mail
+        inteiro, já montado, e a `confirmacao` que o segundo passo leva. Só quem está com o caso.
+
+        `vaga` só vai quando o caso não diz a vaga (`conteudo.vaga` nulo); nos demais, vale a do caso. A `frase` é lida por quem publicou a
+        vaga, e não pode citar denúncia, contato, nome nem trecho do relato. Em `o_que: texto`, **a `frase` diz qual campo tem o
+        problema**, porque os campos preenchidos saem todos juntos e o e-mail lista só eles.
+
+        O Frila não envia sozinho (`envio: a_mao`, `emails` vazio) em caso separado, com criança ou adolescente, de imagem íntima,
+        de violência contra a mulher ou com ordem de sigilo. A resposta não diz qual deles.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipeOcultarPedido'
+            examples:
+              vaga_inteira:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "o_que": "vaga",
+                    "regra": "discriminacao",
+                    "frase": "O texto da vaga só aceita homens de até 30 anos."
+                  }
+              so_o_texto_escolhendo_a_vaga:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "o_que": "texto",
+                    "regra": "discriminacao",
+                    "frase": "O texto da vaga só aceita homens de até 30 anos.",
+                    "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41"
+                  }
+      responses:
+        '200':
+          description: "O resumo."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipePreviaOcultar'
+              examples:
+                vaga:
+                  summary: "A vaga inteira"
+                  value:
+                    {
+                      "confirmacao": "f3a9c1d07b2e",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "assunto": "[Frila] Aviso sobre vaga publicada",
+                          "texto": "Olá, [nome].\n\nA vaga de Garçom do dia 29/12 saiu da lista do Frila. Pelas Regras da Comunidade, é proibido discriminar por sexo, origem, raça, cor, idade, deficiência, estado civil, situação familiar, religião, orientação sexual ou aparência física. O texto da vaga só aceita homens de até 30 anos.\n\nEla não foi cancelada. Quem já estava confirmado continua confirmado, e as candidaturas já enviadas continuam pendentes. Enquanto estiver oculta, ela não recebe candidaturas novas e você não consegue escolher candidatos.\n\nSe ainda faltam profissionais, publique outra vaga com o texto corrigido, só com as posições que faltam.\n\nSe você não concorda, responda a este e-mail em até 5 dias úteis, contando por quê. Uma pessoa da equipe confere e responde em até 5 dias úteis. Se você tiver razão, a vaga deixa de ficar oculta.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                texto:
+                  summary: "Só o texto"
+                  value:
+                    {
+                      "confirmacao": "1c7b04e9a5d2",
+                      "o_que": "texto",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "assunto": "[Frila] Aviso sobre vaga publicada",
+                          "texto": "Olá, [nome].\n\nTiramos da vaga de Garçom do dia 29/12 os campos \"Quem recebe o profissional no local\", \"Traje\" e \"Observações\". Pelas Regras da Comunidade, é proibido discriminar por sexo, origem, raça, cor, idade, deficiência, estado civil, situação familiar, religião, orientação sexual ou aparência física. As observações só aceitam homens de até 30 anos. Esses campos saem juntos, mesmo quando o problema está em só um deles.\n\nA vaga continua no ar, sem esses campos. As candidaturas e os turnos confirmados continuam valendo, mas essas pessoas também deixam de ver os campos. Se já há alguém confirmado, essa pessoa pode chegar sem saber quem a recebe nem o traje pedido. Avise quem estiver na entrada e leve isso em conta.\n\nSe você não concorda, responda a este e-mail em até 5 dias úteis, contando por quê. Uma pessoa da equipe confere e responde em até 5 dias úteis. Se você tiver razão, o texto volta.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                texto_com_um_campo:
+                  summary: "Só um campo estava preenchido"
+                  value:
+                    {
+                      "confirmacao": "6b0e24d9f813",
+                      "o_que": "texto",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "assunto": "[Frila] Aviso sobre vaga publicada",
+                          "texto": "Olá, [nome].\n\nTiramos da vaga de Garçom do dia 29/12 o campo \"Quem recebe o profissional no local\". Pelas Regras da Comunidade, é proibido discriminar por sexo, origem, raça, cor, idade, deficiência, estado civil, situação familiar, religião, orientação sexual ou aparência física. O campo \"Quem recebe o profissional no local\" pede que só homens se apresentem.\n\nA vaga continua no ar, sem esse campo. As candidaturas e os turnos confirmados continuam valendo, mas essas pessoas também deixam de ver o campo. Se já há alguém confirmado, essa pessoa pode chegar sem saber quem a recebe nem o traje pedido. Avise quem estiver na entrada e leve isso em conta.\n\nSe você não concorda, responda a este e-mail em até 5 dias úteis, contando por quê. Uma pessoa da equipe confere e responde em até 5 dias úteis. Se você tiver razão, o texto volta.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                a_mao:
+                  summary: "O Frila não envia: quem cuida do roteiro decide"
+                  value:
+                    {
+                      "confirmacao": "9d20e6b1c4f8",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "envio": "a_mao",
+                      "emails": []
+                    }
+                sem_destinatario:
+                  summary: "A conta de quem publicou foi excluída"
+                  value:
+                    {
+                      "confirmacao": "5a18f3c02e7b",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "envio": "sem_destinatario",
+                      "emails": []
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Quem não assumiu não age"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga: nada foi feito"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                ja_oculto:
+                  summary: "Já está fora do ar por decisão da equipe"
+                  value:
+                    {
+                      "code": "ja_oculto",
+                      "message": "ja_oculto",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                vaga_nao_se_oculta:
+                  summary: "Vaga cancelada ou encerrada não se oculta inteira"
+                  value:
+                    {
+                      "code": "vaga_nao_se_oculta",
+                      "message": "vaga_nao_se_oculta",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                acao_nao_cabe:
+                  summary: "Imagem íntima, violência contra a mulher, foto ou contestação"
+                  value:
+                    {
+                      "code": "acao_nao_cabe",
+                      "message": "acao_nao_cabe",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "conteudo_intimo",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto, ou frase que não pode ser lida por quem publicou."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Falta um campo, ou a vaga quando o caso não diz qual"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "vaga",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Regra fora da lista, ou vaga que não é a do caso"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "regra",
+                      "hint": null
+                    }
+                frase_curta:
+                  summary: "Frase com menos de 10 caracteres"
+                  value:
+                    {
+                      "code": "justificativa_insuficiente",
+                      "message": "justificativa_insuficiente",
+                      "details": null,
+                      "hint": null
+                    }
+                frase_cita_denuncia:
+                  summary: "A casa vai ler: não se fala em denúncia"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "denuncia",
+                      "hint": null
+                    }
+                frase_com_contato:
+                  summary: "Telefone, e-mail ou outro contato na frase"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "contato",
+                      "hint": null
+                    }
+                frase_com_nome:
+                  summary: "Nome de pessoa na frase"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "nome",
+                      "hint": null
+                    }
+                frase_copia_relato:
+                  summary: "Trecho do relato na frase"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "relato",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/ocultar:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeOcultar
+      summary: "Ocultar a vaga ou o texto"
+      description: |
+        Segundo passo. Leva o mesmo que o primeiro, mais a `chave` e a `confirmacao`. Oculta, grava a regra escolhida e põe o e-mail na
+        fila de envio. O caso **continua aberto** e com quem agiu: falta decidir e encerrar. Os turnos confirmados não são cancelados.
+
+        A resposta diz como o e-mail está (`emails[].situacao`), e a ação **não é desfeita** se o envio falhar. `na_fila` é "está saindo":
+        o cliente só diz "enviado" com `enviado`. A situação atual vem depois em `feito_por_mim[].emails`, na leitura do caso.
+        `falhou` alerta a equipe.
+
+        Sem resposta no prazo, o cliente lê o caso e procura a `chave` em `feito_por_mim`, ou repete o pedido com a mesma `chave`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipeOcultarConfirmacao'
+            examples:
+              vaga_inteira:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "o_que": "vaga",
+                    "regra": "discriminacao",
+                    "frase": "O texto da vaga só aceita homens de até 30 anos.",
+                    "chave": "c7e2a9d4-3b18-4a6f-8e25-9f1c4d0b7a63",
+                    "confirmacao": "f3a9c1d07b2e"
+                  }
+      responses:
+        '200':
+          description: "Feito. Ou, com a mesma `chave`, o que foi feito da primeira vez."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeAcaoNoConteudo'
+              examples:
+                oculta_email_saindo:
+                  summary: "Oculta; o e-mail está na fila"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T14:32:00Z",
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "na_fila"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T14:32:00Z",
+                            "acao": "ocultar",
+                            "chave": "c7e2a9d4-3b18-4a6f-8e25-9f1c4d0b7a63",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "na_fila"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                repetida_email_falhou:
+                  summary: "Repetição: a ação vale, o e-mail não saiu"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T14:32:00Z",
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "falhou"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T14:32:00Z",
+                            "acao": "ocultar",
+                            "chave": "c7e2a9d4-3b18-4a6f-8e25-9f1c4d0b7a63",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "falhou"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                a_mao:
+                  summary: "Feito sem envio automático"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T14:32:00Z",
+                      "envio": "a_mao",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "a_mao"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T14:32:00Z",
+                            "acao": "ocultar",
+                            "chave": "c7e2a9d4-3b18-4a6f-8e25-9f1c4d0b7a63",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "a_mao"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                repetida_sem_o_caso:
+                  summary: "Repetição de quem já não pode ver o caso"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T14:32:00Z",
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "enviado"
+                        }
+                      ],
+                      "caso": null
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Quem não assumiu não age"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga: nada foi feito"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                ja_oculto:
+                  summary: "Já está fora do ar por decisão da equipe"
+                  value:
+                    {
+                      "code": "ja_oculto",
+                      "message": "ja_oculto",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                vaga_nao_se_oculta:
+                  summary: "Vaga cancelada ou encerrada não se oculta inteira"
+                  value:
+                    {
+                      "code": "vaga_nao_se_oculta",
+                      "message": "vaga_nao_se_oculta",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                acao_nao_cabe:
+                  summary: "Imagem íntima, violência contra a mulher, foto ou contestação"
+                  value:
+                    {
+                      "code": "acao_nao_cabe",
+                      "message": "acao_nao_cabe",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "conteudo_intimo",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                previa_mudou:
+                  summary: "O que sairia já não é o que foi conferido: confira de novo"
+                  value:
+                    {
+                      "code": "previa_mudou",
+                      "message": "previa_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto, ou frase que não pode ser lida por quem publicou."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Falta um campo, ou a vaga quando o caso não diz qual"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "vaga",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Regra fora da lista, ou vaga que não é a do caso"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "regra",
+                      "hint": null
+                    }
+                frase_curta:
+                  summary: "Frase com menos de 10 caracteres"
+                  value:
+                    {
+                      "code": "justificativa_insuficiente",
+                      "message": "justificativa_insuficiente",
+                      "details": null,
+                      "hint": null
+                    }
+                frase_cita_denuncia:
+                  summary: "A casa vai ler: não se fala em denúncia"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "denuncia",
+                      "hint": null
+                    }
+                frase_com_contato:
+                  summary: "Telefone, e-mail ou outro contato na frase"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "contato",
+                      "hint": null
+                    }
+                frase_com_nome:
+                  summary: "Nome de pessoa na frase"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "nome",
+                      "hint": null
+                    }
+                frase_copia_relato:
+                  summary: "Trecho do relato na frase"
+                  value:
+                    {
+                      "code": "motivo_revela",
+                      "message": "motivo_revela",
+                      "details": "relato",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/reexibir/conferir:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeConferirReexibir
+      summary: "Reexibir: conferir antes"
+      description: |
+        Primeiro passo. **Não grava nada nem envia nada.** Diz o que volta, se a vaga vai ser oferecida de novo a quem ainda não recebeu o
+        aviso (`oferece_de_novo`), o e-mail de volta já montado, ou por que não há um (`envio`), se o primeiro será cancelado
+        (`cancela_primeiro`), e devolve a `confirmacao`. `vaga` e `o_que` são os de um item de `ocultado`. O texto volta igual ao que era.
+
+        No e-mail, `[nome]` fica no lugar do nome e `[hora da volta]` no da hora em que a ação for confirmada. A linha sobre candidaturas só
+        entra na vaga inteira, publicada e que ainda não começou; a de vaga cancelada, quando a casa a cancelou. Com um campo só, o texto
+        vai no singular.
+
+        O que acontece com os e-mails:
+
+        | O e-mail da ocultação | Ficou oculto | O que o Frila faz |
+        |---|---|---|
+        | ainda não saiu (`na_fila` ou `falhou`) | até 1 hora | cancela o primeiro e não envia nada (`envio: nenhum`) |
+        | ainda não saiu | mais de 1 hora | cancela o primeiro e envia só o de volta |
+        | saiu (`enviado`) | qualquer tempo | envia o de volta |
+        | não se sabe se saiu (`sem_confirmacao`) | qualquer tempo | trata como saiu: envia o de volta e não tenta mais o primeiro |
+
+        Também é `sem_confirmacao` a ocultação sem registro de envio. Em caso separado, com criança ou adolescente, de imagem íntima, de
+        violência contra a mulher ou com ordem de sigilo, o Frila não envia sozinho (`envio: a_mao`, `emails` vazio), e a resposta não diz
+        qual deles.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipeReexibirPedido'
+            examples:
+              vaga:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "9",
+                    "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                    "o_que": "vaga",
+                    "por_que": "Conferi de novo: o texto não descumpre a regra."
+                  }
+      responses:
+        '200':
+          description: "O resumo."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipePreviaReexibir'
+              examples:
+                primeiro_nao_saiu_ate_1_hora:
+                  summary: "O primeiro não saiu, e ficou oculta até 1 hora: ele é cancelado e nada é enviado"
+                  value:
+                    {
+                      "confirmacao": "0a7c51e9d42f",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": true,
+                      "envio": "nenhum",
+                      "cancela_primeiro": true,
+                      "emails": []
+                    }
+                primeiro_nao_saiu_mais_de_1_hora:
+                  summary: "O primeiro não saiu, e passou de 1 hora: ele é cancelado e sai só o de volta"
+                  value:
+                    {
+                      "confirmacao": "4d2b90a7f1c6",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": true,
+                      "envio": "automatico",
+                      "cancela_primeiro": true,
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "assunto": "[Frila] Atualização sobre a vaga publicada",
+                          "texto": "Olá, [nome].\n\nA vaga de Garçom do dia 29/12 ficou oculta de 26/12 às 11:32 a [hora da volta] e não está mais. Uma pessoa da equipe conferiu e concluiu que ela não descumpre as regras do Frila.\n\nEla voltou a receber candidaturas, e você já pode escolher candidatos. Se você publicou outra vaga no lugar, confira se ainda precisa das duas.\n\nPedimos desculpa pelo transtorno.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                primeiro_saiu_vaga_publicada:
+                  summary: "O primeiro saiu; vaga publicada que não começou"
+                  value:
+                    {
+                      "confirmacao": "b80d5f21c6a3",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": true,
+                      "envio": "automatico",
+                      "cancela_primeiro": false,
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "assunto": "[Frila] Atualização sobre a vaga publicada",
+                          "texto": "Olá, [nome].\n\nA vaga de Garçom do dia 29/12 ficou oculta de 26/12 às 11:32 a [hora da volta] e não está mais. Uma pessoa da equipe conferiu e concluiu que ela não descumpre as regras do Frila.\n\nEla voltou a receber candidaturas, e você já pode escolher candidatos. Se você publicou outra vaga no lugar, confira se ainda precisa das duas.\n\nPedimos desculpa pelo transtorno.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                primeiro_sem_confirmacao:
+                  summary: "Não se sabe se o primeiro saiu: vale como se tivesse saído"
+                  value:
+                    {
+                      "confirmacao": "c5e817b30a94",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": true,
+                      "envio": "automatico",
+                      "cancela_primeiro": false,
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "assunto": "[Frila] Atualização sobre a vaga publicada",
+                          "texto": "Olá, [nome].\n\nA vaga de Garçom do dia 29/12 ficou oculta de 26/12 às 11:32 a [hora da volta] e não está mais. Uma pessoa da equipe conferiu e concluiu que ela não descumpre as regras do Frila.\n\nEla voltou a receber candidaturas, e você já pode escolher candidatos. Se você publicou outra vaga no lugar, confira se ainda precisa das duas.\n\nPedimos desculpa pelo transtorno.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                casa_cancelou:
+                  summary: "A casa cancelou a vaga: ela continua cancelada"
+                  value:
+                    {
+                      "confirmacao": "8f36d0c2b5e1",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": false,
+                      "envio": "automatico",
+                      "cancela_primeiro": false,
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "assunto": "[Frila] Atualização sobre a vaga publicada",
+                          "texto": "Olá, [nome].\n\nA vaga de Garçom do dia 29/12 ficou oculta de 26/12 às 11:32 a [hora da volta] e não está mais. Uma pessoa da equipe conferiu e concluiu que ela não descumpre as regras do Frila.\n\nComo você cancelou a vaga, ela continua cancelada.\n\nPedimos desculpa pelo transtorno.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                vaga_que_ja_comecou:
+                  summary: "Sem linha sobre candidaturas"
+                  value:
+                    {
+                      "confirmacao": "2b9a64f0d8c3",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": false,
+                      "envio": "automatico",
+                      "cancela_primeiro": false,
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "assunto": "[Frila] Atualização sobre a vaga publicada",
+                          "texto": "Olá, [nome].\n\nA vaga de Garçom do dia 29/12 ficou oculta de 26/12 às 11:32 a [hora da volta] e não está mais. Uma pessoa da equipe conferiu e concluiu que ela não descumpre as regras do Frila.\n\nPedimos desculpa pelo transtorno.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                texto:
+                  summary: "Só o texto"
+                  value:
+                    {
+                      "confirmacao": "e04c7a15b9d2",
+                      "o_que": "texto",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": false,
+                      "envio": "automatico",
+                      "cancela_primeiro": false,
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "assunto": "[Frila] Atualização sobre a vaga publicada",
+                          "texto": "Olá, [nome].\n\nOs campos \"Quem recebe o profissional no local\", \"Traje\" e \"Observações\" da vaga de Garçom do dia 29/12 ficaram ocultos de 26/12 às 11:32 a [hora da volta] e já voltaram, com o mesmo texto. Uma pessoa da equipe conferiu e concluiu que eles não descumprem as regras do Frila.\n\nPedimos desculpa pelo transtorno.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                texto_com_um_campo:
+                  summary: "Só um campo estava preenchido"
+                  value:
+                    {
+                      "confirmacao": "93fd1b6c0e58",
+                      "o_que": "texto",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": false,
+                      "envio": "automatico",
+                      "cancela_primeiro": false,
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "assunto": "[Frila] Atualização sobre a vaga publicada",
+                          "texto": "Olá, [nome].\n\nO campo \"Quem recebe o profissional no local\" da vaga de Garçom do dia 29/12 ficou oculto de 26/12 às 11:32 a [hora da volta] e já voltou, com o mesmo texto. Uma pessoa da equipe conferiu e concluiu que ele não descumpre as regras do Frila.\n\nPedimos desculpa pelo transtorno.\n\nEquipe Frila\nsuporte@frilabr.com"
+                        }
+                      ]
+                    }
+                a_mao:
+                  summary: "O Frila não envia sozinho"
+                  value:
+                    {
+                      "confirmacao": "71ac05e3f964",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": true,
+                      "envio": "a_mao",
+                      "cancela_primeiro": false,
+                      "emails": []
+                    }
+                sem_destinatario:
+                  summary: "A conta de quem publicou foi excluída"
+                  value:
+                    {
+                      "confirmacao": "d6f2839b4c07",
+                      "o_que": "vaga",
+                      "vaga": {
+                        "id": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                        "funcao": "Garçom",
+                        "inicio": "2026-12-29T21:00:00Z",
+                        "confirmados": 2,
+                        "candidaturas_pendentes": 3
+                      },
+                      "oferece_de_novo": true,
+                      "envio": "sem_destinatario",
+                      "cancela_primeiro": false,
+                      "emails": []
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Quem não assumiu não age"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga: nada foi feito"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "10",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                nao_oculto:
+                  summary: "Não há o que reexibir"
+                  value:
+                    {
+                      "code": "nao_oculto",
+                      "message": "nao_oculto",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                conteudo_em_denuncia:
+                  summary: "O texto também está fora do ar por uma denúncia sem decisão"
+                  value:
+                    {
+                      "code": "conteudo_em_denuncia",
+                      "message": "conteudo_em_denuncia",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o motivo"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "por_que",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Vaga que este caso não ocultou"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "vaga",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+  /equipe/caso/reexibir:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeReexibir
+      summary: "Reexibir a vaga ou devolver o texto"
+      description: |
+        Segundo passo. Tira a ocultação feita pela equipe, sem mexer no estado nem no texto da vaga: vaga cancelada continua cancelada. O
+        `por_que` só a equipe lê. O caso continua aberto. `emails` traz o da ocultação e, se houver, o de volta (`tipo`). A ação não é
+        desfeita se o envio falhar.
+
+        Na hora de enviar, o Frila confere de novo: o e-mail da ocultação só sai se a vaga ou o texto ainda estiver oculto, e o de volta, só
+        se não estiver mais oculto. Senão, fica `cancelado`.
+
+        O que acontece com os e-mails:
+
+        | O e-mail da ocultação | Ficou oculto | O que o Frila faz |
+        |---|---|---|
+        | ainda não saiu (`na_fila` ou `falhou`) | até 1 hora | cancela o primeiro e não envia nada (`envio: nenhum`) |
+        | ainda não saiu | mais de 1 hora | cancela o primeiro e envia só o de volta |
+        | saiu (`enviado`) | qualquer tempo | envia o de volta |
+        | não se sabe se saiu (`sem_confirmacao`) | qualquer tempo | trata como saiu: envia o de volta e não tenta mais o primeiro |
+
+        Também é `sem_confirmacao` a ocultação sem registro de envio. Em caso separado, com criança ou adolescente, de imagem íntima, de
+        violência contra a mulher ou com ordem de sigilo, o Frila não envia sozinho (`envio: a_mao`, `emails` vazio), e a resposta não diz
+        qual deles.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipeReexibirConfirmacao'
+            examples:
+              vaga:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "9",
+                    "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                    "o_que": "vaga",
+                    "por_que": "Conferi de novo: o texto não descumpre a regra.",
+                    "chave": "d94b1e70-6c2a-4f38-a5d1-7b0e3c9f8a24",
+                    "confirmacao": "b80d5f21c6a3"
+                  }
+      responses:
+        '200':
+          description: "Feito. Ou, com a mesma `chave`, o que foi feito da primeira vez."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeAcaoNoConteudo'
+              examples:
+                primeiro_nao_saiu_ate_1_hora:
+                  summary: "Primeiro cancelado, nada a enviar"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T15:05:00Z",
+                      "envio": "nenhum",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "cancelado"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "10",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T15:05:00Z",
+                            "acao": "reexibir",
+                            "chave": "d94b1e70-6c2a-4f38-a5d1-7b0e3c9f8a24",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "cancelado"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": []
+                      }
+                    }
+                primeiro_nao_saiu_mais_de_1_hora:
+                  summary: "Primeiro cancelado, o de volta está saindo"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T15:05:00Z",
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "cancelado"
+                        },
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "situacao": "na_fila"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "10",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T15:05:00Z",
+                            "acao": "reexibir",
+                            "chave": "d94b1e70-6c2a-4f38-a5d1-7b0e3c9f8a24",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "cancelado"
+                              },
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "volta",
+                                "situacao": "na_fila"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": []
+                      }
+                    }
+                primeiro_saiu:
+                  summary: "O de volta está saindo"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T15:05:00Z",
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "enviado"
+                        },
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "situacao": "na_fila"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "10",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T15:05:00Z",
+                            "acao": "reexibir",
+                            "chave": "d94b1e70-6c2a-4f38-a5d1-7b0e3c9f8a24",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "enviado"
+                              },
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "volta",
+                                "situacao": "na_fila"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": []
+                      }
+                    }
+                primeiro_sem_confirmacao:
+                  summary: "Não se sabe se o primeiro saiu"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T15:05:00Z",
+                      "envio": "automatico",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "sem_confirmacao"
+                        },
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "situacao": "na_fila"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "10",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T15:05:00Z",
+                            "acao": "reexibir",
+                            "chave": "d94b1e70-6c2a-4f38-a5d1-7b0e3c9f8a24",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "sem_confirmacao"
+                              },
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "volta",
+                                "situacao": "na_fila"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": []
+                      }
+                    }
+                a_mao:
+                  summary: "Feito sem envio automático"
+                  value:
+                    {
+                      "feito_em": "2026-12-26T15:05:00Z",
+                      "envio": "a_mao",
+                      "emails": [
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "ocultacao",
+                          "situacao": "a_mao"
+                        },
+                        {
+                          "para": "quem_publicou",
+                          "tipo": "volta",
+                          "situacao": "a_mao"
+                        }
+                      ],
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "10",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          },
+                          {
+                            "em": "2026-12-26T15:05:00Z",
+                            "acao": "reexibir",
+                            "chave": "d94b1e70-6c2a-4f38-a5d1-7b0e3c9f8a24",
+                            "emails": [
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "ocultacao",
+                                "situacao": "a_mao"
+                              },
+                              {
+                                "para": "quem_publicou",
+                                "tipo": "volta",
+                                "situacao": "a_mao"
+                              }
+                            ]
+                          }
+                        ],
+                        "ocultado": []
+                      }
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Quem não assumiu não age"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga: nada foi feito"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "10",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                nao_oculto:
+                  summary: "Não há o que reexibir"
+                  value:
+                    {
+                      "code": "nao_oculto",
+                      "message": "nao_oculto",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                conteudo_em_denuncia:
+                  summary: "O texto também está fora do ar por uma denúncia sem decisão"
+                  value:
+                    {
+                      "code": "conteudo_em_denuncia",
+                      "message": "conteudo_em_denuncia",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                previa_mudou:
+                  summary: "O e-mail saiu, passou de 1 hora ou a vaga mudou desde a conferência"
+                  value:
+                    {
+                      "code": "previa_mudou",
+                      "message": "previa_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": false,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": true,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ],
+                        "ocultado": [
+                          {
+                            "vaga": "8b2f5c10-1d64-4f7a-a3c9-5e0d7b9a2c41",
+                            "o_que": "vaga",
+                            "em": "2026-12-26T14:32:00Z",
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o motivo"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "por_que",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Vaga que este caso não ocultou"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "vaga",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+  /equipe/caso/separar/conferir:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeConferirSeparar
+      summary: "Criança ou adolescente: conferir antes"
+      description: |
+        Primeiro passo. **Não grava nada.** Diz o conteúdo que a separação tira do ar (`sai_do_ar`, nulo quando a denúncia não diz qual é)
+        e devolve a `confirmacao`. `envio` é sempre `a_mao` e `emails` vem vazio: separar nunca dispara e-mail de decisão. Só quem está com
+        o caso.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipeSepararPedido'
+            examples:
+              o_que_viu:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "o_que_viu": "Na imagem aparece quem parece ter menos de 18 anos."
+                  }
+      responses:
+        '200':
+          description: "O resumo."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipePreviaSeparar'
+              examples:
+                com_conteudo:
+                  summary: "Há o que tirar do ar"
+                  value:
+                    {
+                      "confirmacao": "2e6c9a04d1b7",
+                      "sai_do_ar": "texto_vaga",
+                      "envio": "a_mao",
+                      "emails": []
+                    }
+                sem_conteudo:
+                  summary: "A denúncia não diz o conteúdo"
+                  value:
+                    {
+                      "confirmacao": "7f1d3b58a0c9",
+                      "sai_do_ar": null,
+                      "envio": "a_mao",
+                      "emails": []
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Quem não assumiu não age"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga: nada foi feito"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                acao_nao_cabe:
+                  summary: "Contestação de suspensão não se separa"
+                  value:
+                    {
+                      "code": "acao_nao_cabe",
+                      "message": "acao_nao_cabe",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem dizer o que viu"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "o_que_viu",
+                      "hint": null
+                    }
+                curto:
+                  summary: "Menos de 10 caracteres"
+                  value:
+                    {
+                      "code": "justificativa_insuficiente",
+                      "message": "justificativa_insuficiente",
+                      "details": null,
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/separar:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeSeparar
+      summary: "Criança ou adolescente: separar o caso"
+      description: |
+        Segundo passo. Separa o caso e todos os do mesmo conteúdo: tentam sair do ar, deixam a área para todos, **inclusive para quem
+        separou**, e passam ao roteiro próprio, com a equipe avisada. Nenhum e-mail de decisão ou de ocultação sai sozinho, nem o que já
+        estava na fila.
+
+        `conteudo_oculto: false` quer dizer que **nada saiu do ar**: a tela diz isso e manda falar na hora com quem cuida do servidor.
+
+        Depois de separado, ler o caso dá `404 nao_encontrado`. Sem resposta no prazo, o cliente **repete o pedido com a mesma `chave`**,
+        que devolve o resultado da primeira vez.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipeSepararConfirmacao'
+            examples:
+              o_que_viu:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "o_que_viu": "Na imagem aparece quem parece ter menos de 18 anos.",
+                    "chave": "e15a7c36-8b42-4d9e-b0f7-2a6d5c1e9348",
+                    "confirmacao": "2e6c9a04d1b7"
+                  }
+      responses:
+        '200':
+          description: "Separado. Ou, com a mesma `chave`, o resultado da primeira vez."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeSeparado'
+              examples:
+                escondido:
+                  summary: "Separado e fora do ar"
+                  value:
+                    {
+                      "separado_em": "2026-12-26T14:40:00Z",
+                      "conteudo_oculto": true
+                    }
+                nada_escondido:
+                  summary: "Separado, mas nada saiu do ar"
+                  value:
+                    {
+                      "separado_em": "2026-12-26T14:40:00Z",
+                      "conteudo_oculto": false
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Quem não assumiu não age"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga: nada foi feito"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "9",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                acao_nao_cabe:
+                  summary: "Contestação de suspensão não se separa"
+                  value:
+                    {
+                      "code": "acao_nao_cabe",
+                      "message": "acao_nao_cabe",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                previa_mudou:
+                  summary: "Confira de novo"
+                  value:
+                    {
+                      "code": "previa_mudou",
+                      "message": "previa_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "discriminacao",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-27T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z",
+                        "criada_em": "2026-12-26T13:20:00Z",
+                        "caminho": "conteudo",
+                        "relato": "Relato de exemplo: a vaga só aceita homens de até 30 anos.",
+                        "conteudo": {
+                          "de_que_se_trata": "texto_vaga",
+                          "campos": [
+                            {
+                              "rotulo": "Observações",
+                              "texto": "Texto de exemplo: só homens até 30 anos."
+                            }
+                          ],
+                          "no_ar": true,
+                          "vaga": {
+                            "funcao": "Garçom",
+                            "inicio": "2026-12-29T21:00:00Z",
+                            "fim": "2026-12-30T03:00:00Z",
+                            "casa": "Buffet de Faz de Conta",
+                            "estado": "publicada",
+                            "confirmados": 2,
+                            "candidaturas_pendentes": 3
+                          },
+                          "turno": null
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem dizer o que viu"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "o_que_viu",
+                      "hint": null
+                    }
+                curto:
+                  summary: "Menos de 10 caracteres"
+                  value:
+                    {
+                      "code": "justificativa_insuficiente",
+                      "message": "justificativa_insuficiente",
+                      "details": null,
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
 components:
 
   securitySchemes:
@@ -13789,6 +17615,11 @@ components:
           description: O que esta pessoa já fez no caso. É por aqui que o cliente descobre se um envio sem resposta foi feito.
           items:
             $ref: '#/components/schemas/EquipeAcaoFeita'
+        ocultado:
+          type: array
+          description: 0.2.155. O que está fora do ar por decisão da equipe nas vagas deste caso, e se pode reexibir. Ausente vale vazio.
+          items:
+            $ref: '#/components/schemas/EquipeOcultado'
     EquipeCasoEncerrado:
       type: object
       required: [situacao, id, protocolo_curto, encerrado_por, encerrado_por_mim, encerrado_em]
@@ -13919,10 +17750,15 @@ components:
           $ref: '#/components/schemas/Instante'
         acao:
           type: string
-          description: "Nesta versão: `assumir`, `passar` ou `mostrar_quem_denunciou`. A lista cresce; o cliente tolera valor novo."
+          description: "`assumir`, `passar`, `mostrar_quem_denunciou` e, desde a 0.2.155, `ocultar` e `reexibir`. A lista cresce; o cliente tolera valor novo."
         chave:
           type: [string, 'null']
           description: Nula em `mostrar_quem_denunciou`.
+        emails:
+          type: array
+          description: 0.2.155. Em `ocultar` e `reexibir`, como cada e-mail da ação está agora.
+          items:
+            $ref: '#/components/schemas/EquipeEmailDaAcao'
     EquipeCasoPassado:
       type: object
       required: [passado]
@@ -13935,6 +17771,349 @@ components:
       properties:
         nome:
           type: [string, 'null']
+    EquipeRegra:
+      type: string
+      enum: [ofensa, discriminacao, conteudo_intimo, violencia, contato, golpe, dado_de_terceiro, termos_agressao, termos_exigir, termos_publicar, termos_divulgar]
+      description: |
+        As sete primeiras são das Regras da Comunidade; as `termos_*`, condutas da seção 8 dos Termos de Uso. O servidor guarda a
+        escolhida, e o e-mail a cita começando por "Pelas Regras da Comunidade, é proibido…" ou "Pela seção 8 dos Termos de Uso, é
+        proibido…".
+        - `ofensa`: ofender, ameaçar, assediar ou perseguir qualquer pessoa.
+        - `discriminacao`: discriminar por sexo, origem, raça, cor, idade, deficiência, estado civil, situação familiar, religião,
+          orientação sexual ou aparência física.
+        - `conteudo_intimo`: publicar nudez, conteúdo sexual ou imagem de outra pessoa sem autorização.
+        - `violencia`: publicar atos de violência.
+        - `contato`: inserir dados de contato direto em textos livres.
+        - `golpe`: pedir adiantamentos financeiros, códigos de verificação, senhas de acesso ou dados bancários, ou divulgar vagas falsas.
+        - `dado_de_terceiro`: divulgar fotos, documentos ou dados de terceiros sem a expressa e comprovada autorização do titular.
+        - `termos_agressao`: praticar assédio moral ou sexual, racismo, discriminação ou agressão verbal ou física.
+        - `termos_exigir`: exigir do profissional atividades ilícitas, perigosas, degradantes ou não acordadas na descrição da vaga.
+        - `termos_publicar`: publicar conteúdos, observações de vagas ou relatos com termos ofensivos, preconceituosos, difamatórios ou ilegais.
+        - `termos_divulgar`: usar a plataforma para divulgar esquemas ilegais, golpes ou propaganda de produtos.
+    EquipeOQueOculta:
+      type: string
+      enum: [vaga, texto]
+      description: "`vaga`: a vaga inteira. `texto`: só quem recebe no local, traje e observações."
+    EquipeEnvio:
+      type: string
+      enum: [automatico, a_mao, sem_destinatario, nenhum]
+      description: |
+        `automatico`: o Frila envia depois de a ação dar certo. `a_mao`: o Frila não envia nada; quem cuida do roteiro decide.
+        `sem_destinatario`: a conta que receberia foi excluída. `nenhum`: não há e-mail a enviar; em reexibir, o da ocultação não saiu e
+        ficou oculto por até 1 hora. A resposta não diz por que o envio é `a_mao`.
+    EquipeTipoDeEmail:
+      type: string
+      enum: [ocultacao, volta]
+      description: "`ocultacao`: a vaga ou o texto saiu do ar. `volta`: voltou."
+    EquipeEmailPrevisto:
+      type: object
+      required: [para, tipo, assunto, texto]
+      additionalProperties: false
+      properties:
+        para:
+          type: string
+          enum: [quem_publicou]
+          description: O papel de quem recebe, nunca o endereço. A lista cresce em versão seguinte.
+        tipo:
+          $ref: '#/components/schemas/EquipeTipoDeEmail'
+        assunto:
+          type: string
+        texto:
+          type: string
+          description: O corpo inteiro, como será enviado, com `[nome]` no lugar do nome. Nunca conta quem denunciou nem que houve denúncia.
+    EquipeEmailDaAcao:
+      type: object
+      required: [para, tipo, situacao]
+      additionalProperties: false
+      properties:
+        para:
+          type: string
+          enum: [quem_publicou]
+        tipo:
+          $ref: '#/components/schemas/EquipeTipoDeEmail'
+        situacao:
+          type: string
+          enum: [na_fila, enviado, falhou, sem_confirmacao, a_mao, sem_destinatario, cancelado]
+          description: |
+            `na_fila`: ainda não saiu, e o Frila vai tentar. `enviado`: o provedor de e-mail aceitou (não garante que chegou).
+            `falhou`: não saiu, o Frila não tenta mais, e a equipe é alertada. `sem_confirmacao`: não se sabe se saiu; o cliente
+            não diz "enviado". `a_mao`: o Frila não envia. `sem_destinatario`:
+            conta excluída. `cancelado`: não sai, porque a vaga ou o texto mudou antes do envio: foi reexibido (e-mail da ocultação)
+            ou ocultado de novo (e-mail de volta).
+    EquipeVagaDoCaso:
+      type: object
+      required: [id, funcao, inicio, observacoes]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        funcao:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/Instante'
+        observacoes:
+          type: [string, 'null']
+    EquipeVagasDoCaso:
+      type: object
+      required: [vagas]
+      additionalProperties: false
+      properties:
+        vagas:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquipeVagaDoCaso'
+    EquipeVagaNaPrevia:
+      type: object
+      required: [id, funcao, inicio, confirmados, candidaturas_pendentes]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        funcao:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/Instante'
+        confirmados:
+          type: integer
+          minimum: 0
+        candidaturas_pendentes:
+          type: integer
+          minimum: 0
+    EquipeOcultado:
+      type: object
+      required: [vaga, o_que, em, funcao, inicio]
+      additionalProperties: false
+      properties:
+        vaga:
+          $ref: '#/components/schemas/Uuid'
+        o_que:
+          $ref: '#/components/schemas/EquipeOQueOculta'
+        em:
+          $ref: '#/components/schemas/Instante'
+        funcao:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/Instante'
+    EquipeIdDoCaso:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+    EquipeOcultarPedido:
+      type: object
+      required: [id, versao, o_que, regra, frase]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        versao:
+          type: string
+          description: A `versao` que a tela mostrou.
+        vaga:
+          $ref: '#/components/schemas/Uuid'
+        o_que:
+          $ref: '#/components/schemas/EquipeOQueOculta'
+        regra:
+          $ref: '#/components/schemas/EquipeRegra'
+        frase:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: "Quem publicou a vaga vai ler. Diz só o que foi visto e, em `o_que: texto`, em qual campo está o problema."
+    EquipeOcultarConfirmacao:
+      type: object
+      required: [id, versao, chave, confirmacao, o_que, regra, frase]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        versao:
+          type: string
+          description: A `versao` que a tela mostrou.
+        vaga:
+          $ref: '#/components/schemas/Uuid'
+        o_que:
+          $ref: '#/components/schemas/EquipeOQueOculta'
+        regra:
+          $ref: '#/components/schemas/EquipeRegra'
+        frase:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: "Quem publicou a vaga vai ler. Diz só o que foi visto e, em `o_que: texto`, em qual campo está o problema."
+        chave:
+          $ref: '#/components/schemas/ChaveDeIdempotencia'
+        confirmacao:
+          type: string
+          description: A que veio do primeiro passo. Opaca.
+    EquipeReexibirPedido:
+      type: object
+      required: [id, versao, vaga, o_que, por_que]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        versao:
+          type: string
+          description: A `versao` que a tela mostrou.
+        vaga:
+          $ref: '#/components/schemas/Uuid'
+        o_que:
+          $ref: '#/components/schemas/EquipeOQueOculta'
+        por_que:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Só a equipe lê.
+    EquipeReexibirConfirmacao:
+      type: object
+      required: [id, versao, chave, confirmacao, vaga, o_que, por_que]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        versao:
+          type: string
+          description: A `versao` que a tela mostrou.
+        vaga:
+          $ref: '#/components/schemas/Uuid'
+        o_que:
+          $ref: '#/components/schemas/EquipeOQueOculta'
+        por_que:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Só a equipe lê.
+        chave:
+          $ref: '#/components/schemas/ChaveDeIdempotencia'
+        confirmacao:
+          type: string
+          description: A que veio do primeiro passo. Opaca.
+    EquipeSepararPedido:
+      type: object
+      required: [id, versao, o_que_viu]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        versao:
+          type: string
+          description: A `versao` que a tela mostrou.
+        o_que_viu:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Só a equipe lê.
+    EquipeSepararConfirmacao:
+      type: object
+      required: [id, versao, chave, confirmacao, o_que_viu]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        versao:
+          type: string
+          description: A `versao` que a tela mostrou.
+        o_que_viu:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Só a equipe lê.
+        chave:
+          $ref: '#/components/schemas/ChaveDeIdempotencia'
+        confirmacao:
+          type: string
+          description: A que veio do primeiro passo. Opaca.
+    EquipePreviaOcultar:
+      type: object
+      required: [confirmacao, o_que, vaga, envio, emails]
+      additionalProperties: false
+      properties:
+        confirmacao:
+          type: string
+          description: A que veio do primeiro passo. Opaca.
+        o_que:
+          $ref: '#/components/schemas/EquipeOQueOculta'
+        vaga:
+          $ref: '#/components/schemas/EquipeVagaNaPrevia'
+        envio:
+          $ref: '#/components/schemas/EquipeEnvio'
+        emails:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquipeEmailPrevisto'
+    EquipePreviaReexibir:
+      type: object
+      required: [confirmacao, o_que, vaga, oferece_de_novo, envio, cancela_primeiro, emails]
+      additionalProperties: false
+      properties:
+        confirmacao:
+          type: string
+          description: A que veio do primeiro passo. Opaca.
+        o_que:
+          $ref: '#/components/schemas/EquipeOQueOculta'
+        vaga:
+          $ref: '#/components/schemas/EquipeVagaNaPrevia'
+        oferece_de_novo:
+          type: boolean
+        envio:
+          $ref: '#/components/schemas/EquipeEnvio'
+        cancela_primeiro:
+          type: boolean
+          description: O e-mail da ocultação ainda não saiu e não vai sair.
+        emails:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquipeEmailPrevisto'
+    EquipePreviaSeparar:
+      type: object
+      required: [confirmacao, sai_do_ar, envio, emails]
+      additionalProperties: false
+      properties:
+        confirmacao:
+          type: string
+          description: A que veio do primeiro passo. Opaca.
+        sai_do_ar:
+          oneOf:
+            - $ref: '#/components/schemas/ConteudoDenunciado'
+            - type: 'null'
+        envio:
+          $ref: '#/components/schemas/EquipeEnvio'
+        emails:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquipeEmailPrevisto'
+    EquipeAcaoNoConteudo:
+      type: object
+      required: [feito_em, envio, emails, caso]
+      additionalProperties: false
+      properties:
+        feito_em:
+          $ref: '#/components/schemas/Instante'
+        envio:
+          $ref: '#/components/schemas/EquipeEnvio'
+        emails:
+          type: array
+          description: Como cada e-mail desta ação está agora. Vazio quando a ação não tem e-mail.
+          items:
+            $ref: '#/components/schemas/EquipeEmailDaAcao'
+        caso:
+          description: O caso como está agora para quem chamou; nulo se a pessoa já não pode vê-lo.
+          anyOf:
+            - $ref: '#/components/schemas/EquipeVisaoDoCaso'
+            - type: 'null'
+    EquipeSeparado:
+      type: object
+      required: [separado_em, conteudo_oculto]
+      additionalProperties: false
+      properties:
+        separado_em:
+          $ref: '#/components/schemas/Instante'
+        conteudo_oculto:
+          type: boolean
+          description: O conteúdo denunciado está fora do ar.
     EquipeRecusaComCaso:
       description: A recusa de regra, mais o caso como está agora para quem chamou.
       allOf:
