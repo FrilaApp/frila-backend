@@ -20,7 +20,7 @@
 #   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> <motivo…>
 #   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh <banco> pedir-dado     <protocolo do aviso sem conta> <operador>
-#   ./scripts/moderar.sh <banco> dizer-o-perfil <protocolo do aviso sem conta> <operador> <usuario|casa> <id> <foto|texto|-> <motivo…>
+#   ./scripts/moderar.sh <banco> dizer-o-perfil <protocolo do aviso sem conta> <operador> <usuario|casa|nenhum> <id|-> <foto|texto|-> <motivo…>
 #   ./scripts/moderar.sh <banco> a-responder
 #   ./scripts/moderar.sh <banco> respondida     <protocolo da denúncia> <operador> <F1|F2|F3|automatico_a_mao|sem_resposta_conta_excluida>
 #   ./scripts/moderar.sh <banco> retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
@@ -613,13 +613,13 @@ SQL
 
   dizer-o-perfil)
     usuario='' casa='' conteudo=''
-    case "${4:?usuario ou casa}" in usuario) usuario="${5:?id}" ;; casa) casa="${5:?id}" ;; *) echo "Diga usuario ou casa." >&2; exit 2 ;; esac
+    case "${4:?usuario, casa ou nenhum}" in usuario) usuario="${5:?id}" ;; casa) casa="${5:?id}" ;; nenhum) ;; *) echo "Diga usuario, casa ou nenhum." >&2; exit 2 ;; esac
     # "-" quando o aviso já diz o que é.
     case "${6:?foto, texto ou -}" in foto) conteudo=foto_perfil ;; texto) conteudo=texto_perfil ;; -) ;; *) echo "Diga foto, texto ou -." >&2; exit 2 ;; esac
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v usuario="$usuario" -v casa="$casa" -v conteudo="$conteudo" -v motivo="${*:7}" <<'SQL'
 select privado.operacao_dizer_o_perfil(:'denuncia'::uuid, nullif(:'usuario', '')::uuid, nullif(:'casa', '')::uuid, :'operador'::uuid,
                                        :'motivo', nullif(:'conteudo', '')) as r \gset
-select '=> perfil anotado no caso. Nada saiu do ar e ninguém foi avisado: decida com retirar, manter ou fora.';
+select '=> anotado no caso. Nada saiu do ar e ninguém foi avisado. No caso com criança ou adolescente, esconda com separar; nos outros, decida com retirar, manter ou fora.';
 SQL
     ;;
 
