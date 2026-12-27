@@ -5,6 +5,8 @@
 -- devolvido, retirado sem marca, retirado e marcado) × quem (profissional, casa) × a ordem das decisões × um terceiro. Só dados
 -- sintéticos. As disputas estão em scripts/corrida-texto-retirado.sh.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1002';
 select plan(53);

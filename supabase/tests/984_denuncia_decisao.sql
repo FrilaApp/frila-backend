@@ -5,6 +5,8 @@
 --   11 tem foto (51) e textos; 12 recebeu a chamada 41 da casa 21; 13 desistiu do turno; 14 e 15 só denunciam.
 -- `correio` faz o papel da Edge Function: lê o pedido, pergunta os dados, registra e arquiva. Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-984';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
@@ -151,7 +153,7 @@ create temp table antes as select pg_temp.perfil() as perfil, pg_temp.vaga(31) a
 select is((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A0 sem a função de e-mail que sabe mandar as decisões, a condição não se cumpre');
 select privado.confirmar_correio_das_decisoes();
 select isnt((select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'decisao'), null, 'A1 quando ela roda, sim');
-select is((select string_agg(codigo, ',' order by codigo) from privado.denuncia_urgente_condicao where cumprida_em is not null), 'arquivo,decisao,sem_conta', 'A2 e só ela, além das do arquivo (20261224300500) e do aviso sem conta (20261225365000)');
+select is((select string_agg(codigo, ',' order by codigo) from privado.denuncia_urgente_condicao where cumprida_em is not null), 'arquivo,copias,decisao,sem_conta', 'A2 e só ela, além das que as migrações marcam (arquivo, cópias e aviso sem conta)');
 select ok(not (select ligada from privado.denuncia_urgente_chave), 'A3 a chave continua desligada');
 select ok(not 'arquivo' = any (privado.falta_para_ligar_denuncia_urgente()), 'A3b o arquivo dos dados já não falta');
 select throws_ok($$ select privado.mudar_denuncia_urgente(true, 'Teste sintético') $$, '55000', 'condicoes_em_falta', 'A4 e o servidor recusa ligar');

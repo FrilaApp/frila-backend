@@ -5,6 +5,8 @@
 --   Contas: 1 administra a casa 21; 2, a casa 22; 8 é da equipe; 9 é da equipe e da casa 21; 11 a 17 são de profissionais.
 -- Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1001';
 select plan(87);
@@ -297,6 +299,8 @@ select is(pg_temp.perfil(13, jsonb_build_object('apresentacao', pg_temp.t('separ
 select pg_temp.desligar();
 select pg_temp.ligar();
 select is(pg_temp.perfil(14, jsonb_build_object('apresentacao', pg_temp.t('separado'))), 'campo_invalido apresentacao', 'E4 religada, segue barrando');
+-- O caso foi visto e volta ao caminho comum: separado, o conteúdo não volta (20261225374000).
+update privado.denuncia_detalhe set separada_em = null where escondido_id = pg_temp.reg('separado');
 update privado.conteudo_escondido set decisao = 'manter', decisao_motivo = 'Caso sintético', decidido_em = privado.agora() where id = pg_temp.reg('separado');
 select privado.devolver_conteudo(pg_temp.reg('separado')) \g /dev/null
 select is(array[pg_temp.codigos('separado'), pg_temp.perfil(14, jsonb_build_object('apresentacao', pg_temp.t('separado')))], array['0 0', 'ok'],
