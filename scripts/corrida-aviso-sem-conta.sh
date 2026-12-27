@@ -35,10 +35,13 @@ MARCA="af$(printf %06d "$RUN")"
 
 chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB/$BANCO" >&2; exit 1; }
 gasto_antes=$(psql -c "select coalesce(jsonb_agg(g), '[]') from privado.aviso_sem_conta_gasto g" </dev/null)
-agendador_antes=$(psql -c "show cron.launch_active_jobs" </dev/null)
+disparo() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -c 'show cron.launch_active_jobs'; }
+agendador_antes=$(disparo)
+case "$agendador_antes" in on | off) ;; *) echo "não sei se os agendamentos disparam ('$agendador_antes')" >&2; exit 1 ;; esac
 religar() { [ "$agendador_antes" != on ] || DB_CONTAINER="$DB" ./scripts/agendador-local.sh ligar >/dev/null; }
 trap religar EXIT
-DB_CONTAINER="$DB" ./scripts/agendador-local.sh parar >/dev/null || { echo "não parei os agendamentos" >&2; exit 1; }
+trap 'exit 130' INT TERM HUP   # interrompida, passa pela limpeza e religa do mesmo jeito
+if ! DB_CONTAINER="$DB" ./scripts/agendador-local.sh parar >/dev/null || [ "$(disparo)" != off ]; then echo "não parei os agendamentos" >&2; exit 1; fi
 # Os alertas que não levam o número do caso: ficam como estavam.
 COMUNS="('avisos_sem_conta', 'avisos_de_vitimas', 'aviso_recibos_no_teto', 'denuncias_urgentes_em_volume', 'aviso_possivel_defeito_na_pagina')"
 comuns_antes=$(psql -c "select coalesce(jsonb_agg(a), '[]') from privado.alerta_emitido a where a.codigo in $COMUNS" </dev/null)
