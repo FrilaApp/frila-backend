@@ -320,7 +320,13 @@ async function processarAlerta(
   const valor = typeof pedido.mensagem.valor === "number"
     ? pedido.mensagem.valor
     : undefined;
-  const modelo = alertaParaEquipe(codigo, valor, rotuloDoAmbiente());
+  const detalhes = pedido.mensagem.detalhes;
+  const modelo = alertaParaEquipe(
+    codigo,
+    valor,
+    rotuloDoAmbiente(),
+    detalhes && typeof detalhes === "object" ? detalhes as Record<string, unknown> : {},
+  );
   if (!validarDestinatario(equipe) || !validarTextoCabecalhoSmtp(modelo.assunto)) {
     await registrarRastroDaFalha(sql, "destinatario_invalido");
     await sql.concluir(pedido.msg_id);

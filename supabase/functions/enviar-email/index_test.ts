@@ -2609,3 +2609,21 @@ Deno.test("alerta: o aviso sem conta com um perfil só diz isso a quem abre", ()
   assert(!alertaParaEquipe("denuncia_urgente_0123abcd", 1).texto.includes(frase));
 });
 
+Deno.test("alerta: o aviso sem conta diz que segue no ar, o fato novo e o defeito na página", () => {
+  const texto = (codigo: string, valor = 1) => alertaParaEquipe(codigo, valor).texto;
+  assert(texto("aviso_segue_no_ar_0123abcd").includes("O conteúdo SEGUE NO AR: o automático não o escondeu."));
+  assert(texto("aviso_fato_novo_0123abcd").includes("Fato novo em um aviso sem conta. Abra o caso agora."));
+  assert(texto("aviso_possivel_defeito_na_pagina", 9).includes("Pode ser defeito na página"));
+  assert(!texto("denuncia_urgente_0123abcd").includes("SEGUE NO AR"));
+});
+
+Deno.test("alerta: o junto diz quantos, quantos no ar e o prazo mais próximo, e não aceita texto livre", () => {
+  const texto = (detalhes: Record<string, unknown>) => alertaParaEquipe("avisos_sem_conta", 5, null, detalhes).texto;
+  const cheio = texto({ valor: 5, no_ar: 2, prazo: "11/02 14:00" });
+  assert(cheio.includes("Avisos sem conta esperando uma pessoa: 5."), cheio);
+  assert(cheio.includes("Destes, 2 com o conteúdo SEGUINDO NO AR."));
+  assert(cheio.includes("Prazo mais próximo: 11/02 14:00."));
+  assert(!texto({ valor: 5, no_ar: 0, prazo: "11/02 14:00" }).includes("SEGUINDO NO AR"));
+  assert(!texto({ valor: 5, no_ar: "dois", prazo: "escreva para alguem@exemplo.invalid" }).includes("@"));
+});
+
