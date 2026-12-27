@@ -7,6 +7,10 @@
 // Decisão provisória do cartão pCSdUOyB: 24 horas até definição do produto.
 const TTL_ANDROID = "86400s";
 
+// Limites de rede nas idas ao Google (cobrindo resposta e leitura do corpo).
+export const PRAZO_TOKEN_OAUTH_MS = 10_000;
+export const PRAZO_ENVIO_FCM_MS = 15_000;
+
 export interface FcmServiceAccount {
   project_id: string;
   client_email: string;
@@ -99,10 +103,12 @@ export async function createSignedJwt(
 async function trocarJwtPorToken(
   sa: FcmServiceAccount,
   fetchFn: typeof fetch,
+  prazoTokenMs: number = PRAZO_TOKEN_OAUTH_MS,
 ): Promise<{ token: string; validoPorSegundos: number }> {
   const jwt = await createSignedJwt(sa);
   const tokenUri = sa.token_uri || "https://oauth2.googleapis.com/token";
 
+  // Prazo de 10 s cobrindo resposta e corpo; vencido, cai no tratamento padrão de falha OAuth para tentar de novo.
   const res = await fetchFn(tokenUri, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -110,6 +116,7 @@ async function trocarJwtPorToken(
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
       assertion: jwt,
     }).toString(),
+    signal: AbortSignal.timeout(prazoTokenMs),
   });
 
   if (!res.ok) {
@@ -137,8 +144,9 @@ async function trocarJwtPorToken(
 export async function getAccessToken(
   sa: FcmServiceAccount,
   fetchFn: typeof fetch = fetch,
+  prazoTokenMs: number = PRAZO_TOKEN_OAUTH_MS,
 ): Promise<string> {
-  return (await trocarJwtPorToken(sa, fetchFn)).token;
+  return (await trocarJwtPorToken(sa, fetchFn, prazoTokenMs)).token;
 }
 
 // ── Cache do token de acesso, por instância da função ──────────────────────────
@@ -200,6 +208,7 @@ export async function obterTokenDeAcesso(
   fetchFn: typeof fetch = fetch,
   agoraMs: number = Date.now(),
   margemMs: number = MARGEM_PADRAO_MS,
+  prazoTokenMs: number = PRAZO_TOKEN_OAUTH_MS,
 ): Promise<string> {
   const conta = chaveDaConta(sa);
   // Cache válido só se for da MESMA conta (ressalva 4).
@@ -210,7 +219,7 @@ export async function obterTokenDeAcesso(
   if (buscaEmAndamento && buscaEmAndamento.conta === conta) {
     return (await buscaEmAndamento.promessa).token;
   }
-  const promessa = trocarJwtPorToken(sa, fetchFn);
+  const promessa = trocarJwtPorToken(sa, fetchFn, prazoTokenMs);
   buscaEmAndamento = { conta, promessa };
   let resultado: { token: string; validoPorSegundos: number };
   try {
@@ -227,9 +236,10 @@ export async function sendFcmMessage(
   projectId: string,
   accessToken: string,
   payload: FcmMessagePayload,
-  options?: { apiUrl?: string; fetchFn?: typeof fetch },
+  options?: { apiUrl?: string; fetchFn?: typeof fetch; prazoEnvioMs?: number },
 ): Promise<FcmSendResult> {
   const fetchFn = options?.fetchFn ?? fetch;
+  const prazoEnvioMs = options?.prazoEnvioMs ?? PRAZO_ENVIO_FCM_MS;
   const url =
     options?.apiUrl ??
     `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
@@ -250,11 +260,17 @@ export async function sendFcmMessage(
   // B-054: só data (tipo e ids), sem notification nem título/corpo. O sw.js da web mostra texto
   // neutro (#886, decisão A), então o texto não precisa viajar pelo FCM.
   if (payload.plataforma === "web") {
-    return await postarMensagem(url, accessToken, fetchFn, {
-      token: payload.token,
-      data,
-      webpush: { data },
-    });
+    return await postarMensagem(
+      url,
+      accessToken,
+      fetchFn,
+      {
+        token: payload.token,
+        data,
+        webpush: { data },
+      },
+      prazoEnvioMs,
+    );
   }
 
   const apnsPayload: Record<string, unknown> = {
@@ -291,7 +307,7 @@ export async function sendFcmMessage(
     },
   };
 
-  return await postarMensagem(url, accessToken, fetchFn, message);
+  return await postarMensagem(url, accessToken, fetchFn, message, prazoEnvioMs);
 }
 
 async function postarMensagem(
@@ -299,10 +315,17 @@ async function postarMensagem(
   accessToken: string,
   fetchFn: typeof fetch,
   message: Record<string, unknown>,
+  prazoEnvioMs: number = PRAZO_ENVIO_FCM_MS,
 ): Promise<FcmSendResult> {
   const body: Record<string, unknown> = { message };
 
   try {
+    // Prazo de 15 s cobrindo resposta e leitura do corpo. Quando vence antes da resposta chegar, não dá
+    // para saber se o Google aceitou: cai no catch abaixo como falha passageira (mesmo backoff de hoje,
+    // sem regra nova), e o lote segue para o próximo aviso.
+    // Quando o Google já respondeu 200, o envio foi aceito; se a leitura do corpo travar, devolvemos
+    // sucesso sem messageId para não repetir o aviso no aparelho. Em 4xx/5xx com corpo travado, a
+    // decisão segue o código HTTP da resposta.
     const res = await fetchFn(url, {
       method: "POST",
       headers: {
@@ -310,6 +333,7 @@ async function postarMensagem(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(prazoEnvioMs),
     });
 
     if (res.ok) {
