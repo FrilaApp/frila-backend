@@ -681,16 +681,26 @@ SQL
     ;;
 
   validado)
-    # Validar apaga o original, e não tem volta: primeiro a prévia, que se desfaz, e só com CONFIRMO.
+    # Validar apaga o original, e não tem volta: primeiro a prévia, que se desfaz. Para confirmar, o começo do protocolo.
     validacao() { # <commit|rollback>
       rodar -v denuncia="$denuncia" -v operador="$operador" -v em="$em" -v fim="$1" <<'SQL'
 begin;
 select privado.operacao_registrar_validacao(:'denuncia'::uuid, :'em'::date, :'operador'::uuid) as r \gset
+-- O caso, sem nome de ninguém: é o que se confere antes de apagar.
+select '=> Protocolo ' || g.ocorrencia_id || ': '
+       || case d.conteudo when 'foto_perfil' then 'foto do perfil (é foto)' when 'texto_perfil' then 'texto do perfil (é texto)'
+            when 'texto_vaga' then 'texto de vaga (é texto)' when 'recado_chamada' then 'recado de chamada (é texto)'
+            when 'motivo_cancelamento' then 'motivo de cancelamento (é texto)' else 'conteúdo não identificado' end
+       || '. Comunicado em ' || to_char(g.comunicado_em, 'DD/MM/YYYY') || ' por: ' || g.canal
+  from privado.guarda_menor g join privado.denuncia_detalhe d on d.ocorrencia_id = g.ocorrencia_id
+ where g.ocorrencia_id = :'denuncia'::uuid;
 select '=> ' || case
          when :'r'::jsonb ? 'esperando_outro_caso' then 'Há outro caso do mesmo conteúdo sem fim: nada sai nem é encerrado.'
          else 'A guarda vai até ' || to_char((:'r'::jsonb ->> 'guarda_ate')::date, 'DD/MM/YYYY') || '. Ninguém é avisado.'
        end || case
-         when (:'r'::jsonb ->> 'apaga')::boolean then ' SERÁ APAGADO, sem volta: ' || case :'r'::jsonb ->> 'o_que' when 'foto' then 'o arquivo da foto e as cópias barradas iguais.' else 'o texto original.' end
+         when (:'r'::jsonb ->> 'apaga')::boolean then ' SERÁ APAGADO, sem volta: ' || case :'r'::jsonb ->> 'o_que' when 'foto' then 'o arquivo da foto e as cópias barradas idênticas.' else 'o texto original.' end
+              || case when (:'r'::jsonb ->> 'copias_depois')::boolean then ' Cópia com revisão aberta ou com menos de 72 horas sai depois.' else '' end
+         when :'r'::jsonb ->> 'porque' = 'nao_retirado' then ' Nada se apaga: o conteúdo não foi retirado.'
          when :'r'::jsonb ->> 'porque' is not null then ' Nada se apaga: outro caso ou uma ordem de autoridade ainda precisa do original.'
          else '' end;
 :fim;
@@ -698,9 +708,10 @@ SQL
     }
     denuncia="${2:?protocolo}" operador="${3:?operador}" em="${4:?AAAA-MM-DD}"
     validacao rollback || exit 1
-    printf '\nNada mudou ainda. Para registrar a validação, digite CONFIRMO: '
+    comeco=$(rodar -v denuncia="$denuncia" <<<"select '=> ' || left(:'denuncia'::uuid::text, 8);") || exit 1
+    printf '\nNada mudou ainda. Confira o caso acima. Para registrar a validação, digite as 8 primeiras letras do protocolo: '
     read -r resposta || resposta=""
-    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    [ "$(tr '[:upper:]' '[:lower:]' <<<"$resposta")" = "$comeco" ] || { echo "Nada foi feito." >&2; exit 1; }
     validacao commit
     ;;
 
