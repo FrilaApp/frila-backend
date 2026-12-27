@@ -56,6 +56,13 @@
 #   ./scripts/moderar.sh <banco> foto-aprovar    <midia> <operador> [nota…]
 #   ./scripts/moderar.sh <banco> foto-recusar    <midia> <operador> <foto_inadequada|texto_ou_dado_pessoal|nao_e_pessoa_ou_servico> [nota…]
 #   ./scripts/moderar.sh <banco> denuncia-foto   <protocolo> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> contestacao            <protocolo> <operador> <motivo…>   (segura o apagamento por 30 dias)
+#   ./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> parecidas
+#   ./scripts/moderar.sh <banco> parecida-ver    <foto> <operador>
+#   ./scripts/moderar.sh <banco> parecida        <foto> <operador> <nao-e|do-caso> <o que viu…>
+#
+# Nos comandos de denúncia, <protocolo> é o inteiro ou o começo dele (8 letras ou mais), como vem no e-mail e no alerta.
 #
 # <banco> é `local` (o Supabase deste computador, `supabase start`) ou o nome de um serviço do psql que liga ao servidor
 # (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
@@ -164,8 +171,8 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
-SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto contestacao contestacao-respondida suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -286,6 +293,53 @@ select format('FALTA RESPONDER a quem denunciou (%s): ', ocorrencia_id)
   from privado.denuncias_a_responder() where ocorrencia_id = :'id'::uuid;
 SQL
 }
+# O e-mail e o alerta mostram o começo do protocolo. Ele vira o inteiro aqui, para todo comando de denúncia, antes de
+# qualquer outra consulta. O que foi digitado não é repetido na recusa.
+inteiro() {
+  local p=${1//-/} achados
+  [ "${#p}" -ne 32 ] || { printf '%s\n' "$1"; return; }
+  [[ "$p" =~ ^[0-9A-Fa-f]{8,31}$ ]] ||
+    { echo "Nada foi feito: isso não é um protocolo. Use o inteiro, ou as 8 primeiras letras ou mais." >&2; return 1; }
+  achados=$(psql -qtA -v p="$p" <<<"select id from public.ocorrencia where tipo = 'denuncia' and replace(id::text, '-', '') like lower(:'p') || '%' limit 2") || return 1
+  case "$achados" in
+    '') echo "Nada foi feito: nenhuma denúncia deste banco começa com esse protocolo." >&2; return 1 ;;
+    *$'\n'*) echo "Nada foi feito: mais de uma denúncia começa assim. Use o protocolo inteiro." >&2; return 1 ;;
+  esac
+  printf '▸ Protocolo inteiro: %s\n' "$achados" >&2
+  printf '%s\n' "$achados"
+}
+args=("$@")
+protocolo_na() { # <posição em args>
+  [ -n "${args[$1]:-}" ] || return 0
+  local achado
+  achado=$(inteiro "${args[$1]}") || exit 2
+  args[$1]=$achado
+}
+case "$1" in
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|contestacao|contestacao-respondida) protocolo_na 1 ;;
+  encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
+  retirar|manter|fora)
+    if [ -n "${2:-}" ]; then
+      IFS=, read -ra partes <<<"$2"
+      lista=""
+      for parte in ${partes[@]+"${partes[@]}"}; do
+        achado=$(inteiro "${parte// /}") || exit 2
+        lista="$lista${lista:+,}$achado"
+      done
+      # O banco quer na frente uma denúncia que se decide (imagem íntima, violência contra a mulher ou foto): a ordem digitada não importa.
+      if [ "$1" != fora ] && [[ "$lista" == *,* ]]; then
+        principal=$(psql -qtA -v ids="{$lista}" <<<"select x.id from unnest(:'ids'::uuid[]) with ordinality x (id, n) where privado.denuncia_se_decide(x.id) order by x.n limit 1") || exit 2
+        if [ -n "$principal" ] && [[ "$lista" != "$principal",* ]]; then
+          resto=",$lista,"; resto=${resto/,$principal,/,}; resto=${resto#,}
+          lista="$principal,${resto%,}"
+          printf '▸ Começando por %s: é a denúncia que pede a decisão.\n' "$principal" >&2
+        fi
+      fi
+      args[1]=$lista
+    fi ;;
+esac
+set -- "${args[@]}"
+
 case "$1" in
   encerrar) avisar_falta "${2:?protocolo}" ;;
   retirar|manter|fora)
@@ -293,7 +347,7 @@ case "$1" in
     for protocolo in "${protocolos[@]}"; do avisar_falta "${protocolo// /}"; done ;;
   ocultar|reexibir|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
   suspender|reativar|equipe-por|equipe-tirar) mostrar conta "${2:?usuario_id}" ;;
-  foto-ver|foto-aprovar|foto-recusar) mostrar foto "${2:?midia}" ;;
+  foto-ver|foto-aprovar|foto-recusar|parecida-ver|parecida) mostrar foto "${2:?midia}" ;;
   foto-pedido) mostrar conta "${2:?usuario_id}"; [ -z "${5:-}" ] || mostrar casa "$5" ;;
   foto-respondida) mostrar pedido "${2:?pedido}" ;;
   vagas|conferir-casa) mostrar casa "${2:?casa_id}" ;;
@@ -349,6 +403,8 @@ recusa_do_banco() {
     conteudo_em_denuncia/*) porque='há uma denúncia ainda sem decisão ligada a este conteúdo: ele não volta ao ar antes dela.' ;;
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
     casa_com_equipe/*) porque='o estabelecimento tem gente na equipe: não há o que conferir.' ;;
+    nao_espera_comparacao/*) porque='esta foto não espera comparação: veja a lista em parecidas.' ;;
+    falta_abrir_a_foto/*) porque='abra o link do parecida-ver e veja a foto carregar antes de dizer o que ela é.' ;;
     justificativa_insuficiente/*) porque='escreva a justificativa com 10 letras ou mais.' ;;
     nao_encontrado/*) porque='não há registro com esse id.' ;;
     campo_obrigatorio/*) porque="falta preencher: $detalhe." ;;
@@ -468,12 +524,13 @@ case "$1" in
     lista -v horas="$horas" -v banco="$ALVO" <<'SQL'
 \pset border 2
 \pset expanded auto
-\pset title 'Denúncias abertas e o prazo do tipo (24 h; 5 dias úteis só para outro sem foto)'
+\pset title 'Denúncias abertas e o prazo do tipo (24 h; 5 dias úteis só para outro sem foto). Primeiro as com turno que começa antes do prazo'
 -- O alvo de cada caso, sem quem denunciou e sem o relato. A vaga vem da denúncia, do turno ou da chamada.
 select p.ocorrencia_id          as protocolo,
        to_char(p.criada_em  at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as aberta,
        to_char(p.tratar_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as tratar_ate,
        case when p.vencida then 'VENCIDA' else 'no prazo' end as prazo,
+       to_char(h.inicio at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as turno_antes_do_prazo,
        p.motivo,
        -- Contra um profissional, a casa da vaga é quem denunciou: a coluna diz só de onde veio.
        case when o.usuario_id is not null then case when o.turno_id is not null then 'de um turno' when o.chamada_id is not null then 'de uma chamada' else 'não ligada a uma vaga' end
@@ -484,6 +541,7 @@ select p.ocorrencia_id          as protocolo,
        case when u.id is not null then format('%s · %s', u.id, u.nome) end as conta
   from privado.moderacao_pendente((:'horas' || ' hours')::interval) p
   join public.ocorrencia o on o.id = p.ocorrencia_id
+ cross join lateral (select privado.turno_antes_da_decisao(p.ocorrencia_id, p.tratar_ate) as inicio) h
   left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
   left join public.vaga v on v.id = coalesce(d.vaga_id,
          (select q.vaga_id from public.turno t join public.posicao q on q.id = t.posicao_id where t.id = o.turno_id),
@@ -492,7 +550,7 @@ select p.ocorrencia_id          as protocolo,
   left join public.estabelecimento ev on ev.id = v.estabelecimento_id
   left join public.estabelecimento e on e.id = o.estabelecimento_id
   left join public.usuario u on u.id = o.usuario_id
- order by p.criada_em;
+ order by h.inicio nulls last, p.criada_em;
 SQL
     ;;
 
@@ -647,6 +705,15 @@ select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
        || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
        || case when :'r'::jsonb ? 'decisao_anterior' then '. A decisão que já havia sobre o conteúdo continua valendo.' else '' end
        || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end;
+-- Solta a separação e o conteúdo ainda espera decisão: liberar e encerrar recusariam, então diga o comando que vale.
+select '=> A separação acabou, e o conteúdo ainda espera a decisão. Rode: manter (ou retirar) '
+       || string_agg(o.id::text, ',' order by privado.denuncia_se_decide(o.id) desc, o.criada_em, o.id) || ' <operador> "<motivo>"'
+  from privado.denuncia_detalhe esta
+  join privado.denuncia_detalhe d on d.escondido_id = esta.escondido_id
+  join public.ocorrencia o on o.id = d.ocorrencia_id and o.resolvido_em is null
+ where esta.ocorrencia_id = :'denuncia'::uuid and not privado.denuncia_separada(esta.ocorrencia_id)
+   and privado.denuncia_espera_decisao(o.id) and not privado.denuncia_separada(o.id)
+having count(*) > 0;
 SQL
     ;;
 
@@ -675,10 +742,24 @@ SQL
 
   encerrar-repetido)
     # O mesmo conteúdo de um caso já comunicado ou já retirado como "sem indício": liga e encerra, sem marcar indício de novo.
-    rodar -v denuncia="${2:?protocolo repetido}" -v operador="${3:?operador}" -v caso="${4:?protocolo do caso decidido}" -v motivo="${*:5}" <<'SQL'
+    repetido() { # <commit|rollback>
+      rodar -v denuncia="$denuncia" -v operador="$operador" -v caso="$caso" -v motivo="$motivo" -v fim="$1" <<'SQL'
+begin;
 select privado.operacao_encerrar_repetido(:'denuncia'::uuid, :'caso'::uuid, :'motivo', :'operador'::uuid) as r \gset
-select '=> repetido ligado ao caso e encerrado. Ninguém foi avisado.';
+select '=> ' || case when :'fim' = 'rollback' then 'Se confirmar, o repetido é ligado ao caso e encerrado.' else 'repetido ligado ao caso e encerrado. Ninguém foi avisado.' end
+       || case when :'r'::jsonb ? 'apaga_depois' then ' ATENÇÃO: com isto o original deste conteúdo passa a poder ser apagado, e não tem volta.' else '' end;
+:fim;
 SQL
+    }
+    denuncia="${2:?protocolo repetido}" operador="${3:?operador}" caso="${4:?protocolo do caso decidido}" motivo="${*:5}"
+    previa=$(repetido rollback) || exit 1
+    # Só pergunta quando o encerramento solta o apagamento do original.
+    if [[ "$previa" == *ATENÇÃO* ]]; then
+      printf '%s\nNada mudou ainda. Para encerrar, digite CONFIRMO: ' "$previa"
+      read -r resposta || resposta=""
+      [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    fi
+    repetido commit
     ;;
 
   validado)
@@ -939,10 +1020,45 @@ select case when privado.operacao_registrar_resposta_de_foto(:'pedido'::uuid, (:
 SQL
     ;;
 
+  parecidas)
+    lista <<'SQL'
+\pset border 2
+\pset title 'Fotos barradas só por serem parecidas, esperando a comparação (24 h da recusa)'
+select s.midia_id as foto,
+       s.protocolo as protocolo_do_caso,
+       to_char(s.barrada_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as barrada,
+       case when s.barrada_em <= privado.agora() - interval '24 hours' then 'VENCIDA' else 'no prazo' end as prazo
+  from privado.parecidas_sem_comparar() s
+ order by s.barrada_em;
+SQL
+    ;;
+
+  parecida-ver)
+    psql -qtA -v midia="${2:?foto}" -v operador="${3:?operador}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_abrir_parecida(:'midia'::uuid, :'operador'::uuid));
+SQL
+    ;;
+
+  parecida)
+    case "${4:?nao-e ou do-caso}" in do-caso) resposta=do_caso ;; nao-e) resposta=fora ;; *) echo "Diga nao-e ou do-caso. Nada foi feito." >&2; exit 2 ;; esac
+    rodar -v midia="${2:?foto}" -v operador="${3:?operador}" -v resposta="$resposta" -v motivo="${*:5}" <<'SQL'
+select privado.operacao_comparar_parecida(:'midia'::uuid, :'resposta', :'motivo', :'operador'::uuid) as r \gset
+select '=> ' || case when (:'r'::jsonb ->> 'ja_estava_comparada')::boolean then 'Já estava comparada: nada mudou.' else :'r'::jsonb ->> 'o_que_fazer' end;
+SQL
+    ;;
+
   denuncia-foto)
     psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
 set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_ver_foto_da_denuncia(:'oc'::uuid, :'motivo', :'operador'::uuid));
+SQL
+    ;;
+  contestacao|contestacao-respondida)
+    acao=$([ "$1" = contestacao ] && echo em_analise || echo respondida)
+    psql -qtA -v oc="${2:?protocolo}" -v acao="$acao" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_marcar_contestacao(:'oc'::uuid, :'acao', :'motivo', :'operador'::uuid));
 SQL
     ;;
 
