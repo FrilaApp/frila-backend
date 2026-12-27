@@ -1,17 +1,17 @@
--- 1030_foto_parecida_se_compara.sql
+-- 1037_foto_parecida_se_compara.sql
 --
--- A barrada só parecida com a foto de um caso separado (20261225385000): a equipe compara, o aviso é diário, "fora" solta,
--- "do caso" sai com a validação, e o repetido que solta apagamento avisa. Ids `10300000`, só dados sintéticos.
+-- A barrada só parecida com a foto de um caso separado (20261225384500): a equipe compara, o aviso é diário, "fora" solta,
+-- "do caso" sai com a validação, e o repetido que solta apagamento avisa. Ids `10370000`, só dados sintéticos.
 --   Conta 3: operação da equipe. 11 a 18: fotos de casos. 30: outra conta, que envia a parecida. 31: fora da equipe.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-set local frila.agendador_secret = 'segredo-de-teste-1030';
+set local frila.agendador_secret = 'segredo-de-teste-1037';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 select plan(29);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
-  $$ select ('10300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+  $$ select ('10370000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
 select pg_temp.agora('2027-02-11 12:00:00');
 
@@ -40,20 +40,20 @@ exception when sqlstate 'PGRST' then
   return (sqlerrm::jsonb ->> 'code') || ' ' || coalesce(sqlerrm::jsonb ->> 'details', '-');
 end $$;
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
-select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1030.invalid',
+select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1037.invalid',
        now(), now(), false, false
   from unnest(array[3] || array(select generate_series(11, 50))) n;
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
-select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1030.invalid',
+select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1037.invalid',
        '1990-01-01', '2026-11-13', now()
   from unnest(array[3] || array(select generate_series(11, 50))) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
-values (pg_temp.id(1070), 'Casa Sintética 1030', '10300000001070', 'food_service', 'Rua Sintética 1030', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+values (pg_temp.id(1070), 'Casa Sintética 1037', '10370000001070', 'food_service', 'Rua Sintética 1037', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
 insert into public.profissional (id, usuario_id, ponto_base)
 select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 50) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1030-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
+select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1037-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
   from generate_series(11, 50) n;
 update privado.denuncia_urgente_chave set ligada = true;
 select privado.mudar_limite_do_aviso(100, 100, 100, 100, 100, 100, 100, pg_temp.id(3), 'valores de teste');
@@ -76,11 +76,11 @@ create function pg_temp.comunicar(k int) returns text language sql as
 create function pg_temp.validar(k int) returns text language sql as
   $$ select pg_temp.tenta(format('select privado.operacao_registrar_validacao(%L, %L, %L)', pg_temp.oc(k), pg_temp.hoje(), pg_temp.id(3))) $$;
 create function pg_temp.com_arquivo(caminho text) returns void language sql as
-  $$ insert into storage.objects (bucket_id, name) values ('midia-perfil', 'perfil/1030-' || caminho || '.jpg') on conflict do nothing $$;
+  $$ insert into storage.objects (bucket_id, name) values ('midia-perfil', 'perfil/1037-' || caminho || '.jpg') on conflict do nothing $$;
 -- A foto que outra conta enviou e foi barrada: 'a' é o arquivo idêntico ao do caso; outra letra, só parecido.
 create function pg_temp.barrada(midia int, dono int, codigo int, exato text, ha interval) returns void language sql as $$
   insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, motivo_codigo)
-  values (pg_temp.id(midia), pg_temp.id(dono), 'profissional', 'foto_perfil', 'perfil/1030-b' || midia || '.jpg', 'image/jpeg', 1000, 'recusada', 'conteudo_retirado');
+  values (pg_temp.id(midia), pg_temp.id(dono), 'profissional', 'foto_perfil', 'perfil/1037-b' || midia || '.jpg', 'image/jpeg', 1000, 'recusada', 'conteudo_retirado');
   insert into privado.foto_conferida (midia_id, exatos, marca) values (pg_temp.id(midia), array[repeat(exato, 64)], null);
   insert into privado.foto_barrada (midia_id, codigo_id, barrada_em) values (pg_temp.id(midia), pg_temp.id(codigo), privado.agora() - ha);
 $$;
