@@ -8,7 +8,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-984';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(308);
+select plan(310);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -484,11 +484,18 @@ select pg_temp.denunciar(k, 15, pg_temp.casa(jsonb_build_object('motivo', 'outro
 select ok(pg_temp.separar('septurno') like '%tire à mão%', 'J17c denúncia comum de um turno: a resposta manda tirar à mão');
 select privado.operacao_moderar_texto(pg_temp.id(34), 'ocultar', 'Teste sintético', pg_temp.id(8));
 select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, true], 'J17d ocultar o texto não encerra nem a denúncia comum do turno, nem a separada');
+select is(pg_temp.tenta(format('select privado.operacao_moderar_texto(%L, %L, %L, %L)', pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8))), 'conteudo_em_denuncia vaga_id', 'J17d2 com caso separado ligado à vaga, o texto não volta');
+-- Para seguir o roteiro, a separação sai e volta.
+update privado.denuncia_detalhe set separada_em = null where ocorrencia_id = pg_temp.oc('septurno');
 select privado.operacao_moderar_texto(pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8));
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('septurno');
 select pg_temp.denunciar('turnocomum3', 15, pg_temp.casa(jsonb_build_object('motivo', 'outro', 'turno_id', pg_temp.id(417))));
 select privado.operacao_moderar_conteudo(pg_temp.id(34), 'ocultar', 'Teste sintético', pg_temp.id(8));
 select is(array(select o.resolvido_em is null from unnest(array['septurno', 'turnocomum3']) with ordinality x (k, n) join public.ocorrencia o on o.id = pg_temp.oc(k) order by n), array[true, true], 'J17e ocultar a vaga inteira também não');
+select is(pg_temp.tenta(format('select privado.operacao_moderar_conteudo(%L, %L, %L, %L)', pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8))), 'conteudo_em_denuncia vaga_id', 'J17e2 nem a vaga inteira');
+update privado.denuncia_detalhe set separada_em = null where ocorrencia_id = pg_temp.oc('septurno');
 select privado.operacao_moderar_conteudo(pg_temp.id(34), 'reexibir', 'Teste sintético', pg_temp.id(8));
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('septurno');
 select is(pg_temp.encerrar('septurno'), 'caso_separado ocorrencia_id', 'J17f encerrar é recusado');
 select throws_like(format('update public.ocorrencia set resolvido_em = privado.agora() where id = %L', pg_temp.oc('septurno')), '%caso_separado%', 'J17g também direto na tabela');
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em, falta) values (pg_temp.id(316), pg_temp.id(33), '2027-01-10 21:00+00', '2027-01-11 02:00+00', 'cancelada', pg_temp.id(115), '2027-01-09 13:00+00', true);

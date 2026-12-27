@@ -930,6 +930,15 @@ else:
       grep -qF "NÃO avise a casa: siga o caminho próprio deste caso" <<<"$saida" && ! grep -qE 'Modelo C|Conta sintética|relato sintetico' <<<"$saida" \
         || falhou "moderar.sh $comando com $nome: sugeriu avisar a casa, ou disse de quem veio" "$saida"
     done
+    # Com caso separado ligado à vaga nada dela volta ao ar. Desfeita a separação, volta.
+    if [ "$3" != null ]; then
+      for comando in reexibir reexibir-texto; do
+        saida=$(moderar_local "$comando" "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" 2>&1) && falhou "moderar.sh $comando com $nome saiu como sucesso" "$saida"
+        grep -qF "ligada a este conteúdo: ele não volta ao ar" <<<"$saida" && ! grep -qF "$id" <<<"$saida" \
+          || falhou "moderar.sh $comando com $nome: a recusa não disse por quê, ou disse o protocolo" "$saida"
+      done
+      psql_cmd -c "update privado.denuncia_detalhe set separada_em = null where ocorrencia_id = '$id'" >/dev/null
+    fi
     moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir depois de $nome falhou"
     moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto depois de $nome falhou"
     psql_cmd -c "set privado.retencao = 'on'; delete from public.ocorrencia where id = '$id'" >/dev/null
