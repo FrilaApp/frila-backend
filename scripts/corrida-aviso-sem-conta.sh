@@ -12,7 +12,7 @@
 # 6. Recibos ao mesmo tempo no último lugar do teto do endereço (escrito de dois jeitos) e do total por hora: passa um só.
 # 7. Aviso de criança que perde a fila dos alertas: vai no junto, contado como de criança.
 # 8. O limite diário dos e-mails (20261225388600): duas rodadas no último lugar do dia, dois avisos no último lugar, e dois e-mails juntos ao
-#    mesmo tempo. Passa um só, e a conta não anda a mais.
+#    mesmo tempo. Passa um só, e a conta não anda a mais. E a rotina que ainda não tem o que mandar não tira o lugar do aviso que chega.
 #
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
 #
@@ -352,8 +352,22 @@ segundo=$(numa_transacao "$junto" 0)
 wait "$primeiro"
 [ "$(cat "$SAIDA")$segundo,$(gasto)" = "tf,$((antes + 1))" ] || falhou "e-mail junto: esperava um só, veio '$(cat "$SAIDA")$segundo', de $antes para $(gasto)"
 
+# A rotina passa pelo e-mail junto fora da hora e continua aberta. O aviso que chega nesse meio tem lugar: sai com alerta próprio e recibo.
+antes=$(gasto)
+psql -c "update privado.aviso_sem_conta_limite set emails_recibo = $((antes + 100)), emails_comum = $((antes + 100)), emails_vitima = $((antes + 100))" >/dev/null </dev/null
+numa_transacao "$junto" 3 > "$SAIDA" & rotina=$!
+sleep 0.4
+inicio=$SECONDS
+do_dia na-rotina 189.251.11.3 0 || falhou "rotina aberta: o aviso deu erro"
+[ $((SECONDS - inicio)) -lt 2 ] || falhou "rotina aberta: o aviso esperou por ela"
+kill -0 "$rotina" 2>/dev/null || falhou "rotina aberta: ela terminou antes do aviso, e a cena não prova nada"
+wait "$rotina"
+[ "$(cat "$SAIDA")" = f ] || falhou "rotina aberta: o e-mail junto não era para sair"
+saiu=$(psql -c "select proprio || ' ' || recibo from privado.aviso_sem_conta where email = 'corrida-$RUN-dia-na-rotina@aviso.invalid'" </dev/null)
+[ "$saiu,$(gasto)" = "true true,$((antes + 3))" ] || falhou "rotina aberta: esperava alerta próprio e recibo, veio '$saiu', de $antes para $(gasto)"
+
 if [ "$falha" -eq 0 ]; then
-  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa dos tetos, nem os e-mails do limite do dia"
+  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa dos tetos, nem os e-mails do limite do dia; a rotina aberta não tira o lugar de quem avisa"
 else
   exit 1
 fi

@@ -27,7 +27,8 @@ O servidor não enxerga se a `notificar-conteudo` e a web estão publicadas: con
 
 ## Ligar
 
-1. Publique a `enviar-email`, a `moderar-midia` e a `tocar-alerta` desta versão.
+1. Publique a `enviar-email`, a `moderar-midia` e a `tocar-alerta` desta versão. A `enviar-email` e a `tocar-alerta` vão na mesma janela da migração do limite diário.
+   Na mesma janela, grave juntos o limite diário (abaixo), o canal e os destinatários do alerta que toca. Sem canal e com caso urgente à espera, sai um e-mail por hora até gravar o limite.
 2. Peça às três que respondam, e espere 2 minutos:
 
    ```sql
@@ -41,7 +42,9 @@ O servidor não enxerga se a `notificar-conteudo` e a web estão publicadas: con
 
 Ligar espera quem está publicando. Se responder `chave_mudou`, a chave foi gravada nesse meio-tempo, e vale o que está lá: alguém ligou ou desligou, também pela saída de emergência, ou a limpeza rodou. Confira e, se ainda for o caso, rode de novo.
 
-A resposta da `moderar-midia` vale 1 hora, e as da `enviar-email` e da `tocar-alerta`, 24. A da `tocar-alerta` cai antes se o alerta parar. Se o roteiro demorar, repita o passo 2.
+A resposta da `moderar-midia` vale 1 hora, e as da `enviar-email` e da `tocar-alerta`, 24. A da `tocar-alerta` cai antes se o alerta parar.
+
+A conferência da `tocar-alerta` prova só que o Slack aceita a chave. **Não prova que o robô está no canal:** isso só um toque de verdade prova. Faça um antes de ligar. Se o roteiro demorar, repita o passo 2.
 
 **Antes de voltar a `moderar-midia` ou a `enviar-email` a uma versão anterior, desligue a chave.** Sempre. A versão anterior da `moderar-midia` não conhece o pedido de só tirar o código, e pode publicar uma foto igual à que foi retirada.
 
@@ -97,7 +100,7 @@ select privado.mudar_limite_dos_emails_do_aviso(<recibo>, <comum>, <vítima>, <h
 select dia, emails from privado.aviso_sem_conta_gasto order by dia desc limit 7;  -- quanto saiu por dia
 ```
 
-Os três primeiros são até onde o gasto do dia pode ir para sair cada tipo: o recibo para primeiro, depois o alerta comum, e por último o da vítima. O dia vira à meia-noite UTC. O que não couber vai no e-mail junto, com o protocolo de cada vítima, e o alerta que toca continua igual. O último valor é o intervalo, em horas, entre dois e-mails juntos e entre dois avisos de que o alerta que toca parou: os dois saem mesmo com o dia cheio.
+Os três primeiros são até onde o gasto do dia pode ir para sair cada tipo: o recibo para primeiro, depois o alerta comum, e por último o da vítima e o do caso de criança. O dia vira à meia-noite UTC. O que não couber vai no e-mail junto, com o protocolo de cada vítima, e o alerta que toca continua igual. O último valor é o intervalo, em horas, entre dois e-mails juntos e entre dois avisos de que o alerta que toca parou: os dois saem mesmo com o dia cheio.
 
 ## O código da foto
 

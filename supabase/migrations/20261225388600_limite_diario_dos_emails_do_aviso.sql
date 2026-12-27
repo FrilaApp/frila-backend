@@ -1,6 +1,7 @@
 -- Limite diário dos e-mails do aviso sem conta, com reserva para falha do alerta.
 --   * Recibo, alerta próprio e alerta das vítimas só saem enquanto couberem no limite do dia, que vira à meia-noite UTC. Conta cada
---     destinatário. O recibo para primeiro, depois o alerta comum, e por último o da vítima.
+--     destinatário. O recibo para primeiro, depois o alerta comum, e por último o da vítima e o do caso
+--     de criança.
 --   * O que não coube vai no e-mail junto, que traz o protocolo de cada vítima e de cada caso de criança. Ele e o "alerta parado" ficam fora
 --     do limite: saem no máximo uma vez por intervalo. O alerta que toca não muda.
 --   * O alerta que toca sem canal, sem destinatário ou sem chave passa a avisar por e-mail, e vira condição para ligar a denúncia urgente.
@@ -20,8 +21,8 @@ alter table privado.aviso_sem_conta_limite
   add constraint aviso_limite_emails check (emails_recibo > 0 and emails_comum >= emails_recibo and emails_vitima >= emails_comum
                                             and emails_horas between 1 and 24);
 comment on column privado.aviso_sem_conta_limite.emails_recibo is 'O recibo sai enquanto o gasto do dia, com ele, não passar daqui.';
-comment on column privado.aviso_sem_conta_limite.emails_comum is 'O mesmo, para o alerta próprio de quem não é a vítima.';
-comment on column privado.aviso_sem_conta_limite.emails_vitima is 'O mesmo, para o alerta da vítima ou de quem a representa.';
+comment on column privado.aviso_sem_conta_limite.emails_comum is 'O mesmo, para o alerta próprio dos outros avisos.';
+comment on column privado.aviso_sem_conta_limite.emails_vitima is 'O mesmo, para o alerta da vítima, de quem a representa e do caso de criança, avise quem avisar.';
 comment on column privado.aviso_sem_conta_limite.emails_horas is 'De quantas em quantas horas saem, no máximo, o e-mail junto e o do alerta parado.';
 
 create table privado.aviso_sem_conta_gasto (
@@ -92,11 +93,16 @@ end $$;
 -- O e-mail junto e o do alerta parado: fora do limite, no máximo um de cada por intervalo. Entram na conta do dia.
 create function privado.alertar_da_reserva(p_codigo text, p_detalhes jsonb)
 returns boolean language plpgsql security definer set search_path to '' set lock_timeout to '1s' as $$
+declare
+  v_desde timestamptz := privado.agora() - make_interval(hours => coalesce((select l.emails_horas from privado.aviso_sem_conta_limite l), 1));
 begin
+  -- Quase sempre ainda não é hora. Olha antes de entrar na fila: quem chama é a rotina, que só a largaria no fim, e um aviso que chegasse
+  -- nesse meio perderia o lugar que tinha. Na fila, olha de novo: outra rodada pode ter mandado.
+  if exists (select 1 from privado.alerta_emitido a where a.codigo = p_codigo and a.ultimo_em > v_desde) then
+    return false;
+  end if;
   perform pg_advisory_xact_lock(hashtextextended('aviso sem conta: recibo', 0));
-  if exists (select 1 from privado.alerta_emitido a
-              where a.codigo = p_codigo
-                and a.ultimo_em > privado.agora() - make_interval(hours => coalesce((select l.emails_horas from privado.aviso_sem_conta_limite l), 1))) then
+  if exists (select 1 from privado.alerta_emitido a where a.codigo = p_codigo and a.ultimo_em > v_desde) then
     return false;
   end if;
   perform privado.gastar_email_do_aviso(1, null);
@@ -164,7 +170,7 @@ begin
          || E'        v_dela := v_proprio;\n        v_passou := not v_proprio;'],
       ['< coalesce(v_l.proprios_por_hora, 5) then' || E'\n      v_proprio := true;',
        '< coalesce(v_l.proprios_por_hora, 5) then' || E'\n      v_proprio := privado.gastar_email_do_aviso(case when v_s.conteudo = ''nenhum'' then 1 else 2 end,\n'
-         || E'                     case when v_vitima then v_l.emails_vitima else v_l.emails_comum end);'],
+         || E'                     case when v_vitima or v_d.parece_menor is not distinct from ''sim'' then v_l.emails_vitima else v_l.emails_comum end);'],
       ['perform privado.emitir_alerta(''avisos_de_vitimas'', jsonb_build_object(',
        'perform privado.alertar_no_limite(''avisos_de_vitimas'', jsonb_build_object(''protocolos'', v_quais, '],
       ['''DD/MM HH24:MI'')));' || E'\n    exception', '''DD/MM HH24:MI'')), v_l.emails_vitima);' || E'\n    exception'],

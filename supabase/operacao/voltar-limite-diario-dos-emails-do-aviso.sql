@@ -26,7 +26,7 @@ begin
          || E'        v_dela := v_proprio;\n        v_passou := not v_proprio;'],
       ['< coalesce(v_l.proprios_por_hora, 5) then' || E'\n      v_proprio := true;',
        '< coalesce(v_l.proprios_por_hora, 5) then' || E'\n      v_proprio := privado.gastar_email_do_aviso(case when v_s.conteudo = ''nenhum'' then 1 else 2 end,\n'
-         || E'                     case when v_vitima then v_l.emails_vitima else v_l.emails_comum end);'],
+         || E'                     case when v_vitima or v_d.parece_menor is not distinct from ''sim'' then v_l.emails_vitima else v_l.emails_comum end);'],
       ['perform privado.emitir_alerta(''avisos_de_vitimas'', jsonb_build_object(',
        'perform privado.alertar_no_limite(''avisos_de_vitimas'', jsonb_build_object(''protocolos'', v_quais, '],
       ['''DD/MM HH24:MI'')));' || E'\n    exception', '''DD/MM HH24:MI'')), v_l.emails_vitima);' || E'\n    exception'],

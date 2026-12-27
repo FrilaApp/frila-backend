@@ -5,7 +5,7 @@
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(48);
+select plan(49);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -161,6 +161,12 @@ select pg_temp.vitima(50, 27) \g /dev/null
 select pg_temp.vitima(51, 28) \g /dev/null
 select is(array[pg_temp.emails('avisos_de_vitimas'), pg_temp.gasto('2027-02-13')], array[2, 4], 'F5 a segunda vítima da hora não gasta o alerta que já saiu');
 select privado.mudar_limite_do_aviso(1000, 1000, 1000, 1000, 1000, 1000, 1000, pg_temp.id(3), 'valores de teste') \g /dev/null
+-- O caso de criança tem o lugar da vítima, mesmo avisado por outra pessoa.
+select pg_temp.avisar(52, 29) \g /dev/null
+select pg_temp.avisar(53, null) \g /dev/null
+select pg_temp.avisar(54, null, '{"parece_menor":"sim"}') \g /dev/null
+select is(array[pg_temp.saiu(52, 53, 54), pg_temp.gasto('2027-02-13')::text], array['proprio junto proprio', '8'],
+          'F6 sem lugar para o alerta comum, o caso de criança avisado por outra pessoa ainda tem o seu');
 
 -- ── G. O e-mail a quem publicou ───────────────────────────────────────────────
 select pg_temp.agora('2027-02-14 12:00:00') \g /dev/null
