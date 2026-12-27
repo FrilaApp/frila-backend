@@ -140,6 +140,15 @@ Denúncia de texto de vaga com o problema no endereço, passo recomendado:
 
 Depois da decisão, o arquivo de dados de quem teve turno naquela vaga mostra "Texto não disponível" no lugar do endereço. Se a pessoa pedir pelo suporte, informe o endereço, a não ser que o problema esteja nele: aí informe só a região e o ponto no mapa e, se for a casa de uma vítima, chame o Jurídico antes.
 
+**Contestação em análise.** Chegou contestação de uma retirada (foto, texto ou endereço), marque na hora: enquanto ela não tiver resposta, nada é apagado.
+
+```bash
+./scripts/moderar.sh <banco> contestacao            <protocolo> <operador> <motivo…>
+./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
+```
+
+A marca vale 30 dias e se renova pelo mesmo comando, com o motivo. Vencida, o conteúdo continua guardado e a equipe recebe o alerta `contestacao_vencida_<protocolo>` todo dia, até renovar ou marcar `contestacao-respondida`. Respondida e mantida a retirada, vale o prazo de sempre; aceita a contestação, devolva o conteúdo. Sete dias antes de cada apagamento vem o alerta `apagamento_em_7_dias_<protocolo>`: confira se há contestação sem resposta no e-mail. Caso com criança ou adolescente não se marca: segue o roteiro próprio.
+
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
 - **Ao retirar, escolha a regra.** O comando mostra os itens da seção 1 das Regras da Comunidade e pede o número. Quem publicou lê essa regra no e-mail e no arquivo dos dados. Escolha pelo que o conteúdo mostra, e nunca pelo motivo marcado na denúncia.

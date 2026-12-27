@@ -7,7 +7,7 @@ begin;
 set local frila.problema_no_endereco = 'nao';
 set local frila.agendador_secret = 'segredo-de-teste-1019';
 update privado.denuncia_urgente_chave set ligada = true where unica;
-select plan(32);
+select plan(34);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('e1019000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -128,19 +128,19 @@ create function pg_temp.a_quem_publicou(registro uuid) returns text language sql
 $$;
 savepoint antes_da_guarda;
 select pg_temp.denuncia_crianca(31, 11);
-select is(pg_temp.vagas_fora() || ' · ' || pg_temp.a_quem_publicou(pg_temp.esc(31)), '31 32 33 35 36 · -',
+select is(pg_temp.vagas_fora() || ' · ' || pg_temp.a_quem_publicou(pg_temp.esc(31)), '31 32 33 34 35 36 · -',
   'G1: caso separado, a vaga e as cópias saem na hora e nada vai a quem publicou');
 select is(concat_ws(' · ', pg_temp.marca(31, 'indicio'), pg_temp.decide(31, 'manter'), pg_temp.decide(31, 'retirar'),
             pg_temp.vagas_fora(), pg_temp.a_quem_publicou(pg_temp.esc(31))),
-  'indicio · caso_separado - · caso_separado - · 31 32 33 35 36 · -',
+  'indicio · caso_separado - · caso_separado - · 31 32 33 34 35 36 · -',
   'G2: com indício não se decide: as cópias seguem fora e o aviso segue preso');
-select is(pg_temp.marca(31, 'nao_menor') || ' · ' || pg_temp.vagas_fora(), 'nao_menor · 31 32 33 35 36',
+select is(pg_temp.marca(31, 'nao_menor') || ' · ' || pg_temp.vagas_fora(), 'nao_menor · 31 32 33 34 35 36',
   'G3: não sendo menor, o caso volta ao caminho comum, com as cópias ainda fora');
 savepoint liberado;
 select is(concat_ws(' · ', pg_temp.decide(31, 'manter'), (pg_temp.retrato() = (select r from antes))::text), 'decidido · true',
   'G4: mantido, as cópias voltam junto com o original');
 rollback to savepoint liberado;
-select is(concat_ws(' · ', pg_temp.decide(31, 'retirar'), pg_temp.vagas_fora()), 'decidido · 31 32 33 35 36',
+select is(concat_ws(' · ', pg_temp.decide(31, 'retirar'), pg_temp.vagas_fora()), 'decidido · 31 32 33 34 35 36',
   'G5: retirado, as cópias ficam fora junto com o original');
 rollback to savepoint antes_da_guarda;
 -- O caso de criança chega por uma cópia: divide o registro, segura o aviso dele e não deixa o original voltar.
@@ -148,13 +148,15 @@ select pg_temp.denuncia_texto(31);
 select pg_temp.denuncia_crianca(32, 12);
 select is(concat_ws(' · ', pg_temp.marca(32, 'indicio'), pg_temp.decide(31, 'manter'), pg_temp.vagas_fora(),
             pg_temp.a_quem_publicou(pg_temp.esc(31))),
-  'indicio · caso_separado - · 31 32 33 35 36 · -',
+  'indicio · caso_separado - · 31 32 33 34 35 36 · -',
   'G6: o caso separado de uma cópia trava o manter do original e segura o aviso');
 rollback to savepoint antes_da_guarda;
 
 -- ── A. Na mesma transação da denúncia ────────────────────────────────────────
 select is(pg_temp.denuncia_texto(31), 'true', 'A1: a denúncia tira do ar na hora');
-select is(pg_temp.vagas_fora(), '31 32 33 35 36', 'A2: o endereço sai da vaga, das iguais do evento e das ligadas por origem, em toda a cadeia');
+select is(pg_temp.vagas_fora(), '31 32 33 34 35 36', 'A2: o endereço sai da vaga, das iguais, das ligadas por origem em toda a cadeia e da que só tem o mesmo endereço');
+select is((select v.traje || ' / ' || v.observacoes from public.vaga v where v.id = pg_temp.id(34)), 'Traje sintético / Outra observação sintética',
+  'A11: dela sai só o endereço, e o texto fica');
 select is((select count(*)::int from public.vaga v where v.id in (select pg_temp.id(n) from unnest(array[31, 32, 33, 35, 36]) n)
              and v.responsavel_local = 'Texto não disponível' and v.observacoes is null and v.traje is null), 5, 'A3: e o texto também');
 select is((select e.nome || ' / ' || e.local from public.evento e where e.id = pg_temp.id(90)),
@@ -200,7 +202,7 @@ select is((pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L
              'O texto expõe uma pessoa', pg_temp.id(3), 'ofensa'))::jsonb #> '{outras_vagas_com_o_mesmo_texto,vagas}'),
   jsonb_build_array(left(pg_temp.id(37)::text, 8)), 'C1: antes de confirmar, diz a outra vaga da casa com o mesmo texto');
 select privado.aplicar_decisao(pg_temp.oc(31), 'retirar', 'O texto expõe uma pessoa', pg_temp.id(3), '{}', false, 'ofensa');
-select is(pg_temp.vagas_fora(), '31 32 33 35 36', 'C2: retirado, segue fora em todas');
+select is(pg_temp.vagas_fora(), '31 32 33 34 35 36', 'C2: retirado, segue fora em todas');
 
 create temp table marca as select privado.impressao_do_escondido(pg_temp.esc(31)) as antes;
 update privado.conteudo_escondido set original = original || '{"copias": ["00000000-0000-4000-8000-000000000001"]}' where id = pg_temp.esc(31);
@@ -209,7 +211,7 @@ select is(privado.impressao_do_escondido(pg_temp.esc(31)), (select antes from ma
 -- ── D. Texto já ocultado à mão: o endereço e as iguais saem, o texto segue com a equipe ──
 select privado.operacao_moderar_texto(pg_temp.id(41), 'ocultar', 'ensaio da prova', pg_temp.id(3));
 select pg_temp.denuncia_texto(41);
-select is(pg_temp.vagas_fora(), '31 32 33 35 36 41 42', 'D1: saem o endereço da ocultada à mão e a vaga igual');
+select is(pg_temp.vagas_fora(), '31 32 33 34 35 36 41 42', 'D1: saem o endereço da ocultada à mão e a vaga igual');
 select privado.devolver_conteudo(pg_temp.esc(41));
 select is((select string_agg(right(v.id::text, 2) || ' ' || v.responsavel_local || ' ' || v.local, '; ' order by v.id) from public.vaga v
             where v.id in (pg_temp.id(41), pg_temp.id(42))),
@@ -221,9 +223,12 @@ select is((select v.local from public.vaga v where v.id = pg_temp.id(37)) || ' /
           pg_temp.tenta(format('select privado.aplicar_decisao(%L, %L, %L, %L, %L, false, null)', pg_temp.oc(37), 'manter',
             'O texto está dentro das regras', pg_temp.id(3), '{}')),
   'Texto não disponível / texto_ocultado_pela_equipe -', 'D3: saindo só o endereço, o manter continua com quem ocultou à mão');
+select is(pg_temp.tenta(format('select privado.operacao_moderar_texto(%L, %L, %L, %L)', pg_temp.id(37), 'reexibir', 'ensaio da prova', pg_temp.id(3))),
+  'conteudo_em_denuncia vaga_id', 'D4: reexibir à mão recusa enquanto o registro segura o endereço');
+select privado.devolver_conteudo(pg_temp.esc(37));
 select privado.operacao_moderar_texto(pg_temp.id(37), 'reexibir', 'ensaio da prova', pg_temp.id(3));
 select is((select v.responsavel_local || ' / ' || v.local from public.vaga v where v.id = pg_temp.id(37)),
-  'Recebe Sintético / Rua Sintética 1019, sala 90', 'D4: e reexibir à mão repõe o texto e o endereço');
+  'Recebe Sintético / Rua Sintética 1019, sala 90', 'D5: devolvido o registro, reexibir repõe o texto e o endereço');
 
 -- ── E. O motivo repetido nos turnos ──────────────────────────────────────────
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
@@ -283,7 +288,7 @@ select is(pg_temp.tenta(format('select privado.aplicar_decisao(%L, %L, %L, %L, %
 
 select ok(not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) r,
     unnest(array['privado.vagas_da_mesma_origem(uuid)', 'privado.texto_escrito_na_vaga(uuid)', 'privado.vagas_do_mesmo_texto(uuid)',
-                 'privado.esconder_texto_das_vagas(uuid,uuid)', 'privado.devolver_texto_das_vagas(uuid,uuid,jsonb)', 'privado.enderecos_do_arquivo(jsonb)',
+                 'privado.esconder_texto_das_vagas(uuid,uuid)', 'privado.devolver_texto_das_vagas(uuid,uuid,jsonb)', 'privado.enderecos_do_arquivo(uuid,jsonb)',
                  'privado.esconder_copias_do_motivo(uuid,text)', 'privado.outras_vagas_com_o_texto(uuid)']) f
     where has_function_privilege(r, f, 'execute')), 'as funções novas não se chamam de fora');
 
