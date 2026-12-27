@@ -2281,12 +2281,18 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
       // 22h de 12/01 em Brasília: a data é a de quem lê.
       { modelo: "escondido", para, conteudo: "texto_vaga", regra: "violencia_mulher", inicio_em: "2027-01-13T01:00:00+00:00" },
       EM_ANALISE,
-      `Escondemos o texto da sua vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas.`,
+      `Escondemos o texto da sua vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. Enquanto a equipe analisa, a sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas.`,
     ],
     [
       { modelo: "retirado", para, conteudo: "foto_perfil", regra: "conteudo_intimo", motivo },
       DECISAO,
       `A equipe analisou e retirou do ar a sua foto de perfil. Motivo: ${motivo}. Pelas Regras da Comunidade, é proibido publicar nudez, conteúdo sexual e imagem de outra pessoa sem autorização. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
+    ],
+    [
+      // Texto de vaga com turno cancelado: a frase entra antes do convite a contestar.
+      { modelo: "retirado", para, conteudo: "texto_vaga", regra: "ofensa", motivo, inicio_em: "2027-01-13T01:00:00+00:00", turnos_cancelados: true },
+      DECISAO,
+      `A equipe analisou e retirou do ar o texto da sua vaga de 12/01/2027. Motivo: ${motivo}. Pelas Regras da Comunidade, é proibido ofender, ameaçar, assediar ou perseguir qualquer pessoa. Os turnos desta vaga que ainda não tinham começado foram cancelados, sem falta para ninguém. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
     ],
     [
       { modelo: "voltou", para, conteudo: "texto_perfil", regra: "violencia_mulher" },
