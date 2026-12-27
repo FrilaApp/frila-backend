@@ -9,7 +9,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1025';
-select plan(26);
+select plan(28);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10250000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -56,9 +56,9 @@ select ok(not pg_temp.na_lista(303), 'B4 registrada a decisão, para de tocar');
 -- ── Pedido sem resposta ──────────────────────────────────────────────────────
 delete from privado.toque_posse;
 insert into privado.toque_destino (membro) values ('U0000000001');
-delete from vault.secrets where name = 'slack_toque_token';
--- Chave de mentira: nada sai, a transação é desfeita antes de o pg_net ler a fila.
-select vault.create_secret('chave-sintetica-1025', 'slack_toque_token');
+-- Endereço que não existe: nada sai, a transação é desfeita antes de o pg_net ler a fila.
+delete from vault.secrets where name in ('toque_function_url', 'edge_function_url', 'agendador_secret');
+select vault.create_secret('http://funcao.invalid/tocar-alerta', 'toque_function_url');
 update privado.toque set tocado_em = null, resultado = null, pedido = null, falhas = 0, canal = null;
 select is(privado.tocar(), 0, 'H1 sem canal, não toca');
 select is((select resultado from privado.toque), 'bloqueado', 'H2 e registra bloqueado');
@@ -71,23 +71,20 @@ select pg_temp.agora('2027-02-11 12:10:00');
 select privado.tocar();
 select is((select falhas::int from privado.toque), 1, 'C3 sem resposta até o toque seguinte, conta como falha');
 
--- ── chat.postMessage ─────────────────────────────────────────────────────────
-create function pg_temp.pedido() returns table (url text, canal text, chave text, texto text) language sql as $$
-  select q.url, convert_from(q.body, 'UTF8')::jsonb ->> 'channel', q.headers ->> 'Authorization',
-         convert_from(q.body, 'UTF8')::jsonb ->> 'text'
-    from net.http_request_queue q join privado.toque t on t.pedido = q.id
+-- ── O pedido à função e a resposta dela ──────────────────────────────────────
+create function pg_temp.pedido() returns table (url text, cabecalhos jsonb, corpo jsonb) language sql as $$
+  select q.url, q.headers, convert_from(q.body, 'UTF8')::jsonb from net.http_request_queue q join privado.toque t on t.pedido = q.id
 $$;
-select is((select url || ' ' || canal || ' ' || chave from pg_temp.pedido()),
-  'https://slack.com/api/chat.postMessage C0000000001 Bearer chave-sintetica-1025', 'H3 endereço fixo, canal da configuração e a chave no cabeçalho');
--- Uma linha por caso, e nada nela diz o tipo: fora o prazo e o protocolo, todas são a mesma.
+select is((select url || ' ' || (cabecalhos ->> 'x-agendador-secret') from pg_temp.pedido()),
+  'http://funcao.invalid/tocar-alerta segredo-de-teste-1025', 'H3 o pedido vai à função, com o segredo do agendador');
+select is((select (select string_agg(k, ',' order by k) from jsonb_object_keys(p.cabecalhos) k) || ' ' || (select string_agg(k, ',' order by k) from jsonb_object_keys(p.corpo) k)
+             from pg_temp.pedido() p), 'Content-Type,x-agendador-secret casos,quantos', 'H4 sem chave do Slack, sem canal e sem destinatário');
+-- Um item por caso, e nada nele diz o tipo: a função só recebe prazo e protocolo.
 select is((select string_agg(distinct c.tipo, ', ' order by c.tipo) from privado.toque_casos() c
             where c.ocorrencia_id::text like '%-1025-%'), 'caso separado, imagem íntima, violência contra a mulher',
   'H9 há casos dos três tipos na lista');
-select is((select string_agg(distinct regexp_replace(regexp_replace(l, '[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}', 'PRAZO'), 'protocolo [0-9a-f]{8}$', 'protocolo P'), ' | ')
-             from pg_temp.pedido() p, lateral regexp_split_to_table(p.texto, E'\n') with ordinality x (l, n) where x.n > 2),
-  'caso urgente · decidir até PRAZO · protocolo P', 'H10 e a linha é a mesma para todos, fora prazo e protocolo');
-select ok((select texto !~ 'chave-sintetica' from pg_temp.pedido()) and (select row_to_json(t)::text !~ 'chave-sintetica' from privado.toque t),
-  'H4 a chave não vai no texto nem fica no registro do toque');
+select is((select string_agg(distinct (select string_agg(k, ',' order by k) from jsonb_object_keys(c) k), ' | ')
+             from pg_temp.pedido() p, jsonb_array_elements(p.corpo -> 'casos') c), 'prazo,protocolo', 'H10 e o item tem a mesma forma para todos');
 create function pg_temp.responde(corpo text, em text) returns int language plpgsql as $$
 declare v_falhas int;
 begin
@@ -97,9 +94,11 @@ begin
   select falhas into v_falhas from privado.toque;
   return v_falhas;
 end $$;
-select is(pg_temp.responde('{"ok": true}', '2027-02-11 12:20:00'), 0, 'H5 "ok": true é envio');
-select is(pg_temp.responde('{"ok": false, "error": "not_in_channel"}', '2027-02-11 12:30:00'), 1, 'H6 200 com "ok": false é falha');
+select is(pg_temp.responde('{"resultado": "enviado"}', '2027-02-11 12:20:00'), 0, 'H5 "enviado" é envio');
+select is(pg_temp.responde('{"resultado": "falhou", "codigo": "not_in_channel"}', '2027-02-11 12:30:00'), 1, 'H6 200 com "falhou" é falha');
 select is(pg_temp.responde('<html>erro</html>', '2027-02-11 12:40:00'), 2, 'H7 200 com corpo que não é JSON é falha');
+select is(pg_temp.responde('{"resultado": "bloqueado"}', '2027-02-11 12:45:00'), 2, 'H11 "bloqueado" não conta como falha');
+select is((select resultado from privado.toque), 'bloqueado', 'H12 e fica registrado');
 select throws_ok($$ update privado.toque set canal = '#geral' $$, '23514', null, 'H8 só entra ID de canal');
 
 -- ── O lugar do toque no vigia ────────────────────────────────────────────────

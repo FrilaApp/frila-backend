@@ -644,10 +644,12 @@ Assumir cala o alerta daquele caso. Com a peça ainda no ar, por 30 minutos; for
 4 horas, conforme o prazo. Decidir o caso encerra o alerta. O caso separado já comunicado também para de tocar: dali em diante
 só se espera a validação.
 
-Cada servidor precisa, gravados à mão: a chave do robô no cofre do banco, com o nome `slack_toque_token`; o canal em
-`privado.toque.canal`; e os membros em `privado.toque_destino`. Faltando um dos três, não toca. Só conta como enviado quando o
-Slack responde `"ok": true`; três falhas seguidas viram o alerta `toque_falhou` por e-mail. Para desligar na hora, esvazie
-`privado.toque_destino`.
+Quem posta no Slack é a função `tocar-alerta`; o banco só a chama, com o segredo do agendador, e não vê a chave do robô. Cada
+servidor precisa, gravados à mão: a chave do robô como segredo das funções, `SLACK_TOQUE_TOKEN` (com `supabase secrets set
+--env-file`, lendo de um arquivo fora do repositório, nunca na linha de comando); o canal em `privado.toque.canal`; e os membros
+em `privado.toque_destino`. O endereço da função sai de `edge_function_url`, ou de `toque_function_url` se gravado. Faltando
+algum, não toca: registra "bloqueado". Só conta como enviado quando o Slack responde `"ok": true`; três falhas seguidas viram o
+alerta `toque_falhou` por e-mail. Para desligar na hora, esvazie `privado.toque_destino`.
 
 ---
 

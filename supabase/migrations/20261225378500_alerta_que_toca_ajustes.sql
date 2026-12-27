@@ -4,9 +4,10 @@
 -- * "Sem indício" com a decisão do aviso em aberto continua tocando, mesmo com a denúncia encerrada, até ela ser registrada.
 -- * Pedido ao Slack sem resposta até o toque seguinte conta como falha.
 -- * A mensagem não diz o tipo do caso: uma linha igual para todos, com o prazo e o protocolo curto.
--- * A mensagem vai por chat.postMessage, endereço fixo. O canal fica em privado.toque.canal (não é segredo); a chave, no
---   cofre como `slack_toque_token`, lida só na hora do envio. Só conta como enviado com "ok": true no corpo: o Slack
---   responde 200 também quando recusa. Sem chave, canal ou destinatário, não toca: registra "bloqueado".
+-- * O banco não posta no Slack: chama a função `tocar-alerta` com o segredo do agendador, como as outras chamadas, e manda
+--   só quantos casos há e, de cada um, o prazo e o protocolo curto. A chave do robô é segredo da função; o banco não a vê.
+--   O endereço vem de `toque_function_url` (ou de `edge_function_url`, trocando o /despachar); o canal e as menções, das
+--   tabelas, lidos pela função. Sem endereço, segredo, canal ou destinatário, registra "bloqueado".
 -- * O toque é o último passo do vigia e não espera trava de ninguém.
 -- * Urgência e prazo usam o motivo do caso (privado.motivo_do_caso): no toque, no prazo de decisão, no alerta por e-mail e
 --   nas horas da tela da equipe.
@@ -137,14 +138,14 @@ comment on column privado.toque.canal is 'Canal do Slack onde o alerta é postad
 create or replace function privado.tocar()
 returns integer language plpgsql security definer set search_path to '' set lock_timeout to '2s' as $$
 declare
-  v_agora  timestamptz := privado.agora();
-  v_est    privado.toque%rowtype;
-  v_ok     boolean;
-  v_veio   boolean;
-  v_chave  text;
-  v_quem   text;
-  v_linhas text;
-  v_total  integer;
+  v_agora    timestamptz := privado.agora();
+  v_est      privado.toque%rowtype;
+  v_res      text;
+  v_veio     boolean;
+  v_endereco text;
+  v_segredo  text;
+  v_casos    jsonb;
+  v_total    integer;
 begin
   -- Outra rodada com o toque na mão: deixa com ela, sem esperar.
   select * into v_est from privado.toque t where t.unico for update skip locked;
@@ -154,15 +155,19 @@ begin
 
   -- A resposta do pedido anterior. Sem ela até o toque seguinte, conta como falha.
   if v_est.pedido is not null then
-    select coalesce(r.status_code between 200 and 299
-                    and case when r.content is json object then r.content::jsonb ->> 'ok' = 'true' else false end, false)
-      into v_ok from net._http_response r where r.id = v_est.pedido;
+    select case when r.status_code between 200 and 299 and r.content is json object then r.content::jsonb ->> 'resultado' end
+      into v_res from net._http_response r where r.id = v_est.pedido;
     v_veio := found;
     if v_veio or v_est.tocado_em <= v_agora - interval '9 minutes' then
-      v_est.falhas := case when v_veio and v_ok then 0 else least(v_est.falhas + 1, 1000) end;
-      update privado.toque t set pedido = null, falhas = v_est.falhas where t.unico;
-      if v_est.falhas >= 3 then
-        perform privado.emitir_alerta('toque_falhou', v_est.falhas::numeric);
+      -- "bloqueado" é a função dizendo que falta a chave ou a configuração: não é falha do envio.
+      if v_res = 'bloqueado' then
+        update privado.toque t set pedido = null, resultado = 'bloqueado' where t.unico;
+      else
+        v_est.falhas := case when v_res = 'enviado' then 0 else least(v_est.falhas + 1, 1000) end;
+        update privado.toque t set pedido = null, falhas = v_est.falhas where t.unico;
+        if v_est.falhas >= 3 then
+          perform privado.emitir_alerta('toque_falhou', v_est.falhas::numeric);
+        end if;
       end if;
     end if;
   end if;
@@ -172,23 +177,29 @@ begin
     return 0;
   end if;
 
-  select count(*),
-         -- Toda linha é igual, fora o prazo e o protocolo: o tipo só aparece ao abrir o caso.
-         string_agg('caso urgente · decidir até ' || coalesce(to_char(c.decidir_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'), 'sem prazo')
-                    || ' · protocolo ' || left(replace(c.ocorrencia_id::text, '-', ''), 8), E'\n' order by c.n)
+  -- De cada caso vão só o prazo e o protocolo curto: o tipo aparece ao abrir o caso.
+  select count(*)::integer,
+         jsonb_agg(jsonb_build_object('prazo', to_char(c.decidir_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'),
+                                      'protocolo', left(replace(c.ocorrencia_id::text, '-', ''), 8)) order by c.n)
            filter (where c.n <= 15)
-    into v_total, v_linhas
+    into v_total, v_casos
     from (select k.*, row_number() over (order by k.decidir_ate nulls last, k.ocorrencia_id) as n
             from privado.toque_casos() k where k.cala_ate is null or k.cala_ate <= v_agora) c;
   if v_total = 0 then
     return 0;
   end if;
 
-  select string_agg('<@' || d.membro || '>', ' ' order by d.membro) into v_quem from privado.toque_destino d;
-  if v_quem is not null and v_est.canal is not null then
-    select s.decrypted_secret into v_chave from vault.decrypted_secrets s where s.name = 'slack_toque_token' limit 1;
+  if v_est.canal is not null and exists (select 1 from privado.toque_destino) then
+    v_endereco := coalesce(
+      (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'toque_function_url' limit 1),
+      nullif(current_setting('frila.toque_function_url', true), ''),
+      (select replace(s.decrypted_secret, '/despachar', '/tocar-alerta') from vault.decrypted_secrets s
+        where s.name = 'edge_function_url' and s.decrypted_secret like '%/despachar' limit 1));
+    v_segredo := coalesce(
+      (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'agendador_secret' limit 1),
+      nullif(current_setting('frila.agendador_secret', true), ''));
   end if;
-  if v_chave is null then
+  if v_endereco is null or v_segredo is null then
     update privado.toque t set tocado_em = v_agora, resultado = 'bloqueado' where t.unico;
     return 0;
   end if;
@@ -197,11 +208,10 @@ begin
      set tocado_em = v_agora,
          resultado = 'enviado',
          pedido = net.http_post(
-           url => 'https://slack.com/api/chat.postMessage',
-           body => jsonb_build_object('channel', v_est.canal, 'text', v_quem || E'\nURGENTE sem dono (' || v_total || E')\n' || v_linhas
-                     || case when v_total > 15 then E'\ne mais ' || (v_total - 15) else '' end),
-           headers => jsonb_build_object('Content-Type', 'application/json; charset=utf-8', 'Authorization', 'Bearer ' || v_chave),
-           timeout_milliseconds => 5000)
+           url => v_endereco,
+           body => jsonb_build_object('quantos', v_total, 'casos', v_casos),
+           headers => jsonb_build_object('Content-Type', 'application/json', 'x-agendador-secret', v_segredo),
+           timeout_milliseconds => 10000)
    where t.unico;
   return 1;
 end $$;
