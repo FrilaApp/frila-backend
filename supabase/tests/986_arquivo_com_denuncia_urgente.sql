@@ -5,6 +5,8 @@
 --   Contas: 1 e 4 administram a casa 21; 8 é da equipe; 11 tem foto e textos; 12 recebeu a chamada 41; 13 desistiu do turno; 14 e 15 só denunciam.
 -- A massa é a do teste 984. Só dados sintéticos.
 begin;
+-- A resposta sobre o endereço, que a retirada de texto de vaga exige (20261225376000).
+set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-986';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
