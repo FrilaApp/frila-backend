@@ -202,14 +202,14 @@ select pg_temp.como('b6000000-0000-4000-8000-0000000000e1',
 
 select is(
   (select p.taxa_comparecimento from public.profissional p where p.id = (select prof from ids)),
-  1.000::numeric,
-  'após check-in verificado do turno 1, taxa é 1.000'
+  null,
+  'no meio do turno 1, o check-in verificado ainda não muda a taxa'
 );
 
 select is(
   (select p.turnos_realizados from public.profissional p where p.id = (select prof from ids)),
-  1,
-  'e turnos_realizados é 1'
+  0,
+  'nem conta como turno realizado'
 );
 
 -- Vaga 2 (Turno manual sem confirmação)

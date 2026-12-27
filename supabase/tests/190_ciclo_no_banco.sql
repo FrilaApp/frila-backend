@@ -19,7 +19,7 @@
 
 begin;
 set local frila.agendador_secret = 'segredo-de-teste';
-select plan(20);
+select plan(21);
 -- Fluxo legado do check-in (geolocalizado a até 200 m, verificado na hora): desde 20261112230000 a chave
 -- checkin_por_codigo nasce ligada para todas as casas; este teste prova o fluxo sem o código, então a desliga aqui.
 update privado.recurso set ligado = false where chave = 'checkin_por_codigo';
@@ -199,6 +199,8 @@ select isnt(
 
 -- ── Avaliar, dos dois lados ───────────────────────────────────────────────────
 set local frila.agora = '2026-11-21 05:00:00+00';
+
+select lives_ok('select privado.fechar_turnos_e_vagas()', 'o fechamento roda depois do fim do turno');
 
 select is(
   (pg_temp.como('c9000000-0000-4000-8000-000000000001', format(
