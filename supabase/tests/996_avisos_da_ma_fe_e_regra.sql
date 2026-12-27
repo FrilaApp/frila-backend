@@ -205,7 +205,8 @@ select privado.operacao_tirar_do_arquivo(pg_temp.oc('vaga'), pg_temp.id(8));
 select is(pg_temp.arquivo(1), '[]', 'B5 e, tiradas as duas, nem a seção 8 nem frase nenhuma delas');
 select ok(privado.meus_dados(pg_temp.id(1))::text not like all (array['%seção 8%', '%Conteúdo retirado%', '%crianças e adolescentes%']), 'B6 em nenhuma parte do arquivo');
 -- ── C. Má-fé desfeita: o que mudou ────────────────────────────────────────────
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora();
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select is(array(select pg_temp.f('c' || n, 2, n) || ' ' || left(pg_temp.decidir('c' || n, 'manter'), 6) from generate_series(41, 45) n), array_fill('escondeu ocultada manter'::text, array[5]), 'C1 partida: cinco denúncias não confirmadas');
 delete from pgmq.q_email;

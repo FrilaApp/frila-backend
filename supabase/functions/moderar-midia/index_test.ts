@@ -868,6 +868,7 @@ function criarDeps(mundo: Mundo, extra: Partial<HandlerDeps> = {}): HandlerDeps 
         mundo.ordemDoReenvio.push("lerCodigos");
         return Promise.resolve(mundo.filaCodigo.filter((x) => !mundo.codigosRemovidos.includes(x.msg_id)));
       },
+      chaveDoCodigo: () => Promise.resolve(mundo.reenvio),
       removerPedidoDeCodigo: (msgId) => {
         mundo.codigosRemovidos.push(msgId);
         return Promise.resolve();
@@ -3488,6 +3489,50 @@ Deno.test("reenvio: o código é tirado antes das outras filas, também com a mo
   assertEquals(mundo.ordemDoReenvio, ["lerCodigos", "guardar", "conferir"]);
   assertEquals([mundo.codigos[0].exato, mundo.codigosRemovidos, mundo.removidosDaPessoa], [await sha(IMAGEM_LIMPA), [7003], [7004]]);
   assertEquals([mundo.conferencias[0].msg_id, mundo.chamadasProvedor], [null, 0]);
+});
+
+Deno.test("só o código: com a moderação parada ou ligada, nenhuma outra fila é lida e nenhum provedor é chamado", async () => {
+  for (const parada of [true, false]) {
+    const mundo = novoMundo();
+    mundo.reenvio = true;
+    mundo.controle.parada = parada;
+    semear(mundo, MIDIA_1, IMAGEM_LIMPA, { estado: "ocultada" });
+    mundo.fila = [];
+    semear(mundo, MIDIA_2, IMAGEM_BOA);
+    mundo.filaCodigo.push({ msg_id: 7010, read_ct: 1, midia_id: MIDIA_1 });
+    mundo.filaPessoa.push({ msg_id: 7011, midia_id: MIDIA_2, acao: "preparar" });
+    const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+    let filaDaPessoa = 0;
+    deps.sqlClient!.lerFotosDaPessoa = () => {
+      filaDaPessoa += 1;
+      return Promise.resolve({ reenvio: true, mensagens: [] });
+    };
+    const { resp, corpo } = await rodar(deps, { acao: "codigo" });
+    assertEquals([resp.status, corpo], [200, { ok: true, so_codigo: true, ligada: true }]);
+    assertEquals([mundo.ordemDoReenvio, mundo.codigosRemovidos, mundo.codigos[0].exato], [["lerCodigos", "guardar"], [7010], await sha(IMAGEM_LIMPA)]);
+    assertEquals([filaDaPessoa, mundo.lerLoteArgs.length, mundo.chamadasProvedor, mundo.midias.get(MIDIA_2)!.estado], [0, 0, 0, "em_analise"], `parada ${parada}`);
+  }
+});
+
+Deno.test("só o código: com a chave desligada responde sem ler a fila, e sem ler a chave não toca em nada", async () => {
+  const mundo = novoMundo();
+  mundo.filaCodigo.push({ msg_id: 7012, read_ct: 1, midia_id: MIDIA_1 });
+  const deps = criarDeps(mundo, { provedor: provedorMock(mundo) });
+  const { corpo } = await rodar(deps, { acao: "codigo" });
+  assertEquals([corpo.ligada, mundo.ordemDoReenvio, mundo.codigosRemovidos], [false, [], []]);
+  deps.sqlClient!.chaveDoCodigo = () => Promise.reject(new Error("banco fora"));
+  const { resp } = await rodar(deps, { acao: "codigo" });
+  assertEquals([resp.status, mundo.ordemDoReenvio, mundo.chamadasStorage.length], [500, [], 0]);
+});
+
+Deno.test("só o código: o arquivo que não abre fica na fila para a próxima rodada", async () => {
+  const mundo = novoMundo();
+  mundo.reenvio = true;
+  semear(mundo, MIDIA_1, IMAGEM_LIMPA, { estado: "ocultada" });
+  mundo.objetos.clear();
+  mundo.filaCodigo.push({ msg_id: 7013, read_ct: 1, midia_id: MIDIA_1 });
+  await rodar(criarDeps(mundo, { provedor: provedorMock(mundo) }), { acao: "codigo" });
+  assertEquals([mundo.codigos.length, mundo.codigosRemovidos], [0, []]);
 });
 
 Deno.test("reenvio: arquivo que sumiu insiste na foto escondida e depois desiste, para não segurar as outras", async () => {

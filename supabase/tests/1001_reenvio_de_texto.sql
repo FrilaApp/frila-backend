@@ -143,7 +143,7 @@ create function pg_temp.codigos(chave text) returns text language sql as $$
 create function pg_temp.total() returns int language sql as $$ select count(*)::int from privado.codigo_de_texto $$;
 create function pg_temp.ligar() returns void language sql as
   $$ select privado.chave_do_reenvio(); select privado.mudar_denuncia_urgente(true, 'teste sintetico'); $$;
-create function pg_temp.desligar() returns void language sql as $$ select privado.mudar_denuncia_urgente(false, 'teste sintetico'); $$;
+create function pg_temp.desligar() returns void language sql as $$ select privado.mudar_denuncia_urgente(false, 'teste sintetico'); select privado.limpar_depois_de_desligar(); $$;
 
 -- Os gravadores, cada um com um texto.
 create function pg_temp.perfil(conta int, corpo jsonb) returns text language sql as
@@ -180,7 +180,8 @@ create function pg_temp.cancelar_vaga(v int, motivo text) returns text language 
 select is(pg_temp.desistir(13, pg_temp.t('motivo')), 'ok', 'M0 o motivo que será retirado');
 
 -- ── A. A condição e a marcação ────────────────────────────────────────────────
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where codigo <> 'reenvio';
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.chave_do_reenvio() \g /dev/null
 -- Valores de teste. Os do servidor são outros, preenchidos à mão, e ficam fora do repositório.
 insert into privado.reenvio_limite (distancia) values (11);

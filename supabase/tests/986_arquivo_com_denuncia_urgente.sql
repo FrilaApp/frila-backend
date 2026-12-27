@@ -10,7 +10,7 @@ set local frila.problema_no_endereco = 'nao';
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-986';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(87);
+select plan(86);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -106,7 +106,8 @@ begin
   return v;
 end $$;
 
-update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() where cumprida_em is null;
+-- As condições para ligar têm o teste 1031. Aqui interessa o que acontece com a chave ligada.
+create or replace function privado.falta_para_ligar_denuncia_urgente() returns text[] language sql stable security definer set search_path to '' as $$ select '{}'::text[] $$;
 select privado.confirmar_correio_das_decisoes();
 select privado.mudar_denuncia_urgente(true, 'Teste sintético');
 select pg_temp.agora('2027-01-11 13:00:00');
@@ -305,10 +306,6 @@ select is(jsonb_array_length(pg_temp.decisoes(1)), 4, 'E9 com o texto, a mesma c
 select ok(privado.operacao_tirar_do_arquivo((select a from mt), pg_temp.id(8)), 'E10 marcada a retirada do texto');
 select is(jsonb_array_length(pg_temp.decisoes(1)), 2, 'E10b a volta dele sai junto');
 select ok(not has_table_privilege('service_role', 'privado.devolucao_da_retirada', 'select'), 'E11 ninguém lê a ligação');
-
--- ── F. A condição da chave ────────────────────────────────────────────────────
-update privado.denuncia_urgente_condicao set cumprida_em = null where codigo <> 'arquivo';
-select ok(not 'arquivo' = any (privado.falta_para_ligar_denuncia_urgente()), 'F1 a condição do arquivo se cumpre com esta migração');
 
 select * from finish();
 rollback;
