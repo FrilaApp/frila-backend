@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.154
+  version: 0.2.156
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -127,6 +127,13 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.156, de 27/12/2026.** Aceite da regra do bloqueio na tela de bloquear. Um parâmetro opcional, um recurso novo e
+    uma coleção na exportação; nenhum app antigo precisa mudar, e nenhum código de erro novo.
+    - **`RecursosDoApp.aceite_do_bloqueio`:** desligado por padrão e, desligado, o campo não vem. Sem versão mínima por plataforma.
+    - **`bloquear`** ganha `regra_do_bloqueio`, opcional: a versão da frase que a tela mostrou (hoje `2026-12-27`). O bloqueio
+      nunca deixa de acontecer por causa dela.
+    - **`MeusDados.aceites_do_bloqueio`:** as versões aceitas e a hora de cada uma.
 
     **Versão 0.2.154, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
     - **`definir_preferencia_chamadas`:** na hora de gravar, uma pausa guardada cujo dia já passou vale como sem pausa, e "até
@@ -7258,6 +7265,12 @@ paths:
         o código de chegada e a avaliação, e quem não o quer mais cancela por `/rpc/cancelar_posicao`, com
         as regras de sempre. O perfil da outra parte continua escondido.
 
+        **Aceite da regra (0.2.156):** com `recursos.aceite_do_bloqueio` ligado, a tela mostra a frase da regra acima do botão e
+        manda `regra_do_bloqueio`. O servidor guarda conta, versão e hora, à parte do aceite dos Termos (não muda
+        `termos_versao`); vale a primeira vez de cada versão. Versão desconhecida é ignorada, e falha no registro não impede o
+        bloqueio. Sem a frase na tela, o app não manda o campo. Só se a chamada com o campo responder `404` com o código
+        `PGRST202` (servidor sem o parâmetro), o app repete uma vez sem ele.
+
         Recusas: campo obrigatório ausente (`campo_obrigatorio`, com o nome do campo em `details`:
         `alvo_tipo` ou `alvo_id`, RF26); valor recusado pela regra (`campo_invalido`, com o campo em
         `details`: `alvo_tipo` fora do enum, `alvo_id` não UUID ou tentativa de bloquear a si mesmo).
@@ -7275,6 +7288,10 @@ paths:
                 alvo_id:
                   description: O `id` do `PerfilPublico` da outra parte, como ele chegou ao app.
                   $ref: '#/components/schemas/Uuid'
+                regra_do_bloqueio:
+                  description: 0.2.156. Versão da frase da regra que a tela mostrou. Ausente quando a tela não a mostrou.
+                  type: string
+                  examples: ['2026-12-27']
       responses:
         '200':
           description: Bloqueio em vigor.
@@ -11150,6 +11167,12 @@ components:
             0.2.65 (chave e versão mínima por plataforma) e só vem `true` com o esconder na hora ligado no servidor. Ausente
             vale `false`.
           type: boolean
+        aceite_do_bloqueio:
+          description: |
+            0.2.156. A tela de bloquear mostra a frase da regra e `bloquear` leva `regra_do_bloqueio`. Segue só a chave do
+            servidor, sem versão mínima. **Só vem quando está ligado.** Ausente vale `false`.
+          type: boolean
+
     TipoMidia:
       type: string
       description: |
@@ -13043,7 +13066,7 @@ components:
       type: object
       required: [gerado_em, conta, turnos, avaliacoes_dadas, avaliacoes_recebidas, dispositivos,
                  candidaturas, ocorrencias, bloqueios, notificacoes, despachos, equipe_confianca,
-                 pedido_de_exclusao]
+                 pedido_de_exclusao, aceites_do_bloqueio]
       description: |
         Portabilidade da LGPD: o que o titular forneceu e o que o sistema registrou sobre ele.
 
@@ -13536,6 +13559,18 @@ components:
               ocorrido_em:
                 $ref: '#/components/schemas/Instante'
               criado_em:
+                $ref: '#/components/schemas/Instante'
+        aceites_do_bloqueio:
+          description: |
+            0.2.156. As versões da regra do bloqueio que o titular aceitou na tela de bloquear. Sem aceite, `[]`.
+          type: array
+          items:
+            type: object
+            required: [versao, aceito_em]
+            properties:
+              versao:
+                type: string
+              aceito_em:
                 $ref: '#/components/schemas/Instante'
 
     Dispositivo:
