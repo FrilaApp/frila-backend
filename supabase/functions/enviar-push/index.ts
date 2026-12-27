@@ -182,6 +182,28 @@ export interface VariaveisDoTexto {
   saiuDaVagaDireta?: boolean;
   // RN23: quantidade de vagas agrupadas
   quantidade?: number;
+  // Quem recebe é conta da casa. Só se lê nos tipos que chegam aos dois lados com o mesmo payload.
+  paraACasa?: boolean;
+}
+
+// Confirmação e fim sem check-out vão à casa e ao profissional com o mesmo payload (turno e vaga): quem diz o lado é o
+// perfil da conta. Os outros tipos dos dois lados têm texto que serve aos dois, ou trazem o estabelecimento no payload.
+const TIPOS_QUE_DEPENDEM_DO_LADO = new Set(["confirmacao", "fim_sem_checkout"]);
+
+// Só a coluna `perfil`. Sem leitura, falso: o push sai com o texto de sempre em vez de não sair.
+export async function contaDaCasa(
+  usuarioId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<boolean> {
+  try {
+    if (!UUID_REGEX.test(usuarioId)) return false;
+    const res = await consultar(`usuario?id=eq.${usuarioId}&select=perfil`);
+    if (!res.ok) return false;
+    const [conta] = await res.json();
+    return conta?.perfil === "contratante";
+  } catch {
+    return false;
+  }
 }
 
 export type ContextoDoTexto = VariaveisDoTexto;
@@ -315,7 +337,8 @@ export function titulosECorposPorTipo(
   variaveis: VariaveisDoTexto = {},
 ): { title: string; body: string } {
   const ehContratante = Boolean(
-    payload?.estabelecimento_id ||
+    variaveis.paraACasa ||
+      payload?.estabelecimento_id ||
       payload?.destinatario === "contratante" ||
       payload?.papel === "contratante",
   );
@@ -368,7 +391,14 @@ export function titulosECorposPorTipo(
         title: "Vaga preenchida",
         body: "A vaga foi preenchida com outro profissional. Você está livre para novas vagas.",
       };
+    // À casa, com as palavras da tela dela: "Profissional confirmado".
     case "confirmacao":
+      if (ehContratante) {
+        return {
+          title: "Profissional confirmado",
+          body: "O profissional foi confirmado no turno. Acesse os detalhes no app.",
+        };
+      }
       return {
         title: "Turno confirmado",
         body: "O seu turno foi confirmado. Acesse os detalhes no app.",
@@ -432,7 +462,14 @@ export function titulosECorposPorTipo(
         title: "Check-in pendente há 15 min",
         body: "O profissional ainda não registrou presença. Você pode aguardar ou reabrir a vaga.",
       };
+    // A casa não registra a saída: só fica sabendo que falta.
     case "fim_sem_checkout":
+      if (ehContratante) {
+        return {
+          title: "Saída não registrada",
+          body: "O horário previsto do turno encerrou, e a saída ainda não foi registrada.",
+        };
+      }
       return {
         title: "Check-out pendente",
         body: "O horário previsto do turno encerrou. Registre o check-out.",
@@ -1009,11 +1046,11 @@ export async function processarEnvioPush(
       urgente: n.urgente || (n.payload?.urgente === true),
       referencia_id: n.referencia_id,
     };
-    const variaveis = await buscarVariaveisDoTexto(
-      n.tipo,
-      payloadCompleto,
-      (caminho) => fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders }),
-    );
+    const consultar = (caminho: string) => fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders });
+    const variaveis = await buscarVariaveisDoTexto(n.tipo, payloadCompleto, consultar);
+    if (TIPOS_QUE_DEPENDEM_DO_LADO.has(n.tipo)) {
+      variaveis.paraACasa = await contaDaCasa(n.usuario_id, consultar);
+    }
     if (n.urgente === true) {
       variaveis.urgente = true;
     }

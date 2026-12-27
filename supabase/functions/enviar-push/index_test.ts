@@ -4721,3 +4721,97 @@ Deno.test("push ressalva 1d/4: renovação que dá certo entrega o aparelho (lin
   assertEquals(json.relatorio[0].status, "enviada");
   assertEquals(tokenCalls, 2, "renovou uma vez e o reenvio com o token novo foi aceito");
 });
+
+// ── O texto de cada lado ──────────────────────────────────────────────────────
+//
+// `confirmacao` e `fim_sem_checkout` vão à casa e ao profissional com o mesmo payload (`turno_id` e `vaga_id`): quem diz
+// o lado é o perfil da conta que recebe.
+
+async function textoEnviado(tipo: string, perfil: "profissional" | "contratante" | "falha") {
+  const sa = await gerarContaDeServicoTeste();
+  const turno = "e8a00000-0000-4000-8000-00000000f001";
+  const conta = "e8a00000-0000-4000-8000-00000000f002";
+  let enviado: { title?: string; body?: string } = {};
+  const leiturasDaConta: string[] = [];
+
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    const json = (corpo: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } }));
+    if (url === "http://mock-oauth/token") return json({ access_token: "token-ok", token_type: "Bearer", expires_in: 3600 });
+    if (url.includes("/rest/v1/notificacao?id=eq.")) {
+      return json([{
+        id: "e8a00000-0000-4000-8000-00000000f003",
+        usuario_id: conta,
+        tipo,
+        referencia_id: turno,
+        payload: { tipo, turno_id: turno, vaga_id: "e8a00000-0000-4000-8000-00000000f004" },
+        tentativas: 0,
+        estado_entrega: "pendente",
+      }]);
+    }
+    if (url.includes("/rest/v1/usuario?")) {
+      leiturasDaConta.push(url.slice(url.indexOf("/rest/v1/")));
+      return perfil === "falha" ? json({}, 500) : json([{ perfil }]);
+    }
+    if (url.includes("/rest/v1/dispositivo?")) return json([{ id: "d1", token_fcm: "token-l1", plataforma: "ios" }]);
+    if (url.includes("/messages:send")) {
+      enviado = JSON.parse(String(init?.body)).message.apns?.payload?.aps?.alert;
+      return json({ name: "projects/frila-test-project/messages/1" });
+    }
+    if (url.includes("/rest/v1/")) return json([]);
+    throw new Error(`URL não tratada no mock: ${url}`);
+  };
+
+  const req = new Request("http://localhost/enviar-push", {
+    method: "POST",
+    headers: { "x-agendador-secret": SEGREDO_TESTE, "Content-Type": "application/json" },
+    body: JSON.stringify({ notificacao_id: "e8a00000-0000-4000-8000-00000000f003" }),
+  });
+  const res = await processarEnvioPush(req, {
+    supabaseUrl: "http://mock-supabase",
+    serviceRoleKey: "service-role-de-teste",
+    agendadorSecret: SEGREDO_TESTE,
+    serviceAccount: sa,
+    fetchFn: mockFetch,
+    fcmApiUrl: "http://mock-fcm/messages:send",
+    sqlClient: criarMockSqlClient({ notificacaoExpirada: false }),
+  });
+  assertEquals(res.status, 200);
+  return { title: enviado.title, body: enviado.body, leiturasDaConta, conta };
+}
+
+const DO_PROFISSIONAL = {
+  confirmacao: { title: "Turno confirmado", body: "O seu turno foi confirmado. Acesse os detalhes no app." },
+  fim_sem_checkout: { title: "Check-out pendente", body: "O horário previsto do turno encerrou. Registre o check-out." },
+};
+const DA_CASA = {
+  confirmacao: { title: "Profissional confirmado", body: "O profissional foi confirmado no turno. Acesse os detalhes no app." },
+  fim_sem_checkout: { title: "Saída não registrada", body: "O horário previsto do turno encerrou, e a saída ainda não foi registrada." },
+};
+
+for (const tipo of ["confirmacao", "fim_sem_checkout"] as const) {
+  Deno.test(`Envio: ${tipo} à conta da casa fala do profissional, e não de quem lê`, async () => {
+    const { title, body, leiturasDaConta, conta } = await textoEnviado(tipo, "contratante");
+    assertEquals({ title, body }, DA_CASA[tipo]);
+    assert(title!.length <= 32 && body!.length <= 85, "cabe na tela bloqueada do iPhone SE");
+    // Só o perfil é lido: nenhum nome, telefone ou e-mail.
+    assertEquals(leiturasDaConta, [`/rest/v1/usuario?id=eq.${conta}&select=perfil`]);
+  });
+
+  Deno.test(`Envio: ${tipo} ao profissional continua com o texto dele`, async () => {
+    const { title, body } = await textoEnviado(tipo, "profissional");
+    assertEquals({ title, body }, DO_PROFISSIONAL[tipo]);
+  });
+
+  Deno.test(`Envio: ${tipo} sem conseguir ler o perfil sai assim mesmo, com o texto de antes`, async () => {
+    const { title, body } = await textoEnviado(tipo, "falha");
+    assertEquals({ title, body }, DO_PROFISSIONAL[tipo]);
+  });
+}
+
+Deno.test("Envio: aviso que só um lado recebe não lê a conta", async () => {
+  for (const tipo of ["checkin", "inicio_sem_checkin", "turno_nao_verificado"]) {
+    assertEquals((await textoEnviado(tipo, "contratante")).leiturasDaConta, [], tipo);
+  }
+});
