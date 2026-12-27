@@ -1314,4 +1314,8 @@ $aberto|07/01/2027 09:00|nova análise no app|não" ] || falhou "manual: a lista
   sobra=$(psql_cmd -tAc "select coalesce(string_agg(coalesce(message->>'tipo', '?'), ' '), '') from pgmq.q_email where coalesce(message->>'tipo', '') <> 'alerta'")
   [ -z "$sobra" ] || falhou "o script deixou e-mail na fila" "$sobra"
   echo "  ✓ o script não deixa e-mail na fila"
+  # O mesmo com o pedido de expurgo de arquivo, que a suíte conta por inteiro.
+  sobra=$(psql_cmd -tAc "select count(*) from pgmq.q_expurgo_midia")
+  [ "$sobra" = 0 ] || falhou "há pedido de expurgo de arquivo esquecido na fila" "$sobra"
+  echo "  ✓ a fila de expurgo de arquivos está vazia"
 fi
