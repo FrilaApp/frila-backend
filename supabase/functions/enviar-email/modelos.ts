@@ -42,8 +42,9 @@ export interface DadosDaOcorrencia {
   freio?: string;
   // Só na denúncia de motivo `outro`: com foto, o prazo é de 24 horas, e sem foto, de 5 dias úteis. Só a equipe lê.
   com_foto?: boolean;
-  // Só no aviso de quem não tem conta: se falta saber qual é o conteúdo.
-  sem_conta?: { falta_dado?: boolean };
+  // Só no aviso de quem não tem conta: se falta saber qual é o conteúdo e se o recibo saiu (a equipe lê), e se a pessoa disse que há
+  // criança ou adolescente (escolhe o recibo).
+  sem_conta?: { falta_dado?: boolean; recibo?: boolean; menor?: boolean };
 }
 
 export interface Mensagem {
@@ -128,7 +129,7 @@ function linhasDaVaga(d: DadosDaOcorrencia): string[] {
   return d.casa_id ? ["Não ligada a uma vaga.", `Vagas da casa: ./scripts/moderar.sh <banco> vagas ${d.casa_id}`] : [];
 }
 
-const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurídico e o Cauê.";
+const ROTEIRO_PROPRIO = "Este caso segue o roteiro próprio. Chame agora o Jurídico e um dos sócios.";
 
 // Aviso de quem não tem conta: o que veio aponta um perfil só, e o conteúdo não saiu do ar sozinho. Agir é rápido.
 const UM_PERFIL = "Há um perfil só com o que foi informado, e nada saiu do ar sozinho. Abra o caso agora.";
@@ -151,6 +152,7 @@ function linhasDoJunto(detalhes: Record<string, unknown>): string[] {
     ...(total === null ? [] : [`Avisos sem conta esperando uma pessoa: ${total}.`]),
     ...(noAr ? [`Destes, ${noAr} com o conteúdo SEGUINDO NO AR.`] : []),
     ...(vitimas ? [`De quem é a vítima ou a representa, no ar: ${vitimas}.`] : []),
+    ...(numero(detalhes.sem_recibo) ? [`Sem recibo por e-mail: ${numero(detalhes.sem_recibo)}.`] : []),
     ...linhaDoPrazo(detalhes.prazo),
   ];
 }
@@ -215,7 +217,8 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
         : [`Prazo: até ${horas} horas da abertura (${limite})`]),
       ...(d.conteudo_oculto === undefined ? [] : [d.conteudo_oculto ? "O conteúdo já saiu do ar." : "Nada saiu do ar sozinho."]),
       ...(d.freio ? [d.freio === "limite" ? "A conta passou do limite de denúncias do dia. Veja a foto e decida." : "A conta tem denúncias de má-fé reconhecidas pela equipe. Veja a foto e decida."] : []),
-      ...(d.sem_conta?.falta_dado ? ["Não deu para saber qual é o conteúdo com o que foi informado."] : []),
+      ...(d.sem_conta?.falta_dado ? ["Não deu para saber qual é o conteúdo com o que foi informado. Se precisar, peça o dado pelo comando."] : []),
+      ...(d.sem_conta?.recibo === false ? ["O recibo por e-mail não saiu para quem avisou."] : []),
       ...(d.separada ? [ROTEIRO_PROPRIO] : []),
       ...(d.aviso_segurado ? ["Quem publicou ainda não foi avisado: olhe o conteúdo e decida, ou libere o aviso."] : []),
       ...(d.mantido_antes
@@ -231,15 +234,40 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   };
 }
 
+// O recibo de quem avisou sem conta. É o mesmo ache o servidor o que achar: depende do motivo escolhido e, se a pessoa disse que há
+// criança ou adolescente, é o recibo desse caso. Nada aqui pode vir do resultado. O texto aprovado mora só aqui.
+const PRAZO_DO_RECIBO: Record<string, string> = {
+  conteudo_intimo:
+    "Conteúdo íntimo publicado sem autorização sai do ar em até 2 horas, contadas do aviso que permita identificá-lo. Em até 24 horas, você recebe por e-mail a decisão ou o pedido do dado que falta.",
+  violencia_mulher:
+    "Quando o aviso permite identificar o conteúdo, ele sai do ar, ou explicamos por que fica, em até 6 horas se a ilegalidade for evidente e em até 24 horas nos demais casos. Se faltar algum dado, pedimos por e-mail em até 24 horas.",
+};
+
+const reciboDePrioridade = (curto: string) => `Recebemos o seu aviso, protocolo ${curto}. Uma pessoa da equipe vai olhar com prioridade. Guarde este número.`;
+
+function reciboSemConta(ocorrenciaId: string, motivo: string, menor: boolean): Mensagem {
+  const curto = protocoloCurto(ocorrenciaId);
+  const corpo = menor ? [reciboDePrioridade(curto)] : [
+    `Recebemos o seu aviso, protocolo ${curto}. Por segurança, este e-mail não diz se o conteúdo foi localizado.`,
+    ...(PRAZO_DO_RECIBO[motivo] ? ["", PRAZO_DO_RECIBO[motivo]] : []),
+    "",
+    "Para saber do caso, mandar o link ou contar outro detalhe que ajude a achar o conteúdo, responda a este e-mail, sem mandar a imagem.",
+    "",
+    "Não contamos a quem publicou quem fez o aviso.",
+    "",
+    "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
+  ];
+  return { assunto: `Recebemos o seu aviso, protocolo ${curto}`, texto: [aberturaDoProtocolo(ocorrenciaId), "", ...corpo, "", ASSINATURA].join("\n") };
+}
+
 // Sem data de resposta: o prazo é de 24 horas ou de 5 dias úteis conforme o motivo e a foto, e o modelo não sabe se há foto.
 export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
   const curto = protocoloCurto(d.ocorrencia_id);
   const horas = horasDoPrazoEmLei(d);
 
-  // Sem conta e sem saber qual é o conteúdo, o e-mail é o que pede o dado (T14), no lugar do recibo.
-  if (d.sem_conta?.falta_dado && !d.separada) return avisoSemIdentificacao(d.ocorrencia_id);
+  if (d.sem_conta) return reciboSemConta(d.ocorrencia_id, d.motivo, d.sem_conta.menor === true);
 
-  // Os textos T11 e o recibo de frila-docs, juridico/textos-da-denuncia-urgente.md. Não há página para acompanhar: pergunta-se respondendo.
+  // Os textos aprovados (T11 e o recibo). Não há página para acompanhar: pergunta-se respondendo.
   if (d.separada || horas !== null) {
     return {
       assunto: `Recebemos o seu aviso, protocolo ${curto}`,
@@ -247,7 +275,7 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
         aberturaDoProtocolo(d.ocorrencia_id),
         "",
         ...(d.separada
-          ? [`Recebemos o seu aviso, protocolo ${curto}. Uma pessoa da equipe vai olhar com prioridade. Guarde este número.`]
+          ? [reciboDePrioridade(curto)]
           : d.resposta_pronta
           ? [
             "Recebemos a sua denúncia. A equipe já tinha analisado este conteúdo, e ele continua no Frila.",
@@ -300,9 +328,7 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
 //
 // Os textos T10, T12, T13, T14 e os de quando não há conteúdo no ar, de frila-docs, juridico/textos-da-denuncia-urgente.md. Quem publicou
 // lê o conteúdo, a regra e como contestar, e nunca que houve denúncia nem o número dela: o protocolo só vai a quem denunciou. A contestação é
-// pela caixa de suporte, que também é o endereço de resposta destes e-mails.
-
-const ONDE_CONTESTAR = "suporte@frilabr.com";
+// respondendo ao próprio e-mail, cujo endereço de resposta é a caixa de suporte.
 
 export interface DadosDaDecisao {
   modelo: string;
@@ -344,13 +370,13 @@ const REGRAS_EM_ANALISE: Record<string, string> = {
 };
 // Nos outros, que só chegam aqui pela foto de perfil, um texto só, sem regra: citar uma poderia ser falso, e revelaria o motivo marcado (J31).
 const MOTIVOS_SEM_REGRA = new Set(["assedio", "discriminacao", "risco_seguranca", "outro"]);
-// Quando uma pessoa escondeu, o texto não diz que foi automático (Jurídico, pedido 83).
+// Quando uma pessoa escondeu, o texto não diz que foi automático.
 const comoEscondeu = (d: DadosDaDecisao) => d.por_pessoa ? "de forma provisória" : "de forma automática e provisória";
 const fotoEmAnalise = (d: DadosDaDecisao) =>
   `Escondemos a sua foto de perfil no Frila, ${comoEscondeu(d)}, enquanto a equipe analisa se ela está de acordo com as Regras da Comunidade. ` +
   "Ainda não há decisão. Em foto, as Regras proíbem, por exemplo, ofensa, discriminação, nudez, conteúdo sexual, violência e imagem de outra pessoa sem autorização: https://frilabr.com/comunidade. " +
   "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
-  `Até lá, uma foto nova também não aparece. Se você discorda, conteste aqui: ${ONDE_CONTESTAR}.`;
+  "Até lá, uma foto nova também não aparece. Se você discorda, conteste respondendo a este e-mail.";
 
 // Recado e motivo de cancelamento quase só uma pessoa leu: dizer o lugar apontaria quem avisou.
 function conteudoPublicado(d: DadosDaDecisao): string | null {
@@ -369,7 +395,7 @@ function conteudoPublicado(d: DadosDaDecisao): string | null {
   }
 }
 
-const CONTESTE = `conteste em até 5 dias úteis: ${ONDE_CONTESTAR}.`;
+const CONTESTE = "conteste em até 5 dias úteis, respondendo a este e-mail.";
 
 // O que fazer quando o conteúdo está em outro site ou aplicativo.
 const FORA_DO_FRILA = [
@@ -384,6 +410,7 @@ const FORA_DO_FRILA = [
 // Nulo quando falta um dado: melhor não enviar do que enviar uma frase quebrada.
 export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
   if (d.modelo.startsWith("ma_fe")) return decisaoSobreMaFe(d);
+  if (d.modelo === "pedido_de_dado") return d.protocolo ? avisoSemIdentificacao(d.protocolo) : null;
   return d.modelo.startsWith("denuncia_") ? decisaoParaQuemDenunciou(d) : avisoParaQuemPublicou(d);
 }
 
@@ -471,7 +498,7 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
         "Um conteúdo seu está em análise no Frila",
         `Escondemos ${conteudo}${noFrila}, ${comoEscondeu(d)}, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${regra}. ` +
           "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
-          `Se você discorda, conteste aqui: ${ONDE_CONTESTAR}.` +
+          "Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas." +
           (d.conteudo === "foto_perfil" ? " Até lá, uma foto nova também não aparece." : ""),
       );
     case "retirado":
@@ -496,16 +523,16 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
   }
 }
 
-// T14: a quem avisou sem que desse para saber qual é o conteúdo. Completa-se respondendo ao próprio e-mail.
+// T14: a quem avisou sem que desse para saber qual é o conteúdo. Só sai quando a equipe manda, e completa-se respondendo ao e-mail.
 export function avisoSemIdentificacao(protocolo: string): Mensagem {
   return {
     assunto: `Falta um dado no seu aviso, protocolo ${protocoloCurto(protocolo)}`,
     texto: [
       aberturaDoProtocolo(protocolo),
       "",
-      `Recebemos o seu aviso, protocolo ${protocoloCurto(protocolo)}, mas ainda não conseguimos saber qual é o conteúdo. ` +
-      "Responda a este e-mail, sem mandar a imagem, dizendo o nome como aparece no Frila, a região ou o link. " +
-      "Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. " +
+      `Recebemos o seu aviso, protocolo ${protocoloCurto(protocolo)}, mas ele ainda não permite identificar o conteúdo. ` +
+      "Responda a este e-mail, sem mandar a imagem, com o link ou mais detalhes: em que parte do Frila você viu, quando e qual é o conteúdo. " +
+      "Assim que ele for identificado, começa a contar o prazo para sair do ar ou para explicarmos a decisão. " +
       "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.",
       "",
       ASSINATURA,

@@ -1,13 +1,13 @@
 -- 1022_aviso_sem_conta_emails.sql
 --
 -- Os e-mails do aviso de quem não tem conta e os prazos de guarda dele (20261225365000).
---   Conta 3: operação da equipe. 11 a 20: profissionais, um por conteúdo, cada um com a sua foto.
+--   Conta 3: operação da equipe. 11 a 22: profissionais, um por conteúdo, cada um com a sua foto.
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1022';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(30);
+select plan(58);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -16,7 +16,7 @@ create function pg_temp.agora(em text) returns void language sql as $$ select se
 select pg_temp.agora('2027-02-11 12:00:00');
 
 create function pg_temp.nome(n int) returns text language sql immutable as
-  $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta'])[n - 10] || ' Sintetico' $$;
+  $$ select (array['Alfa', 'Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrote', 'Golfe', 'Hotel', 'India', 'Julieta', 'Quilo', 'Lima'])[n - 10] || ' Sintetico' $$;
 create temp table aviso (k int primary key, r jsonb);
 create function pg_temp.avisar(k int, alvo int, extra jsonb default '{}', ip text default '189.6.9.9') returns text language plpgsql as $$
 declare r jsonb;
@@ -42,31 +42,37 @@ begin
 exception when sqlstate 'PGRST' then
   return (sqlerrm::jsonb ->> 'code') || ' ' || coalesce(sqlerrm::jsonb ->> 'details', '-');
 end $$;
-create function pg_temp.decidir(k int, decisao text) returns void language plpgsql as $$
+create function pg_temp.decidir(k int, decisao text, outras int[] default '{}', publico boolean default false) returns void language plpgsql as $$
 declare v text; v_regra text := case when decisao = 'retirar' then 'conteudo_intimo' end;
+        v_outras uuid[] := coalesce((select array_agg(pg_temp.oc(o)) from unnest(outras) o), '{}');
 begin
-  v := pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L, %L, null, false, %L)', pg_temp.oc(k), decisao,
-                            'Motivo escrito pela equipe', pg_temp.id(3), '{}', v_regra));
-  perform privado.operacao_decidir_denuncia(pg_temp.oc(k), decisao, 'Motivo escrito pela equipe', pg_temp.id(3), '{}', v::jsonb ->> 'confirmacao',
-                                            false, v_regra);
+  v := pg_temp.tenta(format('select privado.operacao_decidir_denuncia(%L, %L, %L, %L, %L, null, %L, %L)', pg_temp.oc(k), decisao,
+                            'Motivo escrito pela equipe', pg_temp.id(3), v_outras, publico, v_regra));
+  perform privado.operacao_decidir_denuncia(pg_temp.oc(k), decisao, 'Motivo escrito pela equipe', pg_temp.id(3), v_outras, v::jsonb ->> 'confirmacao',
+                                            publico, v_regra);
 end $$;
 
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1022.invalid',
        now(), now(), false, false
-  from unnest(array[3] || array(select generate_series(11, 20))) n;
+  from unnest(array[3] || array(select generate_series(11, 22))) n;
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), 'profissional', case when n = 3 then 'Operadora Sintética' else pg_temp.nome(n) end, 'p' || n || '@t1022.invalid',
        '1990-01-01', '2026-11-13', now()
-  from unnest(array[3] || array(select generate_series(11, 20))) n;
+  from unnest(array[3] || array(select generate_series(11, 22))) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 20) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from generate_series(11, 22) n;
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select pg_temp.id(500 + n), pg_temp.id(n), null, 'profissional', 'foto_perfil', 'perfil/1022-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
-  from generate_series(11, 20) n;
+  from generate_series(11, 22) n;
 update privado.denuncia_urgente_chave set ligada = true;
 select privado.mudar_limite_do_aviso(100, 100, 100, 100, 100, 100, 100, pg_temp.id(3), 'valores de teste');
+-- por endereço, por origem, total por hora
+create function pg_temp.tetos(e int, o int, h int) returns void language sql as $$
+  select privado.mudar_limite_do_recibo(e, o, h, pg_temp.id(3), 'valores de teste')
+$$;
+select pg_temp.tetos(3, 100, 100);
 
 -- ── A. A porta está inteira ───────────────────────────────────────────────────
 select ok(not ('sem_conta' = any (privado.falta_para_ligar_denuncia_urgente())), 'A1: a condição do aviso sem conta está cumprida');
@@ -98,7 +104,7 @@ select pg_temp.avisar(9, 18, '{"conteudo":"nenhum"}');
 select is(pg_temp.dados(9) #>> '{sem_conta,falta_dado}', 'false', 'C3: o que não está no Frila não pede dado');
 select pg_temp.avisar(10, null, '{"parece_menor":"sim"}');
 select is(pg_temp.dados(10) #>> '{sem_conta,falta_dado}', 'false', 'C4: no caso separado vai só o recibo');
-select is(pg_temp.dados(8) ->> 'autor_email', 'a8@aviso.invalid', 'C5: o pedido do dado também vai a quem avisou');
+select is(pg_temp.dados(8) ->> 'autor_email', 'a8@aviso.invalid', 'C5: sem saber o conteúdo, o recibo vai do mesmo jeito');
 
 -- ── D. A decisão sempre chega ─────────────────────────────────────────────────
 select is(pg_temp.dados(4) ->> 'autor_pendente', 'false', 'D1: este ficou sem recibo, pelo teto');
@@ -123,6 +129,88 @@ select is(privado.dados_do_email_da_decisao('conteudo_escondido', (select id fro
 select throws_ok(format('update privado.aviso_sem_conta set email = null where ocorrencia_id = %L', pg_temp.oc(5)), '23514', null,
                  'F1: nome e e-mail só faltam depois de apagados pelo prazo');
 
+-- ── I. Aviso repetido: a decisão anterior não é dita na hora ──────────────────
+select pg_temp.agora('2027-02-13 12:00:00');
+select pg_temp.avisar(30, 22, '{"parece_menor":"nao"}');
+select pg_temp.decidir(30, 'manter', '{}', true);
+select pg_temp.avisar(31, 22, '{"parece_menor":"nao"}');
+select is((pg_temp.dados(31) ->> 'mantido_antes') || ' ' || coalesce(pg_temp.dados(31) ->> 'resposta_pronta', 'sem motivo') || ' ' || (pg_temp.dados(31) ->> 'autor_pendente'),
+          'true sem motivo true', 'I1: a equipe lê que já houve decisão; quem avisou recebe só o recibo');
+select is((pg_temp.dados(31) #>> '{sem_conta,menor}') || ' ' || (pg_temp.dados(10) #>> '{sem_conta,menor}'), 'false true',
+          'I2: o recibo da criança se escolhe pelo que a pessoa respondeu');
+
+-- Mesmo que o caso fique ligado ao que a equipe manteve, o motivo pronto não sai para quem não tem conta.
+update privado.denuncia_detalhe set escondido_id = pg_temp.escondido(30) where ocorrencia_id = pg_temp.oc(31);
+select is((pg_temp.dados(31) ->> 'mantido_antes') || ' ' || coalesce(pg_temp.dados(31) ->> 'resposta_pronta', 'sem motivo') || ' ' ||
+          coalesce(privado.motivo_da_resposta_pronta(pg_temp.oc(31)), 'nada'), 'true sem motivo Motivo escrito pela equipe',
+          'I3: há motivo pronto no banco, e ele não vai');
+
+-- ── J. O pedido do dado, por comando ──────────────────────────────────────────
+select is(pg_temp.tenta(format('select privado.operacao_pedir_dado_do_aviso(%L, %L)', pg_temp.oc(8), pg_temp.id(3))) ~ '"pedido": true', true,
+          'J1: a equipe pede o dado');
+select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' = 'pedido_de_dado' and message ->> 'ocorrencia_id' = pg_temp.oc(8)::text), 1,
+          'J2: o e-mail vai para a fila');
+select is((select resolvido_em from public.ocorrencia where id = pg_temp.oc(8)), null, 'J3: o caso continua aberto');
+select is(privado.dados_do_email_da_decisao('pedido_de_dado', pg_temp.oc(8)) - 'protocolo', '{"modelo":"pedido_de_dado","para":"a8@aviso.invalid"}'::jsonb,
+          'J4: a quem avisou');
+select lives_ok(format('select privado.registrar_email_da_decisao(%L, %L)', 'pedido_de_dado', pg_temp.oc(8)), 'J5: o envio se registra');
+select is(pg_temp.tenta(format('select privado.operacao_pedir_dado_do_aviso(%L, %L)', pg_temp.oc(8), pg_temp.id(11))), 'sem_permissao operador_id',
+          'J6: só a equipe pede');
+select is(pg_temp.tenta(format('select privado.operacao_pedir_dado_do_aviso(%L, %L)', pg_temp.oc(30), pg_temp.id(3))), 'nao_encontrado ocorrencia_id',
+          'J7: caso decidido não pede mais nada');
+
+-- ── K. Os tetos do recibo ─────────────────────────────────────────────────────
+select pg_temp.agora('2027-02-15 12:00:00');
+select is((select count(distinct privado.chave_do_email(e))::int from unnest(array['joana@gmail.com', 'Jo.Ana+um@Gmail.com', ' j o a n a @googlemail.com', 'joana+x@googlemail.com.']) e),
+          1, 'K1: a mesma caixa escrita de outro jeito conta junto');
+select is((select count(distinct privado.chave_do_email(e))::int from unnest(array['jo.ana@outro.invalid', 'joana@outro.invalid', 'JOANA+y@outro.invalid']) e),
+          2, 'K2: fora do Gmail, o ponto distingue');
+select pg_temp.avisar(40, null, '{"email":"joana@gmail.com"}');
+select pg_temp.avisar(41, null, '{"email":"Jo.Ana+um@Gmail.com"}');
+select pg_temp.avisar(42, null, '{"email":"joa.na@googlemail.com"}');
+select pg_temp.avisar(43, null, '{"email":"j.o.a.n.a+dois@gmail.com"}');
+select is(pg_temp.recibos(40, 41, 42, 43), 'true true true false', 'K3: o teto do endereço vale para todas as escritas');
+select is(pg_temp.avisar(44, null, '{}', null), '200', 'K4: sem origem assinada o aviso entra');
+select is((pg_temp.dados(44) ->> 'autor_pendente') || ' ' || (pg_temp.dados(44) #>> '{sem_conta,recibo}'), 'false false',
+          'K5: sem recibo, e a equipe é avisada');
+select pg_temp.agora('2027-02-17 12:00:00');
+select pg_temp.tetos(100, 2, 100);
+select pg_temp.avisar(45, null, '{}', '2804:14c:5:5::1');
+select pg_temp.avisar(46, null, '{}', '2804:14c:5:5:ffff::2');
+select pg_temp.avisar(47, null, '{}', '2804:14c:5:5::3');
+select pg_temp.avisar(48, null, '{}', '189.9.9.1');
+select is(pg_temp.recibos(45, 46, 47, 48), 'true true false true', 'K6: há um teto por origem');
+select pg_temp.agora('2027-02-19 12:00:00');
+select pg_temp.tetos(100, 100, 2);
+select pg_temp.avisar(49, null, '{}', '189.9.9.2');
+select pg_temp.avisar(50, null, '{}', '189.9.9.3');
+select is(pg_temp.avisar(51, null, '{}', '189.9.9.4'), '200', 'K7: passado o teto o aviso entra');
+select is(pg_temp.recibos(49, 50, 51), 'true true false', 'K8: há um teto total por hora');
+delete from privado.alerta_emitido where codigo = 'avisos_sem_conta';
+select privado.vigiar_avisos_sem_conta();
+select ok((select (m.message #>> '{detalhes,sem_recibo}')::int > 0 from pgmq.q_email m where m.message ->> 'codigo' = 'avisos_sem_conta'
+            order by m.msg_id desc limit 1), 'K9: o junto conta quantos ficaram sem recibo');
+select throws_ok('update privado.aviso_sem_conta_limite set recibos_por_hora = -1', '23514', null, 'K10: o teto não é negativo');
+select is(pg_temp.tenta(format('select privado.mudar_limite_do_recibo(1, 1, 1, %L, %L)', pg_temp.id(11), 'x')), 'sem_permissao operador_id',
+          'K11: só a equipe muda o teto');
+
+-- ── L. A decisão de vários avisos do mesmo conteúdo ───────────────────────────
+select pg_temp.agora('2027-02-21 12:00:00');
+select pg_temp.tetos(100, 100, 100);
+select pg_temp.avisar(60, 21, '{"email":"tres@gmail.com","parece_menor":"nao"}');
+select pg_temp.avisar(61, 21, '{"email":"Tr.es+b@gmail.com","parece_menor":"nao"}');
+select pg_temp.avisar(62, 21, '{"email":"outra@aviso.invalid","parece_menor":"nao"}');
+select pg_temp.decidir(60, 'manter', array[61, 62]);
+select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc(60)) ->> 'modelo', 'denuncia_mantido', 'L1: o primeiro leva a decisão');
+select privado.registrar_email_da_decisao('decisao_denuncia', pg_temp.oc(60));
+select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc(61)), '{"ja_enviada": true}'::jsonb,
+          'L2: o mesmo endereço, escrito de outro jeito, não recebe outro no mesmo dia');
+select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc(62)) ->> 'para', 'outra@aviso.invalid', 'L3: outro endereço recebe o dele');
+select pg_temp.agora('2027-02-23 12:00:00');
+select pg_temp.avisar(63, 21, '{"email":"tres@gmail.com","parece_menor":"nao"}');
+select pg_temp.decidir(63, 'manter');
+select is(privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.oc(63)) ->> 'modelo', 'denuncia_mantido', 'L4: em outro dia, sai de novo');
+
 -- ── H. Criança sem alerta próprio entra no junto, contada ─────────────────────
 create function pg_temp.criancas_no_junto() returns int language plpgsql as $$
 begin
@@ -141,32 +229,39 @@ select is((select count(*)::int from privado.alerta_emitido where codigo = 'caso
 select is(pg_temp.criancas_no_junto() - (select n from antes_crianca), 1, 'H3: e o junto a conta à parte');
 
 -- ── G. Os prazos ──────────────────────────────────────────────────────────────
+-- Os casos: 4 decidido; 5 decidido e com ordem de autoridade; 1 e 6 sem decisão; 10 de criança.
+insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+values ('conta', pg_temp.id(15), 'ofício sintético', array['ocorrencia'], pg_temp.id(3));
+create function pg_temp.ip(k int) returns text language sql stable as
+  $$ select case when d.ip is null then 'saiu' else 'ficou' end from privado.denuncia_detalhe d where d.ocorrencia_id = pg_temp.oc(k) $$;
+create function pg_temp.pessoais(k int) returns text language sql stable as $$
+  select case
+           when s.nome is null and s.email is null and s.perfil_nome is null and s.identidade is null and s.apagado_em is not null
+                and o.relato is null then 'saiu'
+           when s.email is not null and s.nome is not null and o.relato is not null then 'ficou'
+           else 'pela metade' end
+    from privado.aviso_sem_conta s join public.ocorrencia o on o.id = s.ocorrencia_id where o.id = pg_temp.oc(k)
+$$;
+
 select pg_temp.agora('2027-08-11 11:00:00');
 select is(privado.expurgar_avisos_sem_conta() ->> 'enderecos', '0', 'G1: antes de 6 meses o endereço fica');
 select pg_temp.agora('2027-08-13 00:00:00');
 select privado.expurgar_avisos_sem_conta();
-select is((select count(*)::int from privado.denuncia_detalhe where ocorrencia_id in (pg_temp.oc(4), pg_temp.oc(5)) and ip is not null), 0,
-          'G2: passados 6 meses, o endereço sai');
-select is((select d.ip is not null from privado.denuncia_detalhe d where d.ocorrencia_id = pg_temp.oc(1)), true,
-          'G3: o do caso que ainda se apura fica');
-select is((select count(*)::int from privado.aviso_sem_conta where email like '%@aviso.invalid' and nome is not null) > 0, true,
-          'G4: e o nome e o e-mail ficam, à espera da decisão e dos 12 meses');
+select is(pg_temp.ip(4), 'saiu', 'G2: passados 6 meses, o endereço sai');
+select is(pg_temp.ip(1) || ' ' || pg_temp.ip(6), 'saiu saiu', 'G3: sai também no caso sem decisão');
+select is(pg_temp.ip(5), 'ficou', 'G4: com ordem de autoridade, fica');
+select is(pg_temp.ip(10), 'ficou', 'G5: no caso de criança ou adolescente, fica');
+select is(pg_temp.pessoais(4) || ' ' || pg_temp.pessoais(1), 'ficou ficou', 'G6: nome, e-mail e relato esperam os 12 meses');
+
 select pg_temp.agora('2028-02-20 00:00:00');
--- Uma ordem de autoridade segura o caso 5: ele espera.
-insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
-values ('conta', pg_temp.id(15), 'ofício sintético', array['ocorrencia'], pg_temp.id(3));
 select privado.expurgar_avisos_sem_conta();
-select is((select s.nome is null and s.email is null and s.perfil_nome is null and s.identidade is null and s.apagado_em is not null
-              and o.relato is null
-             from privado.aviso_sem_conta s join public.ocorrencia o on o.id = s.ocorrencia_id where o.id = pg_temp.oc(4)), true,
-          'G5: 12 meses depois da decisão, nome, e-mail e relato saem');
-select is((select s.email from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(5)), 'a5@aviso.invalid',
-          'G6: o que uma ordem de autoridade segura, fica');
-select is((select s.email from privado.aviso_sem_conta s where s.ocorrencia_id = pg_temp.oc(6)), 'mesma@aviso.invalid',
-          'G7: sem decisão, o prazo nem começa');
+select is(pg_temp.pessoais(4), 'saiu', 'G7: 12 meses depois da decisão, nome, e-mail e relato saem');
+select is(pg_temp.pessoais(6), 'saiu', 'G8: sem decisão, saem 12 meses depois da chegada');
+select is(pg_temp.pessoais(5), 'ficou', 'G9: com ordem de autoridade, ficam');
+select is(pg_temp.pessoais(10), 'ficou', 'G10: no caso de criança ou adolescente, ficam');
 select ok((select privado.executar_retencao_diaria()) is not null and exists (
             select 1 from pg_proc p where p.oid = 'privado.executar_retencao_diaria()'::regprocedure
-               and p.prosrc like '%expurgar_avisos_sem_conta%'), 'G8: entra na rotina diária de retenção');
+               and p.prosrc like '%expurgar_avisos_sem_conta%'), 'G11: entra na rotina diária de retenção');
 
 select * from finish();
 rollback;

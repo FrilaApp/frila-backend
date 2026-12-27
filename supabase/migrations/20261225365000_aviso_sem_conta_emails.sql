@@ -1,11 +1,14 @@
 -- Aviso de quem não tem conta: os e-mails a quem avisou e os prazos de guarda. Com esta parte, a porta está inteira, e a condição
 -- `sem_conta` passa a cumprida.
 --
---   * Quem avisou recebe o recibo, ou o pedido do dado que falta, com um teto diário (24 horas corridas) por endereço de e-mail. A
---     DECISÃO de uma pessoa sempre sai.
+--   * O primeiro e-mail a quem avisou é um recibo igual para todos: depende do motivo escolhido, nunca do que o servidor achou. O
+--     pedido do dado que falta só sai quando a equipe manda (privado.operacao_pedir_dado_do_aviso), sem fechar o caso.
+--   * O recibo tem teto por endereço de e-mail (normalizado), por origem e no total por hora, gravado na operação
+--     (privado.mudar_limite_do_recibo). Sem a origem assinada ele não sai. O aviso entra sempre, e a equipe é avisada.
+--   * A DECISÃO de uma pessoa sempre sai, no máximo uma por endereço, conteúdo e dia.
 --   * A quem publicou nunca vai o protocolo, e quando quem escondeu foi uma pessoa o e-mail não diz "automática".
---   * O endereço de origem sai em 6 meses; nome, e-mail e relato, 12 meses depois da decisão. Prazo que a lei ou uma autoridade
---     segurar espera (privado.o_que_prende_a_ocorrencia). Entra na rotina diária de retenção.
+--   * O endereço de origem sai em 6 meses; nome, e-mail e relato, 12 meses depois da decisão, ou da chegada quando ninguém decidiu.
+--     Só esperam a ordem de autoridade e a guarda do caso de criança ou adolescente. Entra na rotina diária de retenção.
 
 select set_config('lock_timeout', '2s', true);
 
@@ -17,10 +20,118 @@ alter table privado.aviso_sem_conta
   add column recibo boolean not null default false,
   add column apagado_em timestamptz,
   add constraint aviso_sem_conta_pessoais check (apagado_em is not null or (nome is not null and email is not null));
-comment on column privado.aviso_sem_conta.recibo is 'Se o recibo, ou o pedido de dado, vai por e-mail: cabe no teto diário do endereço.';
+comment on column privado.aviso_sem_conta.recibo is 'Se o recibo vai por e-mail: há origem assinada e cabe nos tetos.';
 comment on column privado.aviso_sem_conta.apagado_em is 'Quando o prazo apagou nome, e-mail, o que foi escrito sobre o perfil e o relato.';
 
+-- ── 1b. O recibo: a chave do endereço, os tetos e quando cabe ──────────────────
+alter table privado.aviso_sem_conta
+  add column dado_pedido_em  timestamptz,
+  add column dado_pedido_por uuid references public.usuario (id);
+alter table privado.aviso_sem_conta_limite
+  add column recibos_por_endereco integer,
+  add column recibos_por_origem   integer,
+  add column recibos_por_hora     integer,
+  add constraint aviso_limite_recibos check (recibos_por_endereco >= 0 and recibos_por_origem >= 0 and recibos_por_hora >= 0);
+
+create function privado.mudar_limite_do_recibo(p_por_endereco integer, p_por_origem integer, p_por_hora integer, p_operador uuid, p_motivo text)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_linha privado.aviso_sem_conta_limite%rowtype;
+begin
+  perform privado.operacao_exigir_operador(p_operador, null);
+  if not exists (select 1 from privado.conta_equipe c where c.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  if nullif(btrim(p_motivo), '') is null then
+    perform public.erro(422, 'campo_obrigatorio', 'motivo');
+  end if;
+  update privado.aviso_sem_conta_limite
+     set recibos_por_endereco = p_por_endereco, recibos_por_origem = p_por_origem, recibos_por_hora = p_por_hora,
+         operador_id = p_operador, motivo = btrim(p_motivo), mudado_em = privado.agora()
+   returning * into v_linha;
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'limite');
+  end if;
+  insert into privado.aviso_sem_conta_limite_historico (valores) values (to_jsonb(v_linha) - 'unica');
+end $$;
+revoke execute on function privado.mudar_limite_do_recibo(integer, integer, integer, uuid, text) from public, anon, authenticated;
+grant  execute on function privado.mudar_limite_do_recibo(integer, integer, integer, uuid, text) to service_role;
+
+-- A mesma caixa de correio escrita de outro jeito: maiúsculas, espaços, "+etiqueta" e, no Gmail, os pontos. Só para contar; o
+-- e-mail vai ao endereço como foi escrito.
+create function privado.chave_do_email(p_email text)
+returns text language sql immutable set search_path to '' as $$
+  select case when c.dominio in ('gmail.com', 'googlemail.com')
+              then replace(split_part(c.antes, '+', 1), '.', '') || '@gmail.com'
+              else split_part(c.antes, '+', 1) || '@' || c.dominio end
+    from (select split_part(v.e, '@', 1) as antes, rtrim(split_part(v.e, '@', 2), '.') as dominio
+            from (select lower(regexp_replace(p_email, '\s', '', 'g')) as e) v) c
+$$;
+revoke execute on function privado.chave_do_email(text) from public, anon, authenticated;
+
+-- O recibo deste aviso cabe? Só olha a origem e quantos recibos já saíram: nunca o que o servidor achou. Quem chama segura a fila.
+create function privado.cabe_o_recibo(p_ocorrencia uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select d.ip is not null
+     and (select count(*) from privado.aviso_sem_conta x
+           where x.recibo and x.criado_em > privado.agora() - interval '24 hours'
+             and privado.chave_do_email(x.email) = privado.chave_do_email(s.email)) < coalesce(l.recibos_por_endereco, 3)
+     and (select count(*) from privado.aviso_sem_conta x join privado.denuncia_detalhe y on y.ocorrencia_id = x.ocorrencia_id
+           where x.recibo and x.criado_em > privado.agora() - interval '24 hours'
+             and privado.rede_de_origem(y.ip) = privado.rede_de_origem(d.ip)) < coalesce(l.recibos_por_origem, 5)
+     and (select count(*) from privado.aviso_sem_conta x
+           where x.recibo and x.criado_em > privado.agora() - interval '1 hour') < coalesce(l.recibos_por_hora, 30)
+    from privado.aviso_sem_conta s
+    join privado.denuncia_detalhe d on d.ocorrencia_id = s.ocorrencia_id
+    left join privado.aviso_sem_conta_limite l on true
+   where s.ocorrencia_id = p_ocorrencia
+$$;
+revoke execute on function privado.cabe_o_recibo(uuid) from public, anon, authenticated;
+
+-- A equipe pede o dado que falta: o e-mail sai pela fila, e o caso continua aberto, com o mesmo prazo.
+create function privado.operacao_pedir_dado_do_aviso(ocorrencia_id uuid, operador_id uuid)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_id uuid := ocorrencia_id;
+  v_op uuid := operador_id;
+begin
+  perform privado.exigir_equipe_sem_relacao(v_op, v_id);
+  update privado.aviso_sem_conta s set dado_pedido_em = privado.agora(), dado_pedido_por = v_op
+   where s.ocorrencia_id = v_id and s.email is not null
+     and exists (select 1 from public.ocorrencia o where o.id = v_id and o.resolvido_em is null);
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
+  end if;
+  update privado.denuncia_detalhe d set informacao_pedida_em = coalesce(d.informacao_pedida_em, privado.agora())
+   where d.ocorrencia_id = v_id;
+  perform pgmq.send('email', jsonb_build_object('tipo', 'pedido_de_dado', 'ocorrencia_id', v_id));
+  return jsonb_build_object('ocorrencia_id', v_id, 'pedido', true);
+end $$;
+revoke execute on function privado.operacao_pedir_dado_do_aviso(uuid, uuid) from public, anon, authenticated;
+grant  execute on function privado.operacao_pedir_dado_do_aviso(uuid, uuid) to service_role;
+
+-- O envio do pedido do dado não marca nada além do que o comando já marcou.
+do $troca$
+declare
+  v_def text := pg_get_functiondef('privado.registrar_email_da_decisao(text,uuid)'::regprocedure);
+  c_antes constant text := E'    when ''ma_fe'' then';
+begin
+  if strpos(v_def, c_antes) = 0 then
+    raise exception 'registrar_email_da_decisao não está como se esperava';
+  end if;
+  execute replace(v_def, c_antes, E'    when ''pedido_de_dado'' then null;\n' || c_antes);
+end $troca$;
+
 -- ── 2. Os prazos de guarda ────────────────────────────────────────────────────
+
+-- O que faz os prazos de quem avisou esperarem: só a ordem de autoridade e a guarda do caso de criança ou adolescente. Uma apuração,
+-- ou a falta de decisão, segura o resto do caso, e não isto. `o_que_prende_a_ocorrencia` responde `ordem` antes de `apuracao`, e
+-- `sem_guarda` quando não há como saber: aí espera.
+create function privado.aviso_sem_conta_guardado(p_ocorrencia uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select coalesce(privado.o_que_prende_a_ocorrencia(p_ocorrencia) in ('ordem', 'sem_guarda'), false) or privado.denuncia_separada(p_ocorrencia)
+$$;
+revoke execute on function privado.aviso_sem_conta_guardado(uuid) from public, anon, authenticated;
 
 create function privado.expurgar_avisos_sem_conta(p_limite integer default 500)
 returns jsonb language plpgsql security definer set search_path to '' as $$
@@ -37,16 +148,16 @@ begin
        join privado.denuncia_detalhe x on x.ocorrencia_id = o.id
       where o.tipo = 'denuncia' and o.autor_id is null and x.ip is not null
         and o.criada_em <= privado.agora() - interval '6 months'
-        and privado.o_que_prende_a_ocorrencia(o.id) is null
+        and not privado.aviso_sem_conta_guardado(o.id)
       limit v_limite);
   get diagnostics v_ips = row_count;
 
   for r in
     select o.id from public.ocorrencia o
       join privado.aviso_sem_conta s on s.ocorrencia_id = o.id
-     where s.apagado_em is null and o.resolvido_em <= privado.agora() - interval '12 months'
-       and privado.o_que_prende_a_ocorrencia(o.id) is null
-     order by o.resolvido_em
+     where s.apagado_em is null and coalesce(o.resolvido_em, o.criada_em) <= privado.agora() - interval '12 months'
+       and not privado.aviso_sem_conta_guardado(o.id)
+     order by coalesce(o.resolvido_em, o.criada_em)
      limit v_limite
   loop
     update privado.aviso_sem_conta s
@@ -63,7 +174,7 @@ begin
   return jsonb_build_object('enderecos', v_ips, 'avisos', v_dados);
 end $$;
 comment on function privado.expurgar_avisos_sem_conta(integer) is
-  'Apaga o endereço de origem em 6 meses e o que identifica quem avisou sem conta 12 meses depois da decisão. O que uma ordem ou apuração segura, espera.';
+  'Apaga o endereço de origem em 6 meses e o que identifica quem avisou sem conta 12 meses depois da decisão, ou da chegada sem decisão. Só a ordem de autoridade e a guarda de criança ou adolescente seguram.';
 revoke execute on function privado.expurgar_avisos_sem_conta(integer) from public, anon, authenticated;
 grant  execute on function privado.expurgar_avisos_sem_conta(integer) to service_role;
 
@@ -213,15 +324,16 @@ declare
   v_no_ar  integer;
   v_delas  integer;
   v_criancas integer;
+  v_sem_recibo integer;
   v_novos  integer;
   v_ate    timestamptz;
 begin
   select count(*), count(*) filter (where c.no_ar), count(*) filter (where c.no_ar and c.vitima),
-         count(*) filter (where v_ultimo is null or c.criada_em > v_ultimo), min(c.ate), count(*) filter (where c.crianca)
-    into v_total, v_no_ar, v_delas, v_novos, v_ate, v_criancas
+         count(*) filter (where v_ultimo is null or c.criada_em > v_ultimo), min(c.ate), count(*) filter (where c.crianca), count(*) filter (where not c.recibo)
+    into v_total, v_no_ar, v_delas, v_novos, v_ate, v_criancas, v_sem_recibo
     from (select o.criada_em, privado.denuncia_decidir_ate(o.id) as ate, privado.aviso_no_ar(o.id) as no_ar,
                  s.juntado, coalesce(d.papel in ('vitima', 'representante'), false) as vitima, privado.denuncia_espera_decisao(o.id) as escondido,
-                 d.separada_em is not null as crianca
+                 d.separada_em is not null as crianca, s.recibo
             from public.ocorrencia o
             join privado.aviso_sem_conta s on s.ocorrencia_id = o.id
             join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
@@ -231,7 +343,7 @@ begin
     return 0;
   end if;
   return case when privado.emitir_alerta('avisos_sem_conta', jsonb_build_object(
-                     'valor', v_total, 'no_ar', v_no_ar, 'vitimas', v_delas, 'criancas', v_criancas,
+                     'valor', v_total, 'no_ar', v_no_ar, 'vitimas', v_delas, 'criancas', v_criancas, 'sem_recibo', v_sem_recibo,
                      'prazo', to_char(v_ate at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'))) then 1 else 0 end;
 end $$;
 
@@ -270,7 +382,6 @@ declare
   v_estab     uuid;
   v_vaga      uuid;
   v_esconde   boolean;
-  v_fez       text;
   v_hoje      bigint;
   v_id        uuid;
   v_ident     text;
@@ -399,7 +510,7 @@ begin
     if v_presa then
       update privado.denuncia_detalhe d set automatico = 'falhou' where d.ocorrencia_id = v_id;
     else
-      v_fez := privado.esconder_pelo_aviso(v_id);
+      perform privado.esconder_pelo_aviso(v_id);
     end if;
   end if;
 
@@ -429,16 +540,12 @@ begin
     end if;
   end if;
 
-  -- O recibo, ou o pedido de dado, só sai por e-mail dentro do teto diário do endereço. Um por vez no mesmo endereço, e no fim,
-  -- para a fila não segurar ninguém.
+  -- O recibo só sai por e-mail com origem assinada e dentro dos tetos. Um por vez, e no fim, para a fila não segurar ninguém.
   -- Se a fila demorar, este aviso não disputa o último recibo: o recibo na tela é o mesmo.
   begin
     perform set_config('lock_timeout', '2s', true);
-    perform pg_advisory_xact_lock(hashtextextended('aviso sem conta: recibo ' || lower(v_email), 0));
-    update privado.aviso_sem_conta s
-       set recibo = (select count(*) from privado.aviso_sem_conta x
-                      where lower(x.email) = lower(v_email) and x.recibo and x.criado_em > privado.agora() - interval '24 hours') < 3
-     where s.ocorrencia_id = v_id;
+    perform pg_advisory_xact_lock(hashtextextended('aviso sem conta: recibo', 0));
+    update privado.aviso_sem_conta s set recibo = privado.cabe_o_recibo(v_id) where s.ocorrencia_id = v_id;
   exception when lock_not_available then
     raise warning 'aviso sem conta: recibo sem a fila';
   end;
@@ -514,18 +621,26 @@ begin
             then jsonb_build_object('mantido_antes', true, 'resposta_pronta', privado.motivo_da_resposta_pronta(v_o.id)) else '{}'::jsonb end
     -- A vaga, ou onde procurá-la: só quando o denunciado é a casa. Contra um profissional, a casa da vaga é quem denunciou.
     || coalesce(privado.vaga_da_denuncia(v_o.id), '{}'::jsonb)
-    -- Quem avisou sem conta: o endereço é o do aviso, dentro do teto, e o texto diz se falta saber qual é o conteúdo.
+    -- Quem avisou sem conta: o endereço é o do aviso, e o recibo não leva nada do que o servidor achou.
     || coalesce((
          select jsonb_build_object(
                   'autor_pendente', s.recibo and s.email is not null and v_o.email_autor_em is null,
                   'autor_email', s.email,
+                  -- A decisão anterior não é dita na hora a quem não tem conta: a equipe lê o caso como ainda sem resposta.
+                  'resposta_pronta', null,
                   'sem_conta', jsonb_build_object(
+                     'menor', x.parece_menor is not distinct from 'sim',
+                     'recibo', s.recibo,
                      'falta_dado', s.conteudo <> 'nenhum' and x.parece_menor is distinct from 'sim'
                                    and (s.achados <> 1 or s.conteudo in ('recado_chamada', 'motivo_cancelamento', 'nao_sei')
                                         or (s.conteudo = 'texto_vaga' and x.vaga_id is null))))
            from privado.aviso_sem_conta s
            join privado.denuncia_detalhe x on x.ocorrencia_id = s.ocorrencia_id
-          where s.ocorrencia_id = v_o.id), '{}'::jsonb);
+          where s.ocorrencia_id = v_o.id), '{}'::jsonb)
+    -- A equipe lê que já houve decisão de manter, mesmo quando o aviso repetido não chegou a esconder nada: pela identidade.
+    || case when exists (select 1 from privado.aviso_sem_conta s join privado.conteudo_escondido k on k.identidade = s.identidade
+                          where s.ocorrencia_id = v_o.id and v_o.resolvido_em is null and k.decisao = 'manter' and k.voltou)
+            then '{"mantido_antes": true}'::jsonb else '{}'::jsonb end;
 end $function$;
 
 -- A decisão vai também a quem não tem conta.
@@ -544,6 +659,11 @@ begin
   if p_tipo = 'ma_fe' then
     return privado.dados_do_email_da_ma_fe(p_id);
   end if;
+  if p_tipo = 'pedido_de_dado' then
+    return (select jsonb_build_object('modelo', 'pedido_de_dado', 'para', s.email, 'protocolo', p_id)
+              from privado.aviso_sem_conta s join public.ocorrencia o on o.id = s.ocorrencia_id
+             where s.ocorrencia_id = p_id and s.email is not null and o.resolvido_em is null);
+  end if;
   if p_tipo = 'decisao_denuncia' then
     select * into v_d from privado.denuncia_detalhe d where d.ocorrencia_id = p_id;
     select * into v_e from privado.conteudo_escondido e where e.id = v_d.escondido_id;
@@ -555,6 +675,17 @@ begin
     end if;
     if v_email is null or v_d.email_decisao_em is not null or privado.denuncia_separada(p_id) then
       return null;
+    end if;
+    -- Vários avisos do mesmo conteúdo, do mesmo endereço, decididos juntos: um e-mail só por dia.
+    if exists (select 1 from privado.aviso_sem_conta eu
+                 join privado.aviso_sem_conta s on s.identidade = eu.identidade and s.ocorrencia_id <> eu.ocorrencia_id
+                  and privado.chave_do_email(s.email) = privado.chave_do_email(eu.email)
+                 join privado.denuncia_detalhe x on x.ocorrencia_id = s.ocorrencia_id
+                 left join privado.conteudo_escondido k on k.id = x.escondido_id
+                where eu.ocorrencia_id = p_id
+                  and (x.email_decisao_em at time zone 'America/Sao_Paulo')::date = (privado.agora() at time zone 'America/Sao_Paulo')::date
+                  and (k.decisao, k.voltou, x.fora_do_frila_em is null) is not distinct from (v_e.decisao, v_e.voltou, v_d.fora_do_frila_em is null)) then
+      return jsonb_build_object('ja_enviada', true);
     end if;
     if v_d.fora_do_frila_em is not null then
       return jsonb_build_object('modelo', 'denuncia_fora', 'para', v_email, 'protocolo', p_id);

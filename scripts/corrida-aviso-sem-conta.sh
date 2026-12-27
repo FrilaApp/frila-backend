@@ -9,7 +9,7 @@
 # 4. Dois avisos no último alerta próprio da hora, com a chave desligada, o primeiro demorando mais do que o segundo espera pela fila:
 #    o segundo entra e vai no junto, sem disputar o lugar.
 # 5. O texto do perfil trocado enquanto o aviso dele espera: o automático não esconde o texto novo, e há alerta.
-# 6. Dois avisos do mesmo endereço de e-mail no último recibo do dia, o primeiro demorando mais do que o segundo espera: um recibo só.
+# 6. Recibos ao mesmo tempo no último lugar do teto do endereço (escrito de dois jeitos) e do total por hora: passa um só.
 # 7. Aviso de criança que perde a fila dos alertas: vai no junto, contado como de criança.
 #
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
@@ -226,25 +226,41 @@ wait "$trava"
 [ "$(psql -c "select apresentacao from public.profissional where usuario_id = '$(id "$troca")'" </dev/null)" = "Texto sintético de depois" ] ||
   falhou "texto trocado: o texto novo saiu do ar sozinho"
 
-# Dois recibos já saíram para este endereço; sobra um, e dois avisos chegam juntos.
+# Recibos: com origem assinada, o teto do endereço em três e folga na origem e na hora.
+psql -c "select privado.mudar_limite_do_recibo(3, 100000, 100000, '$(id 1)', 'corrida local $RUN')" >/dev/null </dev/null || falhou "recibo: não gravei os tetos"
+# $1 = e-mail (antes do @), $2 = endereço de origem, $3 = segundos segurando a transação
 recibo() {
   psql >/dev/null <<SQL
 begin;
-select privado.notificar_conteudo(jsonb_build_object('nome', 'Quiteria Avisante', 'email', 'corrida-$RUN-recibo@aviso.invalid',
+select privado.notificar_conteudo(jsonb_build_object('nome', 'Quiteria Avisante', 'email', 'corrida-$RUN-$1@aviso.invalid',
   'papel', 'outra_pessoa', 'motivo', 'conteudo_intimo', 'conteudo', 'nao_sei', 'relato', 'Relato sintético da corrida',
-  'chave', gen_random_uuid()));
-select pg_sleep($1);
+  'chave', gen_random_uuid()), '$2');
+select pg_sleep($3);
 commit;
 SQL
 }
-for _ in 1 2; do recibo 0 || falhou "recibo: os primeiros avisos deram erro"; done
-recibo 3 & primeiro=$!
+# Dois recibos já saíram para este endereço; sobra um, e dois avisos chegam juntos, um deles com o endereço escrito de outro jeito.
+for _ in 1 2; do recibo recibo 189.251.9.1 0 || falhou "recibo: os primeiros avisos deram erro"; done
+recibo recibo 189.251.9.2 3 & primeiro=$!
 sleep 0.5
-recibo 0 || falhou "recibo: o segundo aviso deu erro"
+recibo recibo+outra 189.251.9.3 0 || falhou "recibo: o segundo aviso deu erro"
 wait "$primeiro" || falhou "recibo: o primeiro aviso deu erro"
 recibos=$(psql -c "select count(*) filter (where recibo) || ' de ' || count(*) from privado.aviso_sem_conta
-                    where email = 'corrida-$RUN-recibo@aviso.invalid'" </dev/null)
-[ "$recibos" = "3 de 4" ] || falhou "recibo: esperava 3 de 4, veio '$recibos'"
+                    where email like 'corrida-$RUN-recibo%@aviso.invalid'" </dev/null)
+[ "$recibos" = "3 de 4" ] || falhou "recibo por endereço: esperava 3 de 4, veio '$recibos'"
+
+# Cabe um recibo a mais na hora, e chegam dois de endereços e origens diferentes.
+psql >/dev/null <<SQL
+update privado.aviso_sem_conta_limite set recibos_por_hora = 1 +
+  (select count(*) from privado.aviso_sem_conta s where s.recibo and s.criado_em > privado.agora() - interval '1 hour');
+SQL
+recibo hora-um 189.251.10.1 1.5 & primeiro=$!
+sleep 0.5
+recibo hora-dois 189.251.10.2 0 || falhou "recibo por hora: o segundo aviso deu erro"
+wait "$primeiro" || falhou "recibo por hora: o primeiro aviso deu erro"
+recibos=$(psql -c "select count(*) filter (where recibo) || ' de ' || count(*) from privado.aviso_sem_conta
+                    where email like 'corrida-$RUN-hora-%@aviso.invalid'" </dev/null)
+[ "$recibos" = "1 de 2" ] || falhou "recibo por hora: esperava 1 de 2, veio '$recibos'"
 
 segurar "select pg_advisory_xact_lock(hashtextextended('aviso sem conta: alerta', 0));" 3 & trava=$!
 sleep 0.3
@@ -271,7 +287,7 @@ SQL
 [ "$criancas" != "sem" ] && [ "$criancas" -ge 1 ] || falhou "criança sem fila: o junto não a conta como de criança ('$criancas')"
 
 if [ "$falha" -eq 0 ]; then
-  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa do teto"
+  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa dos tetos"
 else
   exit 1
 fi
