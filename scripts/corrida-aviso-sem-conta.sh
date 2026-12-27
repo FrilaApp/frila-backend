@@ -9,6 +9,8 @@
 # 4. Dois avisos no último alerta próprio da hora, com a chave desligada, o primeiro demorando mais do que o segundo espera pela fila:
 #    o segundo entra e vai no junto, sem disputar o lugar.
 # 5. O texto do perfil trocado enquanto o aviso dele espera: o automático não esconde o texto novo, e há alerta.
+# 6. Dois avisos do mesmo endereço de e-mail no último recibo do dia, o primeiro demorando mais do que o segundo espera: um recibo só.
+# 7. Aviso de criança que perde a fila dos alertas: vai no junto, contado como de criança.
 #
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
 #
@@ -224,8 +226,52 @@ wait "$trava"
 [ "$(psql -c "select apresentacao from public.profissional where usuario_id = '$(id "$troca")'" </dev/null)" = "Texto sintético de depois" ] ||
   falhou "texto trocado: o texto novo saiu do ar sozinho"
 
+# Dois recibos já saíram para este endereço; sobra um, e dois avisos chegam juntos.
+recibo() {
+  psql >/dev/null <<SQL
+begin;
+select privado.notificar_conteudo(jsonb_build_object('nome', 'Quiteria Avisante', 'email', 'corrida-$RUN-recibo@aviso.invalid',
+  'papel', 'outra_pessoa', 'motivo', 'conteudo_intimo', 'conteudo', 'nao_sei', 'relato', 'Relato sintético da corrida',
+  'chave', gen_random_uuid()));
+select pg_sleep($1);
+commit;
+SQL
+}
+for _ in 1 2; do recibo 0 || falhou "recibo: os primeiros avisos deram erro"; done
+recibo 3 & primeiro=$!
+sleep 0.5
+recibo 0 || falhou "recibo: o segundo aviso deu erro"
+wait "$primeiro" || falhou "recibo: o primeiro aviso deu erro"
+recibos=$(psql -c "select count(*) filter (where recibo) || ' de ' || count(*) from privado.aviso_sem_conta
+                    where email = 'corrida-$RUN-recibo@aviso.invalid'" </dev/null)
+[ "$recibos" = "3 de 4" ] || falhou "recibo: esperava 3 de 4, veio '$recibos'"
+
+segurar "select pg_advisory_xact_lock(hashtextextended('aviso sem conta: alerta', 0));" 3 & trava=$!
+sleep 0.3
+psql >/dev/null <<SQL || falhou "criança sem fila: o aviso se perdeu"
+select privado.notificar_conteudo(jsonb_build_object('nome', 'Quiteria Avisante', 'email', 'corrida-$RUN-crianca@aviso.invalid',
+  'papel', 'outra_pessoa', 'motivo', 'conteudo_intimo', 'conteudo', 'nao_sei', 'relato', 'Relato sintético da corrida',
+  'parece_menor', 'sim', 'chave', gen_random_uuid()), '189.251.7.7');
+SQL
+wait "$trava"
+[ "$(psql -c "select juntado from privado.aviso_sem_conta where email = 'corrida-$RUN-crianca@aviso.invalid'" </dev/null)" = "t" ] ||
+  falhou "criança sem fila: esperava o aviso no junto"
+# O junto é calculado numa transação desfeita: não deixa alerta nem e-mail.
+criancas=$(psql <<SQL
+begin;
+delete from privado.alerta_emitido where codigo = 'avisos_sem_conta';
+\o /dev/null
+select privado.vigiar_avisos_sem_conta();
+\o
+select coalesce((select message #>> '{detalhes,criancas}' from pgmq.q_email
+                  where message ->> 'codigo' = 'avisos_sem_conta' order by msg_id desc limit 1), 'sem');
+rollback;
+SQL
+)
+[ "$criancas" != "sem" ] && [ "$criancas" -ge 1 ] || falhou "criança sem fila: o junto não a conta como de criança ('$criancas')"
+
 if [ "$falha" -eq 0 ]; then
-  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai"
+  echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa do teto"
 else
   exit 1
 fi

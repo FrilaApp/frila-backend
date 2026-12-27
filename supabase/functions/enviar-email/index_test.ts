@@ -878,7 +878,7 @@ Deno.test("denúncia com prazo em lei: categoria, horas certas e o que saiu do a
         (c.oculto
           ? "O conteúdo já saiu do ar, e uma pessoa da equipe decide em até 24 horas."
           : `A equipe já foi avisada e responde em até ${c.horas} horas.`) +
-        " Não contamos a quem publicou quem fez a denúncia.",
+        " Não contamos a quem publicou quem fez a denúncia. Para saber do caso, responda a este e-mail, sem mandar a imagem.",
     );
     assertStringIncludes(autor.texto, "Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.");
     for (const m of [equipe, autor]) {
@@ -2261,7 +2261,7 @@ Deno.test("aviso social descarta erros brutos no relatório, na sonda e nos logs
 
 const ESCONDIDO = "7a2a1b9c-1111-4000-8000-000000000009";
 const FIM = "\n\nEquipe Frila\nfrilabr.com";
-const REGRA_INTIMO = "proíbem nudez, conteúdo sexual e imagem de outra pessoa sem autorização";
+const REGRA_INTIMO = "proíbem publicar nudez, conteúdo sexual e imagem de outra pessoa sem autorização";
 const REGRA_VIOLENCIA = "proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa";
 
 Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => {
@@ -2285,7 +2285,7 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
     [
       { modelo: "retirado", para, conteudo: "foto_perfil", regra: "conteudo_intimo", motivo },
       DECISAO,
-      `A equipe analisou e retirou do ar a sua foto de perfil. Motivo: ${motivo}. Regra: ${REGRA_INTIMO}. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
+      `A equipe analisou e retirou do ar a sua foto de perfil. Motivo: ${motivo}. Pelas Regras da Comunidade, é proibido publicar nudez, conteúdo sexual e imagem de outra pessoa sem autorização. Se você discorda, conteste em até 5 dias úteis: suporte@frilabr.com.`,
     ],
     [
       { modelo: "voltou", para, conteudo: "texto_perfil", regra: "violencia_mulher" },
@@ -2337,10 +2337,10 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
     assertEquals(decisaoSobreConteudo(d), { assunto, texto: `${abertura}\n\n${corpo}${FIM}` }, d.modelo);
   }
 
-  assertEquals(avisoSemIdentificacao(OCORRENCIA, "frilabr.com/exemplo"), {
+  assertEquals(avisoSemIdentificacao(OCORRENCIA), {
     assunto: "Falta um dado no seu aviso, protocolo 3F2A1B9C",
     texto:
-      `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C, mas ainda não conseguimos saber qual é o conteúdo. Diga o nome como aparece no Frila, a região ou o link em frilabr.com/exemplo. Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`,
+      `${ABERTURA_PROTOCOLO}\n\nRecebemos o seu aviso, protocolo 3F2A1B9C, mas ainda não conseguimos saber qual é o conteúdo. Responda a este e-mail, sem mandar a imagem, dizendo o nome como aparece no Frila, a região ou o link. Assim que o conteúdo for identificado, começa a contar o prazo para ele sair do ar ou para explicarmos a decisão. Em perigo, ligue 190. Para violência contra a mulher, ligue 180, a qualquer hora.${FIM}`,
   });
 });
 
@@ -2494,7 +2494,7 @@ Deno.test("decisão: a função diz ao banco que sabe mandar, e segue se o banco
 Deno.test("retirada: a regra é um item das Regras da Comunidade, e o banco aceita os mesmos", () => {
   for (const [regra, frase] of Object.entries(REGRAS_DA_COMUNIDADE)) {
     const m = decisaoSobreConteudo({ modelo: "retirado", para: "x@frila.test", conteudo: "foto_perfil", regra, motivo: "A foto mostra o salão" })!;
-    assertStringIncludes(m.texto, `Motivo: A foto mostra o salão. Regra: ${frase}. Se você discorda`);
+    assertStringIncludes(m.texto, `Motivo: A foto mostra o salão. Pelas Regras da Comunidade, é proibido ${frase.replace("proíbem ", "")}. Se você discorda`);
   }
   // O item das Regras publicadas em frilabr.com/comunidade, seção 1: "Publicar [...] qualquer conteúdo envolvendo crianças e adolescentes".
   assertEquals(REGRAS_DA_COMUNIDADE.crianca, "proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes");
@@ -2639,4 +2639,40 @@ Deno.test("alerta: os avisos de vítima que passam do teto dizem quantos e o pra
 Deno.test("alerta: o junto diz quantos são de vítima", () => {
   const texto = alertaParaEquipe("avisos_sem_conta", 5, null, { valor: 5, no_ar: 2, vitimas: 1 }).texto;
   assert(texto.includes("De quem é a vítima ou a representa, no ar: 1."), texto);
+});
+
+Deno.test("decisão: quando uma pessoa escondeu, o primeiro aviso não diz que foi automático", () => {
+  for (const regra of ["conteudo_intimo", "outro"]) {
+    const texto = (por_pessoa?: boolean) => decisaoSobreConteudo({ modelo: "escondido", para: "x@frila.test", conteudo: "foto_perfil", regra, por_pessoa })!.texto;
+    assertStringIncludes(texto(true), "Escondemos a sua foto de perfil no Frila, de forma provisória, enquanto");
+    assert(!texto(true).includes("automática"), regra);
+    assertStringIncludes(texto(), "de forma automática e provisória");
+  }
+});
+
+Deno.test("aviso sem conta: sem saber qual é o conteúdo, vai o pedido do dado no lugar do recibo", async () => {
+  const base = { motivo: "conteudo_intimo", decidir_ate: "2026-09-29T16:00:00+00:00", conteudo_oculto: false, alvo_tipo: null };
+  const falta = dados({ ...base, sem_conta: { falta_dado: true } });
+  assertEquals(denunciaParaAutor(falta), avisoSemIdentificacao(OCORRENCIA));
+  assert(denunciaParaAutor(dados({ ...base, sem_conta: { falta_dado: false } })).texto.includes("Recebemos a sua denúncia"));
+  assert(!denunciaParaAutor({ ...falta, separada: true }).texto.includes("qual é o conteúdo"), "caso separado: só o recibo");
+
+  const equipe = denunciaParaEquipe(falta).texto;
+  assertStringIncludes(equipe, "Um aviso de quem não tem conta foi registrado contra um perfil não localizado.");
+  assertStringIncludes(equipe, "Não deu para saber qual é o conteúdo com o que foi informado.");
+  assertStringIncludes(denunciaParaEquipe(dados({ sem_conta: { falta_dado: false }, alvo_tipo: "profissional" })).texto, "contra um profissional.");
+  assert(!denunciaParaEquipe(dados()).texto.includes("sem conta") && !denunciaParaEquipe(dados()).texto.includes("não tem conta"));
+
+  const e = espiao([pedido()], falta);
+  assertEquals((await chamar(e, sucesso)).status, 200);
+  assertEquals(e.enviados.map((m) => m.assunto).filter((a) => a.startsWith("Falta um dado")).length, 1);
+});
+
+Deno.test("alerta: o junto diz quantos são de criança e traz o roteiro do caso separado", () => {
+  for (const codigo of ["avisos_sem_conta", "avisos_de_vitimas"]) {
+    const texto = (criancas: unknown) => alertaParaEquipe(codigo, 3, null, { valor: 3, criancas }).texto;
+    assertStringIncludes(texto(2), "De criança ou adolescente: 2.");
+    assertStringIncludes(texto(2), "Este caso segue o roteiro próprio. Chame agora o Jurídico e o Cauê.");
+    for (const nenhum of [0, undefined, "um"]) assert(!texto(nenhum).includes("Jurídico"), `${codigo} ${nenhum}`);
+  }
 });
