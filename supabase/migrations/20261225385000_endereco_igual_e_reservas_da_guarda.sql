@@ -6,7 +6,6 @@
 --   * Denúncia aberta sobre o turno, a chamada ou a vaga segura o texto retirado, e o caso separado segura até ter fim. O
 --     conteúdo validado só sai quando nenhum dos dois o alcança, nas cópias também.
 --   * "reexibir-texto" recusa enquanto o registro segura o endereço. Devolver o que já foi apagado responde 409 conteudo_apagado.
---   * Retirar com o problema no endereço devolve quantos turnos confirmados e não terminados há ali, e que ninguém foi avisado.
 --
 -- Volta: supabase/operacao/voltar-endereco-igual-e-reservas.sql.
 
@@ -373,19 +372,11 @@ returns boolean language sql stable security definer set search_path to '' as $$
                and o.usuario_id = (select p.usuario_id from public.profissional p where p.id = e.referencia)))
 $$;
 
-create function privado.turnos_no_endereco(p_id uuid)
-returns jsonb language sql stable security definer set search_path to '' as $$
-  select jsonb_build_object('turnos_confirmados_no_endereco',
-           jsonb_build_object('quantos', count(*), 'aviso', 'Ninguém foi avisado.'))
-    from public.posicao p
-   where p.vaga_id in (select privado.vagas_do_registro(p_id)) and p.estado = 'confirmada' and p.fim_em > privado.agora()
-$$;
-
 revoke execute on function privado.vagas_do_texto(uuid), privado.retirada_vencida(uuid), privado.dado_segurado_por_outro(uuid, uuid, boolean), privado.vagas_listadas(jsonb), privado.vagas_de_origem(uuid), privado.vagas_derivadas(uuid[]),
   privado.endereco_comparavel(text), privado.vagas_so_do_mesmo_endereco(uuid), privado.esconder_enderecos(uuid),
   privado.juntar_endereco_ao_texto(uuid[]), privado.devolver_enderecos(uuid, jsonb, uuid[]), privado.apagar_enderecos(uuid, boolean),
   privado.enderecos_do_arquivo(uuid, jsonb), privado.registros_que_alcancam(uuid[]), privado.ponto_segue_a_origem(),
-  privado.pendencia_no_registro(uuid), privado.turnos_no_endereco(uuid)
+  privado.pendencia_no_registro(uuid)
   from public, anon, authenticated;
 
 -- ── 6. Os pontos das funções em vigor. Cada um tem de estar uma vez só. ──────
@@ -478,11 +469,6 @@ begin
     ('privado.apagar_conteudo_retirado_vencido()',
      'get diagnostics v_linhas = row_count;',
      E'get diagnostics v_linhas = row_count;\n    v_saiu := v_saiu + privado.apagar_enderecos(e.id, v_fica);'),
-    ('privado.aplicar_decisao(uuid,text,text,uuid,uuid[],boolean,text)',
-     $a$then privado.outras_vagas_com_o_texto(v_e.referencia) else '{}'::jsonb end$a$,
-     $b$then privado.outras_vagas_com_o_texto(v_e.referencia) else '{}'::jsonb end
-    || case when v_e.decisao = 'retirar' and v_e.conteudo = 'texto_vaga' and v_e.endereco_no_problema
-            then privado.turnos_no_endereco(v_e.id) else '{}'::jsonb end$b$),
     ('privado.anonimizar_contexto_das_vagas(uuid[])',
      $a$delete from privado.texto_da_vaga_ocultado
    where vaga_id = any(v_vagas);$a$,

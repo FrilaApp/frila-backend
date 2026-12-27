@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1030';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(31);
+select plan(30);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -117,8 +117,6 @@ select is(pg_temp.vaga_texto(32) || ' · ' || pg_temp.ponto(32) || ' · ' || pg_
 rollback to savepoint antes;
 
 create temp table r as select pg_temp.decide((select oc from d), 'retirar') as r;
-select is((select concat_ws(' ', r -> 'turnos_confirmados_no_endereco' ->> 'quantos', r -> 'turnos_confirmados_no_endereco' ->> 'aviso') from r),
-  '1 Ninguém foi avisado.', 'H1: a retirada diz quantos turnos confirmados há ali, e que ninguém foi avisado');
 select is((select r -> 'outras_vagas_com_o_mesmo_texto' ->> 'quantas' from r), '1', 'A6: e aponta a solta que tem só o endereço igual');
 select is(pg_temp.ponto(32) || ' ' || pg_temp.ponto(35), 'centro/aberto centro/aberto', 'C2: com o problema no endereço, o centro vale nelas todas');
 select pg_temp.vaga(36, null, 'Rua Sintética 1030, outra', 'Sétimo texto sintético', null, 35);
@@ -239,7 +237,7 @@ rollback to savepoint cruzado;
 
 select ok(not exists (select 1 from unnest(array['anon', 'authenticated']) r,
     unnest(array['privado.esconder_enderecos(uuid)', 'privado.devolver_enderecos(uuid, jsonb, uuid[])', 'privado.enderecos_do_arquivo(uuid, jsonb)',
-                 'privado.pendencia_no_registro(uuid)', 'privado.turnos_no_endereco(uuid)', 'privado.ponto_segue_a_origem()']) f
+                 'privado.pendencia_no_registro(uuid)', 'privado.ponto_segue_a_origem()']) f
     where has_function_privilege(r, f, 'execute'))
   and not has_table_privilege('authenticated', 'privado.endereco_da_vaga_ocultado', 'select'), 'P1: nada disso se chama nem se lê de fora');
 

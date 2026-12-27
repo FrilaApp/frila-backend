@@ -126,11 +126,6 @@ begin
     ('privado.apagar_conteudo_retirado_vencido()',
      'get diagnostics v_linhas = row_count;',
      E'get diagnostics v_linhas = row_count;\n    v_saiu := v_saiu + privado.apagar_enderecos(e.id, v_fica);'),
-    ('privado.aplicar_decisao(uuid,text,text,uuid,uuid[],boolean,text)',
-     $a$then privado.outras_vagas_com_o_texto(v_e.referencia) else '{}'::jsonb end$a$,
-     $b$then privado.outras_vagas_com_o_texto(v_e.referencia) else '{}'::jsonb end
-    || case when v_e.decisao = 'retirar' and v_e.conteudo = 'texto_vaga' and v_e.endereco_no_problema
-            then privado.turnos_no_endereco(v_e.id) else '{}'::jsonb end$b$),
     ('privado.anonimizar_contexto_das_vagas(uuid[])',
      $a$delete from privado.texto_da_vaga_ocultado
    where vaga_id = any(v_vagas);$a$,
@@ -225,7 +220,7 @@ begin
 end $$;
 
 drop function privado.enderecos_do_arquivo(uuid, jsonb), privado.ponto_segue_a_origem(), privado.pendencia_no_registro(uuid),
-  privado.turnos_no_endereco(uuid), privado.apagar_enderecos(uuid, boolean), privado.devolver_enderecos(uuid, jsonb, uuid[]),
+  privado.apagar_enderecos(uuid, boolean), privado.devolver_enderecos(uuid, jsonb, uuid[]),
   privado.juntar_endereco_ao_texto(uuid[]), privado.esconder_enderecos(uuid), privado.vagas_so_do_mesmo_endereco(uuid),
   privado.registros_que_alcancam(uuid[]), privado.endereco_comparavel(text), privado.vagas_derivadas(uuid[]),
   privado.vagas_de_origem(uuid), privado.vagas_listadas(jsonb), privado.vagas_do_texto(uuid), privado.retirada_vencida(uuid),
