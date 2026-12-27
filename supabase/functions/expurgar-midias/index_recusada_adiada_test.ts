@@ -1,6 +1,6 @@
 // Pedido recusado não segura mais a fila de apagar fotos.
 //
-// A fila entrega as mensagens mais antigas primeiro. A recusada sai da frente por um dia, sem sair da fila: parte das
+// A fila entrega as mensagens mais antigas primeiro. A recusada sai da frente por um tempo, sem sair da fila: parte das
 // recusas é legítima, e a foto ainda precisa ser apagada depois.
 
 import { assertEquals } from "jsr:@std/assert@1.0.19";
@@ -76,24 +76,26 @@ for (const [nome, recusa] of [
   ["pelo validador", { validarExpurgo: () => Promise.resolve(false) }],
   ["na confirmação", { confirmarExpurgo: () => Promise.resolve(false) }],
 ] as const) {
-  Deno.test(`recusada ${nome} é adiada por 24 horas, sem sair da fila`, async () => {
-    const { deps, visto } = montar([mensagem(1)], recusa);
+  // 5400 s = 90 minutos; 86400 s = 24 horas.
+  for (const [leitura, segundos] of [[1, 5400], [3, 5400], [4, 86400]]) {
+    Deno.test(`recusada ${nome} na leitura ${leitura} é adiada por ${segundos} s, sem sair da fila`, async () => {
+      const { deps, visto } = montar([mensagem(1, leitura)], recusa);
 
-    const corpo = await rodada(deps);
+      const corpo = await rodada(deps);
 
-    assertEquals(visto.adiados, [[1, 86400]]);
-    assertEquals(visto.removidos, []);
-    assertEquals(corpo.pendentes[0].status, 409);
-    assertEquals(corpo.alertas, []);
-  });
+      assertEquals(visto.adiados, [[1, segundos]]);
+      assertEquals(visto.removidos, []);
+      assertEquals(corpo.pendentes[0].status, 409);
+      assertEquals(corpo.alertas, []);
+    });
+  }
 
   Deno.test(`recusada ${nome} com read_ct 5 entra em alertas`, async () => {
-    const msg = mensagem(1, 5);
-    const { deps } = montar([msg], recusa);
+    const { deps } = montar([mensagem(1, 5)], recusa);
 
     const corpo = await rodada(deps);
 
-    assertEquals(corpo.alertas, [{ verificacao_id: msg.verificacao_id, msg_id: 1, read_ct: 5 }]);
+    assertEquals(corpo.alertas, [{ msg_id: 1, read_ct: 5 }]);
   });
 }
 
