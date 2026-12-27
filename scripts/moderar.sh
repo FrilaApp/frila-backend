@@ -681,11 +681,27 @@ SQL
     ;;
 
   validado)
-    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v em="${4:?AAAA-MM-DD}" <<'SQL'
+    # Validar apaga o original, e não tem volta: primeiro a prévia, que se desfaz, e só com CONFIRMO.
+    validacao() { # <commit|rollback>
+      rodar -v denuncia="$denuncia" -v operador="$operador" -v em="$em" -v fim="$1" <<'SQL'
+begin;
 select privado.operacao_registrar_validacao(:'denuncia'::uuid, :'em'::date, :'operador'::uuid) as r \gset
-select '=> validação registrada. ' || case when :'r'::jsonb ? 'esperando_outro_caso' then 'Há outro caso do mesmo conteúdo sem fim: nada foi retirado nem encerrado.'
-         else 'A guarda vai até ' || to_char((:'r'::jsonb ->> 'guarda_ate')::date, 'DD/MM/YYYY') || '. Ninguém foi avisado.' end;
+select '=> ' || case
+         when :'r'::jsonb ? 'esperando_outro_caso' then 'Há outro caso do mesmo conteúdo sem fim: nada sai nem é encerrado.'
+         else 'A guarda vai até ' || to_char((:'r'::jsonb ->> 'guarda_ate')::date, 'DD/MM/YYYY') || '. Ninguém é avisado.'
+       end || case
+         when (:'r'::jsonb ->> 'apaga')::boolean then ' SERÁ APAGADO, sem volta: ' || case :'r'::jsonb ->> 'o_que' when 'foto' then 'o arquivo da foto e as cópias barradas iguais.' else 'o texto original.' end
+         when :'r'::jsonb ->> 'porque' is not null then ' Nada se apaga: outro caso ou uma ordem de autoridade ainda precisa do original.'
+         else '' end;
+:fim;
 SQL
+    }
+    denuncia="${2:?protocolo}" operador="${3:?operador}" em="${4:?AAAA-MM-DD}"
+    validacao rollback || exit 1
+    printf '\nNada mudou ainda. Para registrar a validação, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    validacao commit
     ;;
 
   respondida)

@@ -1,0 +1,215 @@
+-- Caso separado: o que se apaga, e quando. Não tem volta.
+--   * Validada a comunicação pela autoridade (caso com indício), saem o arquivo da foto, as cópias barradas iguais a ela e o
+--     texto original guardado. Fica o registro do caso.
+--   * Na dúvida, nada sai: sem validação, com outro caso do conteúdo sem fim, com denúncia aberta ou com ordem de autoridade.
+--   * O caso só diz que o original saiu depois de o arquivo ter saído. Se ele ficar, a equipe é avisada.
+--   * Pedido de autoridade sem ordem judicial tem lembrete aos 60 dias; sem data, a cada 6 meses.
+--
+-- Vem depois da 20261225376000 e da 20261225377000: as trocas são sobre o corpo que sai delas.
+
+select set_config('lock_timeout', '2s', true);
+
+do $exige$
+begin
+  if to_regprocedure('privado.foto_guardada_por_decisao(uuid)') is null or to_regprocedure('privado.apagar_conteudo_retirado_vencido()') is null
+     or position('foto_guardada_por_decisao' in pg_get_functiondef('privado.foto_presa_a_caso(uuid)'::regprocedure)) = 0 then
+    raise exception 'a 20261225376000 precisa estar aplicada antes desta';
+  end if;
+end $exige$;
+
+alter table privado.guarda_menor add column original_apagado_em timestamptz;
+comment on column privado.guarda_menor.original_apagado_em is 'Quando se conferiu que o arquivo e o texto originais saíram. Nulo: ainda existem, ou não foi conferido.';
+
+-- ── 1. Quando o original pode sair ────────────────────────────────────────────
+-- Só caso com indício, comunicado e validado, com todos os casos separados do conteúdo com fim e nenhuma denúncia aberta sobre ele.
+create function privado.conteudo_validado(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (
+           select 1 from privado.denuncia_detalhe d join privado.guarda_menor g on g.ocorrencia_id = d.ocorrencia_id
+            where d.escondido_id = p_escondido and g.marca = 'indicio' and g.comunicado_em is not null and g.validado_em is not null
+              and not privado.falta_fim_no_conteudo(d.ocorrencia_id))
+     and not exists (
+           select 1 from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
+            where d.escondido_id = p_escondido and o.resolvido_em is null)
+$$;
+
+-- Caso separado que ainda segura o original.
+create function privado.conteudo_segurado(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select privado.conteudo_separado(p_escondido) and not privado.conteudo_validado(p_escondido)
+$$;
+revoke execute on function privado.conteudo_validado(uuid), privado.conteudo_segurado(uuid) from public, anon, authenticated;
+
+-- ── 2. A conferência do que saiu ──────────────────────────────────────────────
+-- O estado da mídia não basta: uma rotina antiga a marca como expurgada ao pedir. Vale o arquivo no armazenamento.
+create function privado.arquivo_da_foto_existe(p_midia uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.midia m join storage.objects o
+                   on o.bucket_id = 'midia-perfil' and o.name in (m.storage_path, replace(m.storage_path, '.jpg', '_thumb.jpg'))
+                  where m.id = p_midia)
+$$;
+
+create function privado.original_existe(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select case e.conteudo
+           when 'foto_perfil' then privado.arquivo_da_foto_existe(e.referencia)
+             or exists (select 1 from privado.foto_barrada b join privado.codigo_do_caso k on k.codigo_id = b.codigo_id
+                         where k.escondido_id = e.id and privado.arquivo_da_foto_existe(b.midia_id))
+           else e.original ?| array['apresentacao', 'onde_trabalhei', 'cursos', 'servicos', 'recado', 'motivo', 'evento_nome']
+             or exists (select 1 from privado.texto_da_vaga_ocultado t
+                         where e.conteudo = 'texto_vaga' and t.vaga_id in (select privado.vagas_do_registro(e.id))
+                           and (t.responsavel_local <> 'Texto não disponível' or t.traje is not null or t.observacoes is not null))
+         end
+    from privado.conteudo_escondido e where e.id = p_escondido
+$$;
+
+create function privado.conferir_original_apagado()
+returns integer language plpgsql security definer set search_path to '' as $$
+declare
+  v_c     record;
+  v_total integer := 0;
+begin
+  for v_c in select g.ocorrencia_id, g.validado_em, d.escondido_id
+               from privado.guarda_menor g join privado.denuncia_detalhe d on d.ocorrencia_id = g.ocorrencia_id
+              where g.validado_em is not null and g.original_apagado_em is null and d.escondido_id is not null
+                and privado.conteudo_validado(d.escondido_id) loop
+    if not privado.original_existe(v_c.escondido_id) then
+      update privado.guarda_menor g set original_apagado_em = privado.agora() where g.ocorrencia_id = v_c.ocorrencia_id;
+    elsif v_c.validado_em < (privado.agora() at time zone 'America/Sao_Paulo')::date then
+      v_total := v_total + privado.emitir_alerta('caso_separado_arquivo_ficou_' || left(replace(v_c.ocorrencia_id::text, '-', ''), 8), 1)::int;
+    end if;
+  end loop;
+  return v_total;
+end $$;
+
+-- ── 3. Apagar ─────────────────────────────────────────────────────────────────
+-- A rotina de sempre apaga o que está vencido; validado o conteúdo, ele entra nela na hora. As cópias barradas saem junto.
+create function privado.apagar_original_validado(p_escondido uuid)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_e  privado.conteudo_escondido%rowtype;
+  v_id uuid;
+begin
+  select * into v_e from privado.conteudo_escondido e where e.id = p_escondido;
+  if not found or not privado.conteudo_validado(p_escondido) then
+    return jsonb_build_object('apaga', false);
+  end if;
+  -- Outro caso, comum ou separado, ou uma ordem de autoridade que ainda precisa: não sai.
+  if (v_e.conteudo = 'foto_perfil' and (privado.foto_presa_a_caso(v_e.referencia)
+                                        or cardinality(privado.ordens_que_prendem('foto', v_e.referencia)) > 0))
+     or (v_e.conteudo <> 'foto_perfil' and privado.retirada_ainda_presa(v_e.id)) then
+    return jsonb_build_object('apaga', false, 'porque', 'outro_caso_ou_ordem');
+  end if;
+  perform privado.apagar_conteudo_retirado_vencido();
+  perform privado.soltar_fotos_guardadas_pelo_caso();
+  for v_id in select b.midia_id from privado.foto_barrada b join privado.codigo_do_caso k on k.codigo_id = b.codigo_id
+               where k.escondido_id = p_escondido and not privado.foto_presa_a_caso(b.midia_id) loop
+    perform privado.pedir_expurgo_da_foto(v_id);
+  end loop;
+  return jsonb_build_object('apaga', true, 'o_que', case when v_e.conteudo = 'foto_perfil' then 'foto' else 'texto' end);
+end $$;
+revoke execute on function privado.arquivo_da_foto_existe(uuid), privado.original_existe(uuid), privado.conferir_original_apagado(),
+  privado.apagar_original_validado(uuid) from public, anon, authenticated;
+
+-- ── 4. O pedido de autoridade ─────────────────────────────────────────────────
+alter table privado.ordem_de_autoridade
+  add column judicial          boolean not null default false,
+  add column lembrado_juiz_em  timestamptz,
+  add column lembrado_data_em  timestamptz;
+comment on column privado.ordem_de_autoridade.judicial is 'Há ordem judicial. Sem ela, a equipe é lembrada aos 60 dias.';
+
+create function privado.operacao_marcar_ordem_judicial(p_ordem uuid, p_operador uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.operacao_exigir_operador(p_operador, null);
+  if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  update privado.ordem_de_autoridade set judicial = true where id = p_ordem;
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'ordem_id');
+  end if;
+  return true;
+end $$;
+
+create function privado.vigiar_ordens()
+returns integer language plpgsql security definer set search_path to '' as $$
+declare
+  v_o     privado.ordem_de_autoridade%rowtype;
+  v_agora timestamptz := privado.agora();
+  v_total integer := 0;
+  v_curto text;
+begin
+  for v_o in select * from privado.ordem_de_autoridade o where o.encerrada_em is null for no key update skip locked loop
+    v_curto := left(replace(v_o.id::text, '-', ''), 8);
+    -- Sem ordem judicial: um lembrete aos 60 dias. Sem data: revisão a cada 6 meses. Um pedido pode ter os dois, cada um no seu relógio.
+    if not v_o.judicial and v_o.lembrado_juiz_em is null and v_o.criada_em <= v_agora - interval '60 days'
+       and privado.emitir_alerta('ordem_sem_juiz_' || v_curto, 1) then
+      update privado.ordem_de_autoridade set lembrado_juiz_em = v_agora where id = v_o.id;
+      v_total := v_total + 1;
+    end if;
+    if v_o.vale_ate is null and coalesce(v_o.lembrado_data_em, v_o.criada_em) <= v_agora - interval '6 months'
+       and privado.emitir_alerta('ordem_sem_data_' || v_curto, 1) then
+      update privado.ordem_de_autoridade set lembrado_data_em = v_agora where id = v_o.id;
+      v_total := v_total + 1;
+    end if;
+  end loop;
+  return v_total;
+end $$;
+revoke execute on function privado.operacao_marcar_ordem_judicial(uuid, uuid), privado.vigiar_ordens() from public, anon, authenticated;
+grant  execute on function privado.operacao_marcar_ordem_judicial(uuid, uuid) to service_role;
+
+-- ── 5. Trocas pontuais, cada uma conferida ────────────────────────────────────
+do $troca$
+declare
+  t record;
+  v_def text;
+begin
+  for t in select * from (values
+    -- Validado o conteúdo, o caso separado deixa de prender a foto; a denúncia aberta continua prendendo.
+    ('privado.foto_presa_a_denuncia(uuid)',
+     'and (o.resolvido_em is null or privado.denuncia_separada(o.id)))',
+     'and (o.resolvido_em is null or (privado.denuncia_separada(o.id) and not exists (select 1 from privado.denuncia_detalhe v where v.ocorrencia_id = o.id and privado.conteudo_validado(v.escondido_id)))))'),
+    ('privado.copia_de_caso_separado(uuid)',
+     'privado.conteudo_separado(k.escondido_id)', 'privado.conteudo_segurado(k.escondido_id)'),
+    ('privado.foto_guardada_por_decisao(uuid)',
+     'and privado.retirada_urgente(e.id))', 'and privado.retirada_urgente(e.id) and not privado.conteudo_validado(e.id))'),
+    ('privado.retirada_ainda_presa(uuid)',
+     'select privado.conteudo_separado(e.id)', 'select privado.conteudo_segurado(e.id)'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'c.decidido_em <= privado.agora() - interval ''6 months''',
+     '(c.decidido_em <= privado.agora() - interval ''6 months'' or privado.conteudo_validado(c.id))'),
+    ('privado.apagar_conteudo_retirado_vencido()',
+     'continue when not privado.retirada_urgente(e.id) or privado.retirada_ainda_presa(e.id);',
+     'continue when not (privado.retirada_urgente(e.id) or privado.conteudo_validado(e.id)) or privado.retirada_ainda_presa(e.id);'),
+    -- A validação apaga na hora, e diz o que apagou.
+    ('privado.operacao_registrar_validacao(uuid,date,uuid)',
+     E'return jsonb_build_object(''ocorrencia_id'', v_id, ''validado_em'', v_em, ''guarda_ate'', privado.fim_da_guarda_menor(v_id));',
+     E'return jsonb_build_object(''ocorrencia_id'', v_id, ''validado_em'', v_em, ''guarda_ate'', privado.fim_da_guarda_menor(v_id))\n    || privado.apagar_original_validado((select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = v_id));'),
+    ('privado.verificar_saude()',
+     'return v_alertas;',
+     E'begin\n    v_alertas := v_alertas + privado.conferir_original_apagado() + privado.vigiar_ordens();\n  exception when others then\n    raise warning ''conferência do original e das ordens falhou (%)'', sqlstate;\n    v_alertas := v_alertas + privado.emitir_alerta(''caso_separado_guarda_falhou'', 1)::int;\n  end;\n  return v_alertas;')
+    ,
+    -- Apagado o original, o aviso repetido não acha o que esconder: liga-se pelo mesmo lugar, se nada daquele tipo está no ar.
+    ('privado.operacao_encerrar_repetido(uuid,uuid,text,uuid)',
+     '-- O mesmo conteúdo, e não outro da mesma conta.',
+     $depois$update privado.denuncia_detalhe r set escondido_id = k.escondido_id
+    from privado.denuncia_detalhe k, public.ocorrencia o, public.ocorrencia c
+   where r.ocorrencia_id = v_id and k.ocorrencia_id = v_caso and o.id = v_id and c.id = v_caso
+     and r.escondido_id is null and r.conteudo = k.conteudo and r.vaga_id is not distinct from k.vaga_id
+     and o.usuario_id is not distinct from c.usuario_id and o.estabelecimento_id is not distinct from c.estabelecimento_id
+     and (r.conteudo <> 'recado_chamada' or o.chamada_id = c.chamada_id) and (r.conteudo <> 'motivo_cancelamento' or o.turno_id = c.turno_id)
+     and exists (select 1 from privado.conteudo_escondido e where e.id = k.escondido_id and e.decisao = 'retirar')
+     and (r.conteudo <> 'foto_perfil' or not exists (
+           select 1 from privado.midia p where p.tipo = 'foto_perfil' and p.estado in ('aprovada', 'ocultada', 'em_analise')
+              and (p.estabelecimento_id = o.estabelecimento_id or (p.estabelecimento_id is null and p.dono_usuario_id = o.usuario_id))));
+  -- O mesmo conteúdo, e não outro da mesma conta.$depois$)
+  ) v (funcao, antes, depois)
+  loop
+    v_def := pg_get_functiondef(t.funcao::regprocedure);
+    if length(v_def) - length(replace(v_def, t.antes, '')) <> length(t.antes) then
+      raise exception '% não está como se esperava', t.funcao;
+    end if;
+    execute replace(v_def, t.antes, t.depois);
+  end loop;
+end $troca$;
