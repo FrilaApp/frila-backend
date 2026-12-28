@@ -130,6 +130,18 @@ exigir "$(psql -c "select count(*) from privado.contestacao_da_vaga_escondida wh
 reexibe="select privado.operacao_moderar_conteudo('$V6', 'reexibir', 'Motivo sintético da corrida', '$EQUIPE')"
 psql -c "$reexibe" </dev/null >/dev/null 2>&1
 
+# A mesma coisa na volta do texto escondido.
+psql -c "select privado.operacao_moderar_texto('$V6', 'ocultar', 'Motivo sintético da corrida', '$EQUIPE')" </dev/null >/dev/null || exit 1
+oc=$(psql -c "select ocorrencia_id from privado.texto_da_vaga_ocultado where vaga_id = '$V6'" </dev/null)
+marca_lenta "$oc" & marcando=$!
+sleep 1
+saida=$(volta voltar-texto-escondido-vence.sql)
+wait "$marcando"
+exigir "$(grep -c 'contestação aberta' <<<"$saida")" 1 "a volta do texto recusa a contestação que estava entrando"
+exigir "$(psql -c "select count(*) from privado.contestacao_do_texto_escondido where vaga_id = '$V6' and respondida_em is null" </dev/null 2>/dev/null)" 1 "e a marca continua lá"
+reexibe="select privado.operacao_moderar_texto('$V6', 'reexibir', 'Motivo sintético da corrida', '$EQUIPE')"
+psql -c "$reexibe" </dev/null >/dev/null 2>&1
+
 echo "A. Pedido de autoridade entrando na hora do apagamento"
 for par in "$V1 $V1 na própria vaga" "$V2 $COPIA numa vaga republicada"; do
   read -r vaga alvo como <<<"$par"
