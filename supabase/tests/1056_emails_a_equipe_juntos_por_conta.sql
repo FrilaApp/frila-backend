@@ -5,7 +5,7 @@
 -- Contas: 3 é da operação, 11 a 13 denunciam. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(34);
+select plan(36);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10560000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -128,6 +128,7 @@ select is((select count(*) filter (where o.email_equipe_em is not null) || ' ' |
   '2 recibo_fora_do_limite []', 'E3 enviado, a denúncia fica marcada, sem apagar a anotação do recibo');
 select is((select count(*)::int from den d where d.n in (1, 2, 5, 13) and (select email_equipe_em from public.ocorrencia where id = d.id) is not null),
   0, 'E4 só o que foi na lista é marcado');
+select is(privado.lista_do_junto(pg_temp.id(11))::text, '[]', 'E5 o que já foi não vai de novo');
 
 -- ── F. Se o e-mail junto não anda, as próximas saem uma a uma ─────────────────
 select pg_temp.agora('2032-03-20 16:00:00') \g /dev/null
@@ -141,15 +142,18 @@ select is(pg_temp.espera(10), true, 'F2 resolvido o atraso, volta a juntar');
 select pg_temp.agora('2032-05-01 12:00:00') \g /dev/null
 select privado.pedir_emails_juntos() \g /dev/null
 select is((select count(*)::int from privado.denuncia_no_junto where enviado_em is not null), 0, 'G1 a enviada há mais de 35 dias sai');
+select pg_temp.enviar(11) \g /dev/null
+select pg_temp.denuncia(20, 11) \g /dev/null
+select is(pg_temp.espera(20), false, 'G2 noutro dia, a conta recomeça pelas que saem na hora');
 select is((select coalesce(string_agg(p.proname || ':' || r, ',' order by p.proname, r), '') from pg_proc p, unnest(array['anon', 'authenticated']) r
             where p.pronamespace = 'privado'::regnamespace and has_function_privilege(r, p.oid, 'execute')
               and p.proname in ('mudar_email_junto_da_equipe', 'deixar_para_o_junto', 'pedir_emails_juntos', 'lista_do_junto', 'junto_enviado')),
-  '', 'G2 conta de app não chama nenhuma das funções');
+  '', 'G3 conta de app não chama nenhuma das funções');
 select is((select coalesce(string_agg(t || ':' || r, ','), '') from unnest(array['equipe_junto', 'equipe_junto_historico', 'denuncia_no_junto']) t,
              unnest(array['anon', 'authenticated', 'service_role']) r where has_table_privilege(r, 'privado.' || t, 'select, insert, update, delete')),
-  '', 'G3 as tabelas não se alcançam por fora');
+  '', 'G4 as tabelas não se alcançam por fora');
 select is((select schedule || ' ' || command from cron.job where jobname = 'pedir_emails_juntos'),
-  '* * * * * select privado.pedir_emails_juntos()', 'G4 a rotina está agendada');
+  '* * * * * select privado.pedir_emails_juntos()', 'G5 a rotina está agendada');
 
 select * from finish();
 rollback;
