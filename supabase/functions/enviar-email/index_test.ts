@@ -2541,6 +2541,7 @@ Deno.test("decisão: faltou um dado, não sai frase quebrada", () => {
 const PEDIDOS_DE_DECISAO = [
   ["conteudo_escondido", { escondido_id: ESCONDIDO }, ESCONDIDO],
   ["decisao_conteudo", { escondido_id: ESCONDIDO }, ESCONDIDO],
+  ["decisao_reanalise", { escondido_id: ESCONDIDO }, ESCONDIDO],
   ["decisao_denuncia", { ocorrencia_id: OCORRENCIA }, OCORRENCIA],
   ["ma_fe", { ocorrencia_id: OCORRENCIA }, OCORRENCIA],
 ] as const;
@@ -2809,4 +2810,23 @@ Deno.test("decisão já avisada ao mesmo endereço: registra e arquiva, sem segu
   };
   assertEquals((await (await chamar(e, sucesso)).json()).relatorio[0].detalhe, "ja_avisado");
   assertEquals([e.enviados.length, e.ordem], [0, [`registrar:decisao_denuncia:${OCORRENCIA}`, "concluir:1"]]);
+});
+
+Deno.test("decisão revista na reanálise: diz que o conteúdo já tinha saído, sem dizer quem apagou nem quem pediu", () => {
+  for (const [conteudo, inicio_em, sobre] of [
+    ["foto_perfil", undefined, "uma foto de perfil sua"],
+    ["texto_perfil", undefined, "um texto do seu perfil"],
+    ["texto_vaga", "2027-01-12T21:00:00+00:00", "um texto da sua vaga de 12/01/2027"],
+    ["texto_vaga", undefined, "um texto da sua vaga"],
+    ["recado_chamada", undefined, "um texto seu no Frila"],
+    ["motivo_cancelamento", undefined, "um texto seu no Frila"],
+  ] as const) {
+    const m = decisaoSobreConteudo({ modelo: "revisto", para: "titular@frila.test", conteudo, inicio_em, regra: "ofensa", motivo: "O texto ofende" })!;
+    assertEquals(m.assunto, "Decisão sobre um conteúdo seu no Frila");
+    assertStringIncludes(m.texto, `Revimos a decisão sobre ${sobre} e concluímos que houve violação`);
+    assertStringIncludes(m.texto, "Motivo: O texto ofende. Pelas Regras da Comunidade, é proibido ofender");
+    assertStringIncludes(m.texto, "já tinha sido apagado ou trocado antes desta decisão");
+    assertStringIncludes(m.texto, "conteste em até 5 dias úteis");
+    assert(!/retirou do ar|denúncia|denunciou|contestou/.test(m.texto));
+  }
 });
