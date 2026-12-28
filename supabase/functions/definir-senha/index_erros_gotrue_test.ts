@@ -56,6 +56,10 @@ async function chamar(
     pepper: "pepper-test",
     db: {
       verificarSessaoOnline: () => Promise.resolve(true),
+      abrirTrocaDeSenha: () => Promise.resolve({ impressao: "x", abertaAgora: true }),
+      desistirDaTrocaDeSenha: () => Promise.resolve(),
+      senhaMudouDesde: () => Promise.resolve(false),
+      senhaMudouNaTroca: () => Promise.resolve(false),
       concluirDefinicaoSenha: () => {
         chamadas.concluir++;
         return Promise.resolve({ dispositivos_revogados: 0 });

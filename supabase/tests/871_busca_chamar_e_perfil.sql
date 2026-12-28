@@ -169,7 +169,7 @@ select pg_temp.como(pg_temp.u(1),
     'CLN 871 vaga', '{"latitude": -15.79, "longitude": -47.88}'::jsonb, 20000, 1,
     true, false, false, 'Gerente 871', 'selecao', %L::uuid, 'preto', false, null, 180, 'Plano Piloto')$$,
     pg_temp.casa(1), pg_temp.garcom(), now() + interval '3 days', now() + interval '3 days 8 hours', gen_random_uuid()));
-select pg_temp.como(pg_temp.u(25), $$select public.candidatar((select id from public.vaga where local = 'CLN 871 vaga'))$$);
+select pg_temp.como(pg_temp.u(25), format('select public.candidatar(%L)', (select id from public.vaga where local = 'CLN 871 vaga')));
 
 -- 20: cinco chamadas abertas de outras casas. 21: recusou chamada da casa 1 há menos de 24 h.
 insert into public.vaga (id, estabelecimento_id, funcao_id, publicado_por, inicio_em, fim_em, local, ponto, valor_centavos, posicoes,
@@ -350,8 +350,8 @@ update privado.recurso set ligado = false where chave = 'busca_profissionais';
 select ok(not (pg_temp.perfil(pg_temp.u(1), pg_temp.p(37)) ? 'apresentacao'),
   'C8 com busca_profissionais desligado, a busca não conta como vínculo de leitura');
 update privado.recurso set ligado = true where chave = 'busca_profissionais';
-select ok(not (pg_temp.perfil(pg_temp.u(1), pg_temp.p(14)) ? 'apresentacao'),
-  'C9 profissional de demonstração na busca não dá perfil rico a contratante real');
+select is(pg_temp.tenta(pg_temp.u(1), format('select public.perfil_publico(%L::uuid)', pg_temp.p(14))), '404 nao_encontrado',
+  'C9 contratante real não lê perfil de profissional de demonstração, mesmo na busca');
 -- A casa que só chamou (11 e 35 têm chamada da casa 1, sem candidatura, turno nem equipe): nome curto.
 select is(pg_temp.nome(pg_temp.u(1), pg_temp.p(11)), 'Maria L.',
   'C10 a casa que só chamou o profissional lê o nome curto (hoje lê o nome inteiro)');

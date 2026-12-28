@@ -10,11 +10,11 @@
 --   3. Uma vez por foto: repetir devolve o estado atual e não enfileira outra análise.
 --   4. 409 midia_indisponivel: estado_invalido (aprovada; outra foto em análise) e expurgada
 --      (já expurgada; prazo de 24 h vencido).
---   5. Retenção: o pedido não estende o prazo. A nova recusa vence no prazo da primeira
---      decisão, e a nova análise parada também é expurgada nesse prazo.
+--   5. Retenção: com o pedido, o prazo fica suspenso. A nova recusa vence 24 h depois da
+--      segunda decisão, e a análise parada não é expurgada (a linha do tempo está no 997).
 
 begin;
-select plan(28);
+select plan(29);
 
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local "frila.agora" = '2026-11-20 12:00:00+00';
@@ -103,8 +103,8 @@ select is(pg_temp.na_fila('81300000-0000-4000-8000-0000000000a1'), 1::bigint, 'a
 select is((select message->>'reanalise' from pgmq.q_moderacao_midia
             where message->>'midia_id' = '81300000-0000-4000-8000-0000000000a1'),
   'true', 'a mensagem autoriza a consulta extra ao provedor (reanalise = true)');
-select is((select expurgo_ate from privado.midia where id = '81300000-0000-4000-8000-0000000000a1'),
-  '2026-11-21 11:00:00+00'::timestamptz, 'prazo de expurgo congelado em decisão original + 24 h');
+select ok((select expurgo_ate is null from privado.midia where id = '81300000-0000-4000-8000-0000000000a1'),
+  'com o pedido, o prazo de expurgo fica suspenso');
 
 select pg_temp.foto('81300000-0000-4000-8000-0000000000b1', '81300000-0000-4000-8000-000000000003', 'nao_publicada', '2026-11-20 10:00:00+00');
 update public.usuario set estado = 'ativa' where id = '81300000-0000-4000-8000-000000000003';
@@ -158,17 +158,21 @@ select pg_temp.foto('81300000-0000-4000-8000-0000000000e1', '81300000-0000-4000-
 select is(pg_temp.erro($$select public.pedir_nova_analise_midia('81300000-0000-4000-8000-0000000000e1')$$)->>'details',
   'expurgada', 'já expurgada: 409 expurgada');
 
--- ── 5. Retenção: o prazo é o da primeira decisão ──────────────────────────────
+-- ── 5. Retenção: o prazo é o da segunda decisão ───────────────────────────────
 
--- A (recusada de novo às 12:30) vence às 11:00 do dia 21, e não às 12:30.
+-- A (recusada de novo às 12:30) vence às 12:30 do dia 21, e não às 11:00.
 set local "frila.agora" = '2026-11-21 11:30:00+00';
 select lives_ok($$select privado.expurgar_midias_recusadas()$$, 'a rotina de expurgo roda');
 select is((select estado from privado.midia where id = '81300000-0000-4000-8000-0000000000a1'),
-  'expurgada', 'nova recusa vence no prazo da primeira decisão, e não 24 h depois da segunda');
+  'recusada', 'passadas as 24 h da primeira decisão, a nova recusa ainda está no prazo');
+set local "frila.agora" = '2026-11-21 12:31:00+00';
+select privado.expurgar_midias_recusadas() \g /dev/null
+select is((select estado from privado.midia where id = '81300000-0000-4000-8000-0000000000a1'),
+  'expurgada', 'e vence 24 h depois da segunda decisão');
 
--- B (nao_publicada às 10:00, ainda em_analise) vence às 10:00 do dia 21, mesmo sem veredito.
+-- B (nao_publicada às 10:00, ainda em_analise) espera a resposta, sem prazo.
 select is((select estado from privado.midia where id = '81300000-0000-4000-8000-0000000000b1'),
-  'expurgada', 'nova análise parada também é expurgada no prazo original');
+  'em_analise', 'nova análise parada não é expurgada');
 
 -- F (recusada às 11:00 do dia 20, sem pedido) segue a regra antiga das 24 h.
 select is((select estado from privado.midia where id = '81300000-0000-4000-8000-0000000000f1'),

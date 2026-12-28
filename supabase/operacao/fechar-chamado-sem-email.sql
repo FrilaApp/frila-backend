@@ -5,21 +5,20 @@
 -- dentro do prazo regulamentar de 5 dias úteis (D16, SU-RN10).
 --
 -- Atualiza public.ocorrencia definindo resolvido_em = now() e resultado = 'sem_email_recebido'.
+-- Recusa, sem mudar nada, se nenhum chamado aberto casar, ou se o protocolo curto casar com mais de um.
 --
 -- Uso no psql:
---   psql -v ocorrencia_id="<uuid>" -f supabase/operacao/fechar-chamado-sem-email.sql
---   psql -v protocolo_curto="<8-hex>" -f supabase/operacao/fechar-chamado-sem-email.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v ocorrencia_id="<uuid>" -f supabase/operacao/fechar-chamado-sem-email.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v protocolo_curto="<8-hex>" -f supabase/operacao/fechar-chamado-sem-email.sql
 --
 -- Com resultado customizado (opcional):
---   psql -v ocorrencia_id="<uuid>" -v resultado="atendido_direto" -f supabase/operacao/fechar-chamado-sem-email.sql
+--   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v ocorrencia_id="<uuid>" -v resultado="atendido_direto" -f supabase/operacao/fechar-chamado-sem-email.sql
 
+\set ON_ERROR_STOP on
 \if :{?ocorrencia_id}
 \elif :{?protocolo_curto}
 \else
-  \echo 'Erro: informe ocorrencia_id="<uuid>" ou protocolo_curto="<8-hex>".'
-  \echo 'Uso: psql -v ocorrencia_id="<uuid>" -f supabase/operacao/fechar-chamado-sem-email.sql'
-  \echo '  ou psql -v protocolo_curto="<8-hex>" -f supabase/operacao/fechar-chamado-sem-email.sql'
-  \q
+  do $recusa$ begin raise exception 'informe ocorrencia_id="<uuid>" ou protocolo_curto="<8-hex>" (exemplos no topo do arquivo)'; end $recusa$;
 \endif
 
 \if :{?resultado}
@@ -29,30 +28,29 @@
 
 begin;
 
+-- Só se fecha um chamado por vez: sem nenhum, ou com mais de um casando, recusa e nada muda.
 \if :{?ocorrencia_id}
-update public.ocorrencia
-   set resolvido_em = now(),
-       resultado    = :'resultado'
- where id = :'ocorrencia_id'::uuid
-   and tipo = 'suporte'
-   and resolvido_em is null
-returning id as ocorrencia_id,
-          upper(substring(replace(id::text, '-', '') from 1 for 8)) as protocolo_curto,
-          tipo,
-          origem,
-          motivo as categoria,
-          turno_id,
-          autor_id,
-          criada_em,
-          resolvido_em,
-          resultado;
+\set protocolo_curto ''
 \else
+\set ocorrencia_id ''
+\endif
+select count(*) as achados, min(id::text) as alvo
+  from (select id from public.ocorrencia
+         where resolvido_em is null and tipo = 'suporte'
+           and (id = nullif(:'ocorrencia_id', '')::uuid
+                or upper(substring(replace(id::text, '-', '') from 1 for 8)) = upper(:'protocolo_curto'))
+           for update) c \gset
+select :achados = 0 as nenhum, :achados > 1 as varios \gset
+\if :nenhum
+  do $recusa$ begin raise exception 'nenhum chamado de suporte aberto com esse id ou protocolo: nada mudou'; end $recusa$;
+\elif :varios
+  do $recusa$ begin raise exception 'mais de um chamado aberto com esse protocolo: nada mudou. Use o ocorrencia_id inteiro'; end $recusa$;
+\endif
+
 update public.ocorrencia
    set resolvido_em = now(),
        resultado    = :'resultado'
- where upper(substring(replace(id::text, '-', '') from 1 for 8)) = upper(:'protocolo_curto')
-   and tipo = 'suporte'
-   and resolvido_em is null
+ where id = :'alvo'::uuid
 returning id as ocorrencia_id,
           upper(substring(replace(id::text, '-', '') from 1 for 8)) as protocolo_curto,
           tipo,
@@ -63,6 +61,5 @@ returning id as ocorrencia_id,
           criada_em,
           resolvido_em,
           resultado;
-\endif
 
 commit;

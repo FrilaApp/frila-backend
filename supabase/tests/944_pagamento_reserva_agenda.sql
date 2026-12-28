@@ -1,5 +1,5 @@
 begin;
-select plan(18);
+select plan(19);
 insert into privado.ambiente(id,eh_teste) values(true,true) on conflict(id) do update set eh_teste=true;
 -- Dados sintéticos compartilhados com a prova em várias conexões.
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
@@ -76,6 +76,9 @@ select pg_temp.cobrar(1);
 update public.usuario set demonstracao=true where id=pg_temp.chave(2);
 select is((select count(*) from privado.pagamento_cobranca where cobranca_estado='aguardando_pix'),0::bigint,
   'troca de conta retira a reserva');
+select throws_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
+  select id,100 from privado.pagamento_cobranca where posicao_id=pg_temp.chave(21) and cobranca_estado='revisao_manual'$$,
+  '23514',null,'reserva não paga suspensa em revisao_manual recusa intenção de estorno');
 select is((select count(*) from privado.pagamento_intencao_estorno),0::bigint,'sem estorno automático');
 select ok(not has_function_privilege('authenticated','privado.travar_agenda_pagamento(uuid)','execute'),
   'sem acesso direto à trava');

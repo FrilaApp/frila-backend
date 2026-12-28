@@ -20,7 +20,7 @@ on conflict (id) do update set eh_teste = true;
 set local "frila.agora" = '2026-11-20 12:00:00+00';
 set local frila.agendador_secret = 'segredo-de-teste';
 
-select plan(31);
+select plan(32);
 
 -- 2. Helpers de autenticação e contexto
 create or replace function pg_temp.autenticar(p_id uuid, p_role text default 'authenticated')
@@ -38,18 +38,18 @@ $$;
 -- PARTE 1: Censo de Rotinas e Blindagem de Catálogo do Schema public
 -- ============================================================================
 
--- Total de rotinas existentes em public (80 RPCs + 1 event trigger + 3 helpers)
+-- Total de rotinas existentes em public (85 RPCs + 1 event trigger + 3 helpers)
 select is(
   (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace),
-  85::bigint,
-  'censo de catalogo: schema public contem exatamente 85 rotinas catalogadas (inclui informar_documento, 0.2.124)'
+  89::bigint,
+  'censo de catalogo: schema public contem exatamente 89 rotinas catalogadas (inclui convites_do_estabelecimento e cancelar_convite_membro, 0.2.158)'
 );
 
--- Total de rotinas declaradas como SECURITY DEFINER (80 RPCs + 1 event trigger rls_auto_enable)
+-- Total de rotinas declaradas como SECURITY DEFINER (85 RPCs + 1 event trigger rls_auto_enable)
 select is(
   (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef = true),
-  82::bigint,
-  'seguranca de privilegios: exatamente 82 rotinas sao SECURITY DEFINER (81 RPCs + rls_auto_enable)'
+  86::bigint,
+  'seguranca de privilegios: exatamente 86 rotinas sao SECURITY DEFINER (85 RPCs + rls_auto_enable)'
 );
 
 -- 100% das rotinas de public possuem search_path="" estrito configurado em proconfig
@@ -57,8 +57,8 @@ select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proconfig @> array['search_path=""']),
-  85::bigint,
-  'mitigacao de sequestro de schema: 100% das rotinas (85 de 85) possuem search_path="" estrito'
+  89::bigint,
+  'mitigacao de sequestro de schema: 100% das rotinas (89 de 89) possuem search_path="" estrito'
 );
 
 -- Apenas 2 funções possuem privilégio de execução concedido ao papel anon
@@ -80,22 +80,34 @@ select is(
   'rotinas anonimas autorizadas: estritamente configuracao_do_app e vaga_publica'
 );
 
--- 82 rotinas possuem EXECUTE estritamente FALSO para o papel anon
+-- 87 rotinas possuem EXECUTE estritamente FALSO para o papel anon
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and not has_function_privilege('anon', p.oid, 'execute')),
-  83::bigint,
-  'superficie anonima blindada: 83 de 85 rotinas negam execucao para o papel anon'
+  87::bigint,
+  'superficie anonima blindada: 87 de 89 rotinas negam execucao para o papel anon'
 );
 
--- Papel authenticated possui EXECUTE concedido em exatamente 80 RPCs
+-- Papel authenticated possui EXECUTE concedido em exatamente 85 RPCs
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and has_function_privilege('authenticated', p.oid, 'execute')),
-  81::bigint,
-  'superficie autenticada: exatamente 81 RPCs publicas concedem execucao a authenticated'
+  85::bigint,
+  'superficie autenticada: exatamente 85 RPCs publicas concedem execucao a authenticated'
+);
+
+-- As duas do convite (0.2.158), pelo nome: com os direitos do dono, search_path vazio, só quem entrou executa.
+select is(
+  (select array_agg(p.proname || ' definer=' || p.prosecdef || ' caminho_vazio=' || coalesce(p.proconfig @> array['search_path=""'], false)
+                    || ' anon=' || has_function_privilege('anon', p.oid, 'execute')
+                    || ' authenticated=' || has_function_privilege('authenticated', p.oid, 'execute') order by p.proname)
+     from pg_proc p
+    where p.pronamespace = 'public'::regnamespace and p.proname in ('convites_do_estabelecimento', 'cancelar_convite_membro')),
+  array['cancelar_convite_membro definer=true caminho_vazio=true anon=false authenticated=true',
+        'convites_do_estabelecimento definer=true caminho_vazio=true anon=false authenticated=true'],
+  'convites_do_estabelecimento e cancelar_convite_membro: so quem entrou executa'
 );
 
 -- Papel authenticated NÃO possui privilégio em rotinas internas (erro, conta_em_json, perfil_profissional_em_json, rls_auto_enable)
