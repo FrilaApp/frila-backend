@@ -270,7 +270,7 @@ select ok(has_function_privilege('authenticated', f, 'execute') and not has_func
 select is((select count(*)::int from pg_proc where proname = 'denunciar' and pronamespace = 'public'::regnamespace), 1, 'H4 uma função só, sem a assinatura antiga ao lado');
 select is((select count(*)::int from pg_class where oid in ('privado.denuncia_urgente_chave'::regclass, 'privado.denuncia_urgente_condicao'::regclass, 'privado.conteudo_escondido'::regclass, 'privado.denuncia_detalhe'::regclass)
              and relrowsecurity), 4, 'H5 RLS ligada nas quatro');
-select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original) values ('nome', gen_random_uuid(), '{}') $$, '23514', null, 'H6 conteudo_escondido_tipo');
+select throws_ok($$ insert into privado.conteudo_escondido (conteudo, referencia, original) values ('nenhum', gen_random_uuid(), '{}') $$, '23514', null, 'H6 conteudo_escondido_tipo');
 select throws_ok(format($$ insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, papel, representacao) values (%L, %L, %L, %L) $$, (select v ->> 'ocorrencia_id' from g where k = 'comum'), x.c, x.p, x.r), '23514', null, 'H7 ' || x.nome)
   from (values ('denuncia_detalhe_conteudo', 'video', null, null), ('denuncia_detalhe_papel', 'nome', 'amigo', null),
                ('denuncia_detalhe_representacao', 'nome', 'representante', 'primo'), ('denuncia_detalhe_representante', 'nome', 'vitima', 'advogado')) x (nome, c, p, r);

@@ -145,6 +145,28 @@ function linhaDoPrazo(prazo: unknown): string[] {
   return typeof prazo === "string" && /^\d{2}\/\d{2} \d{2}:\d{2}$/.test(prazo) ? [`Prazo mais próximo: ${prazo}.`] : [];
 }
 
+// O protocolo curto de cada caso, sem corte: quem não teve alerta próprio só aparece aqui.
+function linhaDosProtocolos(rotulo: string, protocolos: unknown): string[] {
+  const curtos = Array.isArray(protocolos) ? protocolos.filter((p) => typeof p === "string" && /^[0-9a-f]{8}$/.test(p)) : [];
+  return curtos.length ? [`${rotulo}: ${curtos.join(", ")}.`] : [];
+}
+
+// O alerta de casos urgentes no Slack parou: o que falta, quando se sabe, e quem está à espera.
+const FALTA_NO_TOQUE: Record<string, string> = {
+  canal: "Falta o canal.",
+  destinatario: "Falta quem marcar.",
+  chave: "Falta a chave do robô, o canal ou quem marcar, segundo a função tocar-alerta.",
+  endereco: "Falta o endereço da função ou o segredo do agendador.",
+};
+function linhasDoToqueParado(detalhes: Record<string, unknown>): string[] {
+  const falta = typeof detalhes.falta === "string" && Object.hasOwn(FALTA_NO_TOQUE, detalhes.falta) ? [FALTA_NO_TOQUE[detalhes.falta]] : [];
+  return [
+    "O alerta de casos urgentes NÃO está chegando ao Slack. Abra a fila agora.",
+    ...falta,
+    ...linhaDosProtocolos("Casos urgentes sem dono", detalhes.protocolos),
+  ];
+}
+
 function linhasDoJunto(detalhes: Record<string, unknown>): string[] {
   const total = numero(detalhes.valor);
   const noAr = numero(detalhes.no_ar);
@@ -339,6 +361,8 @@ export interface DadosDaDecisao {
   inicio_em?: string | null;
   // Só no primeiro aviso a quem publicou: quem escondeu foi uma pessoa, e não o automático.
   por_pessoa?: boolean;
+  // Só na retirada do texto de uma vaga: houve turno cancelado.
+  turnos_cancelados?: boolean;
   // Só a quem denunciou.
   protocolo?: string;
   motivo?: string;
@@ -498,7 +522,10 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
       return mensagem(
         "Um conteúdo seu está em análise no Frila",
         `Escondemos ${conteudo}${noFrila}, ${comoEscondeu(d)}, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${regra}. ` +
-          "A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
+          (d.conteudo === "texto_vaga"
+            ? "Enquanto a equipe analisa, a sua conta, as suas candidaturas e os seus turnos não mudam. "
+            : "A sua conta, as suas candidaturas e os seus turnos não mudam. ") +
+          "Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. " +
           "Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas." +
           (d.conteudo === "foto_perfil" ? " Até lá, uma foto nova também não aparece." : ""),
       );
@@ -507,7 +534,11 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
       // As regras são escritas como "proíbem X": aqui a frase é "é proibido X".
       return decisao(
         `A equipe analisou e retirou do ar ${conteudo}. Motivo: ${d.motivo}. ` +
-          `Pelas Regras da Comunidade, é proibido ${regra.replace(/^proíbem /, "")}. Se você discorda, ${CONTESTE}`,
+          `Pelas Regras da Comunidade, é proibido ${regra.replace(/^proíbem /, "")}. ` +
+          (d.conteudo === "texto_vaga" && d.turnos_cancelados
+            ? "Os turnos desta vaga que ainda não tinham começado foram cancelados, sem falta para ninguém. "
+            : "") +
+          `Se você discorda, ${CONTESTE}`,
       );
     case "voltou":
       return decisao(`A equipe terminou a análise e ${conteudo} voltou a aparecer${noFrila}. ${nadaAFazer}`);
@@ -680,17 +711,25 @@ export function alertaParaEquipe(
       ...(codigo.startsWith("caso_separado_baixado_") ? ["Caso separado: a marca de indício foi baixada. Confira."] : []),
       ...(codigo === "caso_separado_guarda_falhou" ? ["A guarda do caso separado falhou na rotina. Olhe hoje."] : []),
       ...(codigo.startsWith("caso_separado_arquivo_ficou_") ? ["Caso separado validado: o arquivo original ainda existe. Confira a fila de expurgo."] : []),
+      ...(codigo.startsWith("foto_parecida_sem_comparar_")
+        ? ["Foto barrada só por ser parecida, há mais de 24 horas sem comparação. Compare hoje (moderar.sh parecidas). Nada se apaga sozinho: o aviso volta todo dia."]
+        : []),
       ...(codigo.startsWith("ordem_sem_juiz_") ? ["Pedido de autoridade sem ordem judicial há 60 dias. Confira."] : []),
       ...(codigo.startsWith("ordem_sem_data_") ? ["Pedido de autoridade sem data: hora da revisão de 6 meses."] : []),
+      ...(codigo.startsWith("contestacao_vencida_") ? ["Contestação vencida sem resposta: o conteúdo não se apaga. Renove, ou marque como respondida."] : []),
+      ...(codigo.startsWith("apagamento_em_7_dias_") ? ["Um conteúdo retirado se apaga em até 7 dias. Há contestação sem resposta no e-mail? Se houver, marque a contestação."] : []),
       ...(codigo.startsWith("caso_separado_prazo_menor_") ? ["Caso separado: o fim da guarda diminuiu com a correção da data. Confira."] : []),
       ...(/^aviso_um_perfil_[0-9a-f]{8}$/.test(codigo) ? [UM_PERFIL] : []),
       ...(/^aviso_segue_no_ar_[0-9a-f]{8}$/.test(codigo) ? [SEGUE_NO_AR] : []),
       ...(/^aviso_fato_novo_[0-9a-f]{8}$/.test(codigo) ? [FATO_NOVO] : []),
       ...(codigo === "aviso_possivel_defeito_na_pagina" ? [DEFEITO_NA_PAGINA] : []),
       ...(codigo === "aviso_recibos_no_teto" ? [RECIBOS_NO_TETO] : []),
+      ...(codigo === "toque_falhou" ? linhasDoToqueParado(detalhes) : []),
       ...(codigo === "avisos_sem_conta" ? linhasDoJunto(detalhes) : []),
       ...(codigo === "avisos_de_vitimas" ? linhasDasVitimas(detalhes) : []),
       ...(codigo === "avisos_sem_conta" || codigo === "avisos_de_vitimas" ? linhasDasCriancas(detalhes) : []),
+      ...(codigo === "avisos_sem_conta" ? linhaDosProtocolos("Protocolos de vítima, de quem a representa e de criança ou adolescente", detalhes.protocolos) : []),
+      ...(codigo === "avisos_de_vitimas" ? linhaDosProtocolos("Protocolos", detalhes.protocolos) : []),
       "",
       ASSINATURA,
     ].join("\n"),

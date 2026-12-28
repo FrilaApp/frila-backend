@@ -2281,12 +2281,18 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
       // 22h de 12/01 em Brasília: a data é a de quem lê.
       { modelo: "escondido", para, conteudo: "texto_vaga", regra: "violencia_mulher", inicio_em: "2027-01-13T01:00:00+00:00" },
       EM_ANALISE,
-      `Escondemos o texto da sua vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. A sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas.`,
+      `Escondemos o texto da sua vaga de 12/01/2027 no Frila, de forma automática e provisória, enquanto a equipe analisa se está de acordo com as Regras da Comunidade, que ${REGRA_VIOLENCIA}. Enquanto a equipe analisa, a sua conta, as suas candidaturas e os seus turnos não mudam. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas.`,
     ],
     [
       { modelo: "retirado", para, conteudo: "foto_perfil", regra: "conteudo_intimo", motivo },
       DECISAO,
       `A equipe analisou e retirou do ar a sua foto de perfil. Motivo: ${motivo}. Pelas Regras da Comunidade, é proibido publicar nudez, conteúdo sexual e imagem de outra pessoa sem autorização. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
+    ],
+    [
+      // Texto de vaga com turno cancelado: a frase entra antes do convite a contestar.
+      { modelo: "retirado", para, conteudo: "texto_vaga", regra: "ofensa", motivo, inicio_em: "2027-01-13T01:00:00+00:00", turnos_cancelados: true },
+      DECISAO,
+      `A equipe analisou e retirou do ar o texto da sua vaga de 12/01/2027. Motivo: ${motivo}. Pelas Regras da Comunidade, é proibido ofender, ameaçar, assediar ou perseguir qualquer pessoa. Os turnos desta vaga que ainda não tinham começado foram cancelados, sem falta para ninguém. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
     ],
     [
       { modelo: "voltou", para, conteudo: "texto_perfil", regra: "violencia_mulher" },
@@ -2643,6 +2649,11 @@ Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no t
   assertStringIncludes(ficou.texto, "o arquivo original ainda existe");
   assertStringIncludes(alertaParaEquipe("ordem_sem_juiz_0123abcd", 1).texto, "sem ordem judicial há 60 dias");
   assertStringIncludes(alertaParaEquipe("ordem_sem_data_0123abcd", 1).texto, "revisão de 6 meses");
+  assertStringIncludes(alertaParaEquipe("contestacao_vencida_0123abcd", 1).texto, "não se apaga");
+  assertStringIncludes(alertaParaEquipe("apagamento_em_7_dias_0123abcd", 1).texto, "contestação sem resposta no e-mail");
+  const parecida = alertaParaEquipe("foto_parecida_sem_comparar_0123abcd", 1);
+  assertStringIncludes(parecida.texto, "há mais de 24 horas sem comparação. Compare hoje (moderar.sh parecidas).");
+  assert(!/crian|adolescente|menor/i.test(parecida.assunto + parecida.texto), parecida.texto);
   for (const m of [prazo, comunicar, semMarca, baixado, falhou, ficou]) assert(!/crian|adolescente|menor/i.test(m.assunto + m.texto), m.texto);
   assert(!alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "texto livre" }).texto.includes("Prazo:"));
 });
@@ -2688,6 +2699,27 @@ Deno.test("alerta: o junto diz quantos são de criança e traz o roteiro do caso
     assertStringIncludes(texto(2), "Este caso segue o roteiro próprio. Chame agora o Jurídico e um dos sócios.");
     for (const nenhum of [0, undefined, "um"]) assert(!texto(nenhum).includes("Jurídico"), `${codigo} ${nenhum}`);
   }
+});
+
+Deno.test("alerta: o junto e o das vítimas trazem todos os protocolos, e nada que não seja protocolo", () => {
+  const muitos = Array.from({ length: 300 }, (_, i) => i.toString(16).padStart(8, "0"));
+  for (const codigo of ["avisos_sem_conta", "avisos_de_vitimas"]) {
+    const texto = (protocolos: unknown) => alertaParaEquipe(codigo, 3, null, { valor: 3, protocolos }).texto;
+    for (const p of muitos) assertStringIncludes(texto(muitos), p);
+    assert(!texto(["alguem@exemplo.invalid", 7]).includes("@"));
+    for (const nada of [[], undefined, "0123abcd"]) assert(!texto(nada).includes("Protocolos"), `${codigo} ${nada}`);
+  }
+});
+
+Deno.test("alerta: o toque parado diz o que falta e quem espera, sem texto livre", () => {
+  const texto = (detalhes: Record<string, unknown>) => alertaParaEquipe("toque_falhou", 3, null, detalhes).texto;
+  assertStringIncludes(texto({ falta: "canal", protocolos: ["0123abcd", "0123abce"] }), "Falta o canal.\nCasos urgentes sem dono: 0123abcd, 0123abce.");
+  assertStringIncludes(texto({ falta: "destinatario" }), "Falta quem marcar.");
+  assertStringIncludes(texto({ falta: "chave" }), "Falta a chave do robô");
+  assertStringIncludes(texto({ falta: "endereco" }), "Falta o endereço da função");
+  const sem = texto({ falta: "alguem@exemplo.invalid", protocolos: null });
+  assertStringIncludes(sem, "NÃO está chegando ao Slack");
+  assert(!sem.includes("@") && !sem.includes("Falta") && !texto({ falta: "toString" }).includes("Falta"));
 });
 
 // O que o servidor achou muda estes campos; o que a pessoa escolheu, não.

@@ -30,3 +30,9 @@ Deno.test("prévia: o que ganha código de texto aparece para quem decide", () =
   if (!saida.includes("CÓDIGO DO TEXTO") || !saida.includes("apresentacao")) throw new Error(saida);
   if (previa({ emails: [] }).includes("CÓDIGO DO TEXTO")) throw new Error("sem texto não há seção");
 });
+
+Deno.test("prévia: os turnos da vaga aparecem antes dos e-mails, e sem turno não há seção", () => {
+  const saida = previa({ emails: [], turnos_da_vaga: { cancelados: 3, a_comecar: 0, em_andamento: 1, o_que_fazer: "Fale com os dois lados." } });
+  assert(saida.startsWith("── TURNOS DA VAGA (só para a equipe)\nVão ser cancelados: 3. Continuam confirmados: 0. Em andamento: 1.\nFale com os dois lados.\n\n── "), saida);
+  assert(!previa({ emails: [] }).includes("TURNOS DA VAGA"));
+});

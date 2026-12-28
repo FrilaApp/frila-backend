@@ -1114,7 +1114,9 @@ async function textoDoCancelamento(caso: {
   const responder = (corpo: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(corpo), { status }));
   const variaveis = await buscarVariaveisDoTexto("cancelamento", payload, (caminho) => {
     consultas.push(caminho);
-    if (caminho.includes("motivo=eq.reabertura_por_atraso")) return responder([]);
+    if (caminho.includes("motivo=eq.reabertura_por_atraso") || caminho.includes("motivo=eq.vaga%20retirada")) {
+      return responder([]);
+    }
     if (caminho.startsWith("ocorrencia?")) {
       return caso.falha === "ocorrencia"
         ? responder({}, 500)
@@ -1144,7 +1146,42 @@ Deno.test("Cancelamento: fora desse caso, ou sem conseguir ler, o texto é o gen
     assertEquals(title, "Aviso de cancelamento", nome);
   }
   const { consultas } = await textoDoCancelamento({ reaberta: false });
-  assertEquals(consultas.length, 1, "sem lugar reaberto, nenhuma leitura a mais");
+  assertEquals(consultas.length, 2, "sem lugar reaberto, só a leitura do motivo da equipe a mais");
+});
+
+// O turno cancelado pela equipe, com a retirada do texto da vaga: um texto para cada lado, com o dia e o horário de Brasília.
+async function textoDaEquipe(lado: "profissional" | "contratante" | undefined, falha?: "motivo" | "horario") {
+  const posicao = "e8a00000-0000-4000-8000-00000000aaaa";
+  const payload = { tipo: "cancelamento", posicao_id: posicao, reaberta: false };
+  const responder = (corpo: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(corpo), { status }));
+  const variaveis = await buscarVariaveisDoTexto("cancelamento", payload, (caminho) => {
+    if (caminho.includes("motivo=eq.reabertura_por_atraso")) return responder([]);
+    if (caminho.includes("motivo=eq.vaga%20retirada%20pela%20equipe")) {
+      return falha === "motivo" ? responder({}, 500) : responder([{ id: "1" }]);
+    }
+    if (caminho.startsWith("ocorrencia?")) return responder([]);
+    return falha === "horario" ? responder({}, 500) : responder([{ inicio_em: "2027-01-13T01:00:00+00:00" }]);
+  });
+  return titulosECorposPorTipo("cancelamento", payload, { ...variaveis, lado });
+}
+
+Deno.test("Cancelamento pela equipe: o texto de cada lado, com o dia e o horário do turno", async () => {
+  assertEquals(await textoDaEquipe("profissional"), {
+    title: "Turno cancelado",
+    body: "O seu turno de 12/01, às 22:00, foi cancelado pela equipe do Frila. Você não precisa ir, e isso não conta como falta. " +
+      "Se tiver dúvida, fale com o suporte.",
+  });
+  assertEquals(await textoDaEquipe("contratante"), {
+    title: "Turno cancelado",
+    body: "O turno de 12/01, às 22:00, foi cancelado pela equipe do Frila, sem falta para ninguém. O profissional também recebe um " +
+      "aviso. Se ainda precisar de alguém, publique uma nova vaga, de acordo com as Regras da Comunidade.",
+  });
+});
+
+Deno.test("Cancelamento pela equipe: sem o lado, o motivo ou o horário, o texto é o genérico", async () => {
+  for (const texto of [await textoDaEquipe(undefined), await textoDaEquipe("profissional", "motivo"), await textoDaEquipe("profissional", "horario")]) {
+    assertEquals(texto.title, "Aviso de cancelamento");
+  }
 });
 
 Deno.test("Envio: leitura de cancelamento/posição não vaza dado pessoal no log mesmo em erro", async () => {

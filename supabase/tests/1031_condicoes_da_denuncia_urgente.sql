@@ -4,7 +4,7 @@
 -- sozinha, com todas as outras de pé: o servidor recusa e diz qual falta. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(94);
+select plan(100);
 select set_config('frila.agora', '2027-02-01 12:00:00+00', true) \g /dev/null
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -20,6 +20,8 @@ create function pg_temp.recursos(p text, v text) returns jsonb language sql as $
 delete from privado.conta_equipe;
 delete from privado.reenvio_limite;
 delete from privado.aviso_sem_conta_limite;
+delete from privado.toque_destino;
+update privado.toque set canal = null;
 update privado.denuncia_urgente_condicao set cumprida_em = null;
 do $$
 declare f regprocedure;
@@ -32,11 +34,11 @@ end $$;
 
 -- ── A. Sem preparo, não liga, e diz por quê ───────────────────────────────────
 select ok(not pg_temp.ligada(), 'A1 a migração não liga a chave');
-select is(pg_temp.falta(), 'codigo_da_foto,contestacao,decisao,equipe,reenvio,sem_conta,turnos', 'A2 falta o que depende de preparo; o que é código já está aqui');
+select is(pg_temp.falta(), 'codigo_da_foto,contestacao,decisao,equipe,reenvio,sem_conta,toque,turnos', 'A2 falta o que depende de preparo; o que é código já está aqui');
 select throws_ok('select pg_temp.ligar()', '55000', 'condicoes_em_falta', 'A3 e o servidor recusa');
-select is((select string_agg(codigo, ',' order by codigo) from privado.denuncia_urgente_condicao), 'codigo_da_foto,decisao,reenvio', 'A4 só fica registro do que uma função prova ao rodar');
+select is((select string_agg(codigo, ',' order by codigo) from privado.denuncia_urgente_condicao), 'codigo_da_foto,decisao,reenvio,toque', 'A4 só fica registro do que uma função prova ao rodar');
 update privado.denuncia_urgente_condicao set cumprida_em = privado.agora();
-select is(pg_temp.falta(), 'contestacao,equipe,reenvio,sem_conta,turnos', 'A5 as marcas todas gravadas não bastam');
+select is(pg_temp.falta(), 'contestacao,equipe,reenvio,sem_conta,toque,turnos', 'A5 as marcas todas gravadas não bastam');
 update privado.denuncia_urgente_condicao set cumprida_em = null;
 
 create temp table recusa (detalhe text, dica text);
@@ -66,6 +68,10 @@ insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1));
 insert into privado.reenvio_limite (distancia, texto_minimo) values (11, 20);
 select privado.mudar_limite_do_aviso(1, 1, 1, 1, 1, 1, 1, pg_temp.id(1), 'valores de teste');
 select privado.mudar_limite_do_recibo(1, 1, 1, pg_temp.id(1), 'valores de teste');
+select privado.mudar_limite_dos_emails_do_aviso(1, 1, 1, 1, pg_temp.id(1), 'valores de teste');
+insert into privado.toque_destino (membro) values ('U0000000001');
+update privado.toque set canal = 'C0000000001';
+select privado.confirmar_toque();
 select privado.confirmar_correio_das_decisoes();
 select privado.chave_do_codigo() \g /dev/null
 select is(pg_temp.falta(), '', 'B1 com tudo de pé, nada falta');
@@ -117,6 +123,12 @@ select is(pg_temp.sem(x.desfaz), x.codigo, 'C ' || x.codigo || ': ' || x.nome) f
   ('sem_conta', 'recibo por endereço sem valor', 'update privado.aviso_sem_conta_limite set recibos_por_endereco = null'),
   ('sem_conta', 'recibo por origem em zero', 'update privado.aviso_sem_conta_limite set recibos_por_origem = 0'),
   ('sem_conta', 'recibo por hora em zero', 'update privado.aviso_sem_conta_limite set recibos_por_hora = 0'),
+  ('sem_conta', 'sem o limite diário dos e-mails', 'update privado.aviso_sem_conta_limite set emails_recibo = null, emails_comum = null, emails_vitima = null, emails_horas = null'),
+  ('sem_conta', 'limite diário pela metade', 'update privado.aviso_sem_conta_limite set emails_horas = null'),
+  ('toque', 'alerta sem canal', 'update privado.toque set canal = null'),
+  ('toque', 'alerta sem destinatário', 'delete from privado.toque_destino'),
+  ('toque', 'alerta sem a chave conferida', 'update privado.denuncia_urgente_condicao set cumprida_em = null where codigo = ''toque'''),
+  ('toque', 'chave conferida há 24 horas', 'update privado.denuncia_urgente_condicao set cumprida_em = privado.agora() - interval ''24 hours'' where codigo = ''toque'''),
   ('sem_conta', 'prazo fora da rotina', pg_temp.sem_chamar('privado.executar_retencao_diaria()', 'expurgar_avisos_sem_conta')),
   ('copias', 'texto das outras vagas fica', pg_temp.sem_chamar('privado.esconder_conteudo(uuid)', 'esconder_texto_das_vagas')),
   ('copias', 'motivo repetido fica', pg_temp.sem_chamar('privado.esconder_conteudo(uuid)', 'esconder_copias_do_motivo')),
