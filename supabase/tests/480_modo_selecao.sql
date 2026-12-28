@@ -401,6 +401,8 @@ select throws_ok(
 select is(pg_temp.estado_cand(2, (select s2 from vagas)), 'pendente',
   'a escolha recusada não mexe na candidatura');
 
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values ('c9000000-0000-4000-8000-0000000000d2') on conflict do nothing;
 -- Ocultada pela moderação da Equipe Frila (0.2.23), assinada por d2, que não é da casa.
 select privado.operacao_moderar_conteudo((select s2 from vagas), 'ocultar',
   'Texto ofensivo reportado em denúncia', 'c9000000-0000-4000-8000-0000000000d2');
@@ -427,7 +429,7 @@ update public.usuario set estado = 'suspensa' where id = pg_temp.p(6);
 select throws_ok(
   format($$ select pg_temp.escolher('c9000000-0000-4000-8000-0000000000d1', %L) $$,
          pg_temp.cand(6, (select s4 from vagas))),
-  'PGRST', pg_temp.erro('inelegivel', 'perfil_suspenso'),
+  'PGRST', pg_temp.erro('candidatura_indisponivel'),
   'RN13: candidato suspenso depois de se candidatar não é escolhido');
 select pg_temp.candidatar(4, (select s4 from vagas));
 select pg_temp.como('c9000000-0000-4000-8000-0000000000d1',

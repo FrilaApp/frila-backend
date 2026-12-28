@@ -1,4 +1,5 @@
 {
+  "mailer_autoconfirm": false,
   "site_url": "https://frilabr.com",
   "mailer_otp_length": 6,
   "smtp_host": "smtp.resend.com",
@@ -10,5 +11,6 @@
   "mailer_templates_magic_link_content": "<h2>Seu código de entrada no Frila</h2><p>Use o código abaixo: <strong>{{ .Token }}</strong></p>",
   "rate_limit_email_sent": 30,
   "security_captcha_enabled": true,
-  "security_captcha_provider": "hcaptcha"
+  "security_captcha_provider": "hcaptcha",
+  "jwt_exp": 3600
 }

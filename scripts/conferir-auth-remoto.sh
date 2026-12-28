@@ -16,6 +16,10 @@
 #      esperado, $AUTH_LIMITE_EMAILS_HORA (padrão 30). Mudou de propósito: mude o padrão aqui.
 #   f) captcha: desligado (decisão de 16/11/2026, docs/decisoes/D04-captcha-da-entrada.md).
 #      Com AUTH_CAPTCHA_ESPERADO=turnstile, tem de estar ligado e com o provedor turnstile.
+#   g) confirmação de e-mail: ligada (mailer_autoconfirm = false). Com ela desligada, a conta
+#      nasce confirmada sem a pessoa provar que o e-mail é dela.
+#   h) prazo do token de acesso (jwt_exp, em segundos): inteiro positivo <= $AUTH_JWT_EXP_MAX
+#      (padrão 3600 s = 1 h; cartão YzW5Am3U).
 #   Informativo (não reprova): smtp_port, o domínio do remetente e os limites por IP
 #   (rate_limit_otp e rate_limit_verify).
 #
@@ -94,7 +98,7 @@ fi
 
 # Validação do JSON com Python3
 AUTH_LIMITE_EMAILS_HORA="${AUTH_LIMITE_EMAILS_HORA:-30}" AUTH_CAPTCHA_ESPERADO="${AUTH_CAPTCHA_ESPERADO:-desligado}" \
-  AUTH_DIAGNOSTICO_SOCIAL="$SOCIAL" python3 - "$ARQUIVO_JSON" <<'PY'
+  AUTH_JWT_EXP_MAX="${AUTH_JWT_EXP_MAX:-3600}" AUTH_DIAGNOSTICO_SOCIAL="$SOCIAL" python3 - "$ARQUIVO_JSON" <<'PY'
 import json
 import os
 import sys
@@ -193,6 +197,29 @@ elif captcha_ligado is True and provedor == captcha_esperado:
 else:
     erros.append(f"captcha deveria estar ligado com {captcha_esperado} (ligado = {captcha_ligado!r}, provedor = {provedor!r})")
     vereditos.append(f"  ✗ captcha: ligado = {captcha_ligado!r}, provedor = {provedor!r} (esperado {captcha_esperado})")
+
+# g) confirmação de e-mail: tem de estar ligada (mailer_autoconfirm = false)
+autoconfirma = data.get("mailer_autoconfirm")
+if autoconfirma is False:
+    vereditos.append("  ✓ confirmação de e-mail: ligada (o esperado)")
+elif autoconfirma is True:
+    erros.append("confirmação de e-mail desligada (mailer_autoconfirm = True): a conta nasceria confirmada sem código")
+    vereditos.append("  ✗ confirmação de e-mail: desligada (mailer_autoconfirm = True)")
+else:
+    erros.append(f"mailer_autoconfirm ausente ou não booleano: {autoconfirma!r}")
+    vereditos.append("  ✗ confirmação de e-mail: mailer_autoconfirm ausente ou não booleano")
+
+# h) prazo do token de acesso (jwt_exp, em segundos; cartão YzW5Am3U)
+jwt_exp_max = int(os.environ.get("AUTH_JWT_EXP_MAX", "3600"))
+jwt_exp = data.get("jwt_exp")
+if isinstance(jwt_exp, bool) or not isinstance(jwt_exp, int) or jwt_exp <= 0:
+    erros.append(f"jwt_exp ausente ou inválido: {jwt_exp!r}")
+    vereditos.append("  ✗ prazo do acesso (jwt_exp): ausente ou inválido")
+elif jwt_exp > jwt_exp_max:
+    erros.append(f"jwt_exp = {jwt_exp} s (máximo permitido: {jwt_exp_max} s)")
+    vereditos.append(f"  ✗ prazo do acesso (jwt_exp): {jwt_exp} s (máximo {jwt_exp_max} s)")
+else:
+    vereditos.append(f"  ✓ prazo do acesso (jwt_exp): {jwt_exp} s (<= {jwt_exp_max} s)")
 
 # Informativo, sem reprovar e sem segredo
 remetente = data.get("smtp_admin_email")

@@ -51,6 +51,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # As portas do Supabase local (54320 a 54329) ficam dentro da faixa em que o Linux sorteia a
+      # porta de saída de cada conexão (32768 a 60999). Enquanto as imagens baixam, uma conexão
+      # pode ficar com a porta do banco, e o `supabase start` cai com "failed to bind host port
+      # 0.0.0.0:54322/tcp: address already in use". Reservar a faixa tira essas portas do
+      # sorteio; quem pede a porta pelo número, como o Docker, continua podendo usá-la.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
       # Sobe Postgres, Auth e PostgREST. As migrações e o seed entram no start.
       - name: Subir o ambiente
         run: supabase start --exclude studio,realtime,storage-api,imgproxy,logflare,vector
@@ -72,8 +80,18 @@ jobs:
       - name: Aplicar as migrações do zero
         run: supabase db reset
 
+      # Vários testes travam `vaga` ou `ocorrencia` inteiras. Um agendamento que dispara no meio deles entra em impasse, e o
+      # Postgres derruba um dos dois: foi o 968, em 24/12/2026. Só o disparo para; os agendamentos seguem ativos.
+      - name: Parar o disparo dos agendamentos durante a suíte
+        run: ./scripts/agendador-local.sh parar
+
       - name: pgTAP
         run: supabase test db
+
+      # As corridas, o ciclo e a demonstração por HTTP rodam com o agendador ligado. `always()`: religa mesmo com a suíte vermelha.
+      - name: Religar o disparo dos agendamentos
+        if: always()
+        run: ./scripts/agendador-local.sh ligar
 
       # Prova reproduzível na imagem real do GoTrue em execução (sem acessar remoto).
       - name: Compatibilidade real de auth.flow_state com GoTrue
@@ -121,6 +139,11 @@ jobs:
       # inclusive quando o teto muda entre as duas. Conexão que morre ou aviso em dobro reprova.
       - name: Corrida do aviso de cota da moderação
         run: ./scripts/corrida-aviso-cota-moderacao.sh
+
+      # Parada da moderação de fotos: duas conexões registram juntas a falha que chega ao limite, e só uma
+      # avisa; e a reserva que chega durante a parada espera e é recusada. Aviso em dobro reprova.
+      - name: Corridas da parada da moderação
+        run: ./scripts/corrida-parada-moderacao.sh
 
       # Chamada direta (T1): aceites simultâneos da mesma vaga, aceite x cancelamento da casa,
       # duas chamadas ao mesmo par e exclusão de conta x aceite. Duas conexões de verdade.
@@ -201,6 +224,10 @@ jobs:
       - name: As fatias da mutação cobrem cada alvo uma vez
         run: ./scripts/teste-mutacao-fatias.sh
 
+      # A mutação roda a suíte de novo, na linha de base e em cada alvo: o mesmo impasse derrubaria um teste e contaria como regra coberta.
+      - name: Parar o disparo dos agendamentos durante a mutação
+        run: ./scripts/agendador-local.sh parar
+
       # Aqui só o modo rápido (mapa de matadores), o de todo PR e de todo push na develop.
       # A rodada COMPLETA (schedule, dispatch e push na main) saiu deste job: ela roda a
       # suíte inteira por alvo, ~5 min cada em 263 alvos (~21 h em série). Dentro deste passo
@@ -212,6 +239,10 @@ jobs:
       - name: Os testes cobrem as regras
         if: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: ./scripts/mutacao.sh
+
+      - name: Religar o disparo dos agendamentos depois da mutação
+        if: always()
+        run: ./scripts/agendador-local.sh ligar
 
       # O lint tem um achado conhecido e falso positivo. Fixado por nome: achado novo
       # reprova, e o conhecido que sumir também avisa.
@@ -257,6 +288,18 @@ jobs:
       - name: A resposta de cada RPC e de cada Edge Function casa com o contrato, e toda recusa prometida é alcançável
         run: ./scripts/contrato-responde.sh
 
+      # As funções de verdade contra o Postgres e o Auth deste job. O job `funcoes` não tem banco e usa
+      # dublês: não vê se a conta sai de `auth.users`, se o prazo desfaz a transação nem se a exportação
+      # leva segredo. Os testes criam as próprias contas sintéticas e recusam banco que não seja o local.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.9.7
+
+      - name: Edge Functions contra o banco de verdade
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|DB_URL|ANON_KEY|SERVICE_ROLE_KEY)=' | sed 's/^/export /')"
+          deno test --allow-all --lock=deno.lock --frozen scripts/*_test.ts
+
       # Cada comando roda mesmo se o anterior falhar. Com o `supabase start` caído por
       # `address already in use` (24/11/2026), o antigo `supabase status && docker ps -a` parava
       # no primeiro e ninguém via quem segurava a porta: o `ss` lista os soquetes em 543xx.
@@ -268,13 +311,15 @@ jobs:
           docker ps -a || true
 
   # A mutação COMPLETA, em fatias (B-117). Derruba cada restrição, trigger e política e roda
-  # a suíte inteira contra cada queda, exigindo vermelho: 263 alvos × ~5 min. Em série são
-  # ~21 h, e o job tem 6, então nenhuma rodada completa terminou jamais (schedule de 22/11,
-  # main de 23/11 e de 24/11). Cada fatia é um job com banco próprio e mede 1/N dos alvos
-  # (`mutacao.sh --fatia K/N`, revezamento), com ~17 alvos ≈ 85 min + subida e folga até os
-  # 150 min do `timeout-minutes`. O veredito de cada fatia é o de sempre: mutante vivo, alvo
-  # não medido ou lista `estruturais` velha reprova. `fail-fast: false` deixa todas as
-  # fatias dizerem o seu, em vez de a primeira vermelha cancelar as outras.
+  # a suíte inteira contra cada queda, exigindo vermelho. Cada fatia é um job com banco próprio e
+  # mede 1/N dos alvos (`mutacao.sh --fatia K/N`, revezamento).
+  #
+  # A conta das 48 (26/12/2026): até ~445 alvos dão 10 por fatia; a ~10 min por alvo (o pior medido,
+  # ~8 min, mais o que a suíte cresceu desde então) e ~8 min de subida, a pior fatia fica em ~110 min
+  # dos 150 do `timeout-minutes`. Com 16 seriam ~28 por fatia, e a `main` já estourava com ~18.
+  # Quando a pior fatia passar de ~120 min, aumente o número de fatias.
+  # O veredito de cada fatia é o de sempre: mutante vivo, alvo não medido ou lista `estruturais`
+  # velha reprova. `fail-fast: false` deixa todas as fatias dizerem o seu.
   #
   # MUTACAO_FATIAS e a lista da matrix andam juntas: `teste-mutacao-fatias.sh` reprova a CI
   # se divergirem (uma fatia a menos na lista deixaria 1/N dos alvos sem medir, em silêncio).
@@ -285,10 +330,16 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
+      # No máximo 6 fatias ao mesmo tempo. O plano grátis dá 20 jobs simultâneos para a organização
+      # inteira: 16 fatias juntas (push na main de 24/12/2026) deixaram 4 vagas para todos os PRs dos
+      # outros repositórios por mais de 2 h. Com 6 sobram 14, e a rodada inteira leva de ~7 a ~14 h.
+      max-parallel: 6
       matrix:
-        fatia: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        fatia: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
     env:
-      MUTACAO_FATIAS: 16
+      MUTACAO_FATIAS: 48
+      # Limite de cada rodada da suíte, por alvo. O padrão (600 s) fica rente ao pior esperado por alvo.
+      MUTACAO_TIMEOUT_SUITE: 900
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -303,6 +354,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Mesmo motivo do job `banco`: a porta do banco não entra no sorteio das portas de saída.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
 
       - name: Subir o ambiente
         run: supabase start --exclude studio,realtime,storage-api,imgproxy,logflare,vector
@@ -320,6 +375,9 @@ jobs:
 
       - name: Aplicar as migrações do zero
         run: supabase db reset
+
+      - name: Parar o disparo dos agendamentos durante a mutação
+        run: ./scripts/agendador-local.sh parar
 
       - name: Os testes cobrem as regras, fatia ${{ matrix.fatia }}
         env:
@@ -458,6 +516,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Mesmo motivo do job `banco`: a porta do banco não entra no sorteio das portas de saída.
+      - name: Reservar as portas do Supabase local
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
 
       # Só Postgres e PostgREST: o portão não faz HTTP nem Auth.
       - name: Subir o ambiente

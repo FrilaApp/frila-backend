@@ -2,14 +2,12 @@
 --
 -- Cobertura de Row Level Security (RLS) para public.vaga (politica vaga_leitura):
 --   1. Vaga Ocultada (privado.vaga_oculta(id)):
---      - Vaga publicada mas presente em privado.vaga_ocultada (Diretriz 1.2 / moderação)
---        some do SELECT direto para profissionais sem vínculo;
 --      - O estabelecimento criador da vaga continua conseguindo ler a vaga ocultada;
---      - Profissional que já possui candidatura na vaga continua conseguindo lê-la
---        (privado.candidatou_na_vaga(id)).
+--      - Profissional sem turno confirmado não lê a linha, oculta ou não, com ou sem
+--        candidatura (0.2.131): ele lê por `vagas_abertas` e `detalhe_vaga`.
 --   2. Vaga Encerrada:
---      - Profissional que candidatou-se lê a vaga encerrada;
---      - Profissional sem candidatura não lê a vaga encerrada (0 linhas).
+--      - Profissional com o turno confirmado lê a vaga encerrada;
+--      - Profissional sem turno não lê (0 linhas).
 --   3. Papel anon:
 --      - SELECT direto em public.vaga levanta 42501 (permissão negada).
 --   4. Prova de mutação:
@@ -147,8 +145,8 @@ select is(
 select is(
   pg_temp.contar_como((select p_beto from ids),
     format('select count(*)::int from public.vaga where id = %L', (select vaga_1 from ids))),
-  1,
-  'positivo: profissional lê vaga publicada e visível'
+  0,
+  'negativo: profissional sem turno não lê a linha da vaga publicada'
 );
 
 select is(
@@ -201,20 +199,22 @@ select is(
 select is(
   pg_temp.contar_como((select p_ana from ids),
     format('select count(*)::int from public.vaga where id = %L', (select vaga_1 from ids))),
-  1,
-  'positivo: profissional que se candidatou LÊ a vaga mesmo estando ocultada'
+  0,
+  'negativo: candidatura pendente não abre a linha da vaga'
 );
 
 -- ── 7. Vaga Encerrada: Candidato vs Não-Candidato ──────────────────────────────
 
 delete from privado.vaga_ocultada where vaga_id = (select vaga_1 from ids);
+update public.posicao set estado = 'confirmada', profissional_id = (select prof_ana from ids), confirmado_em = privado.agora()
+ where id = (select pos_1 from ids);
 update public.vaga set estado = 'encerrada' where id = (select vaga_1 from ids);
 
 select is(
   pg_temp.contar_como((select p_ana from ids),
     format('select count(*)::int from public.vaga where id = %L', (select vaga_1 from ids))),
   1,
-  'positivo: profissional candidata lê a vaga que transitou para encerrada'
+  'positivo: profissional com o turno confirmado lê a vaga que transitou para encerrada'
 );
 
 select is(
@@ -255,11 +255,7 @@ create policy vaga_leitura on public.vaga for select to authenticated
     and (
           privado.eh_membro(estabelecimento_id)
        or ((select privado.perfil_da_conta()) = 'profissional'
-           and (   privado.ocupa_posicao_na_vaga(id)
-                or (not privado.bloqueado_com_estabelecimento(
-                          (select auth.uid()), estabelecimento_id)
-                    and ((estado = 'publicada' and not privado.vaga_oculta(id))
-                         or privado.candidatou_na_vaga(id)))))));
+           and privado.tenho_turno_confirmado_na_vaga(id))));
 
 select * from finish();
 rollback;

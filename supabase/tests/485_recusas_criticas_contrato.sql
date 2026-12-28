@@ -179,8 +179,8 @@ select throws_ok(
 );
 
 -- ── 4. cancelarVaga: 409 vaga_encerrada ────────────────────────────────────────
-select pg_temp.como((select contratante_dono from ids), format(
-  $$ select public.cancelar_vaga(%L::uuid, 'evento adiado') $$, (select vaga_id from v2)));
+-- A v2 já começou, e vaga começada não se cancela (20261224245000): o estado cancelado vai direto, e o que se prova é a recusa.
+update public.vaga set estado = 'cancelada' where id = (select vaga_id from v2);
 
 insert into public.membro_estabelecimento (estabelecimento_id, usuario_id, papel)
 values ((select id from casa), (select contratante_outro from ids), 'operador')
@@ -235,6 +235,8 @@ select throws_ok(
   '8. denunciar: conta suspensa recebe 403 sem_permissao'
 );
 
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) select contratante_dono from ids on conflict do nothing;
 -- ── 9. contestarSuspensao: 409 contestacao_ja_aberta ──────────────────────────
 select privado.suspender(
   (select profissional_suspenso from ids),

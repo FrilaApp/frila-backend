@@ -302,14 +302,21 @@ select throws_ok(
 );
 
 -- ── 14. cadastrarEstabelecimento: 409 documento_ja_cadastrado ──────────────────
-select throws_ok(
-  pg_temp.por((select contratante_outro from ids),
-    $$ select public.cadastrar_estabelecimento('Outra Casa 486','77598687000133','food_service',
-         'CLN 409','{"latitude":-15.7910,"longitude":-47.8860}') $$),
-  'PGRST',
-  pg_temp.erro('documento_ja_cadastrado'),
-  '14. cadastrarEstabelecimento: documento duplicado devolve 409 documento_ja_cadastrado'
-);
+-- A recusa por documento não levanta exceção (20261225300000): sai o status de response.status e o corpo de sempre.
+create function pg_temp.recusa_de_documento(conta uuid, comando text) returns text language plpgsql as $f$
+declare r jsonb;
+begin
+  perform set_config('response.status', '', true);
+  r := pg_temp.como(conta, comando);
+  return coalesce(nullif(current_setting('response.status', true), ''), '200') || ' ' || r::text;
+end $f$;
+select is(
+  pg_temp.recusa_de_documento((select contratante_outro from ids),
+    $x$ select public.cadastrar_estabelecimento('Outra Casa 486','77598687000133','food_service',
+         'CLN 409','{"latitude":-15.7910,"longitude":-47.8860}') $x$),
+  '409 ' || '{"code":"documento_ja_cadastrado","message":"documento_ja_cadastrado","details":null,"hint":null}'::jsonb::text,
+  '14. cadastrarEstabelecimento: documento duplicado devolve 409 documento_ja_cadastrado');
+select set_config('response.status', '', true);
 
 -- ── 15. cadastrarEstabelecimento: 403 sem_permissao ────────────────────────────
 update public.usuario set estado = 'suspensa' where id = (select contratante_outro from ids);

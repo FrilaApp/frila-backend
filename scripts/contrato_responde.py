@@ -59,6 +59,16 @@ FORA_DO_ALCANCE = {
     "definirSenha": "Edge Function em Deno que atualiza senha via Supabase Auth Admin API; cobertura em supabase/functions/definir-senha/index_test.ts",
     "revogarDispositivos": "Edge Function em Deno que revoga sessões/dispositivos via GoTrue e privado.revogar_dispositivos_usuario; cobertura em supabase/functions/revogar-dispositivos/index_test.ts",
     "autenticarSocial": "Edge Function em Deno que conclui login social Apple/Google via GoTrue e privado.concluir_login_social; cobertura em supabase/functions/autenticar-social/index_test.ts",
+    "equipeEntrada": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipePedirCodigo": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipeConfirmarCodigo": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipeAceitarTermo": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipeSair": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipeFila": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipeCaso": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipeAssumir": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipePassar": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    "equipeMostrarQuemDenunciou": "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
 }
 
 
@@ -115,6 +125,7 @@ VIGIADAS = {
     ("avaliar", "403"): "sem_permissao",
     ("avaliar", "409"): "avaliacao_ja_registrada",
     ("cadastrarEstabelecimento", "409"): "documento_ja_cadastrado",
+    ("cadastrarEstabelecimento", "429"): "limite_excedido",
     ("cadastrarEstabelecimento", "403"): "sem_permissao",
     ("bloquear", "404"): "nao_encontrado",
     ("denunciar", "404"): "nao_encontrado",
@@ -254,6 +265,13 @@ VIGIADAS = {
     ("republicarPosicoesRestantes", "403"): "sem_permissao",
     ("republicarPosicoesRestantes", "404"): "nao_encontrado",
     ("republicarPosicoesRestantes", "422"): "republicacao_indisponivel",
+    # A casa para de procurar gente para a vaga (contrato 0.2.138)
+    ("valoresParaComparar", "401"): "nao_autenticado",
+    ("pararDeProcurar", "401"): "nao_autenticado",
+    ("pararDeProcurar", "403"): "sem_permissao",
+    ("pararDeProcurar", "404"): "nao_encontrado",
+    ("pararDeProcurar", "409"): "vaga_encerrada",
+    ("pararDeProcurar", "422"): "campo_obrigatorio",
     # Verificação de identidade (RN14, contrato 0.2.50, cartão 86CC7PW3). As três
     # operações entram vigiadas desde o nascimento, com os dez pares que o contrato
     # declara: nasceram com cenário em `contrato-respostas.sql`, então não há dívida a
@@ -355,6 +373,15 @@ VIGIADAS = {
     ("removerMembro", "403"): "sem_permissao",
     ("removerMembro", "404"): "nao_encontrado",
     ("removerMembro", "422"): "ultimo_administrador",
+    # convites_do_estabelecimento e cancelar_convite_membro (0.2.158).
+    ("convitesDoEstabelecimento", "401"): "nao_autenticado",
+    ("convitesDoEstabelecimento", "403"): "sem_permissao",
+    ("convitesDoEstabelecimento", "422"): "perfil_incompativel",
+    ("cancelarConviteMembro", "401"): "nao_autenticado",
+    ("cancelarConviteMembro", "403"): "sem_permissao",
+    ("cancelarConviteMembro", "404"): "nao_encontrado",
+    ("cancelarConviteMembro", "409"): ("convite_ja_aceito", "convite_expirado"),
+    ("cancelarConviteMembro", "422"): "perfil_incompativel",
     ("transferirAdministracao", "401"): "nao_autenticado",
     ("transferirAdministracao", "403"): "sem_permissao",
     ("transferirAdministracao", "404"): "nao_encontrado",
@@ -424,6 +451,35 @@ ISENTAS = {
     ("listarRegioesAdministrativas", "401"): "leitura direta de tabela via PostgREST, fora do harness de RPC",
     ("listarEspecialidades", "401"): "leitura direta de tabela via PostgREST, fora do harness de RPC",
     # Edge Functions (testadas em Deno pelo job de Edge Functions da CI)
+    # Área da equipe (0.2.152): parte 1, na Edge Function equipe.
+    ("equipeEntrada", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipePedirCodigo", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipePedirCodigo", "429"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipePedirCodigo", "503"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeConfirmarCodigo", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeConfirmarCodigo", "422"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeConfirmarCodigo", "429"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeAceitarTermo", "403"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeAceitarTermo", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeAceitarTermo", "422"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeSair", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeFila", "403"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeFila", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeCaso", "403"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeCaso", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeCaso", "422"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeAssumir", "403"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeAssumir", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeAssumir", "409"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeAssumir", "422"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipePassar", "403"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipePassar", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipePassar", "409"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipePassar", "422"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeMostrarQuemDenunciou", "403"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeMostrarQuemDenunciou", "404"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeMostrarQuemDenunciou", "409"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
+    ("equipeMostrarQuemDenunciou", "422"): "Edge Function equipe: a regra é de privado.equipe_* (pgTAP 1013) e a resposta, de supabase/functions/equipe/index_test.ts",
     ("entrarDemonstracao", "404"): "código ou e-mail de demonstração inexistente é recusado pela Edge Function entrar-demonstracao",
     ("exportarMeusDados", "401"): "ausência de credencial JWT é tratada pela Edge Function exportar-meus-dados",
     ("exportarMeusDados", "404"): "usuário inexistente é tratado pela Edge Function exportar-meus-dados",
@@ -485,6 +541,11 @@ PENDENTES = {
     # Upload de mídia v2 (0.2.119, frila-docs#309): espelho 0.2.120 entra antes da RPC; sai daqui no PR
     # que implementar solicitar_upload_midia_v2.
     "solicitarUploadMidiaV2": "upload de mídia v2 (0.2.119, frila-docs#309), ainda sem implementação na develop",
+    # Denúncia urgente (contrato 0.2.139–0.2.141): `denunciar` já responde; as três da página pública
+    # entram antes da RPC. Cada uma sai daqui no PR que a implementa, com as recusas em VIGIADAS. Não
+    # vão para ISENTAS: a isenção por par seguiria valendo depois de a função nascer, sem medir a recusa.
+    **{op: "denúncia urgente (0.2.139), ainda sem implementação na develop" for op in (
+        "notificarConteudo", "acompanharDenuncia", "contestarDecisao")},
 }
 
 def recusas_declaradas(doc):
