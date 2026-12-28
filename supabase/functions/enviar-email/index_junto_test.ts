@@ -49,6 +49,7 @@ async function rodar(c: Cenario) {
     lerFilaEmail: () => Promise.resolve([pedido]),
     emailDoAvisoSocial: () => Promise.resolve(null),
     registrarAvisoSocialEnviado: () => Promise.resolve(),
+    confirmarAvisoDeApagamento: () => Promise.resolve(),
     dadosDaDecisao: () => Promise.resolve(null),
     registrarDecisaoEnviada: () => Promise.resolve(),
     confirmarDecisoes: () => Promise.resolve(),

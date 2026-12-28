@@ -12,6 +12,8 @@
 #   ./scripts/moderar.sh <banco> fechar-chamado <ocorrencia|protocolo curto> [resultado…]
 #   ./scripts/moderar.sh <banco> ocultar        <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> reexibir       <vaga> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> endereco-no-problema <vaga> <operador> <motivo…>   (vaga escondida: o endereço sai com os textos)
+#   ./scripts/moderar.sh <banco> endereco-sem-problema <vaga> <operador> <motivo…>   (desfaz a marca)
 #   ./scripts/moderar.sh <banco> ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> reexibir-texto <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> regra          <ocorrencia> <operador> <regra>
@@ -195,7 +197,7 @@ denuncias_abertas() {
 }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -324,7 +326,7 @@ inteiro() {
   [ "${#p}" -ne 32 ] || { printf '%s\n' "$1"; return; }
   [[ "$p" =~ ^[0-9A-Fa-f]{8,31}$ ]] ||
     { echo "Nada foi feito: isso não é um protocolo. Use o inteiro, ou as 8 primeiras letras ou mais." >&2; return 1; }
-  achados=$(psql -qtA -v p="$p" <<<"select id from public.ocorrencia where tipo = 'denuncia' and replace(id::text, '-', '') like lower(:'p') || '%' limit 2") || return 1
+  achados=$(psql -qtA -v p="$p" <<<"select id from public.ocorrencia where (tipo = 'denuncia' or id in (select ocorrencia_id from privado.vaga_ocultada)) and replace(id::text, '-', '') like lower(:'p') || '%' limit 2") || return 1
   case "$achados" in
     '') echo "Nada foi feito: nenhuma denúncia deste banco começa com esse protocolo." >&2; return 1 ;;
     *$'\n'*) echo "Nada foi feito: mais de uma denúncia começa assim. Use o protocolo inteiro." >&2; return 1 ;;
@@ -369,7 +371,7 @@ case "$1" in
   retirar|manter|fora)
     IFS=, read -ra protocolos <<<"${2:?protocolo}"
     for protocolo in "${protocolos[@]}"; do avisar_falta "${protocolo// /}"; done ;;
-  ocultar|reexibir|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
+  ocultar|reexibir|endereco-no-problema|endereco-sem-problema|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
   suspender|reativar|equipe-por|equipe-tirar) mostrar conta "${2:?usuario_id}" ;;
   foto-ver|foto-aprovar|foto-recusar|parecida-ver|parecida) mostrar foto "${2:?midia}" ;;
   foto-pedido) mostrar conta "${2:?usuario_id}"; [ -z "${5:-}" ] || mostrar casa "$5" ;;
@@ -1076,6 +1078,13 @@ SQL
     psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
 set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_ver_foto_da_denuncia(:'oc'::uuid, :'motivo', :'operador'::uuid));
+SQL
+    ;;
+  endereco-no-problema|endereco-sem-problema)
+    sim=true; [ "$1" != endereco-sem-problema ] || sim=false
+    psql -qtA -v vaga="${2:?vaga}" -v operador="${3:?operador}" -v motivo="${*:4}" -v sim="$sim" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_marcar_endereco_da_vaga(:'vaga'::uuid, :'motivo', :'operador'::uuid, :'sim'::boolean));
 SQL
     ;;
   original)
