@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.158
+  version: 0.2.159
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -127,6 +127,12 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.159, de 28/12/2026.** Um recurso novo e opcional; nenhum app antigo precisa mudar, e nenhuma função, nenhum
+    parâmetro e nenhum código de erro novo.
+    - **`RecursosDoApp.cancelar_convite`:** desligado por padrão e, desligado, o campo não vem. Ligado, o app mostra à
+      administração da casa a lista de convites pendentes e o cancelar convite; desligado, a tela é a de antes. Sem versão
+      mínima por plataforma.
 
     **Versão 0.2.158, de 27/12/2026.** Só acréscimo: nada do que existe muda de sentido, e nenhum app antigo precisa mudar.
     - **`cancelar_convite_membro`:** quem administra a casa cancela um convite ainda pendente. O convite sai, com o e-mail de
@@ -11314,6 +11320,12 @@ components:
             confirmado segue depois do bloqueio, com o código de chegada e a vaga acessíveis (0.2.133); desligado ou ausente, vale
             o comportamento anterior à 0.2.133 (ver `bloquear`). Segue só a chave do servidor, sem versão mínima. **Só vem quando
             está ligado.** Ausente vale `false`.
+          type: boolean
+        cancelar_convite:
+          description: |
+            0.2.159. Ligado, o app mostra à administração da casa a lista de convites pendentes
+            (`convites_do_estabelecimento`) e o cancelar convite (`cancelar_convite_membro`); desligado, a tela é a de antes.
+            Segue só a chave do servidor, sem versão mínima. **Só vem quando está ligado.** Ausente vale `false`.
           type: boolean
     TipoMidia:
       type: string
