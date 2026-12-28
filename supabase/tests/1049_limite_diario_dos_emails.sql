@@ -47,8 +47,10 @@ create temp table den (n int primary key, id uuid);
 create function pg_temp.denuncia(n int, autor int, motivo text default 'outro', alvo int default 21, papel text default null) returns void language plpgsql as $$
 declare v_id uuid;
 begin
-  insert into public.ocorrencia (tipo, autor_id, estabelecimento_id, motivo, relato, chave_cliente)
-  values ('denuncia', pg_temp.id(autor), pg_temp.id(alvo), motivo, 'Relato sintético', gen_random_uuid()) returning id into v_id;
+  -- Cada uma no seu segundo: a ordem entre elas não depende do sorteio do id.
+  insert into public.ocorrencia (tipo, autor_id, estabelecimento_id, motivo, relato, chave_cliente, criada_em)
+  values ('denuncia', pg_temp.id(autor), pg_temp.id(alvo), motivo, 'Relato sintético', gen_random_uuid(), privado.agora() + make_interval(secs => n))
+  returning id into v_id;
   if papel is not null then
     insert into privado.denuncia_detalhe (ocorrencia_id, papel) values (v_id, papel);
   end if;
@@ -175,11 +177,13 @@ select ok((pg_temp.juntas() -> 1 ->> 'prazo') ~ '^\d\d/\d\d \d\d:\d\d$', 'G5 com
 
 -- ── H. A denúncia entra sempre ────────────────────────────────────────────────
 create function pg_temp.denunciar(conta int) returns text language plpgsql as $$
-declare r jsonb;
+declare
+  r jsonb;
+  v_alvo uuid := pg_temp.id(22);
 begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(conta), 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  r := public.denunciar(alvo_tipo => 'estabelecimento', alvo_id => pg_temp.id(22), motivo => 'outro', relato => 'Relato sintético', chave => gen_random_uuid());
+  r := public.denunciar(alvo_tipo => 'estabelecimento', alvo_id => v_alvo, motivo => 'outro', relato => 'Relato sintético', chave => gen_random_uuid());
   reset role;
   perform set_config('request.jwt.claims', '{}', true);
   return case when r ->> 'ocorrencia_id' is null then 'recusada' else 'entrou' end;
