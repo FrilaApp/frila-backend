@@ -55,8 +55,7 @@ SQL
 resta() { psql -c "select count(*) from privado.conteudo_escondido where id = '$R'" </dev/null; }
 # A rotina só parte depois de a equipe já ter gravado, sem ter fechado a transação.
 esperar_a_equipe() {
-  local i
-  for i in $(seq 1 100); do
+  for _ in $(seq 1 100); do
     [ "$(psql -c "select count(*) from pg_stat_activity where wait_event = 'PgSleep'" </dev/null)" != 0 ] && return 0
     sleep 0.05
   done
