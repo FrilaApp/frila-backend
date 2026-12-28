@@ -644,6 +644,30 @@ commit;" "$TMP/c" & marcando=$!
     echo "  ✗ não montei a trava fora da lista" >&2; falha=1
   fi
 
+  # A rotina devolve quantas decisões ficaram para depois: uma com o registro ocupado, nenhuma quando ele está livre.
+  um "select privado.apagar_decisoes_vencidas(5000)" >/dev/null
+  d=$(printf 'ee%06d-0000-4000-8000-%012d' "$RUN" 3)
+  if um "insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, decisao_motivo,
+         decidido_em, decidido_por, devolvido_em)
+       values ('$d', 'texto_perfil', '$d', '{}', now() - interval '6 years', 'manter', 'Motivo sintético da decisão',
+               now() - interval '6 years', '$EQUIPE', now() - interval '6 years')" >/dev/null; then
+    K=$((K + 1)); ocupado=""
+    sessao marca "begin;
+select 1 from privado.conteudo_escondido where id = '$d' for update;
+select privado.corrida_espera_$RUN($K);
+commit;" "$TMP/c" & marcando=$!
+    parada marca "$marcando" && ocupado=$(um "select privado.executar_retencao_diaria() ->> 'decisoes_para_depois'" 2>"$TMP/e")
+    sinal; wait "$marcando"
+    livre=$(um "select privado.executar_retencao_diaria() ->> 'decisoes_para_depois'" 2>>"$TMP/e")
+    if [ "$ocupado" = 1 ] && [ "$livre" = 0 ]; then
+      echo "  ✓ a rotina devolve 1 decisão para depois com o registro ocupado, e 0 com ele livre"
+    else
+      echo "  ✗ contagem das decisões: ocupado=${ocupado:-?} livre=${livre:-?} $(erro_de "$TMP/e" "$TMP/c")" >&2; falha=1
+    fi
+  else
+    echo "  ✗ não montei a contagem das decisões" >&2; falha=1
+  fi
+
   # O item ocupado não segura o lote: com A presa e o limite de um, a decisão seguinte é tratada.
   um "select privado.apagar_decisoes_vencidas(5000)" >/dev/null
   if montar_ligadas ligadas_conta && montar conta && um "insert into privado.conteudo_escondido
