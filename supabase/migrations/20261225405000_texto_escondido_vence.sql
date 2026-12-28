@@ -1,4 +1,4 @@
--- 20261225400000_texto_escondido_vence.sql
+-- 20261225405000_texto_escondido_vence.sql
 --
 -- O texto de vaga que a equipe esconde à mão (`ocultar-texto`) segue as regras da vaga inteira escondida: 6 meses do que vier
 -- por último, esconder ou a decisão que confirmou a violação; sem ela, nunca antes do fim do último turno; só se apaga 7 dias
@@ -44,6 +44,14 @@ returns timestamptz language sql stable security definer set search_path to '' a
    where t.vaga_id = p_vaga
 $$;
 
+-- Como na vaga inteira: o aviso que vale saiu depois da decisão que confirmou.
+create function privado.texto_avisado_em(p_vaga uuid)
+returns timestamptz language sql stable security definer set search_path to '' as $$
+  select t.aviso_de_apagamento_em from privado.texto_da_vaga_ocultado t
+   where t.vaga_id = p_vaga
+     and t.aviso_de_apagamento_em >= coalesce(privado.vaga_confirmada_em(p_vaga), t.aviso_de_apagamento_em)
+$$;
+
 create function privado.contestacoes_abertas_do_texto(p_vaga uuid)
 returns uuid[] language sql stable security definer set search_path to '' as $$
   select coalesce(array_agg(c.protocolo order by c.protocolo), '{}')
@@ -86,7 +94,7 @@ begin
     return false;
   end if;
   return privado.texto_escondido_preso(p_vaga)
-      or t.apagado_em is null and not coalesce(t.aviso_de_apagamento_em <= privado.agora() - interval '7 days', false);
+      or t.apagado_em is null and not coalesce(privado.texto_avisado_em(p_vaga) <= privado.agora() - interval '7 days', false);
 end $$;
 
 -- Quem publicou saiu (conta excluída, ou a casa ficou sem ninguém) há 15 dias, e a vaga já não está em uso.
@@ -117,7 +125,7 @@ begin
     select x.vaga_id, x.ocorrencia_id from privado.textos_escondidos_a_mao() x
      where x.apagado_em is null
        and (privado.quem_publicou_a_vaga_saiu(x.vaga_id)
-            or x.aviso_de_apagamento_em <= privado.agora() - interval '7 days'
+            or privado.texto_avisado_em(x.vaga_id) <= privado.agora() - interval '7 days'
                and privado.texto_escondido_vence_em(x.vaga_id) <= privado.agora())
      order by x.vaga_id
   loop
@@ -128,7 +136,7 @@ begin
     select * into t from privado.texto_da_vaga_ocultado x where x.vaga_id = v_r.vaga_id for update;
     continue when not found or t.ocorrencia_id <> v_r.ocorrencia_id or t.apagado_em is not null
       or not (privado.quem_publicou_a_vaga_saiu(v_r.vaga_id)
-              or coalesce(t.aviso_de_apagamento_em <= privado.agora() - interval '7 days', false)
+              or coalesce(privado.texto_avisado_em(v_r.vaga_id) <= privado.agora() - interval '7 days', false)
                  and privado.texto_escondido_vence_em(v_r.vaga_id) <= privado.agora());
     continue when privado.texto_escondido_preso(v_r.vaga_id);
     update privado.texto_da_vaga_ocultado x
@@ -165,7 +173,7 @@ begin
                      then 'turno_' else '' end
              || left(replace(t.ocorrencia_id::text, '-', ''), 8) as codigo
       from privado.textos_escondidos_a_mao() t
-     where t.aviso_de_apagamento_em is null and t.apagado_em is null
+     where privado.texto_avisado_em(t.vaga_id) is null and t.apagado_em is null
        and (privado.texto_escondido_vence_em(t.vaga_id) <= v_agora + interval '7 days'
             or privado.vaga_expirada(t.vaga_id, v_agora + interval '7 days' - interval '5 years'))
   loop
@@ -184,9 +192,9 @@ begin
     return;
   end if;
   update privado.vaga_ocultada o set aviso_de_apagamento_em = privado.agora()
-   where o.aviso_de_apagamento_em is null and left(replace(o.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8);
+   where privado.vaga_avisada_em(o.vaga_id) is null and left(replace(o.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8);
   update privado.texto_da_vaga_ocultado t set aviso_de_apagamento_em = privado.agora()
-   where t.aviso_de_apagamento_em is null and left(replace(t.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8);
+   where privado.texto_avisado_em(t.vaga_id) is null and left(replace(t.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8);
 end $$;
 
 -- A vaga do texto escondido a que um protocolo se refere: o da própria retirada ou o da denúncia sobre a vaga.
@@ -245,10 +253,10 @@ begin
   return jsonb_strip_nulls(jsonb_build_object('ocorrencia_id', p_oc, 'vaga_id', t.vaga_id, 'acao', p_acao, 'em_analise_ate', v_ate,
            'apaga_a_partir_de', case when p_acao = 'respondida' and cardinality(privado.contestacoes_abertas_do_texto(t.vaga_id)) = 0
                                      then greatest(privado.texto_escondido_vence_em(t.vaga_id),
-                                                   coalesce(t.aviso_de_apagamento_em, privado.agora()) + interval '7 days') end));
+                                                   coalesce(privado.texto_avisado_em(t.vaga_id), privado.agora()) + interval '7 days') end));
 end $$;
 
-revoke all on function privado.textos_escondidos_a_mao(), privado.texto_escondido_vence_em(uuid), privado.texto_escondido_preso(uuid),
+revoke all on function privado.textos_escondidos_a_mao(), privado.texto_escondido_vence_em(uuid), privado.texto_avisado_em(uuid), privado.texto_escondido_preso(uuid),
   privado.contestacoes_abertas_do_texto(uuid), privado.texto_escondido_segura_o_expurgo(uuid),
   privado.quem_publicou_a_vaga_saiu(uuid), privado.apagar_texto_escondido_vencido(), privado.avisar_texto_escondido(),
   privado.texto_escondido_do_protocolo(uuid), privado.marcar_contestacao_do_texto(uuid, text, text, uuid) from public, anon, authenticated;

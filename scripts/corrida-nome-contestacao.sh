@@ -43,7 +43,8 @@ limpar() {
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
 begin;
 set local session_replication_role = 'replica';  -- sem as travas de registro, e sem as cascatas: cada filha sai à mão
-create temp table casos on commit drop as select id from public.ocorrencia where autor_id = '$QUEM' or usuario_id = '$ALVO';
+-- As da equipe são o registro do encerramento de cada caso.
+create temp table casos on commit drop as select id from public.ocorrencia where autor_id in ('$QUEM', '$EQUIPE') or usuario_id = '$ALVO';
 create temp table guardas on commit drop as select id from privado.conteudo_escondido where referencia = '$ALVO';
 -- Só as mensagens e os alertas dos casos criados aqui, pelo protocolo ou pelo código.
 create temp table codigos on commit drop as
@@ -60,6 +61,8 @@ delete from privado.denuncia_detalhe where ocorrencia_id in (select id from caso
 delete from public.ocorrencia where id in (select id from casos);
 delete from privado.conta_equipe where usuario_id = '$EQUIPE';
 delete from public.profissional where usuario_id in ($PESSOAS);
+delete from privado.termos_aceite where usuario_id in ($PESSOAS);
+delete from privado.auditoria_ciclo where entidade_id in (select id from casos);
 delete from public.usuario where id in ($PESSOAS);
 -- A chave só volta se ainda estiver como o roteiro a deixou.
 update privado.denuncia_urgente_chave set ligada = '${chave_antes:-f}' where ligada;
@@ -83,7 +86,8 @@ select public.denunciar(alvo_tipo => 'profissional', alvo_id => '$ALVO', motivo 
 SQL
 caso=$(psql -c "select id from public.ocorrencia where autor_id = '$QUEM' and tipo = 'denuncia'" </dev/null)
 
-# Nome trocado, nome novo gravado no meio e devolvido: o original fica na guarda, sem nada que o segure.
+# Nome trocado, nome novo gravado no meio e devolvido, com o prazo de contestar já vencido: o original fica na guarda, sem nada
+# que o segure.
 preparar() {
   psql >/dev/null <<SQL || { echo "não preparei a rodada" >&2; exit 1; }
 delete from privado.contestacao_da_retirada where escondido_id in (select id from privado.conteudo_escondido where referencia = '$ALVO');
@@ -92,6 +96,7 @@ update public.usuario set nome = 'Pessoa Sintética' where id = '$ALVO';
 select privado.operacao_trocar_nome('$caso', '$EQUIPE', 'trocar', 'motivo sintético');
 update public.usuario set nome = 'Nome Novo Sintético' where id = '$ALVO';
 select privado.operacao_trocar_nome('$caso', '$EQUIPE', 'devolver', 'motivo sintético');
+update privado.conteudo_escondido set decidido_em = decidido_em - interval '16 days' where referencia = '$ALVO';
 SQL
 }
 CONTESTAR="select privado.operacao_marcar_contestacao('$caso', 'em_analise', 'contestação sintética', '$EQUIPE')"
@@ -131,5 +136,41 @@ grep -q 'sem_retirada_para_contestar' <<<"$segundo"
 exigir "$?" 0 "a contestação é recusada"
 exigir "$(original)" apagado "o original saiu"
 
-[ "$falha" = 0 ] && echo "✓ corrida do nome: limpeza e contestação" || echo "✗ a corrida falhou" >&2
+# O mesmo com um texto trocado antes da decisão "não violou".
+psql >/dev/null <<SQL || { echo "não montei o caso do texto" >&2; exit 1; }
+delete from privado.contestacao_da_retirada where escondido_id in (select id from privado.conteudo_escondido where referencia = '$ALVO');
+delete from privado.conteudo_escondido where referencia = '$ALVO';
+update public.profissional set apresentacao = 'Texto sintético da corrida' where id = '$ALVO';
+select set_config('request.jwt.claims', '{"sub":"$QUEM","role":"authenticated"}', false) is null;
+set role authenticated;
+select public.denunciar(alvo_tipo => 'profissional', alvo_id => '$ALVO', motivo => 'violencia_mulher', relato => 'Relato sintético do texto',
+  chave => gen_random_uuid(), conteudo => 'texto_perfil', parece_menor => 'nao');
+SQL
+texto=$(psql -c "select o.id from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id where o.autor_id = '$QUEM' and d.conteudo = 'texto_perfil'" </dev/null)
+preparar() {
+  psql >/dev/null <<SQL || { echo "não preparei a rodada do texto" >&2; exit 1; }
+delete from privado.contestacao_da_retirada where escondido_id in (select id from privado.conteudo_escondido where referencia = '$ALVO');
+update privado.conteudo_escondido set nao_voltou = '{"apresentacao": "Texto sintético da corrida"}', decidido_em = privado.agora() - interval '16 days'
+ where referencia = '$ALVO';
+SQL
+}
+psql >/dev/null <<SQL || { echo "não decidi o caso do texto" >&2; exit 1; }
+update public.profissional set apresentacao = 'Outro texto sintético' where id = '$ALVO';
+select privado.aplicar_decisao('$texto', 'manter', 'O conteúdo está dentro das regras', '$EQUIPE', '{}', false, null);
+SQL
+CONTESTAR="select privado.operacao_marcar_contestacao('$texto', 'em_analise', 'contestação sintética', '$EQUIPE')"
+original() { psql -c "select coalesce(nao_voltou ->> 'apresentacao', 'apagado') from privado.conteudo_escondido where referencia = '$ALVO'" </dev/null; }
+
+echo "▸ C. texto: contestação primeiro"
+corrida "$CONTESTAR" "$LIMPAR"
+psql -c "$LIMPAR" </dev/null >/dev/null
+exigir "$(original)" "Texto sintético da corrida" "o texto fica"
+
+echo "▸ D. texto: limpeza primeiro"
+corrida "$LIMPAR" "$CONTESTAR"
+grep -q 'sem_retirada_para_contestar' <<<"$segundo"
+exigir "$?" 0 "a contestação é recusada"
+exigir "$(original)" apagado "o texto saiu"
+
+[ "$falha" = 0 ] && echo "✓ corrida do nome e do texto: limpeza e contestação" || echo "✗ a corrida falhou" >&2
 exit "$falha"

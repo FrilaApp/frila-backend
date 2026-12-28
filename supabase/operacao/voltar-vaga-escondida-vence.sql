@@ -1,4 +1,4 @@
--- Volta da 20261225399000. Recusa enquanto houver vaga com texto ou endereço já apagado (sem a migração, ela poderia ser
+-- Volta da 20261225404000. Recusa enquanto houver vaga com texto ou endereço já apagado (sem a migração, ela poderia ser
 -- reexibida) ou contestação aberta (a marca se perderia).
 begin;
 set local lock_timeout = '5s';
@@ -77,6 +77,7 @@ drop function privado.vaga_escondida_segura_o_expurgo(uuid);
 drop function privado.vaga_escondida_presa(uuid);
 drop function privado.contestacoes_abertas_da_vaga(uuid);
 drop function privado.vaga_escondida_vence_em(uuid);
+drop function privado.vaga_avisada_em(uuid);
 drop function privado.vaga_confirmada_em(uuid);
 drop table privado.contestacao_da_vaga_escondida;
 alter table privado.vaga_ocultada

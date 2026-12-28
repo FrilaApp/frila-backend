@@ -1,4 +1,4 @@
--- 20261225399000_vaga_escondida_vence.sql
+-- 20261225404000_vaga_escondida_vence.sql
 --
 -- Prazo da vaga inteira escondida pela equipe: 6 meses, contados do que vier por último, esconder ou a decisão da denúncia que
 -- confirmou a violação. Sem essa decisão, nunca antes do fim do último turno. O endereço e o ponto seguem com o turno (5 anos),
@@ -30,12 +30,13 @@ alter table privado.contestacao_da_vaga_escondida enable row level security;
 revoke all on table privado.contestacao_da_vaga_escondida from public, anon, authenticated;
 grant  all on table privado.contestacao_da_vaga_escondida to service_role;
 
--- A decisão que confirmou a violação no texto desta vaga. Denúncia recusada, encerrada sem decisão ou sobre outra coisa não conta.
+-- A decisão que confirmou a violação no texto desta vaga, na primeira análise ou na reanálise da contestação. Denúncia
+-- recusada, encerrada sem decisão ou sobre outra coisa não conta.
 create function privado.vaga_confirmada_em(p_vaga uuid)
 returns timestamptz language sql stable security definer set search_path to '' as $$
   select max(e.decidido_em)
     from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id
-   where e.conteudo = 'texto_vaga' and e.decisao = 'retirar' and e.devolvido_em is null
+   where e.conteudo = 'texto_vaga' and e.decisao = 'retirar' and (e.devolvido_em is null or e.reanalise_em is not null)
      and (d.vaga_id = p_vaga or e.referencia = p_vaga)
 $$;
 
@@ -48,6 +49,14 @@ returns timestamptz language sql stable security definer set search_path to '' a
          end
     from privado.vaga_ocultada o cross join lateral (select privado.vaga_confirmada_em(o.vaga_id) as em) c
    where o.vaga_id = p_vaga
+$$;
+
+-- O aviso que vale saiu depois da decisão que confirmou: ela muda o prazo, e o aviso anterior não é deste.
+create function privado.vaga_avisada_em(p_vaga uuid)
+returns timestamptz language sql stable security definer set search_path to '' as $$
+  select o.aviso_de_apagamento_em from privado.vaga_ocultada o
+   where o.vaga_id = p_vaga
+     and o.aviso_de_apagamento_em >= coalesce(privado.vaga_confirmada_em(p_vaga), o.aviso_de_apagamento_em)
 $$;
 
 create function privado.contestacoes_abertas_da_vaga(p_vaga uuid)
@@ -93,7 +102,7 @@ begin
     return false;
   end if;
   return privado.vaga_escondida_presa(p_vaga)
-      or o.apagado_em is null and not coalesce(o.aviso_de_apagamento_em <= privado.agora() - interval '7 days', false);
+      or o.apagado_em is null and not coalesce(privado.vaga_avisada_em(p_vaga) <= privado.agora() - interval '7 days', false);
 end $$;
 
 create function privado.apagar_vaga_escondida_vencida()
@@ -108,7 +117,7 @@ begin
   for v_r in
     select x.vaga_id, x.ocorrencia_id from privado.vaga_ocultada x
      where (x.apagado_em is null or x.endereco_apagado_em is null)
-       and x.aviso_de_apagamento_em <= privado.agora() - interval '7 days'
+       and privado.vaga_avisada_em(x.vaga_id) <= privado.agora() - interval '7 days'
        and privado.vaga_escondida_vence_em(x.vaga_id) <= privado.agora()
      order by x.vaga_id
   loop
@@ -118,7 +127,7 @@ begin
     continue when not found;
     select * into o from privado.vaga_ocultada x where x.vaga_id = v_r.vaga_id for update;
     continue when not found or o.ocorrencia_id <> v_r.ocorrencia_id
-      or not coalesce(o.aviso_de_apagamento_em <= privado.agora() - interval '7 days', false)
+      or not coalesce(privado.vaga_avisada_em(v_r.vaga_id) <= privado.agora() - interval '7 days', false)
       or privado.vaga_escondida_vence_em(v_r.vaga_id) > privado.agora();
     continue when privado.vaga_escondida_presa(v_r.vaga_id);
 
@@ -173,7 +182,7 @@ begin
                      then 'turno_' else '' end
              || left(replace(o.ocorrencia_id::text, '-', ''), 8) as codigo
       from privado.vaga_ocultada o
-     where o.aviso_de_apagamento_em is null and o.apagado_em is null
+     where privado.vaga_avisada_em(o.vaga_id) is null and o.apagado_em is null
        and (privado.vaga_escondida_vence_em(o.vaga_id) <= v_agora + interval '7 days'
             -- Ou o expurgo de 5 anos está para alcançá-la, e ele também espera o aviso.
             or privado.vaga_expirada(o.vaga_id, v_agora + interval '7 days' - interval '5 years'))
@@ -189,7 +198,7 @@ end $$;
 create function privado.confirmar_aviso_de_apagamento(p_codigo text)
 returns void language sql security definer set search_path to '' as $$
   update privado.vaga_ocultada o set aviso_de_apagamento_em = privado.agora()
-   where o.aviso_de_apagamento_em is null and p_codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{8}$'
+   where privado.vaga_avisada_em(o.vaga_id) is null and p_codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{8}$'
      and left(replace(o.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8)
 $$;
 
@@ -249,7 +258,7 @@ begin
   return jsonb_strip_nulls(jsonb_build_object('ocorrencia_id', p_oc, 'vaga_id', o.vaga_id, 'acao', p_acao, 'em_analise_ate', v_ate,
            'apaga_a_partir_de', case when p_acao = 'respondida' and cardinality(privado.contestacoes_abertas_da_vaga(o.vaga_id)) = 0
                                      then greatest(privado.vaga_escondida_vence_em(o.vaga_id),
-                                                   coalesce(o.aviso_de_apagamento_em, privado.agora()) + interval '7 days') end));
+                                                   coalesce(privado.vaga_avisada_em(o.vaga_id), privado.agora()) + interval '7 days') end));
 end $$;
 
 -- O problema está no endereço: ele e o ponto saem com os textos, mesmo com turno. A marca se desfaz pelo mesmo comando.
@@ -293,7 +302,7 @@ begin
   return jsonb_build_object('vaga_id', v_id, 'endereco_no_problema', v_sim, 'ocorrencia_id', v_oc);
 end $$;
 
-revoke all on function privado.vaga_confirmada_em(uuid), privado.vaga_escondida_vence_em(uuid), privado.contestacoes_abertas_da_vaga(uuid),
+revoke all on function privado.vaga_confirmada_em(uuid), privado.vaga_avisada_em(uuid), privado.vaga_escondida_vence_em(uuid), privado.contestacoes_abertas_da_vaga(uuid),
   privado.vaga_escondida_presa(uuid), privado.vaga_escondida_segura_o_expurgo(uuid), privado.apagar_vaga_escondida_vencida(),
   privado.avisar_vaga_escondida(), privado.confirmar_aviso_de_apagamento(text), privado.vaga_escondida_do_protocolo(uuid),
   privado.marcar_contestacao_da_vaga(uuid, text, text, uuid), privado.operacao_marcar_endereco_da_vaga(uuid, text, uuid, boolean)

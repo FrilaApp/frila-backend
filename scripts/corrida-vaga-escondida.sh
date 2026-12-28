@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Corridas da vaga inteira escondida (20261225399000) e do texto escondido à mão (20261225400000). O pgTAP roda numa sessão só e não vê uma transação esperar pela outra.
+# Corridas da vaga inteira escondida (20261225404000) e do texto escondido à mão (20261225405000). O pgTAP roda numa sessão só e não vê uma transação esperar pela outra.
 #
 # A. Pedido de autoridade entrando na hora do apagamento, na própria vaga e numa vaga republicada a partir dela: a rotina espera
 #    o pedido e não apaga. Vale também para o texto escondido.

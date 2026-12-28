@@ -1,13 +1,13 @@
 -- 1054_texto_escondido_vence.sql
 --
--- O texto escondido à mão vence em 6 meses (20261225400000), com as regras da vaga escondida e os 15 dias da conta
+-- O texto escondido à mão vence em 6 meses (20261225405000), com as regras da vaga escondida e os 15 dias da conta
 -- excluída. Ids `10540000`, só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1054';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(34);
+select plan(42);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10540000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -192,6 +192,77 @@ select pg_temp.agora('2027-01-22 12:00:00');
 select privado.expurgar_vagas_antigas(5, 500);
 select ok(not exists (select 1 from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(31)), 'G5: 7 dias depois do aviso, o expurgo segue');
 rollback to savepoint antiga;
+
+-- ── A decisão que confirma chega depois do aviso ─────────────────────────────
+savepoint novas;
+select pg_temp.agora('2027-01-11 12:00:00');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(v.id), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), v.fim::timestamptz - interval '4 hours', v.fim::timestamptz,
+       'Rua Sintética 1054, sala ' || v.id, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Recebe ' || v.id,
+       'Traje ' || v.id, 'Observação ' || v.id, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
+  from (values (43, '2027-01-13 02:00+00'), (44, '2029-01-13 02:00+00'), (45, '2027-08-01 02:00+00')) v (id, fim);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+select pg_temp.id(300 + v), x.id, x.inicio_em, x.fim_em, 'confirmada', pg_temp.id(100 + p), '2027-01-10 13:00+00'
+  from (values (44, 12), (45, 11)) t (v, p) join public.vaga x on x.id = pg_temp.id(t.v);
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao)
+select pg_temp.id(400 + v), pg_temp.id(300 + v), 15000, 'pendente' from unnest(array[44, 45]) v;
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato)
+select pg_temp.id(600 + v), 'denuncia', pg_temp.id(22), pg_temp.id(21), 'outro', 'Relato sintético do caso de teste' from unnest(array[43, 44, 45]) v;
+insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id) select pg_temp.id(600 + v), pg_temp.id(v) from unnest(array[43, 44, 45]) v;
+select pg_temp.esconde(v) from unnest(array[43, 44, 45]) v;
+create function pg_temp.pedidos(v int) returns int language sql as
+  $$ select count(*)::int from pgmq.q_email m where m.message ->> 'codigo' = 'apagamento_em_7_dias_' || pg_temp.prefixo(v) $$;
+create function pg_temp.vence(v int) returns text language sql as
+  $$ select to_char(privado.texto_escondido_vence_em(pg_temp.id(v)) at time zone 'UTC', 'YYYY-MM-DD HH24:MI') $$;
+select pg_temp.agora('2027-07-05 12:00:00');
+select privado.vigiar_contestacoes();
+select pg_temp.confirma(43);
+select pg_temp.agora('2027-07-12 12:00:00');
+with r as (
+  insert into privado.conteudo_escondido (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
+  values ('texto_vaga', pg_temp.id(43), '{}', privado.agora(), 'retirar', 'Motivo sintético da decisão', privado.agora(), pg_temp.id(3), 'ofensa') returning id)
+update privado.denuncia_detalhe d set conteudo = 'texto_vaga', escondido_id = r.id from r where d.ocorrencia_id = pg_temp.id(643);
+update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.id(643);
+-- A retirada do texto também segura até o aviso dela, dado aqui. A conferência é do aviso do texto escondido à mão.
+update privado.conteudo_escondido set aviso_de_apagamento_em = '2028-01-05 13:00+00' where referencia = pg_temp.id(43);
+select pg_temp.agora('2028-01-05 13:00:00');
+select privado.vigiar_contestacoes();
+select pg_temp.rotina('2028-01-12 13:00:00');
+select ok(not pg_temp.apagado(43), 'N1: o aviso anterior à decisão que confirma não vale para o prazo novo');
+select is(pg_temp.pedidos(43), 2, 'N2: o aviso é pedido outra vez');
+select pg_temp.confirma(43);
+select pg_temp.rotina('2028-01-19 12:00:00');
+select ok(not pg_temp.apagado(43), 'N3: e os 7 dias contam do novo envio');
+select pg_temp.rotina('2028-01-19 13:00:00');
+select ok(pg_temp.apagado(43), 'N4: passados os 7 dias, sai');
+
+-- ── Contestação aceita, e a guarda de 15 dias ────────────────────────────────
+-- Vagas 44 e 45: a equipe manteve o texto denunciado, e ele não voltou como era.
+select pg_temp.agora('2027-01-20 12:00:00');
+with r as (
+  insert into privado.conteudo_escondido (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, devolvido_em, nao_voltou)
+  select 'texto_vaga', pg_temp.id(v), '{}', privado.agora(), 'manter', 'Motivo sintético da decisão', privado.agora(), pg_temp.id(3), privado.agora(),
+         jsonb_build_object('vagas', jsonb_build_array(jsonb_build_object('id', pg_temp.id(v), 'observacoes', 'Observação anterior sintética')))
+    from unnest(array[44, 45]) v returning id, referencia)
+update privado.denuncia_detalhe d set conteudo = 'texto_vaga', escondido_id = r.id from r where d.vaga_id = r.referencia;
+update public.ocorrencia set resolvido_em = privado.agora() where id in (pg_temp.id(644), pg_temp.id(645));
+select is(pg_temp.vence(44), '2029-01-13 02:00', 'O1: mantida a denúncia, o texto espera o turno');
+select pg_temp.marca(pg_temp.id(644), 'em_analise');
+select pg_temp.agora('2027-02-15 12:00:00');
+select privado.apagar_conteudo_retirado_vencido();
+select ok((select nao_voltou is null from privado.conteudo_escondido where referencia = pg_temp.id(45))
+          and pg_temp.guardado(45) = 'Recebe 45|Traje 45|Observação 45' and pg_temp.vence(45) = '2027-08-01 02:00',
+  'P1: aos 15 dias sai a cópia da denúncia; o texto escondido à mão segue, no prazo do turno');
+select privado.operacao_aceitar_contestacao(pg_temp.id(644), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3),
+  privado.operacao_aceitar_contestacao(pg_temp.id(644), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3)) ->> 'confirmacao');
+select is(pg_temp.vence(44), '2027-08-15 12:00', 'O2: aceita a contestação, 6 meses dela, sem esperar o turno');
+select pg_temp.agora('2027-08-08 12:00:00');
+select privado.vigiar_contestacoes();
+select pg_temp.confirma(44, true);
+select pg_temp.rotina('2027-08-15 12:00:00');
+select ok(pg_temp.apagado(44), 'O3: avisada, sai no prazo');
+rollback to savepoint novas;
 
 -- ── Rotina diária e quem chama ───────────────────────────────────────────────
 savepoint diaria;

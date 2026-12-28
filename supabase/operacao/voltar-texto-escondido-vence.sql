@@ -1,4 +1,4 @@
--- Volta da 20261225400000. Recusa enquanto houver texto guardado já apagado (sem a migração, a reexibição o daria por
+-- Volta da 20261225405000. Recusa enquanto houver texto guardado já apagado (sem a migração, a reexibição o daria por
 -- devolvido) ou contestação aberta (a marca se perderia).
 begin;
 set local lock_timeout = '5s';
@@ -52,7 +52,7 @@ end $volta$;
 create or replace function privado.confirmar_aviso_de_apagamento(p_codigo text)
 returns void language sql security definer set search_path to '' as $$
   update privado.vaga_ocultada o set aviso_de_apagamento_em = privado.agora()
-   where o.aviso_de_apagamento_em is null and p_codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{8}$'
+   where privado.vaga_avisada_em(o.vaga_id) is null and p_codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{8}$'
      and left(replace(o.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8)
 $$;
 drop function privado.marcar_contestacao_do_texto(uuid, text, text, uuid);
@@ -63,6 +63,7 @@ drop function privado.quem_publicou_a_vaga_saiu(uuid);
 drop function privado.texto_escondido_segura_o_expurgo(uuid);
 drop function privado.texto_escondido_preso(uuid);
 drop function privado.contestacoes_abertas_do_texto(uuid);
+drop function privado.texto_avisado_em(uuid);
 drop function privado.texto_escondido_vence_em(uuid);
 drop function privado.textos_escondidos_a_mao();
 drop table privado.contestacao_do_texto_escondido;
