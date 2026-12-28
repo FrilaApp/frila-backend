@@ -159,13 +159,15 @@ Se o comando recusar:
 - `caso_separado`: siga o roteiro próprio do caso.
 - `sem_contestacao_aberta` (em `contestacao-respondida`): não há contestação marcada nesse protocolo. Confira o número.
 
-**"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só com contestação ou outra denúncia sobre o mesmo conteúdo em análise, ou ordem de autoridade.
+**"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só enquanto houver contestação em análise, outra denúncia em análise sobre o mesmo conteúdo ou sobre a vaga, o turno, a chamada ou o perfil a que ele pertence, apuração de suspeita de que o conteúdo mostra ou cita alguém com menos de 18 anos, ou pedido de autoridade. Se outro caso confirmar a violação do mesmo conteúdo, vale o prazo dele.
 
 - Se quem denunciou contestar, marque com `contestacao <protocolo>` dentro dos 15 dias. Depois que o prazo passa e a rotina roda, não se abre contestação nova; as abertas se renovam e se respondem.
+- **A reanálise concluiu que houve violação:** com a contestação marcada, rode `contestacao-aceita`, com a regra (as de `regra`, menos a de crianças e adolescentes, que tem caminho próprio). A decisão passa a ser retirar, o guardado fica 6 meses contados dela, e quem publicou recebe o e-mail da decisão, com o motivo e o direito de contestar em 5 dias úteis, se ainda houver contato. Nome: o e-mail vai à mão (5.3.1, "Retirado"). O motivo vai por e-mail: não cite denúncia nem pessoa. Responda a quem contestou em até 24 horas. O que já voltou à tela não entra aqui: retire como qualquer conteúdo no ar.
 - Para reexaminar, leia o que está guardado (a foto se abre por `denuncia-foto`). Cada leitura fica anotada com quem, quando e por quê, e caso separado não se abre por aqui.
 
 ```bash
 ./scripts/moderar.sh <banco> original <protocolo> <operador> <motivo…>
+./scripts/moderar.sh <banco> contestacao-aceita <protocolo> <operador> <regra> <motivo…>
 ```
 
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
@@ -908,11 +910,12 @@ Olá, [primeiro nome].
 Recebemos em [DATA DO PEDIDO] o seu pedido de [acesso / correção / exclusão / informação] dos seus dados pessoais no Frila (LGPD, art. 18). [UMA DAS RESPOSTAS ABAIXO]
 
 — Acesso: segue em anexo o arquivo com os dados ligados à sua conta, no mesmo formato da opção "aba Conta → Exportar meus dados" do app. Ele traz dados ligados à sua conta, mas não tudo o que o Frila guarda. Para que usamos cada dado e por quanto tempo está na nossa Política de Privacidade, no site do Frila.
-— Mais do que o arquivo traz, com decisões: As decisões da equipe que podemos informar são estas: [LISTA]. Esta resposta pode não trazer alguma decisão, como a que ainda está em conferência. Isso vale para todas as contas. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
-— Mais do que o arquivo traz, sem decisões: Não há decisão da equipe que possamos informar agora. Esta resposta pode não trazer alguma decisão, como a que ainda está em conferência. Isso vale para todas as contas. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD.
+— Mais do que o arquivo traz, com decisões: As decisões da equipe que podemos informar são estas: [LISTA]. Esta resposta pode não trazer alguma decisão, como a que ainda está em conferência. Isso vale para todas as contas. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD. Esta resposta também pode não trazer um conteúdo guardado por prazo curto para proteger direitos de outras pessoas. Os casos e os prazos estão na seção 6 da Política.
+— Mais do que o arquivo traz, sem decisões: Não há decisão da equipe que possamos informar agora. Esta resposta pode não trazer alguma decisão, como a que ainda está em conferência. Isso vale para todas as contas. Para proteger outras pessoas, não informamos, em nenhum caso, se houve denúncia nem quem denunciou. Se não concordar com uma decisão, você pode contestar por aqui. Você também pode reclamar à ANPD. Esta resposta também pode não trazer um conteúdo guardado por prazo curto para proteger direitos de outras pessoas. Os casos e os prazos estão na seção 6 da Política.
 — Correção: corrigimos [DADO] para [VALOR NOVO]. A mudança já aparece no app.
 — Exclusão: encerramos a sua conta em [DATA]. O acesso acabou na hora; o seu nome e e-mail foram apagados, e o restante sai depois de 15 dias, na limpeza diária seguinte, menos o que fica guardado pelos prazos da seção 6 da Política. As avaliações e os turnos ficam sem o seu nome, para não prejudicar a outra parte. [Para quem tinha estabelecimento: Os dados do estabelecimento continuam guardados. Para pedir a exclusão deles, responda a este e-mail.]
 — Informação: [RESPOSTA OBJETIVA].
+— Pedido para apagar antes do prazo: O que está no app sai agora. O que a Política, na seção 6, manda guardar por prazo certo, para permitir contestação e proteger direitos, sai no fim desse prazo, sem uso para outra coisa.
 
 Para proteger os seus dados, só respondemos ao e-mail cadastrado na conta. Se você não fez este pedido, responda a este e-mail.
 
