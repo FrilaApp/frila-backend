@@ -4,7 +4,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1059';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(17);
+select plan(26);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10590000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -90,6 +90,31 @@ insert into privado.codigo_de_texto (codigo, escondido_id, so_do_autor) values (
 select pg_temp.registro(26, 'retirar', '2027-01-10 12:00+00', '{}', false, null, 'texto_vaga', pg_temp.id(60)) \g /dev/null
 select pg_temp.registro(27, 'manter', '2027-01-10 12:00+00', '{}', true, '{"apresentacao": "Cópia que não voltou sintética"}') \g /dev/null
 
+-- 28: a vaga já limpa, ela e sem cópia. 29: decisão antiga desfeita há pouco.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(61), pg_temp.id(50), (select id from public.funcao where nome = 'garçom'), '2026-12-12 21:00+00', '2026-12-13 02:00+00',
+       'Expurgado (LGPD)', privado.ponto_expurgado(), 'Plano Piloto', 15000, 1, true, false, false, 'Expurgado (LGPD)', null,
+       'urgencia', 'encerrada', gen_random_uuid(), pg_temp.id(1), '2026-12-10 12:00+00';
+select pg_temp.registro(28, 'retirar', '2027-01-10 12:00+00', '{}', false, null, 'texto_vaga', pg_temp.id(61)) \g /dev/null
+-- A retirada escondeu o endereço. A anonimização dos 5 anos deixa a vaga assim:
+delete from privado.endereco_da_vaga_ocultado where vaga_id = pg_temp.id(61);
+delete from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(61);
+update public.vaga set local = 'Expurgado (LGPD)', responsavel_local = 'Expurgado (LGPD)', observacoes = null, traje = null,
+                       ponto = privado.ponto_expurgado() where id = pg_temp.id(61);
+select pg_temp.registro(29, 'manter', '2030-06-01 12:00+00') \g /dev/null
+update privado.conteudo_escondido set reanalises_desfeitas = '[{"regra": "ofensa", "decidido_em": "2027-01-10T12:00:00+00:00", "desfeita_em": "2030-06-01T12:00:00+00:00"}]'
+ where id = pg_temp.id(229);
+-- O que vai ser segurado por prova e pelo sistema leva uma decisão desfeita e quem classificou.
+update privado.conteudo_escondido set reanalises_desfeitas = '[{"regra": "ofensa", "motivo": "Motivo sintético desfeito", "desfeita_em": "2027-01-10"}]',
+       classificada_por = pg_temp.id(3)
+ where id in (pg_temp.id(216), pg_temp.id(222), pg_temp.id(224), pg_temp.id(225), pg_temp.id(226));
+create temp table antes_do_corte as
+  select id, conteudo, referencia, decisao, regra_aplicada, decidido_em, escondido_em from privado.conteudo_escondido where id::text like '10590000-%';
+create function pg_temp.cortado(k int) returns text language sql as $$
+  select concat_ws('|', decisao_motivo, coalesce(decidido_por::text, 'ninguém'), coalesce(classificada_por::text, 'ninguém'), reanalises_desfeitas::text)
+    from privado.conteudo_escondido where id = pg_temp.id(200 + k) $$;
+
 select set_config('frila.agora', '2032-02-01 12:00:00+00', true);
 
 select is(pg_temp.segura(16), 'contestacao', 'B1 contestação aberta segura');
@@ -99,10 +124,11 @@ select is(pg_temp.segura(21) || ' ' || pg_temp.segura(22), 'ordem_de_autoridade 
 select is(pg_temp.segura(23) || ' ' || pg_temp.segura(27), 'original_guardado original_guardado', 'B5 original que a rotina ainda não apagou');
 select is(pg_temp.segura(24), 'nome_provisorio', 'B6 nome ainda provisório na conta');
 select is(pg_temp.segura(25), 'codigo_so_do_autor', 'B7 código que só vale para quem publicou');
-select is(pg_temp.segura(26), 'vaga_no_banco', 'B8 vaga ainda no banco');
+select is(pg_temp.segura(26), 'vaga_no_banco', 'B8 vaga ainda não limpa');
+select is(pg_temp.segura(28), null, 'B9 limpa e antiga, a vaga não segura mais');
 
-select is(privado.apagar_decisoes_vencidas(), 3, 'A1 saem só os três vencidos que nada segura, e a resposta é o número');
-select is(pg_temp.restam(), '14,15,16,17,18,19,20,21,22,23,24,25,26,27',
+select is(privado.apagar_decisoes_vencidas(), 4, 'A1 saem só os quatro vencidos que nada segura, e a resposta é o número');
+select is(pg_temp.restam(), '14,15,16,17,18,19,20,21,22,23,24,25,26,27,29',
   'A2 ficam o que não venceu, o sem decisão e os segurados');
 select is((select concat_ws(' ', coalesce(escondido_id::text, 'sem caso'), so_do_autor::text, to_char(criado_em at time zone 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI'))
              from privado.codigo_de_texto where codigo = repeat('a', 64)), 'sem caso false 2027-01-01 00:00',
@@ -111,7 +137,33 @@ select is((select count(*)::int from privado.codigo_de_texto where codigo = repe
   'A4 e o que vale só para quem publicou segue ligado ao caso');
 select is(privado.apagar_decisoes_vencidas(), 0, 'A5 rodar de novo não apaga mais nada');
 
+-- ── Segurado só pelo sistema: saem o motivo, quem decidiu e as desfeitas ────
+select is(array[pg_temp.cortado(22), pg_temp.cortado(24), pg_temp.cortado(25), pg_temp.cortado(26)],
+  array_fill('Expurgado (LGPD)|ninguém|ninguém|[]'::text, array[4]), 'E1 decisão de foto, nome, código do autor e vaga perdem o motivo, quem e as desfeitas');
+select is((select count(*)::int from antes_do_corte a join privado.conteudo_escondido e using (id, conteudo, referencia, escondido_em)
+            where e.decisao = a.decisao and e.decidido_em = a.decidido_em and e.regra_aplicada is not distinct from a.regra_aplicada
+              and e.id in (pg_temp.id(222), pg_temp.id(224), pg_temp.id(225), pg_temp.id(226))), 4,
+  'E2 e ficam o conteúdo a que se referem, o resultado, a regra e as datas');
+select ok(pg_temp.cortado(16) like 'Motivo sintético da decisão|' || pg_temp.id(3) || '|' || pg_temp.id(3) || '|[{%'
+          and (select bool_and(decisao_motivo = 'Motivo sintético da decisão' and decidido_por is not null) from privado.conteudo_escondido
+                where id in (pg_temp.id(217), pg_temp.id(218), pg_temp.id(219), pg_temp.id(220), pg_temp.id(221), pg_temp.id(223), pg_temp.id(227))),
+  'E3 o que é prova fica inteiro');
+select ok(pg_temp.cortado(29) like 'Motivo sintético da decisão|' || pg_temp.id(3) || '|ninguém|[{%',
+  'E4 decisão antiga desfeita há pouco fica: os 5 anos contam da nova decisão');
+
 update privado.contestacao_da_retirada set respondida_em = privado.agora(), respondida_por = pg_temp.id(3) where escondido_id = pg_temp.id(216);
+
+-- ── A vaga limpa não serve de origem a uma cópia ligada ─────────────────────
+-- Os dois caminhos que ligam uma vaga a outra recusam a que já passou.
+select set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(1), 'role', 'authenticated')::text, true);
+select throws_ok($$ select public.republicar_posicoes_restantes(pg_temp.id(61), gen_random_uuid()) $$, 'PGRST', null,
+  'F1 as posições restantes da vaga antiga não se republicam');
+select throws_ok($$ select public.publicar_a_partir_da_chamada(pg_temp.id(61), gen_random_uuid(), 'urgencia') $$, 'PGRST', null,
+  'F2 nem ela se abre ao público de novo');
+select set_config('request.jwt.claims', '{}', true);
+select is((select count(*)::int from public.vaga where republicada_de = pg_temp.id(61) or vaga_origem_id = pg_temp.id(61)), 0,
+  'F3 e nenhuma vaga ligada nasce dela');
+
 -- A rotina solta antes o que tem prazo próprio (denúncias e decisões de foto vencidas), e conta o que ela apagou.
 create temp table antes as select count(*)::int as n from privado.conteudo_escondido where id::text like '10590000-%';
 create temp table rotina as select privado.executar_retencao_diaria() as r;
@@ -125,6 +177,11 @@ select ok((select r -> 'falhas' from rotina) = '[]'::jsonb
 select is((select count(*)::int from unnest(array['privado.o_que_segura_a_decisao(uuid)', 'privado.apagar_decisoes_vencidas(integer)']) f,
                                       unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute')), 0,
   'D1 o app não chama nenhuma delas');
+
+-- Por último, porque adianta o relógio e vence o resto.
+select set_config('frila.agora', '2035-06-02 12:00:00+00', true);
+select privado.apagar_decisoes_vencidas() \g /dev/null
+select ok(not exists (select 1 from privado.conteudo_escondido where id = pg_temp.id(229)), 'E5 e sai 5 anos depois da nova decisão');
 
 select * from finish();
 rollback;

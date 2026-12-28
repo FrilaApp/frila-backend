@@ -4,13 +4,17 @@
 -- original, a regra, o motivo, quem decidiu e as decisões desfeitas. Registro sem decisão não entra. A decisão desfeita ou
 -- aceita renova o prazo.
 --
--- O registro fica enquanto algo o segura, e o que o segura é o que apagá-lo desfaria:
---   * contestação aberta, denúncia ainda ligada a ele (ela tem o prazo dela), denúncia aberta, caso separado, apuração de
---     menor ou ordem de autoridade sobre o mesmo conteúdo;
---   * original que a rotina ainda não apagou;
---   * código de texto que só vale para quem publicou (sairia junto), decisão de foto ligada a ele (voltaria a contar como
---     outra retirada), nome ainda provisório na conta (a troca do nome precisa do registro) e vaga ainda no banco (o endereço
---     retirado vale para as vagas copiadas dela).
+-- Fica inteiro enquanto for prova: contestação aberta, denúncia ainda ligada a ele (ela tem o prazo dela), denúncia aberta,
+-- caso separado, apuração de menor, ordem de autoridade sobre o mesmo conteúdo ou original que a rotina ainda não apagou.
+--
+-- Quando só o funcionamento do sistema o segura, aos 5 anos saem o motivo (fica "Expurgado (LGPD)"), quem decidiu e as
+-- decisões desfeitas; ficam o conteúdo a que se refere, o resultado, a regra e as datas. É o caso de:
+--   * código de texto que só vale para quem publicou (sairia junto com o registro);
+--   * decisão de foto ligada a ele (voltaria a contar como outra retirada);
+--   * nome ainda provisório na conta (a troca do nome precisa do registro);
+--   * vaga que, ela ou uma cópia dela, ainda não está limpa (o endereço retirado vale para as cópias). Limpas todas, nenhuma
+--     cópia ligada nova pode nascer delas: só republicar as posições restantes e abrir ao público a vaga direta ligam uma
+--     vaga a outra, e as duas pedem vaga que ainda não passou.
 -- O código que impede escrever ou enviar de novo o que foi retirado continua, só com o mês, como o gatilho já fazia.
 --
 -- Entra na rotina diária. Devolve só quantos saíram. Volta: supabase/operacao/voltar-decisoes-vencem-em-5-anos.sql.
@@ -43,21 +47,38 @@ returns text language sql stable security definer set search_path to '' as $$
                     and (exists (select 1 from public.usuario u where u.id = e.referencia and u.nome in ('Nome em análise', 'Nome retirado'))
                       or exists (select 1 from public.estabelecimento c
                                   where c.id = e.referencia and c.nome in ('Nome em análise', 'Nome retirado')))) then 'nome_provisorio'
-    when exists (select 1 from e cross join lateral privado.vagas_do_registro(e.id) v (id) join public.vaga g on g.id = v.id
-                  where e.conteudo = 'texto_vaga') then 'vaga_no_banco'
+    when exists (select 1 from e
+                   cross join lateral privado.vagas_do_registro(e.id) r (id)
+                   cross join lateral privado.vagas_da_mesma_origem(r.id) c (id)
+                   join public.vaga g on g.id = c.id
+                  where e.conteudo = 'texto_vaga'
+                    and not (g.fim_em <= privado.agora() - interval '5 years'
+                             and g.local in ('Expurgado (LGPD)', '[removido por exclusão de conta]')
+                             and g.ponto::text = privado.ponto_expurgado()::text
+                             and not exists (select 1 from privado.endereco_da_vaga_ocultado a where a.vaga_id = g.id)
+                             and not exists (select 1 from privado.texto_da_vaga_ocultado x where x.vaga_id = g.id))) then 'vaga_no_banco'
   end
 $$;
 
 create function privado.apagar_decisoes_vencidas(p_limite integer default 500)
 returns integer language plpgsql security definer set search_path to '' as $$
 declare
-  v_corte timestamptz := privado.agora() - interval '5 years';
-  v_n     integer := 0;
-  v_c     record;
+  -- O que só o funcionamento do sistema segura: aí saem o motivo, quem decidiu e as desfeitas, e o resto fica.
+  c_sistema constant text[] := array['codigo_so_do_autor', 'decisao_da_foto', 'nome_provisorio', 'vaga_no_banco'];
+  c_marca   constant text := 'Expurgado (LGPD)';
+  v_corte   timestamptz := privado.agora() - interval '5 years';
+  v_n       integer := 0;
+  v_segura  text;
+  v_c       record;
 begin
   for v_c in
     select e.id, e.conteudo, e.referencia from privado.conteudo_escondido e
-     where e.decidido_em <= v_corte and privado.o_que_segura_a_decisao(e.id) is null
+     cross join lateral (select privado.o_que_segura_a_decisao(e.id) as motivo) g
+     where e.decidido_em <= v_corte
+       and (g.motivo is null
+            or g.motivo = any (c_sistema)
+               and (e.decisao_motivo is distinct from c_marca or e.decidido_por is not null or e.classificada_por is not null
+                    or e.reanalises_desfeitas <> '[]'))
      order by e.decidido_em, e.id
      limit least(greatest(coalesce(p_limite, 500), 1), 5000)
   loop
@@ -69,15 +90,24 @@ begin
       perform privado.travar_conteudo(v_c.conteudo, v_c.referencia);
     end if;
     perform 1 from privado.conteudo_escondido e where e.id = v_c.id and e.decidido_em <= v_corte for update skip locked;
-    -- As guardas de novo, com a linha presa: quem chegou enquanto se esperava é visto.
-    continue when not found or privado.o_que_segura_a_decisao(v_c.id) is not null;
-    delete from privado.conteudo_escondido e where e.id = v_c.id;
-    v_n := v_n + 1;
+    continue when not found;
+    -- A ordem de autoridade entra sem tocar no conteúdo: até o fim desta transação nenhuma entra, e a que estava entrando é vista.
+    lock table privado.ordem_de_autoridade in share mode;
+    -- As guardas de novo, com tudo preso: quem chegou enquanto se esperava é visto.
+    v_segura := privado.o_que_segura_a_decisao(v_c.id);
+    if v_segura is null then
+      delete from privado.conteudo_escondido e where e.id = v_c.id;
+      v_n := v_n + 1;
+    elsif v_segura = any (c_sistema) then
+      update privado.conteudo_escondido e
+         set decisao_motivo = c_marca, decidido_por = null, classificada_por = null, reanalises_desfeitas = '[]'
+       where e.id = v_c.id;
+    end if;
   end loop;
   return v_n;
 end $$;
 comment on function privado.apagar_decisoes_vencidas(integer) is
-  'Apaga o registro do conteúdo escondido 5 anos depois da última decisão, se nada o segura. Devolve só quantos saíram.';
+  '5 anos depois da última decisão: apaga o registro do conteúdo escondido que nada segura, e tira o motivo, quem decidiu e as desfeitas do que só o sistema segura. Devolve só quantos saíram.';
 
 revoke all on function privado.o_que_segura_a_decisao(uuid), privado.apagar_decisoes_vencidas(integer) from public, anon, authenticated;
 
