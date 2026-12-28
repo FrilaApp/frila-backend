@@ -273,7 +273,7 @@ select is(pg_temp.marcas('corrigida'), null, 'K4: dito o perfil de novo, o códi
 select pg_temp.agora('2027-10-01 12:00:00');
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(4)), (pg_temp.id(5));
 create function pg_temp.mao(ordem uuid, motivo text default 'O oficio pede o perfil de hoje', codigo text default null, op int default 3) returns jsonb language sql as
-  $$ select privado.operacao_copiar_perfil_na_ordem(ordem, motivo, pg_temp.id(op), codigo) $$;
+  $$ select privado.operacao_copiar_perfil_na_ordem(ordem, motivo, pg_temp.id(op), codigo, 'perfil_de_hoje') $$;
 create function pg_temp.recusa(sql text) returns text language plpgsql as $$
 declare r text;
 begin
@@ -307,7 +307,7 @@ insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values 
 select is(pg_temp.recusa(format('select pg_temp.mao(%L, %L, null, 4)', pg_temp.mo(), 'O oficio pede o perfil de hoje')), 'nao_encontrado ordem_id',
           'M9: quem conhece a parte de uma denúncia contra a conta recebe a resposta de ordem inexistente');
 select is(pg_temp.recusa(format('select pg_temp.mao(%L)', pg_temp.ordem('antes'))), 'ok', 'M10: serve também à ordem sobre a denúncia');
-select is((select count(*)::int from unnest(array['privado.operacao_copiar_perfil_na_ordem(uuid,text,uuid,text)', 'privado.limpar_impressoes_do_perfil()',
+select is((select count(*)::int from unnest(array['privado.operacao_copiar_perfil_na_ordem(uuid,text,uuid,text,text)', 'privado.limpar_impressoes_do_perfil()',
              'privado.impressoes_do_perfil_vencidas()']) f, unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute'))
           + (select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) r
               where has_table_privilege(r, 'privado.copia_manual_do_perfil', 'select, insert, update, delete')), 0, 'M11: nada disso se alcança pelo app');
@@ -415,8 +415,8 @@ set local timezone = 'UTC';
 -- A linha traz o sal junto: nenhuma outra função, comando ou relatório a lê.
 select is((select string_agg(p.proname, ' ' order by p.proname) from pg_proc p
             where p.pronamespace in ('privado'::regnamespace, 'public'::regnamespace) and p.prosrc ~ 'privado\.impressao_do_perfil([^s]|$)'),
-          'anotar_impressao_do_perfil guardar_perfil_na_ordem impressoes_do_perfil_vencidas limpar_impressoes_do_perfil travar_ordens_para_apagar',
-          'N1: só quem anota, copia e apaga lê o código');
+          'anotar_impressao_do_perfil guardar_perfil_na_ordem impressoes_do_perfil_vencidas limpar_impressoes_do_perfil travar_ordens_para_apagar trechos_do_escondido',
+          'N1: só quem anota, confere, copia e apaga lê o código');
 
 select * from finish();
 rollback;
