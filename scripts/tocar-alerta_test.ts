@@ -47,3 +47,36 @@ Deno.test("tocar-alerta: canal e menções vêm do banco", async () => {
     await sql.end();
   }
 });
+
+Deno.test("tocar-alerta: a conferência da chave fica registrada no banco", async () => {
+  const sql = postgres(DB, { max: 1 });
+  const membro = "U0TESTE0001";
+  const [{ canal: antes }] = await sql`select canal from privado.toque where unico`;
+  const [{ cumprida_em: marca }] = await sql`select cumprida_em from privado.denuncia_urgente_condicao where codigo = 'toque'`;
+  try {
+    await sql`update privado.toque set canal = 'C0TESTE0001' where unico`;
+    await sql`insert into privado.toque_destino (membro) values (${membro}) on conflict do nothing`;
+    await sql`update privado.denuncia_urgente_condicao set cumprida_em = null where codigo = 'toque'`;
+    const res = await handler(
+      new Request("http://localhost", {
+        method: "POST",
+        headers: { "x-agendador-secret": "segredo-de-teste" },
+        body: JSON.stringify({ conferir: true }),
+      }),
+      {
+        agendadorSecret: "segredo-de-teste",
+        slackToken: "chave-sintetica",
+        dbUrl: DB,
+        fetchFn: (() => Promise.resolve(Response.json({ ok: true }))) as typeof fetch,
+      },
+    );
+    assertEquals(await res.json(), { resultado: "conferido" });
+    const [{ feita }] = await sql`select cumprida_em is not null as feita from privado.denuncia_urgente_condicao where codigo = 'toque'`;
+    assert(feita);
+  } finally {
+    await sql`delete from privado.toque_destino where membro = ${membro}`;
+    await sql`update privado.toque set canal = ${antes} where unico`;
+    await sql`update privado.denuncia_urgente_condicao set cumprida_em = ${marca} where codigo = 'toque'`;
+    await sql.end();
+  }
+});

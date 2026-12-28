@@ -64,6 +64,12 @@
 #
 # Nos comandos de denúncia, <protocolo> é o inteiro ou o começo dele (8 letras ou mais), como vem no e-mail e no alerta.
 #
+# Nome em análise (equipe-frila.md, 5.3.1): só em denúncia sobre o nome, de motivo urgente ou em caso separado. Nada troca sozinho.
+#   ./scripts/moderar.sh <banco> nome-trocar   <protocolo> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> nome-devolver <protocolo> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> nome-retirar  <protocolo> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> nome-novo     <protocolo> <operador> "<nome que a pessoa escolheu>" <motivo…>
+#
 # <banco> é `local` (o Supabase deste computador, `supabase start`) ou o nome de um serviço do psql que liga ao servidor
 # (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
 # comando e não são impressos. Como criar o serviço: supabase/operacao/equipe-frila.md, 1.1.
@@ -173,6 +179,7 @@ ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto contestacao contestacao-respondida suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -1133,6 +1140,14 @@ SQL
     chamado=(-v "$chave=$2")
     [ -z "${3:-}" ] || chamado+=(-v resultado="${*:3}")
     psql "${chamado[@]}" < supabase/operacao/fechar-chamado-sem-email.sql
+    ;;
+
+  nome-trocar|nome-devolver|nome-retirar|nome-novo)
+    acao=${1#nome-} denuncia=${2:?protocolo} operador=${3:?operador} novo=""
+    if [ "$acao" = novo ]; then novo=${4:?nome que a pessoa escolheu}; motivo=${*:5}; else motivo=${*:4}; fi
+    psql -tA -v denuncia="$denuncia" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" -v novo="$novo" <<'SQL'
+select jsonb_pretty(privado.operacao_trocar_nome(:'denuncia'::uuid, :'operador'::uuid, :'acao', :'motivo', nullif(:'novo', '')));
+SQL
     ;;
 
   *) ajuda ;;
