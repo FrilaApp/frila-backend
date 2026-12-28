@@ -1,5 +1,5 @@
 begin;
-select plan(49);
+select plan(50);
 -- Dados sintéticos compartilhados com a prova em várias conexões.
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
   select ('94300000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid
@@ -126,17 +126,21 @@ select is((select estado::text from public.posicao where id=pg_temp.chave(22)),
   'aberta','4. sem confirmar o turno');
 select throws_ok('select pg_temp.cobrar(2)','23505',null,'4. a posição continua protegida');
 
--- A nova também vence e recebe um Pix atrasado, agora sem substituta.
+-- A nova também vence e vai para revisão sem evento imutável de recebimento:
+-- fail-closed até o PR-09d (#755) registrar a evidência imutável de recebimento.
 update privado.pagamento_cobranca set cobranca_estado='expirada' where provedor_cobranca_id='nova';
 update privado.pagamento_cobranca set cobranca_estado='revisao_manual' where provedor_cobranca_id='nova';
-select lives_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
+select throws_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
   select id,100 from privado.pagamento_cobranca where provedor_cobranca_id='nova'$$,
-  '2. admite intenção de estorno do Pix tardio em revisão');
+  '23514',null,'2. recusa intenção de estorno em revisão tardia sem evento de recebimento (pendente #755)');
 
--- Uma revisão que nunca expirou continua ocupando a posição.
+-- Uma revisão que nunca expirou continua ocupando a posição e sem prova de recebimento não estorna.
 select pg_temp.cobrar(2,'comum');
 update privado.pagamento_cobranca set cobranca_estado='revisao_manual' where provedor_cobranca_id='comum';
 select throws_ok('select pg_temp.cobrar(2)','23505',null,'4. revisão comum não libera reemissão');
+select throws_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
+  select id,100 from privado.pagamento_cobranca where provedor_cobranca_id='comum'$$,
+  '23514',null,'2. recusa intenção de estorno após aguardando_pix para revisao_manual sem recebimento');
 
 -- A barreira continua valendo na emissão, mas não impede a devolução.
 update privado.pagamento_intencao_estorno set estado='recusada' where estado='registrada';
