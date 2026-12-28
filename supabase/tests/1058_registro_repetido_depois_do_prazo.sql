@@ -7,7 +7,7 @@
 
 begin;
 set local frila.agendador_secret = 'segredo-de-teste';
-select plan(23);
+select plan(24);
 
 create function pg_temp.autenticar(conta uuid, email text) returns void
 language plpgsql as $$
@@ -271,6 +271,14 @@ select is(
   (select pg_temp.saida('ce580000-0000-4000-8000-0000000000e2', t.dois, q.fim - interval '5 minutes') from t, quando q),
   '422 fora_da_janela',
   'ao fim de tudo, o turno sem saída continua sem saída');
+
+-- A conta de demonstração atravessa a janela: o reenvio dela depois do fim segue renovando a chegada, como antes.
+update public.usuario set demonstracao = true where id = 'ce580000-0000-4000-8000-0000000000e2';
+select pg_temp.relogio(fim + interval '4 hours') from quando;
+select pg_temp.chegada('ce580000-0000-4000-8000-0000000000e2', t.dois, q.ini - interval '31 minutes') from t, quando q;
+select is((select x.checkin_recebido_em from public.turno x, t where x.id = t.dois),
+          (select fim + interval '4 hours' from quando),
+  'na conta de demonstração, o reenvio da chegada depois do fim continua renovando');
 
 select set_config('frila.agora', '', true);
 
