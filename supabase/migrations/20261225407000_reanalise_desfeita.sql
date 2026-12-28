@@ -291,9 +291,9 @@ begin
     if v_dados is null then
       delete from privado.aviso_da_reanalise_desfeita a where a.id = v_id;
     else
-      perform pgmq.send('email', jsonb_build_object('tipo', 'decisao_desfeita', 'aviso_id', v_id));
       -- O endereço fica no envio: a prévia não mostra o de ninguém.
       v_r := v_r || jsonb_build_array((v_dados - 'para') || jsonb_build_object('lado', case r.lado when 'publicou' then 'quem_publicou' else 'quem_denunciou' end));
+      perform pgmq.send('email', jsonb_build_object('tipo', 'decisao_desfeita', 'aviso_id', v_id));
     end if;
   end loop;
   return v_r;
@@ -383,7 +383,7 @@ begin
     or exists (select 1 from privado.codigo_de_texto t where t.codigo = any (v_codigos))
     or v_exato is not null and privado.codigo_que_casa(array[v_exato], v_marca) is not null
     or exists (select 1 from privado.conteudo_escondido x where x.conteudo = v_e.conteudo and x.referencia = v_e.referencia
-                  and x.id <> v_e.id and x.devolvido_em is null and x.decisao is null);
+                  and x.id <> v_e.id and x.devolvido_em is null and x.decisao is distinct from 'manter');
   v_emails := privado.avisar_reanalise_desfeita(v_e.id, v_barrado, v_e.reanalise_em);
 
   return jsonb_build_object(

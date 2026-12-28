@@ -172,7 +172,8 @@ create function pg_temp.outro_registro(n int, k text) returns uuid language plpg
 begin
   insert into privado.conteudo_escondido
   select (jsonb_populate_record(c, jsonb_build_object('id', pg_temp.id(n), 'decisao', null, 'regra_aplicada', null, 'decisao_motivo', null,
-            'decidido_em', null, 'decidido_por', null, 'classificacao', null, 'classificada_por', null, 'reanalise_em', null))).*
+            'decidido_em', null, 'decidido_por', null, 'classificacao', null, 'classificada_por', null, 'reanalise_em', null,
+            'devolvido_em', null, 'nao_voltou', null))).*
     from privado.conteudo_escondido c where c.id = pg_temp.esc(k);
   return pg_temp.id(n);
 end $$;
