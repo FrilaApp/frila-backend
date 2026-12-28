@@ -63,6 +63,9 @@
 #   ./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> contestacao-aceita     <protocolo> <operador> <regra> <motivo…>   (houve violação: mostra o e-mail e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> reanalise-desfeita     <protocolo> <operador> <motivo…>   (quem publicou tinha razão: mostra o que muda e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> devolver               <protocolo> <operador> <motivo…>   (contestação procede: o conteúdo volta; mostra os e-mails e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> contestacoes           <operador>   (as abertas, com o prazo)
+#   ./scripts/moderar.sh <banco> contestacao-chegada    <protocolo> <operador> <AAAA-MM-DD HH:MM>   (quando ela chegou: o prazo conta daí)
 #   ./scripts/moderar.sh <banco> parecidas
 #   ./scripts/moderar.sh <banco> parecida-ver    <foto> <operador>
 #   ./scripts/moderar.sh <banco> parecida        <foto> <operador> <nao-e|do-caso> <o que viu…>
@@ -204,9 +207,9 @@ denuncias_abertas() {
   [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
 }
 
-SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens contestacoes '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar devolver contestacao-chegada '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -383,7 +386,7 @@ protocolo_na() { # <posição em args>
   args[$1]=$achado
 }
 case "$1" in
-  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita) protocolo_na 1 ;;
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita|devolver|contestacao-chegada) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
   ordem-marcar) [ "${2:-}" != denuncia ] || protocolo_na 2 ;;
   retirar|manter|fora)
@@ -1197,6 +1200,56 @@ SQL
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     resultado=$(desfazer "$2" "$3" "${*:4}" "$codigo" "$justificativa")
     conferir_gravacao "$resultado"
+    ;;
+
+  devolver)
+    devolver() {
+      psql -qtA -v oc="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" -v justificativa="$5" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_devolver_conteudo(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), nullif(:'justificativa', '')));
+SQL
+    }
+    previa=$(devolver "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    printf '%s\n\n' "$previa"
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    ! grep -q '"voltou": "parte"' <<<"$previa" || printf '\nSÓ PARTE VOLTA: o resto já foi trocado ou apagado. Os e-mails não dizem que voltou.\n'
+    ! grep -q '"voltou": "nada"' <<<"$previa" || printf '\nNADA VOLTA: o conteúdo já foi trocado ou apagado. Os e-mails não dizem que voltou.\n'
+    ! grep -q '"motivo_cita_contestacao": true' <<<"$previa" || printf '\nATENÇÃO: o motivo parece citar contestação ou reanálise. O motivo vai aos dois lados: não cite.\n'
+    ! grep -q '"copia_guardada_por_ordem": true' <<<"$previa" || printf '\nHÁ ORDEM DE AUTORIDADE sobre este registro: antes de devolver, uma cópia do original é guardada.\n'
+    if grep -q '"conta_suspensa": true' <<<"$previa"; then
+      printf '\nA CONTA DE QUEM PUBLICOU ESTÁ SUSPENSA. Reveja neste atendimento (equipe-frila.md).\n'
+    fi
+    justificativa=""
+    pede=""
+    ! grep -q '"original_guardado": false' <<<"$previa" || pede="O ORIGINAL JÁ NÃO EXISTE e nada volta. Escreva por que desfazer mesmo assim"
+    ! grep -q '"mesma_pessoa": true' <<<"$previa" || pede="VOCÊ JÁ DECIDIU NESTE CASO. De preferência, passe a outra pessoa. Para seguir, escreva por que é você de novo"
+    if [ -n "$pede" ]; then
+      printf '\n%s: ' "$pede"
+      read -r justificativa || justificativa=""
+    fi
+    printf '\nNada mudou ainda. Para devolver e enviar, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    resultado=$(devolver "$2" "$3" "${*:4}" "$codigo" "$justificativa")
+    conferir_gravacao "$resultado"
+    ;;
+
+  contestacoes)
+    VAZIA="nenhuma contestação aberta" lista -v operador="${2:?operador}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select protocolo, conteudo, to_char(chegou_em, 'DD/MM HH24:MI') as chegou, to_char(vence_em, 'DD/MM HH24:MI') as vence,
+       case when atrasada then 'ATRASADA' else '' end as situacao
+  from privado.operacao_listar_contestacoes(:'operador'::uuid);
+SQL
+    ;;
+
+  contestacao-chegada)
+    psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v quando="${*:4}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_registrar_chegada_da_contestacao(:'oc'::uuid, :'quando'::timestamptz, :'operador'::uuid));
+SQL
     ;;
 
   contestacao|contestacao-respondida)

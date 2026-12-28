@@ -392,6 +392,8 @@ export interface DadosDaDecisao {
   motivo?: string;
   // Só na decisão desfeita: segue outro bloqueio sobre o mesmo conteúdo.
   outro_bloqueio?: boolean;
+  // Só a quem denunciou, na devolução.
+  violencia_mulher?: boolean;
   // Só na má-fé: quantas em 90 dias, e até quando a conta fica sem o efeito automático.
   vezes?: number;
   ate?: string;
@@ -457,6 +459,8 @@ function conteudoRevisto(d: DadosDaDecisao): string | null {
     case "recado_chamada":
     case "motivo_cancelamento":
       return "um texto seu no Frila";
+    case "nome":
+      return "o seu nome";
     default:
       return null;
   }
@@ -502,7 +506,30 @@ function decisaoDesfeita(d: DadosDaDecisao): Mensagem | null {
   return { assunto: "Decisão sobre um conteúdo seu no Frila", texto: [corpo, "", ASSINATURA].join("\n") };
 }
 
+// O conteúdo voltou ao ar. Textos aprovados, palavra por palavra: não reescrever aqui.
+const DEVOLVIDA_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre [conteúdo] e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior, e o conteúdo voltou a aparecer no Frila. Você não precisa fazer nada.";
+const TURNOS_NAO_VOLTAM = "Os turnos cancelados não voltam sozinhos.";
+const DEVOLVIDA_A_QUEM_DENUNCIOU = "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo [número]. Resultado: o conteúdo não violou as Regras da Comunidade e voltou a aparecer no Frila. Motivo: [motivo]. Esta decisão substitui a anterior. Isso não quer dizer que você agiu de má-fé. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.";
+const SE_HOUVER_RISCO = "Se você estiver em risco, ligue 190. Para orientação, ligue 180.";
+
+function decisaoDevolvida(d: DadosDaDecisao): Mensagem | null {
+  if (!d.motivo) return null;
+  if (d.modelo === "devolvida_denunciou") {
+    if (!d.protocolo) return null;
+    const curto = protocoloCurto(d.protocolo);
+    const corpo = DEVOLVIDA_A_QUEM_DENUNCIOU.replace("[número]", () => curto).replace("[motivo]", () => d.motivo!);
+    return { assunto: `Decisão sobre o protocolo ${curto}`, texto: [d.violencia_mulher ? `${corpo} ${SE_HOUVER_RISCO}` : corpo, "", ASSINATURA].join("\n") };
+  }
+  const sobre = conteudoRevisto(d);
+  if (d.modelo !== "devolvida_publicou" || !sobre) return null;
+  const corpo = DEVOLVIDA_A_QUEM_PUBLICOU
+    .replace("Você não precisa", () => d.turnos_cancelados ? `${TURNOS_NAO_VOLTAM} Você não precisa` : "Você não precisa")
+    .replace("[conteúdo]", () => sobre).replace("[motivo]", () => d.motivo!);
+  return { assunto: "Decisão sobre um conteúdo seu no Frila", texto: [corpo, "", ASSINATURA].join("\n") };
+}
+
 export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
+  if (d.modelo.startsWith("devolvida_")) return decisaoDevolvida(d);
   if (d.modelo.startsWith("desfeita_")) return decisaoDesfeita(d);
   if (d.modelo.startsWith("ma_fe")) return decisaoSobreMaFe(d);
   if (d.modelo === "pedido_de_dado") return d.protocolo ? avisoSemIdentificacao(d.protocolo) : null;

@@ -45,7 +45,32 @@ Deno.test("desfeita: com outro bloqueio, quem denunciou não lê que foi desbloq
 });
 
 Deno.test("desfeita: sem motivo, protocolo ou conteúdo conhecido não sai e-mail", () => {
-  for (const d of [{ ...PUBLICOU, motivo: undefined }, { ...PUBLICOU, conteudo: "nome" }, { ...DENUNCIOU, protocolo: undefined }]) {
+  for (const d of [{ ...PUBLICOU, motivo: undefined }, { ...PUBLICOU, conteudo: "outro" }, { ...DENUNCIOU, protocolo: undefined }]) {
     assertEquals(decisaoSobreConteudo(d), null);
   }
+});
+
+const DEVOLVIDA: DadosDaDecisao = { ...PUBLICOU, modelo: "devolvida_publicou" };
+const DEVOLVIDA_DENUNCIOU: DadosDaDecisao = { ...DENUNCIOU, modelo: "devolvida_denunciou" };
+
+Deno.test("devolvida: a quem publicou, o texto aprovado", () => {
+  assertEquals(decisaoSobreConteudo(DEVOLVIDA)!.assunto, "Decisão sobre um conteúdo seu no Frila");
+  assertEquals(corpo(DEVOLVIDA), "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre um texto do seu perfil e concluímos que não houve violação das Regras da Comunidade. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior, e o conteúdo voltou a aparecer no Frila. Você não precisa fazer nada.");
+});
+
+Deno.test("devolvida: com turno cancelado, diz que ele não volta; o nome é dito como o seu nome", () => {
+  const c = corpo({ ...DEVOLVIDA, conteudo: "texto_vaga", turnos_cancelados: true });
+  assert(c.includes("voltou a aparecer no Frila. Os turnos cancelados não voltam sozinhos. Você não precisa fazer nada."), c);
+  assert(corpo({ ...DEVOLVIDA, conteudo: "nome" }).includes("sobre o seu nome e"));
+});
+
+Deno.test("devolvida: a quem denunciou, o texto aprovado com o protocolo", () => {
+  assertEquals(decisaoSobreConteudo(DEVOLVIDA_DENUNCIOU)!.assunto, "Decisão sobre o protocolo 3F2A1B9C");
+  assertEquals(corpo(DEVOLVIDA_DENUNCIOU), "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo 3F2A1B9C. Resultado: o conteúdo não violou as Regras da Comunidade e voltou a aparecer no Frila. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. Isso não quer dizer que você agiu de má-fé. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.");
+});
+
+Deno.test("devolvida: em violência contra a mulher, quem denunciou recebe o 190 e o 180", () => {
+  const c = corpo({ ...DEVOLVIDA_DENUNCIOU, violencia_mulher: true });
+  assert(c.endsWith("respondendo a este e-mail. Se você estiver em risco, ligue 190. Para orientação, ligue 180."), c);
+  assert(!corpo(DEVOLVIDA_DENUNCIOU).includes("190"));
 });

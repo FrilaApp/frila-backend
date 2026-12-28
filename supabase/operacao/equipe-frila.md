@@ -159,6 +159,24 @@ Se o comando recusar:
 - `caso_separado`: siga o roteiro próprio do caso.
 - `sem_contestacao_aberta` (em `contestacao-respondida`): não há contestação marcada nesse protocolo. Confira o número.
 
+**Quem publicou tem razão: devolver.** Com a contestação marcada, rode `devolver`. Não use `contestacao-respondida` antes: o comando fecha a contestação depois da volta.
+
+```bash
+./scripts/moderar.sh <banco> devolver            <protocolo> <operador> <motivo…>
+./scripts/moderar.sh <banco> contestacoes        <operador>
+./scripts/moderar.sh <banco> contestacao-chegada <protocolo> <operador> <AAAA-MM-DD HH:MM>
+```
+
+- **Prazo:** 24 horas em imagem íntima e violência contra a mulher; até o fim do 5º dia útil no resto, contados da chegada. Chegou antes de ser marcada, registre com `contestacao-chegada`. `contestacoes` mostra as abertas e o prazo de cada uma.
+- **A prévia mostra** o que volta (`tudo`, `parte` ou `nada`) e os dois e-mails, sem endereço. Só depois do `CONFIRMO` o conteúdo volta, o bloqueio de reenvio se solta, a decisão anterior fica registrada e os e-mails saem. O e-mail só diz que o conteúdo voltou quando voltou inteiro.
+- **O motivo** vai igual aos dois e não cita denúncia, contestação nem pessoa.
+- **Turno cancelado não volta sozinho:** o e-mail a quem publicou diz isso.
+- **O original já não existe:** nada volta. O comando dispensa a contestação marcada e pede uma justificativa.
+- **Recusa:** caso separado ou apuração de menor (`caso_separado`), conteúdo validado, denúncia aberta sobre o mesmo conteúdo (`outras_denuncias_abertas`), outra retirada em vigor dele (`outra_retirada_em_vigor`), retirada que veio de reanálise (`use reanalise-desfeita`), vaga escondida inteira (`use reexibir`) e quem tem relação com o caso.
+- **Com ordem de autoridade**, o comando guarda uma cópia antes de devolver; `original` a mostra, e ela sai quando nenhuma ordem a pede.
+- **Conta suspensa por essa retirada:** reveja no mesmo atendimento.
+- **Só use depois** de a `enviar-email` desta versão estar publicada.
+
 **"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só enquanto houver contestação em análise, outra denúncia em análise sobre o mesmo conteúdo ou sobre a vaga, o turno, a chamada ou o perfil a que ele pertence, apuração de suspeita de que o conteúdo mostra ou cita alguém com menos de 18 anos, ou pedido de autoridade. Se outro caso confirmar a violação do mesmo conteúdo, vale o prazo que terminar por último.
 
 - Se quem denunciou contestar, marque com `contestacao <protocolo>` dentro dos 15 dias. Depois que o prazo passa e a rotina roda, não se abre contestação nova; as abertas se renovam e se respondem.
