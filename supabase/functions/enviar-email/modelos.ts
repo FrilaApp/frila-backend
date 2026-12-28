@@ -390,6 +390,8 @@ export interface DadosDaDecisao {
   // Só a quem denunciou.
   protocolo?: string;
   motivo?: string;
+  // Só na decisão desfeita: segue outro bloqueio sobre o mesmo conteúdo.
+  outro_bloqueio?: boolean;
   // Só na má-fé: quantas em 90 dias, e até quando a conta fica sem o efeito automático.
   vezes?: number;
   ate?: string;
@@ -474,7 +476,34 @@ const FORA_DO_FRILA = [
 ];
 
 // Nulo quando falta um dado: melhor não enviar do que enviar uma frase quebrada.
+// A decisão da reanálise desfeita. Textos aprovados, palavra por palavra: não reescrever aqui.
+const DESFEITA_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre [conteúdo] e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. O conteúdo não volta a aparecer sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo. O que está no ar agora não muda com esta decisão. Você não precisa fazer nada.";
+// Com outro bloqueio em pé, ou em motivo de cancelamento, a primeira frase vira a segunda.
+const NAO_VOLTA_E_SOLTA = "O conteúdo não volta a aparecer sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo.";
+const NAO_VOLTA = "O conteúdo não volta a aparecer, porque já tinha sido apagado ou trocado.";
+const DESFEITA_A_QUEM_DENUNCIOU = "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo [número]. Resultado: o conteúdo não violou as Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. O conteúdo já não estava no Frila, e esta decisão não o coloca de volta, mas ele deixou de estar bloqueado. Isso não quer dizer que você agiu de má-fé. Se você tem um fato novo, que ainda não contou à equipe, responda a este e-mail em até 5 dias úteis.";
+// Com outro bloqueio em pé, este trecho sai.
+const DEIXOU_DE_ESTAR_BLOQUEADO = ", mas ele deixou de estar bloqueado";
+
+function decisaoDesfeita(d: DadosDaDecisao): Mensagem | null {
+  if (!d.motivo) return null;
+  if (d.modelo === "desfeita_denunciou") {
+    if (!d.protocolo) return null;
+    const curto = protocoloCurto(d.protocolo);
+    const corpo = DESFEITA_A_QUEM_DENUNCIOU.replace(DEIXOU_DE_ESTAR_BLOQUEADO, d.outro_bloqueio ? "" : DEIXOU_DE_ESTAR_BLOQUEADO)
+      .replace("[número]", () => curto).replace("[motivo]", () => d.motivo!);
+    return { assunto: `Decisão sobre o protocolo ${curto}`, texto: [corpo, "", ASSINATURA].join("\n") };
+  }
+  const sobre = conteudoRevisto(d);
+  if (d.modelo !== "desfeita_publicou" || !sobre) return null;
+  const corpo = DESFEITA_A_QUEM_PUBLICOU
+    .replace(NAO_VOLTA_E_SOLTA, d.outro_bloqueio || d.conteudo === "motivo_cancelamento" ? NAO_VOLTA : NAO_VOLTA_E_SOLTA)
+    .replace("[conteúdo]", () => sobre).replace("[motivo]", () => d.motivo!);
+  return { assunto: "Decisão sobre um conteúdo seu no Frila", texto: [corpo, "", ASSINATURA].join("\n") };
+}
+
 export function decisaoSobreConteudo(d: DadosDaDecisao): Mensagem | null {
+  if (d.modelo.startsWith("desfeita_")) return decisaoDesfeita(d);
   if (d.modelo.startsWith("ma_fe")) return decisaoSobreMaFe(d);
   if (d.modelo === "pedido_de_dado") return d.protocolo ? avisoSemIdentificacao(d.protocolo) : null;
   return d.modelo.startsWith("denuncia_") ? decisaoParaQuemDenunciou(d) : avisoParaQuemPublicou(d);

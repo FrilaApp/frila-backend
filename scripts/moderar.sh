@@ -60,6 +60,7 @@
 #   ./scripts/moderar.sh <banco> contestacao            <protocolo> <operador> <motivo…>   (segura o apagamento por 30 dias)
 #   ./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> contestacao-aceita     <protocolo> <operador> <regra> <motivo…>   (houve violação: mostra o e-mail e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> reanalise-desfeita     <protocolo> <operador> <motivo…>   (quem publicou tinha razão: mostra o que muda e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> parecidas
 #   ./scripts/moderar.sh <banco> parecida-ver    <foto> <operador>
 #   ./scripts/moderar.sh <banco> parecida        <foto> <operador> <nao-e|do-caso> <o que viu…>
@@ -179,8 +180,22 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
+# A resposta depois do CONFIRMO. Se o caso mudou desde a prévia, o código não confere e nada é gravado.
+conferir_gravacao() {
+  printf '%s\n' "$1"
+  ! grep -q '"confirmada": false' <<<"$1" || { echo "NADA FOI GRAVADO: o caso mudou desde a prévia. Rode o comando de novo e leia o que mudou." >&2; exit 1; }
+}
+
+# Os protocolos abertos sobre o mesmo conteúdo, quando a prévia traz algum.
+denuncias_abertas() {
+  local lista
+  # Para no fim desta lista, venha ela vazia numa linha ou em várias: o que vem depois são casos já decididos.
+  lista=$(awk '/"denuncias_abertas": \[/{f=1} f{print} f&&/\]/{exit}' <<<"$1" | grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || true)
+  [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
+}
+
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -325,7 +340,7 @@ protocolo_na() { # <posição em args>
   args[$1]=$achado
 }
 case "$1" in
-  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita) protocolo_na 1 ;;
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
   retirar|manter|fora)
     if [ -n "${2:-}" ]; then
@@ -1081,10 +1096,48 @@ SQL
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
     ! grep -q '"email_a_mao": true' <<<"$previa" || printf '\nÉ sobre nome: o e-mail a quem publicou vai à mão.\n'
-    printf '\nResponda à parte a quem contestou, em até 24 horas (texto em equipe-frila.md).\nNada mudou ainda, e não há comando para desfazer. Para decidir e enviar, digite CONFIRMO: '
+    denuncias_abertas "$previa"
+    printf '\nResponda à parte a quem contestou, em até 24 horas (texto em equipe-frila.md).\nNada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    aceitar "$2" "$3" "$4" "${*:5}" "$codigo"
+    resultado=$(aceitar "$2" "$3" "$4" "${*:5}" "$codigo")
+    conferir_gravacao "$resultado"
+    ;;
+
+  reanalise-desfeita)
+    desfazer() {
+      psql -qtA -v oc="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" -v justificativa="$5" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_desfazer_reanalise(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), nullif(:'justificativa', '')));
+SQL
+    }
+    previa=$(desfazer "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    printf '%s\n\n' "$previa"
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    ! grep -q '"email_a_mao": true' <<<"$previa" || printf '\nÉ sobre nome: os dois e-mails vão à mão (texto em equipe-frila.md).\n'
+    ! grep -q '"motivo_cita_contestacao": true' <<<"$previa" || printf '\nATENÇÃO: o motivo parece citar contestação ou reanálise. O motivo vai aos dois lados: não cite.\n'
+    denuncias_abertas "$previa"
+    ! grep -q '"ordem_de_autoridade_no_registro": true' <<<"$previa" || printf '\nHÁ ORDEM DE AUTORIDADE sobre este registro. Desfazer não a encerra: o original segue guardado, e o bloqueio de reenvio cai.\n'
+    if grep -q '"conta_suspensa": true' <<<"$previa"; then
+      printf '\nA CONTA DE QUEM PUBLICOU ESTÁ SUSPENSA. Reveja neste atendimento (equipe-frila.md):\n'
+      printf '  1. Só esta decisão sustentava a suspensão: reative e avise.\n  2. Havia outros motivos: outra pessoa avalia se bastam.\n'
+      printf '  3. Confira turnos e vagas cancelados, falta ligada ao caso, marca de má-fé e, se a conta foi excluída suspensa, o bloqueio do CNPJ ou CPF.\n'
+    fi
+    justificativa=""
+    pede=""
+    ! grep -q '"original_guardado": false' <<<"$previa" || pede="O ORIGINAL JÁ NÃO EXISTE, e não há contestação marcada. Escreva por que desfazer mesmo assim"
+    ! grep -q '"mesma_pessoa": true' <<<"$previa" || pede="VOCÊ JÁ DECIDIU NESTE CASO. De preferência, passe a outra pessoa. Para seguir, escreva por que é você de novo"
+    if [ -n "$pede" ]; then
+      printf '\n%s: ' "$pede"
+      read -r justificativa || justificativa=""
+    fi
+    printf '\nNada mudou ainda. Para desfazer e enviar, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    resultado=$(desfazer "$2" "$3" "${*:4}" "$codigo" "$justificativa")
+    conferir_gravacao "$resultado"
     ;;
 
   contestacao|contestacao-respondida)
