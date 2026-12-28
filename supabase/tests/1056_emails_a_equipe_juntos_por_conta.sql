@@ -5,7 +5,7 @@
 -- Contas: 3 é da operação, 11 a 13 denunciam. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(39);
+select plan(45);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10560000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -99,6 +99,19 @@ select is(pg_temp.tenta(format('select privado.deixar_para_o_junto(%L)', pg_temp
   || (select count(*) from privado.denuncia_no_junto where ocorrencia_id = pg_temp.id(900)), 'passou 0',
   'C7 o aviso de quem não tem conta não entra, mesmo com nenhuma saindo na hora');
 select pg_temp.valor(2, 60) \g /dev/null
+select pg_temp.denuncia(21, 11) \g /dev/null
+insert into privado.denuncia_detalhe (ocorrencia_id, parece_menor) select id, 'nao_sei' from den where n = 21
+  on conflict (ocorrencia_id) do update set parece_menor = excluded.parece_menor;
+select is(pg_temp.espera(21), false, 'C13 quem não sabe se há menor de idade é atendido na hora');
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values (pg_temp.id(700), pg_temp.id(13), 'profissional', 'foto_perfil', 'perfil/1056.jpg', 'image/jpeg', 1000, 'aprovada');
+select pg_temp.denuncia(22, 11) \g /dev/null
+update public.ocorrencia set midia_id = pg_temp.id(700) where id = (select id from den where n = 22);
+update privado.midia set denuncias_distintas = 2 where id = pg_temp.id(700);
+select is(pg_temp.espera(22), false, 'C14 a foto denunciada por mais de uma conta sai na hora');
+select pg_temp.denuncia(23, 11) \g /dev/null
+update public.ocorrencia set motivo = '[removido por exclusão de conta]' where id = (select id from den where n = 23);
+select is(pg_temp.espera(23), false, 'C15 com o motivo trocado pela exclusão da conta, sai na hora');
 select pg_temp.denuncia(9, 11, 'revisao_despacho', 'revisao_despacho') \g /dev/null
 select is(pg_temp.espera(9) or privado.deixar_para_o_junto(gen_random_uuid()), false, 'C8 o que não é denúncia, ou não se acha, não entra');
 select pg_temp.valor(50, 60) \g /dev/null
@@ -113,6 +126,9 @@ select is(privado.pedir_emails_juntos(), 0, 'D1 antes do intervalo, nada');
 select pg_temp.agora('2032-03-20 13:00:30') \g /dev/null
 select is(privado.pedir_emails_juntos() || ' ' || pg_temp.pedidos(), '2 2', 'D2 passado o intervalo, um pedido por conta');
 select is(privado.pedir_emails_juntos() || ' ' || pg_temp.pedidos(), '0 2', 'D3 com o pedido na fila, não há outro');
+create function pg_temp.alertas() returns int language sql as
+  $$ select count(*)::int from pgmq.q_email where message ->> 'tipo' = 'alerta' and message ->> 'codigo' = 'email_junto_parado' $$;
+select is(pg_temp.alertas(), 0, 'D9 pendente no prazo não dispara alerta');
 select is((select string_agg(distinct k, ',' order by k) from pgmq.q_email q, jsonb_object_keys(q.message) k
             where q.message ->> 'tipo' = 'denuncias_juntas'), 'conta_id,tipo', 'D4 o pedido leva só o tipo e a conta');
 select is((select string_agg(d.n::text || ' ' || (x.v ->> 'motivo') || ' ' ||
@@ -122,6 +138,11 @@ select is((select string_agg(d.n::text || ' ' || (x.v ->> 'motivo') || ' ' ||
   '3 outro true,4 outro true', 'D5 a lista é só da conta, com o prazo da fila');
 select is((select string_agg(distinct k, ',' order by k) from jsonb_array_elements(privado.lista_do_junto(pg_temp.id(11))) x,
              jsonb_object_keys(x) k), 'motivo,ocorrencia_id,prazo_ate', 'D6 e nada do relato nem de quem denunciou');
+insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) select id, privado.agora() from den where n = 4
+  on conflict (ocorrencia_id) do update set separada_em = excluded.separada_em;
+select is((select string_agg(d.n::text || ' ' || coalesce(x.v ->> 'separada', '-'), ',' order by d.n)
+             from jsonb_array_elements(privado.lista_do_junto(pg_temp.id(11))) x(v) join den d on d.id = (x.v ->> 'ocorrencia_id')::uuid),
+  '3 -,4 true', 'D8 a que virou caso separado depois de anotada leva a marca');
 
 -- ── E. Enviado, ou não ────────────────────────────────────────────────────────
 select pg_temp.agora('2032-03-20 14:00:40') \g /dev/null
@@ -133,12 +154,18 @@ select pg_temp.agora('2032-03-20 14:00:40') \g /dev/null
 select is(privado.pedir_emails_juntos() || ' ' || pg_temp.pendentes(11), '2 3,4', 'E2 e depois dele é: nada some');
 select pg_temp.arquivar_pedidos() \g /dev/null
 select privado.anotar_recibo_fora_do_limite(id) from den where n = 3 \g /dev/null
-select pg_temp.enviar(11) \g /dev/null
+-- Lida a lista, chega mais uma antes de marcar: só o que foi na lista é marcado.
+create temp table lida as
+  select array(select (x ->> 'ocorrencia_id')::uuid from jsonb_array_elements(privado.lista_do_junto(pg_temp.id(11))) x) as ids;
+select pg_temp.denuncia(19, 11) \g /dev/null
+select pg_temp.espera(19) \g /dev/null
+select privado.junto_enviado(ids) from lida \g /dev/null
 select is((select count(*) filter (where o.email_equipe_em is not null) || ' ' || max(o.email_ultimo_erro)
              from public.ocorrencia o join den d on d.id = o.id where d.n in (3, 4)) || ' [' || pg_temp.pendentes(11) || ']',
-  '2 recibo_fora_do_limite []', 'E3 enviado, a denúncia fica marcada, sem apagar a anotação do recibo');
-select is((select count(*)::int from den d where d.n in (1, 2, 5, 13) and (select email_equipe_em from public.ocorrencia where id = d.id) is not null),
-  0, 'E4 só o que foi na lista é marcado');
+  '2 recibo_fora_do_limite [19]', 'E3 enviado, a denúncia fica marcada, sem apagar a anotação do recibo');
+select is((select count(*)::int from den d where d.n in (1, 2, 5, 13, 19) and (select email_equipe_em from public.ocorrencia where id = d.id) is not null),
+  0, 'E4 só o que foi na lista é marcado: a que chegou depois segue pendente');
+select pg_temp.enviar(11) \g /dev/null
 select is(privado.lista_do_junto(pg_temp.id(11))::text, '[]', 'E5 o que já foi não vai de novo');
 
 -- ── F. Se o e-mail junto não anda, as próximas saem uma a uma ─────────────────
@@ -146,6 +173,8 @@ select pg_temp.agora('2032-03-20 16:00:00') \g /dev/null
 select pg_temp.denuncia(14, 12), pg_temp.denuncia(10, 11) \g /dev/null
 select is(array[pg_temp.espera(14), pg_temp.espera(10)], array[false, false],
   'F1 com pendente há mais de três intervalos, o e-mail sai na hora');
+select privado.pedir_emails_juntos() \g /dev/null
+select is(pg_temp.alertas(), 1, 'F4 e a equipe recebe o alerta de que o junto está parado');
 select pg_temp.enviar(12) \g /dev/null
 select is(pg_temp.espera(10), true, 'F2 resolvido o atraso, volta a juntar');
 

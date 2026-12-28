@@ -76,6 +76,7 @@ export interface ItemDoJunto {
   ocorrencia_id: string;
   motivo: string;
   prazo_ate: string;
+  separada?: boolean;
 }
 
 export interface SqlClient {

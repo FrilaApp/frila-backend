@@ -1,11 +1,12 @@
 -- E-mails à equipe juntados por conta.
 --
 --   * Saem na hora, um a um, como antes: as primeiras denúncias do dia (UTC) de cada conta, todo caso urgente (motivo urgente, risco à
---     segurança, o que o servidor já tratou sozinho e o separado) e o aviso de quem não tem conta.
+--     segurança, possível menor, o que o servidor já tratou sozinho, a foto denunciada por mais de uma conta e o separado), a que teve o
+--     motivo trocado pela exclusão da conta e o aviso de quem não tem conta.
 --   * As seguintes da mesma conta vão num e-mail só, de tempos em tempos, com o protocolo curto, o tipo e o prazo de cada uma. Elas
 --     entram na fila da equipe na hora, com ou sem e-mail, e o prazo conta da denúncia.
 --   * Na dúvida o e-mail sai na hora. O e-mail junto que falha é pedido de novo: a denúncia só deixa de estar pendente depois de o
---     envio ser aceito. Pendente há mais de três intervalos faz as próximas saírem uma a uma.
+--     envio ser aceito. Pendente há mais de três intervalos faz as próximas saírem uma a uma e dispara o alerta da equipe.
 --   * Quantas saem uma a uma e de quanto em quanto tempo é gravado na operação (privado.mudar_email_junto_da_equipe), com histórico.
 --     Sem valor gravado, tudo sai como antes.
 --
@@ -96,9 +97,13 @@ begin
    where o.id = p_ocorrencia and o.tipo = 'denuncia' and o.autor_id is not null and o.email_equipe_em is null;
   if not found
      or privado.motivo_urgente(v_o.motivo)
-     or v_o.motivo = 'risco_seguranca'
+     -- Trocado pela exclusão da conta, já não se sabe qual era.
+     or v_o.motivo in ('risco_seguranca', '[removido por exclusão de conta]')
      or privado.denuncia_separada(v_o.id)
-     or exists (select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.id and d.automatico is not null) then
+     or exists (select 1 from privado.denuncia_detalhe d
+                 where d.ocorrencia_id = v_o.id and (d.automatico is not null or d.parece_menor = 'nao_sei'))
+     -- Foto denunciada por mais de uma conta: a soma a tira do ar.
+     or exists (select 1 from privado.midia f where f.id = v_o.midia_id and f.denuncias_distintas >= 2) then
     return false;
   end if;
   if (select count(*) from public.ocorrencia x
@@ -123,13 +128,20 @@ create function privado.pedir_emails_juntos()
 returns integer language plpgsql security definer set search_path to '' set lock_timeout to '2s' as $$
 declare
   v_desde timestamptz := privado.agora() - make_interval(mins => coalesce((select e.a_cada_minutos from privado.equipe_junto e), 0));
-  v_conta uuid;
-  v_n     integer := 0;
+  v_conta  uuid;
+  v_n      integer := 0;
+  v_velhas integer;
 begin
   if not pg_try_advisory_xact_lock(hashtextextended('denuncias no junto', 0)) then
     return 0;
   end if;
   delete from privado.denuncia_no_junto j where j.enviado_em < privado.agora() - interval '35 days';
+  -- Pendente velho: o e-mail junto não está saindo. Quem avisa é o alerta da equipe, um por hora.
+  select count(*) into v_velhas from privado.denuncia_no_junto j, privado.equipe_junto e
+   where j.enviado_em is null and j.incluida_em < privado.agora() - make_interval(mins => 3 * e.a_cada_minutos);
+  if v_velhas > 0 then
+    perform privado.emitir_alerta('email_junto_parado', v_velhas::numeric);
+  end if;
   for v_conta in
     select j.conta_id from privado.denuncia_no_junto j
      where j.enviado_em is null
@@ -151,6 +163,8 @@ create function privado.lista_do_junto(p_conta uuid)
 returns jsonb language sql stable security definer set search_path to '' as $$
   select coalesce(jsonb_agg(jsonb_build_object('ocorrencia_id', o.id, 'motivo', o.motivo,
                                                'prazo_ate', privado.denuncia_prazo_ate(o.motivo, o.midia_id, o.criada_em))
+                            -- Separada depois de anotada: o e-mail leva a marca do roteiro próprio.
+                            || case when privado.denuncia_separada(o.id) then '{"separada": true}'::jsonb else '{}'::jsonb end
                             order by privado.denuncia_prazo_ate(o.motivo, o.midia_id, o.criada_em), o.criada_em, o.id), '[]'::jsonb)
     from privado.denuncia_no_junto j
     join public.ocorrencia o on o.id = j.ocorrencia_id

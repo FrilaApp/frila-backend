@@ -815,9 +815,8 @@ Volta: `supabase/operacao/voltar-limite-diario-dos-emails.sql`.
 Quando a mesma conta faz várias denúncias no dia, as primeiras chegam uma a uma e as seguintes vão num e-mail só, com o protocolo
 curto, o tipo e o prazo de cada uma. Todas entram na fila da equipe na hora, com ou sem e-mail, e o prazo conta da denúncia.
 
-Chegam na hora, sempre: imagem ou texto íntimo sem autorização, violência contra a mulher, risco à segurança, o que o servidor já
-tratou sozinho e o caso separado. Assédio, discriminação e os outros podem ir no e-mail junto. Sem valor gravado, tudo sai uma a uma. O
-valor é gravado por quem é da operação e não fica no repositório:
+Casos urgentes, de risco e com possível menor chegam na hora, sempre. Sem valor gravado, tudo sai uma a uma. O valor é gravado por
+quem é da operação e não fica no repositório:
 
 ```sql
 select privado.mudar_email_junto_da_equipe(<quantas na hora>, <de quantos em quantos minutos>, '<id de quem é da equipe>', '<por quê>');
@@ -829,7 +828,8 @@ O que ainda espera o e-mail junto:
 select count(*), min(incluida_em) from privado.denuncia_no_junto where enviado_em is null;
 ```
 
-Volta: `supabase/operacao/voltar-emails-a-equipe-juntos.sql`.
+Volta: `supabase/operacao/voltar-emails-a-equipe-juntos.sql`. **Se a `enviar-email` voltar à versão anterior, rode a volta:** a versão
+antiga não manda o e-mail junto.
 
 ---
 

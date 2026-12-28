@@ -7,6 +7,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
 
 import { DadosDoEmail, ItemDoJunto, PedidoDaFila, processarEnvioEmail, SqlClient } from "./index.ts";
 import { Email } from "./provedor.ts";
+import { alertaParaEquipe } from "./modelos.ts";
 
 const OCORRENCIA = "3f2a1b9c-1111-4000-8000-000000000001";
 const CONTA = "3f2a1b9c-2222-4000-8000-000000000002";
@@ -146,7 +147,7 @@ Deno.test("junto: um e-mail só, com protocolo, tipo e prazo; as listadas são m
     "concluir",
   ]);
   const [email] = r.emails;
-  assertEquals(email.assunto, "[Frila] 2 denúncias na fila");
+  assertEquals(email.assunto, "[Frila] 2 denúncias na fila · a primeira vence 29/12/2026 às 11:00");
   assert(email.texto.includes("- AAAAAAAA · Assédio · responder até 29/12/2026 às 11:00"), email.texto);
   assert(email.texto.includes("- BBBBBBBB · Outro · responder até 05/01/2027 às 23:59"), email.texto);
   assert(!email.texto.includes(AUTORA) && !email.texto.includes(CONTA) && !email.texto.includes(LISTA[0].ocorrencia_id));
@@ -182,4 +183,22 @@ Deno.test("junto: banco fora não derruba o lote; o pedido fica na fila e, na ú
     assertEquals(ultima.relatorio[0].status, "arquivado", banco);
     assert(ultima.passos.includes("concluir"), banco);
   }
+});
+
+Deno.test("junto: o prazo do assunto é o mais próximo, venha na ordem que vier", async () => {
+  const r = await rodar({ ...JUNTO, lista: [LISTA[1], LISTA[0]] });
+  assert(r.emails[0].assunto.endsWith("a primeira vence 29/12/2026 às 11:00"), r.emails[0].assunto);
+});
+
+Deno.test("junto: o caso separado depois de pendente leva a marca de roteiro próprio", async () => {
+  const r = await rodar({ ...JUNTO, lista: [{ ...LISTA[0], separada: true }, LISTA[1]] });
+  const linhas = r.emails[0].texto.split("\n");
+  const i = linhas.findIndex((l) => l.startsWith("- AAAAAAAA"));
+  assertEquals(linhas[i + 1], "  Este caso segue o roteiro próprio. Chame agora o Jurídico e um dos sócios.");
+  assertEquals(r.emails[0].texto.match(/roteiro próprio/g)?.length, 1);
+});
+
+Deno.test("junto: o alerta do junto parado diz onde olhar", () => {
+  const m = alertaParaEquipe("email_junto_parado", 3);
+  assert(m.texto.includes("O e-mail que junta denúncias não está saindo. Elas estão na fila da equipe: olhe por lá."), m.texto);
 });
