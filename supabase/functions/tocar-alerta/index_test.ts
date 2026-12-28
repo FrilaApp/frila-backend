@@ -123,3 +123,41 @@ Deno.test('SLACK_TOQUE_AVISO="teste" põe a linha fixa na frente; ausente ou out
     assertEquals(await texto(outro), normal, `valor: ${outro}`);
   }
 });
+
+Deno.test("conferir: pergunta ao Slack se a chave vale, não posta, e só registra quando ele aceita", async () => {
+  const conferir = async (slack?: () => Response | Promise<Response>, deps: HandlerDeps = {}) => {
+    let registros = 0;
+    const r = await chamar({ conferir: true }, {
+      slack,
+      deps: { confirmar: () => Promise.resolve(void registros++), ...deps },
+    });
+    return { corpo: JSON.parse(r.texto), urls: r.enviados.map((e) => e.url), registros };
+  };
+  const url = "https://slack.com/api/auth.test";
+  assertEquals(await conferir(), { corpo: { resultado: "conferido" }, urls: [url], registros: 1 });
+  assertEquals(await conferir(() => Response.json({ ok: false, error: "invalid_auth" })), {
+    corpo: { resultado: "falhou", codigo: "invalid_auth" },
+    urls: [url],
+    registros: 0,
+  });
+  for (
+    const deps of [
+      { slackToken: "" },
+      { lerConfiguracao: () => Promise.resolve({ canal: null, membros: ["U0000000001"] }) },
+      { lerConfiguracao: () => Promise.resolve({ canal: "C0000000001", membros: [] }) },
+    ]
+  ) {
+    assertEquals(await conferir(undefined, deps), { corpo: { resultado: "bloqueado" }, urls: [], registros: 0 });
+  }
+  assertEquals((await conferir(undefined, { confirmar: () => Promise.reject(new Error("banco")) })).corpo, {
+    resultado: "falhou",
+    codigo: "banco",
+  });
+});
+
+Deno.test("conferir com outro valor ou campo a mais é recusado", async () => {
+  for (const corpo of [{ conferir: false }, { conferir: "sim" }, { conferir: true, canal: "C0000000009" }]) {
+    const r = await chamar(corpo);
+    assertEquals([r.status, r.enviados.length], [400, 0], JSON.stringify(corpo));
+  }
+});

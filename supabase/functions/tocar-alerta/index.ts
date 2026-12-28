@@ -5,6 +5,9 @@
 // pedido: este caminho não serve para mandar outro recado. A resposta diz só "enviado", "falhou" (com um código curto) ou
 // "bloqueado": nunca o corpo do Slack nem a chave. Não repete sozinha.
 //
+// Com {"conferir": true} não posta nada: pergunta ao Slack se a chave vale e, se valer, registra no banco. É o que a denúncia
+// urgente exige antes de ligar.
+//
 // SLACK_TOQUE_AVISO só reconhece o valor "teste", que põe a primeira linha fixa "TESTE, pode ignorar": o segredo não é texto
 // livre. No servidor de verdade ele não existe.
 
@@ -28,10 +31,12 @@ export interface HandlerDeps {
   aviso?: string;
   fetchFn?: typeof fetch;
   lerConfiguracao?: () => Promise<Configuracao>;
+  confirmar?: () => Promise<void>;
   prazoMs?: number;
 }
 
 const URL_SLACK = "https://slack.com/api/chat.postMessage";
+const URL_CONFERIR = "https://slack.com/api/auth.test";
 const PRAZO = /^\d{2}\/\d{2} \d{2}:\d{2}$/;
 const PROTOCOLO = /^[0-9a-f]{8}$/;
 const MAXIMO = 15;
@@ -91,20 +96,30 @@ async function configuracaoDoBanco(deps?: HandlerDeps): Promise<Configuracao> {
   }
 }
 
-async function postar(
-  canal: string,
-  texto: string,
+async function confirmarNoBanco(deps?: HandlerDeps): Promise<void> {
+  const sql = postgres(variavel("SUPABASE_DB_URL", deps?.dbUrl), { max: 1, connect_timeout: 2 });
+  try {
+    await sql`select privado.confirmar_toque()`;
+  } finally {
+    await sql.end({ timeout: 1 });
+  }
+}
+
+/** Nulo quando o Slack aceita; senão, um código curto. */
+async function chamarSlack(
+  url: string,
+  corpoDoPedido: Record<string, unknown>,
   chave: string,
   deps?: HandlerDeps,
 ): Promise<string | null> {
   try {
-    const resposta = await (deps?.fetchFn ?? fetch)(URL_SLACK, {
+    const resposta = await (deps?.fetchFn ?? fetch)(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json; charset=utf-8",
         "Authorization": `Bearer ${chave}`,
       },
-      body: JSON.stringify({ channel: canal, text: texto }),
+      body: JSON.stringify(corpoDoPedido),
       signal: AbortSignal.timeout(deps?.prazoMs ?? 3500),
     });
     if (!resposta.ok) {
@@ -138,8 +153,10 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
   if (!segredoAgendadorValido(req, variavel("AGENDADOR_SECRET", deps?.agendadorSecret))) {
     return json({ resultado: "falhou", codigo: "nao_autorizado" }, 401);
   }
-  const pedido = lerPedido(await req.json().catch(() => null));
-  if (!pedido) return json({ resultado: "falhou", codigo: "pedido_invalido" }, 400);
+  const corpo = await req.json().catch(() => null);
+  const conferir = soChaves(corpo, ["conferir"]) && corpo.conferir === true;
+  const pedido = conferir ? null : lerPedido(corpo);
+  if (!conferir && !pedido) return json({ resultado: "falhou", codigo: "pedido_invalido" }, 400);
 
   const chave = variavel("SLACK_TOQUE_TOKEN", deps?.slackToken);
   if (!chave) return json({ resultado: "bloqueado" });
@@ -155,16 +172,24 @@ export async function handler(req: Request, deps?: HandlerDeps): Promise<Respons
     return json({ resultado: "bloqueado" });
   }
 
-  const codigo = await postar(
-    configuracao.canal,
-    montarTexto(
-      pedido,
-      configuracao.membros,
-      variavel("SLACK_TOQUE_AVISO", deps?.aviso) === "teste",
-    ),
-    chave,
-    deps,
+  if (!pedido) {
+    const recusa = await chamarSlack(URL_CONFERIR, {}, chave, deps);
+    if (recusa) return json({ resultado: "falhou", codigo: recusa });
+    try {
+      await (deps?.confirmar ?? (() => confirmarNoBanco(deps)))();
+    } catch {
+      console.error("tocar-alerta: não registrei a conferência");
+      return json({ resultado: "falhou", codigo: "banco" });
+    }
+    return json({ resultado: "conferido" });
+  }
+
+  const texto = montarTexto(
+    pedido,
+    configuracao.membros,
+    variavel("SLACK_TOQUE_AVISO", deps?.aviso) === "teste",
   );
+  const codigo = await chamarSlack(URL_SLACK, { channel: configuracao.canal, text: texto }, chave, deps);
   if (codigo) {
     console.error(`tocar-alerta: ${codigo}`);
     return json({ resultado: "falhou", codigo });

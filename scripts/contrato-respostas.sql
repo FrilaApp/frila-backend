@@ -2260,6 +2260,43 @@ select pg_temp.guarda('promete:aceitarConviteMembro:403', pg_temp.observado('ee0
 select pg_temp.guarda('aceitarConviteMembro', pg_temp.como('ee000000-0000-4000-8000-0000000000a1', format(
   $$ select public.aceitar_convite_membro(token => %L) $$, (select r->>'token' from convite_colhido))));
 
+-- convites_do_estabelecimento e cancelar_convite_membro (0.2.158). A casa já tem o administrador (...0001), o operador (...00a1,
+-- que acabou de aceitar) e um convite pendente para cancelar; o segundo convite vence para dar o 409 do prazo.
+create temp table convite_pendente as
+  select pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+    $$ select public.convidar_membro(estabelecimento_id => %L::uuid, email => 'pendente@frila.test', papel => 'operador') $$,
+    (select casa_id from ids))) as r;
+create temp table convite_vencido as
+  select pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+    $$ select public.convidar_membro(estabelecimento_id => %L::uuid, email => 'vencido@frila.test', papel => 'operador') $$,
+    (select casa_id from ids))) as r;
+update privado.convite_membro set expira_em = privado.agora() - interval '1 second'
+ where id = (select (r->>'convite_id')::uuid from convite_vencido);
+
+select pg_temp.guarda('convitesDoEstabelecimento', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+select pg_temp.guarda('promete:convitesDoEstabelecimento:401', pg_temp.observado(null, format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+select pg_temp.guarda('promete:convitesDoEstabelecimento:403', pg_temp.observado('ee000000-0000-4000-8000-0000000000a1', format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+select pg_temp.guarda('promete:convitesDoEstabelecimento:422', pg_temp.observado('ee000000-0000-4000-8000-0000000000a2', format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+
+select pg_temp.guarda('promete:cancelarConviteMembro:401', pg_temp.observado(null, format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
+select pg_temp.guarda('promete:cancelarConviteMembro:422', pg_temp.observado('ee000000-0000-4000-8000-0000000000a2', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
+select pg_temp.guarda('promete:cancelarConviteMembro:403', pg_temp.observado('ee000000-0000-4000-8000-0000000000a1', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
+select pg_temp.guarda('promete:cancelarConviteMembro:404', pg_temp.observado('cc000000-0000-4000-8000-000000000001',
+  $$ select public.cancelar_convite_membro(convite_id => 'ee000000-0000-4000-8000-0000000000ff') $$));
+select pg_temp.guarda('promete:cancelarConviteMembro:409', pg_temp.observado('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_colhido))));
+select pg_temp.guarda('promete:cancelarConviteMembro:409', pg_temp.observado('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_vencido))));
+select pg_temp.guarda('cancelarConviteMembro', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
+
 -- remover_membro e transferir_administracao (0.2.73, B-052), pelos nomes do contrato. Aqui a casa tem
 -- um administrador (...0001) e um operador (...00a1, que acabou de aceitar o convite).
 select pg_temp.guarda('promete:transferirAdministracao:401', pg_temp.observado(null, format(

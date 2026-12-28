@@ -6,7 +6,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1034';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(60);
+select plan(86);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10340000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -130,6 +130,35 @@ select is(array(select table_schema || '.' || table_name || '.' || column_name f
 select throws_like($$ select pg_temp.troca(pg_temp.p(), 'trocar') $$, '%nome_ja_trocado%', 'C9: não troca duas vezes');
 select is((select count(*)::int from privado.troca_de_nome where operador_id = pg_temp.id(3) and motivo = 'motivo sintético'), 2, 'C10: cada troca fica anotada');
 
+-- Devolver sem repor na tela: o original fica enquanto algo o segura.
+create function pg_temp.original() returns text language sql as $$
+  select string_agg(coalesce(original ->> 'nome', '-'), ',' order by escondido_em) from privado.conteudo_escondido
+   where conteudo = 'nome' and referencia = pg_temp.id(11) $$;
+create function pg_temp.exclui() returns void language sql as $$
+  update public.usuario set nome = 'Conta encerrada', estado = 'anonimizada', anonimizado_em = privado.agora() where id = pg_temp.id(11) $$;
+create function pg_temp.troca_o_nome() returns void language sql as $$
+  update public.usuario set nome = 'Nome Novo Sintetico' where id = pg_temp.id(11) $$;
+create function pg_temp.fecha() returns void language sql as $$
+  update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.p() $$;
+
+create function pg_temp.limpa(quando text default '2027-01-12 12:00:00+00') returns text language plpgsql as $$
+begin
+  perform set_config('frila.agora', quando, true);
+  perform privado.apagar_conteudo_retirado_vencido();
+  return pg_temp.original();
+end $$;
+create function pg_temp.outro() returns uuid language plpgsql as $$
+declare v jsonb;
+begin
+  perform pg_temp.como(1);
+  v := public.denunciar(alvo_tipo => 'profissional', alvo_id => pg_temp.id(111), motivo => 'violencia_mulher',
+    relato => 'Outro relato sintético sobre o nome', chave => gen_random_uuid(), conteudo => 'nome', parece_menor => 'nao', papel => 'outra_pessoa');
+  perform pg_temp.como(null);
+  return (v ->> 'ocorrencia_id')::uuid;
+end $$;
+create function pg_temp.devolve() returns text language sql as $$
+  select concat_ws('/', r ->> 'nome_nao_voltou', r ->> 'original_guardado', r ->> 'segurado') from (select pg_temp.troca(pg_temp.p(), 'devolver') as r) x $$;
+
 savepoint trocado;
 select pg_temp.troca(pg_temp.p(), 'devolver');
 select is(pg_temp.nome(), 'Zuleica Quirino Sintetica', 'D1: devolver volta ao original');
@@ -142,6 +171,106 @@ rollback to savepoint trocado;
 update public.usuario set nome = 'Conta encerrada', estado = 'anonimizada', anonimizado_em = privado.agora() where id = pg_temp.id(11);
 select pg_temp.troca(pg_temp.p(), 'devolver');
 select is(pg_temp.nome(), 'Conta encerrada', 'D4: conta excluída: nada volta');
+rollback to savepoint trocado;
+
+select pg_temp.exclui();
+select is(pg_temp.devolve(), 'true/true/false', 'L1: conta excluída: a resposta diz que não voltou, e o próprio caso, aberto, não segura');
+select is(array[pg_temp.nome(), pg_temp.original()], array['Conta encerrada', 'Zuleica Quirino Sintetica'], 'L2: até a rotina, o original fica');
+select is(pg_temp.limpa(), '-', 'L3: a rotina diária seguinte apaga, sem contar 6 meses');
+rollback to savepoint trocado;
+select pg_temp.troca_o_nome();
+select pg_temp.fecha();
+select pg_temp.devolve();
+select is(pg_temp.limpa(), '-', 'L4: nome novo e caso encerrado: sai na rotina seguinte');
+rollback to savepoint trocado;
+
+-- Cada um dos que seguram, e o último que acaba.
+select pg_temp.troca_o_nome();
+create temp table o as select pg_temp.outro() as id;
+select is(pg_temp.devolve(), 'true/true/true', 'L5: outro caso aberto sobre o nome segura');
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L6: e a rotina não apaga');
+update public.ocorrencia set resolvido_em = privado.agora() where id = (select id from o);
+select is(pg_temp.limpa(), '-', 'L7: acabado o outro caso, sai na rotina seguinte');
+rollback to savepoint trocado;
+
+select pg_temp.troca_o_nome();
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
+select pg_temp.devolve();
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L8: caso separado segura, também o próprio');
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.p(), 'indicio', pg_temp.id(3), privado.agora(), 'motivo sintético');
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L9: com indício, segue segurado');
+rollback to savepoint trocado;
+select pg_temp.troca_o_nome();
+select pg_temp.fecha();
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.p(), 'indicio', pg_temp.id(3), privado.agora(), 'motivo sintético');
+select pg_temp.devolve();
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L10: separado e encerrado, sem o fim da marca, segura');
+update privado.guarda_menor set comunicado_em = '2027-01-11', canal = 'canal sintetico', validado_em = '2027-01-12' where ocorrencia_id = pg_temp.p();
+select is(pg_temp.limpa(), '-', 'L11: com o fim da marca, sai');
+rollback to savepoint trocado;
+
+select pg_temp.troca_o_nome();
+insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+values ('conta', pg_temp.id(11), 'oficio sintetico 1034', array['vaga'], pg_temp.id(3));
+select pg_temp.devolve();
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L12: ordem de autoridade segura');
+update privado.ordem_de_autoridade set encerrada_em = privado.agora(), encerrada_por = pg_temp.id(3) where alvo_id = pg_temp.id(11);
+select is(pg_temp.limpa(), '-', 'L13: encerrada a ordem, sai na rotina seguinte');
+rollback to savepoint trocado;
+
+select pg_temp.troca_o_nome();
+select pg_temp.devolve();
+select lives_ok($$ select privado.operacao_marcar_contestacao(pg_temp.p(), 'em_analise', 'quem denunciou contestou', pg_temp.id(3)) $$,
+  'L14: quem denunciou contesta o "não se confirmou"');
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L15: contestação em análise segura');
+select ok(not privado.operacao_marcar_contestacao(pg_temp.p(), 'respondida', 'contestação respondida', pg_temp.id(3)) ? 'apaga_a_partir_de',
+  'L16: respondida, não há prazo de retirada a anunciar');
+select is(pg_temp.limpa(), '-', 'L17: respondida, sai na rotina seguinte');
+rollback to savepoint trocado;
+
+-- Contestação nova só antes de a rotina passar pela devolução.
+create temp table q (sql text);
+insert into q values ($q$select privado.operacao_marcar_contestacao(pg_temp.p(), 'em_analise', 'contestação sintética', pg_temp.id(3))$q$);
+select pg_temp.troca_o_nome();
+insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+values ('conta', pg_temp.id(11), 'oficio sintetico 1034', array['vaga'], pg_temp.id(3));
+select pg_temp.devolve();
+savepoint devolvida;
+select pg_temp.limpa();
+select throws_like((select sql from q), '%prazo_de_contestar_encerrado%', 'M1: depois da passagem não se abre contestação, mesmo com o original guardado');
+rollback to savepoint devolvida;
+select privado.operacao_marcar_contestacao(pg_temp.p(), 'em_analise', 'contestação sintética', pg_temp.id(3));
+select pg_temp.limpa();
+select lives_ok((select sql from q), 'M2: a já aberta se renova depois da passagem');
+select lives_ok($$ select privado.operacao_marcar_contestacao(pg_temp.p(), 'respondida', 'contestação respondida', pg_temp.id(3)) $$,
+  'M3: e se responde');
+select throws_like((select sql from q), '%prazo_de_contestar_encerrado%', 'M4: respondida, não se abre outra');
+rollback to savepoint trocado;
+
+-- Separado, encerrado e ainda sem marca.
+select pg_temp.troca_o_nome();
+select pg_temp.fecha();
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
+select is(pg_temp.devolve(), 'true/true/true', 'L20: separado, encerrado e sem marca: segura');
+select is(pg_temp.limpa(), 'Zuleica Quirino Sintetica', 'L21: e a rotina não apaga');
+rollback to savepoint trocado;
+
+-- Outro caso confirma a violação: vale o prazo dele.
+select pg_temp.troca_o_nome();
+select pg_temp.devolve();
+create temp table o as select pg_temp.outro() as id;
+select set_config('frila.agora', '2027-01-13 12:00:00+00', true);
+select pg_temp.troca((select id from o), 'trocar');
+select pg_temp.troca((select id from o), 'retirar');
+select pg_temp.fecha();
+update public.ocorrencia set resolvido_em = privado.agora() where id = (select id from o);
+select is(pg_temp.limpa('2027-01-14 12:00:00+00'), 'Zuleica Quirino Sintetica,Nome Novo Sintetico', 'L18: outro caso confirmou: o original fica pelo prazo dele');
+select set_config('frila.agora', '2027-07-08 12:00:00+00', true);
+select privado.vigiar_contestacoes();
+select is(pg_temp.limpa('2027-07-16 12:00:00+00'), '-,-', 'L19: vencido o prazo dele, os dois saem');
 rollback to savepoint trocado;
 
 select throws_like($$ select pg_temp.troca(pg_temp.p(), 'novo', 'Outro Nome') $$, '%nome_nao_retirado%', 'E0: nome novo só depois da retirada');
@@ -220,6 +349,9 @@ update privado.conteudo_escondido set regra = 'assedio', regra_aplicada = 'ofens
 select is(pg_temp.passa_a_limpeza('2027-07-12 12:00:00+00'), 0, 'H2: retirada de motivo comum também apaga aos 6 meses');
 rollback to savepoint encerrado;
 
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
+select is(pg_temp.passa_a_limpeza('2027-07-12 12:00:00+00'), 1, 'H8: retirada em caso separado, encerrado e sem marca, segura aos 6 meses');
+rollback to savepoint encerrado;
 -- Caso separado com criança: o fim é o da marca.
 update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.p();
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
