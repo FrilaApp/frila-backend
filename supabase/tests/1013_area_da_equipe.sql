@@ -399,7 +399,7 @@ select is((select string_agg(distinct pg_temp.s(pg_temp.eq(f, 2, c)), '; ')
                           ('equipe_passar', '{}'), ('equipe_mostrar_quem_denunciou', '{}')) t (f, c)),
   '404 fora', 'P2: quem saiu da conta, ou trocou a senha noutro aparelho, está fora na chamada seguinte, em toda rota');
 insert into auth.sessions (id, user_id, created_at, updated_at, not_after)
-values (pg_temp.sessao(2), pg_temp.id(2), now(), now(), now() - interval '1 minute');
+values (pg_temp.sessao(2), pg_temp.id(2), now(), now(), privado.agora() - interval '1 minute');
 select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '404 fora', 'P3: sessão vencida no Auth');
 update auth.sessions set not_after = null where id = pg_temp.sessao(2);
 select is(pg_temp.s(pg_temp.eq('equipe_fila', 2)), '200', 'P4: com a sessão aberta, a entrada continua valendo');
