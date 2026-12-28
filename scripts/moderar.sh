@@ -764,9 +764,13 @@ SQL
       sem-indicio) case "${5:?foto, dados ou trabalho}" in foto|dados|trabalho) aviso="$5"; inicio=6 ;; *) echo "Diga foto, dados ou trabalho." >&2; exit 2 ;; esac ;;
       *) echo "Diga nao-menor, sem-indicio ou indicio." >&2; exit 2 ;;
     esac
-    marcar_menor() { # <commit|rollback>
-      rodar -v denuncia="$denuncia" -v operador="$operador" -v marca="$marca_dada" -v aviso="$aviso" -v motivo="$motivo" -v fim="$1" <<'SQL'
-begin;
+    # A marca nao-menor pode desfazer a separação, agora ou quando o último caso do conteúdo for marcado: pede sempre CONFIRMO.
+    if [ "$4" = nao-menor ]; then
+      printf 'Marcar nao-menor pode DESFAZER A SEPARAÇÃO, agora ou quando o último caso do conteúdo for marcado: o aviso e o conteúdo que ela segurava seguem o caminho comum.\nNada mudou ainda. Para registrar, digite CONFIRMO: '
+      read -r resposta || resposta=""
+      [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    fi
+    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v marca="${4//-/_}" -v aviso="$aviso" -v motivo="${*:$inicio}" <<'SQL'
 select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid, nullif(:'aviso', '')) as r \gset
 select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
        || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
@@ -782,20 +786,7 @@ select '=> A separação acabou, e o conteúdo ainda espera a decisão. Rode: ma
    and privado.denuncia_espera_decisao(o.id) and not privado.denuncia_separada(o.id)
 having count(*) > 0;
 select '=> O caso deixa de ser separado.' where not privado.denuncia_separada(:'denuncia'::uuid);
-:fim;
 SQL
-    }
-    denuncia="${2:?protocolo}" operador="${3:?operador}" marca_dada="${4//-/_}" motivo="${*:$inicio}"
-    # A marca que solta o caso é ensaiada antes: quem opera vê o que acontece e confirma.
-    if [ "$4" = nao-menor ]; then
-      previa=$(marcar_menor rollback) || exit 1
-      if grep -qF 'O caso deixa de ser separado.' <<<"$previa"; then
-        printf 'Com esta marca o caso DEIXA DE SER SEPARADO: o aviso e o conteúdo que a separação segurava seguem o caminho comum.\nNada mudou ainda. Para registrar, digite CONFIRMO: '
-        read -r resposta || resposta=""
-        [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-      fi
-    fi
-    marcar_menor commit
     ;;
 
   decidir-aviso)

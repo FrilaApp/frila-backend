@@ -6,7 +6,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1063';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(47);
+select plan(64);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10630000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -27,14 +27,14 @@ select pg_temp.agora('2027-01-11 12:00:00');
 -- 6 disse que conhece a parte; 7 passou o caso por falta de tempo. 12 a 18 são denunciados, 21 a 27 denunciam.
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1063.invalid', now(), now(), false, false
-  from unnest(array[1, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 27]) n;
+  from unnest(array[1, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]) n;
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta, 'Conta Sintética ' || chr(64 + n),
        'p' || n || '@t1063.invalid', '+5561999063' || lpad(n::text, 3, '0'), '1990-01-01', '2026-11-13', now()
-  from unnest(array[1, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 27]) n;
+  from unnest(array[1, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]) n;
 insert into privado.conta_equipe (usuario_id) select pg_temp.id(n) from unnest(array[3, 4, 5, 6, 7]) n;
 insert into public.profissional (id, usuario_id, ponto_base, apresentacao)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', 'Apresentação sintética ' || n from unnest(array[12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 27]) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', 'Apresentação sintética ' || n from unnest(array[12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]) n;
 insert into public.profissional_funcao (profissional_id, funcao_id)
 select pg_temp.id(116), (select id from public.funcao where nome = 'garçom');
 insert into public.profissional_servico (profissional_id, funcao_id, unidade, valor_centavos, descricao_pacote)
@@ -164,19 +164,24 @@ update public.usuario set nome = 'Conta encerrada', estado = 'anonimizada', anon
 
 create function pg_temp.copia(origem text, id int, chave text) returns text language sql as
   $$ select g.dados ->> chave from privado.guarda_da_apuracao g where g.origem = copia.origem and g.origem_id = pg_temp.id(copia.id) $$;
-select is(pg_temp.copia('perfil', 116, 'apresentacao'), 'Apresentação sintética 16', 'D1: o texto do perfil denunciado fica copiado');
-select ok(pg_temp.copia('perfil', 116, 'servicos') like '%Pacote sintético denunciado%', 'D2: e o dos serviços, como estava');
+create function pg_temp.do_perfil(prof int, oc uuid, chave text) returns text language sql as
+  $$ select g.dados ->> chave from privado.guarda_da_apuracao g where g.origem = 'perfil' and g.origem_id = md5(pg_temp.id(prof)::text || ':' || oc::text)::uuid $$;
+select is(pg_temp.do_perfil(116, pg_temp.oc('perfil_no_ar'), 'apresentacao'), 'Apresentação sintética 16', 'D1: o texto do perfil denunciado fica copiado');
+select ok(pg_temp.do_perfil(116, pg_temp.oc('perfil_no_ar'), 'servicos') like '%Pacote sintético denunciado%', 'D2: e o dos serviços, como estava');
 select ok(not privado.validar_expurgo_midia_perfil(pg_temp.id(87), 'midia-perfil'), 'D3: a foto denunciada e trocada não se apaga');
 select is(pg_temp.copia('vaga', 33, 'observacoes'), 'Texto sintético da vaga 33', 'D4: o texto da vaga denunciado fica copiado');
 select is(pg_temp.copia('nome', 18, 'nome'), 'Conta Sintética R', 'D5: o nome denunciado fica copiado');
 savepoint com_ordem;
 select pg_temp.agora('2027-03-01 12:00:00');
 select privado.limpar_guarda_da_apuracao() \g /dev/null
-select is((select count(*)::int from privado.guarda_da_apuracao where origem_id in (pg_temp.id(116), pg_temp.id(33), pg_temp.id(18))), 3,
+create function pg_temp.copias_do_d() returns int language sql as $$
+  select count(*)::int from privado.guarda_da_apuracao
+   where origem_id in (md5(pg_temp.id(116)::text || ':' || pg_temp.oc('perfil_no_ar')::text)::uuid, pg_temp.id(33), pg_temp.id(18)) $$;
+select is(pg_temp.copias_do_d(), 3,
           'D6: com a ordem, as cópias ficam na guarda');
 select privado.operacao_encerrar_ordem(ordem, pg_temp.id(3)) from caso where k like '%_no_ar' \g /dev/null
 select privado.limpar_guarda_da_apuracao() \g /dev/null
-select is((select count(*)::int from privado.guarda_da_apuracao where origem_id in (pg_temp.id(116), pg_temp.id(33), pg_temp.id(18))), 0,
+select is(pg_temp.copias_do_d(), 0,
           'D7: ordem encerrada, as cópias saem');
 select ok(privado.validar_expurgo_midia_perfil(pg_temp.id(87), 'midia-perfil'), 'D8: e a foto pode ser apagada');
 rollback to savepoint com_ordem;
@@ -205,7 +210,14 @@ select ok(exists (select 1 from privado.operacao_listar_ordens(pg_temp.id(3)) l 
 select ok(not exists (select 1 from privado.operacao_listar_ordens(pg_temp.id(4)) l where l.ordem_id = (select ordem from caso where k = 'vaga')),
           'F5: e não a quem tem');
 select is((select pg_temp.tenta(format('select privado.operacao_encerrar_ordem(%L, %L)', ordem, pg_temp.id(4))) from caso where k = 'vaga'),
-          'sem_permissao operador_id', 'F6: quem tem relação não encerra');
+          'nao_encontrado ordem_id', 'F6: quem tem relação não encerra, e a resposta é a de ordem inexistente');
+select is((select pg_temp.tenta(format('select privado.operacao_resumo_da_ordem(%L, %L)', ordem, pg_temp.id(4))) from caso where k = 'vaga'),
+          'nao_encontrado ordem_id', 'F8: nem vê o que ela guarda');
+savepoint vencida;
+select privado.operacao_marcar_ordem('conta', pg_temp.id(12), 'oficio sintetico vencido', (privado.agora() at time zone 'America/Sao_Paulo')::date - 1, pg_temp.id(3)) \g /dev/null
+select ok(not exists (select 1 from privado.operacao_listar_ordens(pg_temp.id(3)) l where l.referencia = 'oficio sintetico vencido'),
+          'F9: a ordem vencida não está na lista');
+rollback to savepoint vencida;
 
 select is(pg_temp.tenta(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L)', 'ocorrencia', pg_temp.oc('vaga'), 'oficio sintetico 1063 d',
                                pg_temp.id(4))), 'sem_permissao operador_id', 'F7: nem marca');
@@ -250,6 +262,170 @@ select is(pg_temp.tenta(format('select privado.operacao_tirar_do_arquivo(%L, %L)
 select is(pg_temp.tenta(format('select privado.operacao_classificar_retirada(%L, %L, %L)', pg_temp.esc('vaga'), 'ofensa', pg_temp.id(4))), 'sem_permissao operador_id',
           'I8: nem classificar a retirada');
 select is(pg_temp.separa(7), 'ok', 'I9: quem passou o caso por falta de tempo continua podendo');
+
+-- ── J. Cada ordem na sua versão ──────────────────────────────────────────────
+create function pg_temp.presa(k text) returns boolean language sql as $$ select privado.ordem_na_denuncia_do_registro(pg_temp.esc(k)) $$;
+create function pg_temp.marca_ordem(k text) returns void language sql as
+  $$ update caso c set ordem = privado.operacao_marcar_ordem('ocorrencia', c.oc, 'oficio sintetico 1063 j', null, pg_temp.id(3)) where c.k = marca_ordem.k $$;
+create function pg_temp.encerra_ordem(k text) returns boolean language sql as
+  $$ select privado.operacao_encerrar_ordem(ordem, pg_temp.id(3)) from caso c where c.k = encerra_ordem.k $$;
+create function pg_temp.fecha(k text) returns void language sql as
+  $$ update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada no teste' where id = pg_temp.oc(k) $$;
+create function pg_temp.escreve(n int, texto text) returns void language plpgsql as $$
+begin
+  perform pg_temp.como(n);
+  set local role authenticated;
+  perform public.atualizar_apresentacao_profissional(jsonb_build_object('apresentacao', texto));
+  reset role;
+  perform pg_temp.como(null);
+end $$;
+
+-- O perfil no ar, em duas versões denunciadas.
+savepoint versoes;
+update privado.denuncia_urgente_chave set ligada = false where unica;
+select pg_temp.agora('2027-01-13 10:00:00');
+insert into caso (k, oc) values ('v1', pg_temp.denuncia(29, 'profissional', 128, 'texto_perfil', 'outro'));
+select pg_temp.fecha('v1');
+select pg_temp.marca_ordem('v1');
+select pg_temp.agora('2027-01-13 11:00:00');
+select pg_temp.escreve(28, 'Segunda versão sintética');
+select pg_temp.agora('2027-01-13 12:00:00');
+insert into caso (k, oc) values ('v2', pg_temp.denuncia(30, 'profissional', 128, 'texto_perfil', 'outro'));
+select pg_temp.fecha('v2');
+select pg_temp.marca_ordem('v2');
+select pg_temp.agora('2027-01-13 13:00:00');
+select pg_temp.escreve(28, 'Terceira versão sintética');
+select is(pg_temp.do_perfil(128, pg_temp.oc('v1'), 'apresentacao'), 'Apresentação sintética 28', 'J1: a primeira versão denunciada fica copiada');
+select is(pg_temp.do_perfil(128, pg_temp.oc('v2'), 'apresentacao'), 'Segunda versão sintética', 'J2: e a segunda também, cada uma com a sua ordem');
+select pg_temp.encerra_ordem('v1');
+select pg_temp.agora('2027-03-01 12:00:00');
+select privado.limpar_guarda_da_apuracao() \g /dev/null
+select is(array[pg_temp.do_perfil(128, pg_temp.oc('v1'), 'apresentacao'), pg_temp.do_perfil(128, pg_temp.oc('v2'), 'apresentacao')],
+          array[null, 'Segunda versão sintética'], 'J3: encerrada uma, sai a versão dela e fica a da outra');
+rollback to savepoint versoes;
+
+-- O nome retirado, o nome novo posto pela equipe e a segunda retirada.
+savepoint nomes;
+update privado.denuncia_urgente_chave set ligada = true where unica;
+select pg_temp.agora('2027-01-13 10:00:00');
+insert into caso (k, oc) values ('a1', pg_temp.denuncia(29, 'profissional', 119, 'nome', 'violencia_mulher')),
+                                ('a2', pg_temp.denuncia(30, 'profissional', 119, 'nome', 'violencia_mulher'));
+create function pg_temp.troca(k text, acao text, novo text default null) returns void language sql as
+  $$ select privado.operacao_trocar_nome(pg_temp.oc(k), pg_temp.id(3), acao, 'motivo sintético', novo) $$;
+create function pg_temp.registro_do_nome(k text) returns void language sql as
+  $$ update caso c set esc = (select e.id from privado.conteudo_escondido e where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = c.oc::text)
+      where c.k = registro_do_nome.k $$;
+select pg_temp.troca('a1', 'trocar'), pg_temp.troca('a1', 'retirar'), pg_temp.registro_do_nome('a1');
+select privado.operacao_encerrar_denuncia(pg_temp.oc('a1'), 'Caso sintético encerrado', pg_temp.id(3)) \g /dev/null
+select privado.operacao_encerrar_denuncia(pg_temp.oc('a2'), 'Caso sintético encerrado', pg_temp.id(3)) \g /dev/null
+select pg_temp.agora('2027-01-13 11:00:00');
+select pg_temp.troca('a1', 'novo', 'Nome Segundo Sintetico');
+select pg_temp.marca_ordem('a1');
+savepoint saida;
+update public.usuario set nome = 'Conta encerrada', estado = 'anonimizada', anonimizado_em = privado.agora() where id = pg_temp.id(19);
+select is((select count(*)::int from privado.guarda_da_apuracao where origem = 'nome' and origem_id = pg_temp.id(19)), 0,
+          'J4: a ordem sobre o primeiro nome não copia o que a equipe gravou depois');
+rollback to savepoint saida;
+select pg_temp.agora('2027-01-13 12:00:00');
+insert into caso (k, oc) values ('b', pg_temp.denuncia(29, 'profissional', 119, 'nome', 'violencia_mulher'));
+select pg_temp.troca('b', 'trocar'), pg_temp.troca('b', 'retirar'), pg_temp.registro_do_nome('b');
+select privado.operacao_encerrar_denuncia(pg_temp.oc('b'), 'Caso sintético encerrado', pg_temp.id(3)) \g /dev/null
+select is(array[pg_temp.presa('a1'), pg_temp.presa('b')], array[true, false], 'J5: a ordem sobre o primeiro nome prende o registro dele, e não o do segundo');
+select pg_temp.encerra_ordem('a1');
+select pg_temp.marca_ordem('a2');
+update caso set esc = (select esc from caso where k = 'a1') where k = 'a2';
+select is(array[pg_temp.presa('a2'), pg_temp.presa('b')], array[true, false], 'J6: a outra denúncia do mesmo nome continua protegendo');
+rollback to savepoint nomes;
+
+-- O mesmo no texto do perfil: cada versão retirada tem o seu registro.
+savepoint perfis;
+update privado.denuncia_urgente_chave set ligada = true where unica;
+select pg_temp.agora('2027-01-13 10:00:00');
+insert into caso (k, oc) values ('p1', pg_temp.denuncia(29, 'profissional', 120, 'texto_perfil', 'outro'));
+update privado.denuncia_detalhe set automatico = 'limite' where ocorrencia_id = pg_temp.oc('p1');
+update caso set esc = pg_temp.retira(k) where k = 'p1';
+select pg_temp.agora('2027-01-13 11:00:00');
+select pg_temp.escreve(20, 'Texto escrito depois');
+select pg_temp.marca_ordem('p1');
+select pg_temp.agora('2027-01-13 12:00:00');
+select pg_temp.escreve(20, 'Terceiro texto sintético');
+select is(pg_temp.do_perfil(120, pg_temp.oc('p1'), 'apresentacao'), null, 'J7: não copia o que veio depois de o texto denunciado sair do ar');
+insert into caso (k, oc) values ('p2', pg_temp.denuncia(30, 'profissional', 120, 'texto_perfil', 'outro'));
+update privado.denuncia_detalhe set automatico = 'limite' where ocorrencia_id = pg_temp.oc('p2');
+update caso set esc = pg_temp.retira(k) where k = 'p2';
+select is(array[pg_temp.presa('p1'), pg_temp.presa('p2')], array[true, false], 'J8: a ordem prende a versão denunciada do texto, e não a escrita depois');
+rollback to savepoint perfis;
+
+-- O nome da casa, com a conta excluída.
+savepoint casa;
+update privado.denuncia_urgente_chave set ligada = false where unica;
+insert into caso (k, oc) values ('casa', pg_temp.denuncia(29, 'estabelecimento', 51, 'nome', 'outro'));
+select pg_temp.fecha('casa');
+select pg_temp.marca_ordem('casa');
+update public.estabelecimento set nome = 'Conta encerrada', documento = null, endereco = '[removido por exclusão de conta]', ponto = null,
+                                  sem_membros_em = privado.agora(), anonimizado_em = privado.agora() where id = pg_temp.id(51);
+select is((select dados ->> 'nome' from privado.guarda_da_apuracao where origem = 'nome' and origem_id = pg_temp.id(51)), 'Casa Sintética 1063',
+          'J9: o nome denunciado da casa fica copiado');
+-- A casa pode estar copiada por outro caso aberto; a ordem sobre o nome é que não pode segurar documento e endereço.
+select is((select count(*)::int from privado.guarda_da_apuracao g where g.origem = 'estabelecimento' and g.origem_id = pg_temp.id(51)
+              and (select ordem from caso where k = 'casa') = any (g.ordens)), 0,
+          'J10: a ordem não segura o documento nem o endereço, que não são o conteúdo');
+rollback to savepoint casa;
+
+-- O motivo de cancelamento, com a ordem só na denúncia.
+savepoint motivo;
+update privado.denuncia_urgente_chave set ligada = true where unica;
+select pg_temp.agora('2027-01-11 15:00:00');
+insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+values (pg_temp.id(332), pg_temp.id(32), '2027-01-12 21:00+00', '2027-01-13 02:00+00', 'confirmada', pg_temp.id(121), '2027-01-10 13:00+00');
+insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (pg_temp.id(432), pg_temp.id(332), 15000, 'pendente');
+insert into public.ocorrencia (id, tipo, posicao_id, autor_id, motivo) values (pg_temp.id(811), 'cancelamento', pg_temp.id(332), pg_temp.id(1), 'Motivo sintético denunciado');
+insert into public.ocorrencia (id, tipo, turno_id, autor_id, estabelecimento_id, motivo, relato)
+values (pg_temp.id(812), 'denuncia', pg_temp.id(432), pg_temp.id(21), pg_temp.id(51), 'outro', 'Relato sintético');
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo, decidido_em, decidido_por,
+  aviso_de_apagamento_em)
+values (pg_temp.id(210), 'motivo_cancelamento', pg_temp.id(811), '{"motivo": "Motivo sintético denunciado"}', privado.agora(), 'retirar', 'ofensa',
+  'Motivo sintético da decisão', privado.agora(), pg_temp.id(3), privado.agora() + interval '6 months');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id) values (pg_temp.id(812), 'motivo_cancelamento', pg_temp.id(210));
+update public.ocorrencia set resolvido_em = privado.agora(), resultado = 'Encerrada no teste' where id = pg_temp.id(812);
+insert into caso (k, oc, esc) values ('motivo', pg_temp.id(812), pg_temp.id(210));
+select pg_temp.marca_ordem('motivo');
+select pg_temp.agora('2027-07-21 12:00:00');
+select privado.apagar_conteudo_retirado_vencido() \g /dev/null
+select is((select original ->> 'motivo' from privado.conteudo_escondido where id = pg_temp.id(210)), 'Motivo sintético denunciado',
+          'J11: o motivo de cancelamento denunciado fica');
+select pg_temp.encerra_ordem('motivo');
+select privado.apagar_conteudo_retirado_vencido() \g /dev/null
+select is((select original ->> 'motivo' from privado.conteudo_escondido where id = pg_temp.id(210)), null, 'J12: e sai com a ordem encerrada');
+rollback to savepoint motivo;
+
+-- ── K. O serviço do perfil, mudado ou apagado ────────────────────────────────
+create function pg_temp.servico_denunciado() returns void language plpgsql as $$
+begin
+  insert into public.profissional_funcao (profissional_id, funcao_id) select pg_temp.id(128), id from public.funcao where nome = 'garçom';
+  insert into public.profissional_servico (profissional_id, funcao_id, unidade, valor_centavos, descricao_pacote)
+  select pg_temp.id(128), id, 'diaria', 15000, 'Pacote sintético como estava' from public.funcao where nome = 'garçom';
+  insert into caso (k, oc) values ('servico', pg_temp.denuncia(29, 'profissional', 128, 'texto_perfil', 'outro'));
+  perform pg_temp.fecha('servico');
+  perform pg_temp.marca_ordem('servico');
+end $$;
+savepoint servico_mudado;
+update privado.denuncia_urgente_chave set ligada = false where unica;
+select pg_temp.servico_denunciado() \g /dev/null
+update public.profissional_servico set descricao_pacote = 'Pacote trocado' where profissional_id = pg_temp.id(128);
+select ok(pg_temp.do_perfil(128, pg_temp.oc('servico'), 'servicos') like '%Pacote sintético como estava%', 'K1: o serviço mudado fica como a denúncia o viu');
+rollback to savepoint servico_mudado;
+savepoint servico_apagado;
+update privado.denuncia_urgente_chave set ligada = false where unica;
+select pg_temp.servico_denunciado() \g /dev/null
+delete from public.profissional_servico where profissional_id = pg_temp.id(128);
+select ok(pg_temp.do_perfil(128, pg_temp.oc('servico'), 'servicos') like '%Pacote sintético como estava%', 'K2: e o serviço apagado também');
+rollback to savepoint servico_apagado;
+
+-- A marcação judicial pede a trava das ordens antes de tudo.
+select ok(position('in row exclusive mode' in (select prosrc from pg_proc where oid = 'privado.operacao_marcar_ordem_judicial(uuid,uuid)'::regprocedure))
+          between 1 and position('update privado.ordem_de_autoridade' in (select prosrc from pg_proc where oid = 'privado.operacao_marcar_ordem_judicial(uuid,uuid)'::regprocedure)),
+          'J13: a marcação judicial trava as ordens antes de gravar');
 
 select * from finish();
 rollback;

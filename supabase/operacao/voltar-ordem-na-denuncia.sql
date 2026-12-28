@@ -32,6 +32,8 @@ begin
     ('privado.nome_devolvido_segurado(uuid)', E'\n      or privado.ordem_na_denuncia_do_registro(e.id)', ''),
     ('privado.apagar_conteudo_retirado_vencido()', E'\n  perform privado.travar_ordens_para_apagar();', ''),
     ('privado.limpar_guarda_da_apuracao()', E'perform privado.travar_ordens_para_apagar();\n  ', ''),
+    ('privado.apagar_decisoes_vencidas(integer)', E'\n  perform privado.travar_ordens_para_apagar();', ''),
+    ('privado.operacao_marcar_ordem_judicial(uuid,uuid)', E'lock table privado.ordem_de_autoridade in row exclusive mode;\n  ', ''),
     ('privado.executar_retencao_diaria()', E'\n  perform privado.travar_ordens_para_apagar();', ''),
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])', E'lock table privado.ordem_de_autoridade in row exclusive mode;\n  ', ''),
     ('privado.exigir_equipe_sem_relacao(uuid,uuid)',
@@ -53,7 +55,7 @@ begin
      E'if privado.relacao_com_a_ordem(v_id, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n  return v_id;',
      'return v_id;'),
     ('privado.operacao_encerrar_ordem(uuid,uuid)',
-     E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n  update privado.ordem_de_autoridade set encerrada_em',
+     E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(404, \'nao_encontrado\', \'ordem_id\');\n  end if;\n  update privado.ordem_de_autoridade set encerrada_em',
      'update privado.ordem_de_autoridade set encerrada_em'),
     ('privado.operacao_trocar_nome(uuid,uuid,text,text,text)',
      $b$if v_e.decisao is distinct from 'retirar' or v_encerrada
@@ -79,8 +81,10 @@ end $ajustes$;
 drop trigger profissional_guarda_do_perfil_denunciado on public.profissional;
 drop trigger servico_guarda_do_perfil_denunciado on public.profissional_servico;
 drop trigger servico_apagado_guarda_do_perfil_denunciado on public.profissional_servico;
+drop trigger estabelecimento_nome_guarda_da_apuracao on public.estabelecimento;
 
 drop function privado.operacao_listar_ordens(uuid), privado.operacao_resumo_da_ordem(uuid, uuid), privado.guardado_por_ordem(),
   privado.relacao_com_a_ordem(uuid, uuid), privado.equipe_impedida(uuid, uuid), privado.guardar_perfil_denunciado(),
   privado.ordem_na_denuncia_do_registro(uuid), privado.ordens_na_denuncia(text, uuid), privado.foto_denunciada(uuid),
-  privado.travar_ordens_para_apagar();
+  privado.travar_ordens_para_apagar(), privado.denuncia_da_versao(uuid, uuid), privado.texto_da_peca(jsonb),
+  privado.versao_do_perfil(uuid, uuid), privado.mesma_versao_do_nome(uuid, timestamptz, timestamptz);

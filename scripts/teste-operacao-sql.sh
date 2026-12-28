@@ -1142,10 +1142,12 @@ SQL
     insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, separada_em) values
       ('$comum', 'texto_perfil', '$local_texto', now()), ('$intima', 'texto_perfil', '$local_texto', now())
     on conflict (ocorrencia_id) do update set conteudo = excluded.conteudo, escondido_id = excluded.escondido_id, separada_em = excluded.separada_em" >/dev/null
-  saida=$(moderar_local marca dddddddd "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do primeiro" "$saida"
+  # A marca nao-menor pede CONFIRMO sempre, também a que ainda não solta.
+  recusa "marca nao-menor do primeiro sem CONFIRMO" "DESFAZER A SEPARAÇÃO" moderar_local marca dddddddd "$OPERADOR_ID" nao-menor "$local_por_que"
+  [ "$(psql_cmd -tAc "select count(*) from privado.guarda_menor where ocorrencia_id = '$comum'")" = 0 ] || falhou "marca nao-menor sem CONFIRMO: gravou a marca" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local marca dddddddd "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do primeiro" "$saida"
   ! grep -qF "A separação acabou" <<<"$saida" || falhou "marca nao-menor: disse que soltou antes da hora" "$saida"
-  # A marca que solta o caso pede CONFIRMO: sem ele, nada muda.
-  recusa "marca nao-menor sem CONFIRMO" "DEIXA DE SER SEPARADO" moderar_local marca eeeeeeee "$OPERADOR_ID" nao-menor "$local_por_que"
+  recusa "marca nao-menor sem CONFIRMO" "DESFAZER A SEPARAÇÃO" moderar_local marca eeeeeeee "$OPERADOR_ID" nao-menor "$local_por_que"
   [ "$(psql_cmd -tAc "select count(*) from privado.denuncia_detalhe where ocorrencia_id in ('$comum', '$intima') and separada_em is not null")" = 2 ] \
     || falhou "marca nao-menor sem CONFIRMO: soltou mesmo assim" ""
   saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local marca eeeeeeee "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do segundo" "$saida"
