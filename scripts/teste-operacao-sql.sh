@@ -1182,6 +1182,32 @@ SQL
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from privado.ordem_de_autoridade where alvo_id = '$oc_ordem'; delete from public.ocorrencia where id = '$oc_ordem'; delete from privado.conteudo_escondido where id = '$esc_ordem'; commit" >/dev/null
   echo "  ✓ moderar.sh: marca a ordem na denúncia, mostra o que fica guardado e só encerra com CONFIRMO"
 
+  # ── Devolver: a contestação de quem publicou procede ────────────────────────
+  oc_dev=$(uuid_gen) esc_dev=$(uuid_gen)
+  psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;
+    update public.profissional set apresentacao = null where id = '$PROF_ID';
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado) values ('$oc_dev', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste');
+    insert into privado.conteudo_escondido (id, conteudo, referencia, original, decisao, regra_aplicada, decisao_motivo, decidido_em, decidido_por)
+      values ('$esc_dev', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto sintetico devolvido\"}', 'retirar', 'ofensa', 'Motivo sintetico da decisao', now(), '$PUB_ID');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em) values ('$oc_dev', 'texto_perfil', '$esc_dev', now())" >/dev/null
+  saida=$(moderar_local contestacao "${oc_dev:0:8}" "$OPERADOR_ID" "contestacao sintetica recebida" 2>&1) || falhou "moderar.sh contestacao antes de devolver" "$saida"
+  saida=$(moderar_local contestacoes "$OPERADOR_ID" 2>&1) || falhou "moderar.sh contestacoes" "$saida"
+  grep -qF "$oc_dev" <<<"$saida" || falhou "moderar.sh contestacoes: não listou" "$saida"
+  saida=$(moderar_local contestacao-chegada "${oc_dev:0:8}" "$OPERADOR_ID" "2026-01-05 10:00" 2>&1) || falhou "moderar.sh contestacao-chegada" "$saida"
+  grep -qF '"vence_em"' <<<"$saida" || falhou "moderar.sh contestacao-chegada: não disse o prazo" "$saida"
+  saida=$(moderar_local contestacoes "$OPERADOR_ID" 2>&1) || falhou "moderar.sh contestacoes depois da chegada" "$saida"
+  grep -qF "ATRASADA" <<<"$saida" || falhou "moderar.sh contestacoes: o prazo não conta da chegada" "$saida"
+  recusa "devolver sem CONFIRMO" "Nada foi feito" moderar_local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo"
+  [ "$(psql_cmd -tAc "select decisao from privado.conteudo_escondido where id = '$esc_dev'")" = retirar ] || falhou "devolver sem CONFIRMO: gravou" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || falhou "moderar.sh devolver" "$saida"
+  grep -qF "o conteúdo voltou a aparecer no Frila" <<<"$saida" || falhou "moderar.sh devolver: não mostrou o e-mail" "$saida"
+  [ "$(psql_cmd -tAc "select apresentacao from public.profissional where id = '$PROF_ID'")" = "texto sintetico devolvido" ] || falhou "moderar.sh devolver: não voltou" "$saida"
+  psql_cmd -c "begin; set local privado.retencao = 'on';
+    select pgmq.delete('email', q.msg_id) from pgmq.q_email q join privado.aviso_da_reanalise_desfeita a on a.id::text = q.message ->> 'aviso_id' where a.escondido_id = '$esc_dev';
+    delete from privado.denuncia_detalhe where ocorrencia_id = '$oc_dev'; delete from public.ocorrencia where id = '$oc_dev';
+    delete from privado.conteudo_escondido where id = '$esc_dev'; update public.profissional set apresentacao = null where id = '$PROF_ID'; commit" >/dev/null
+  echo "  ✓ moderar.sh: mostra o prazo, devolve só com CONFIRMO e o conteúdo volta"
+
   # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
   caso_sep=$(uuid_gen)
   psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;
