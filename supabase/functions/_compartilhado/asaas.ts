@@ -566,7 +566,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     const assinaturaEstorno = (e: Estorno) =>
       JSON.stringify([
         e.valorCentavos,
-        e.splits.map((s) => [s.splitId, s.valorCentavos]).sort(([a], [b]) => a.localeCompare(b)),
+        e.splits.map((s): [string, number] => [s.splitId, s.valorCentavos]).sort(([a], [b]) => a.localeCompare(b)),
       ]);
     const estornoBate = (e: Estorno) =>
       e.valorCentavos === n.valorCentavos &&
