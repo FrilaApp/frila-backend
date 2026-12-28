@@ -11,31 +11,64 @@ cd "$(dirname "$0")/.."
 
 python3 - <<'PY'
 from pathlib import Path
+import queue
 import subprocess
+import threading
 import time
 
 class Sessao:
-    def __init__(self):
+    def __init__(self, nome):
+        self.nome = nome
         self.p = subprocess.Popen(
             ['docker', 'exec', '-i', 'supabase_db_frila-backend', 'sh', '-c',
              'exec psql -XqAt -U postgres -d postgres -v VERBOSITY=terse 2>&1'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self._fila = queue.Queue()
+        self._leitor = threading.Thread(target=self._bombear, daemon=True)
+        self._leitor.start()
         self.pid = int(self.sql("set statement_timeout='8s'; select pg_backend_pid();"))
+
+    def _bombear(self):
+        try:
+            for linha in self.p.stdout:
+                self._fila.put(linha)
+        finally:
+            self._fila.put(None)
 
     def enviar(self, comando):
         self.p.stdin.write(comando + "\n\\echo fim :SQLSTATE\n")
         self.p.stdin.flush()
 
-    def ler(self, aceitos=('00000',)):
-        linhas = []
-        for linha in self.p.stdout:
+    def tentar_ler(self, buffer, timeout=0.05):
+        prazo = time.monotonic() + timeout
+        while True:
+            restante = prazo - time.monotonic()
+            if restante <= 0:
+                return None
+            try:
+                linha = self._fila.get(timeout=restante)
+            except queue.Empty:
+                return None
+            if linha is None:
+                raise RuntimeError(f'{self.nome}: conexão encerrada')
             if linha.startswith('fim '):
                 codigo = linha.split()[1]
+                return '\n'.join(buffer), codigo
+            buffer.append(linha.strip())
+
+    def ler(self, aceitos=('00000',), timeout=10.0, buffer=None):
+        linhas = [] if buffer is None else buffer
+        prazo = time.monotonic() + timeout
+        while True:
+            restante = prazo - time.monotonic()
+            if restante <= 0:
+                raise RuntimeError(f'{self.nome}: timeout aguardando resposta ({linhas[:5]})')
+            res = self.tentar_ler(linhas, timeout=restante)
+            if res is not None:
+                texto, codigo = res
                 if codigo not in aceitos or (codigo == '00000' and any('ERROR:' in l for l in linhas)):
-                    raise RuntimeError((codigo, linhas[:5]))
-                return '\n'.join(linhas), codigo
-            linhas.append(linha.strip())
-        raise RuntimeError('conexão encerrada')
+                    raise RuntimeError((self.nome, codigo, linhas[:5]))
+                return texto, codigo
 
     def sql(self, comando):
         self.enviar(comando)
@@ -49,7 +82,33 @@ def exigir(condicao, contexto):
     if not condicao:
         raise RuntimeError(contexto)
 
-a, b, obs, hold = Sessao(), Sessao(), Sessao(), Sessao()
+def concluir_vencedora_e_depois_segunda(sessoes, timeout=10.0):
+    """Identifica qual sessão terminou primeiro, faz COMMIT/ROLLBACK dela
+    imediatamente para liberar suas travas, e só então aguarda a segunda."""
+    buffers = {s: [] for s in sessoes}
+    resultados = {}
+    prazo = time.monotonic() + timeout
+    pendentes = list(sessoes)
+    while pendentes:
+        progresso = False
+        for s in list(pendentes):
+            res = s.tentar_ler(buffers[s], timeout=0.02)
+            if res is not None:
+                texto, codigo = res
+                if codigo != '00000' or any('ERROR:' in l for l in buffers[s]):
+                    s.sql('rollback;')
+                    raise RuntimeError((s.nome, codigo, buffers[s][:5]))
+                # Libera imediatamente todas as travas da sessão vencedora!
+                s.sql('commit;')
+                resultados[s.nome] = (codigo, texto)
+                pendentes.remove(s)
+                progresso = True
+        if not progresso and time.monotonic() >= prazo:
+            nomes = [s.nome for s in pendentes]
+            raise RuntimeError(f'timeout aguardando conclusão das sessões: {nomes}')
+    return resultados
+
+a, b, obs, hold = Sessao('a'), Sessao('b'), Sessao('obs'), Sessao('hold')
 base = Path('supabase/tests/944_pagamento_reserva_agenda.sql').read_text()
 dados = base.split('-- Dados sintéticos')[1].split('\n', 1)[1].split('-- Fim dos dados')[0]
 funcoes = dados[:dados.index('insert into public.usuario')] + dados[dados.index('create function pg_temp.cotar'):]
@@ -67,7 +126,8 @@ try:
     # Duas cobranças elegíveis do mesmo profissional A (pos 21 e pos 22, horários distintos):
     # - sessão a (expiração via inserir cobrança em pos 23 para A) vê relógio T0+11m (ambas vencidas).
     # - sessão b (retirada via suspender Casa 1) vê relógio T0+9m (ambas válidas).
-    # Com ambas ordenando FOR UPDATE OF c BY c.id, não há ciclo de travas (0 deadlocks 40P01).
+    # Após liberar hold, a sessão vencedora sofre COMMIT imediato antes de aguardar a segunda,
+    # provando ausência de deadlock (40P01) sem auto-aguardar os próprios locks.
     for rodada in range(10):
         prefixo = f'95{rodada}'
         for s in (a, b, obs, hold):
@@ -134,11 +194,8 @@ try:
             time.sleep(.01)
 
         hold.sql('commit;')
-        _, cod_a = a.ler(('00000',))
-        _, cod_b = b.ler(('00000',))
-        a.sql('commit;')
-        b.sql('commit;')
-        exigir(cod_a == '00000' and cod_b == '00000', (rodada, cod_a, cod_b))
+        res = concluir_vencedora_e_depois_segunda((a, b), timeout=10.0)
+        exigir(res['a'][0] == '00000' and res['b'][0] == '00000', (rodada, res))
         exigir(obs.sql("select count(*) from privado.pagamento_cobranca where posicao_id in (pg_temp.chave(21),pg_temp.chave(22)) and cobranca_estado='aguardando_pix';") == '0', f'rodada {rodada}: linha ficou aguardando_pix')
 
     print('expiração vs retirada (2 linhas elegíveis, relógios cruzados): 10 rodadas, 0 deadlocks', flush=True)
