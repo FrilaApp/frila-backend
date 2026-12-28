@@ -469,6 +469,79 @@ commit;" "$TMP/e" & rodando=$!
       falha=1
     fi
   done 3<<<"$DIA"
+
+  # A contestação já segura A e insiste em B enquanto a rotina passa pelas decisões sobre A, com a conferência de impasse
+  # quase imediata (só nesta sessão, que pede o papel que pode mudá-la): nenhuma tentativa pode ser a escolhida para cair.
+  if montar_ligadas ligadas_conta && um "insert into privado.conteudo_escondido
+       (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, devolvido_em)
+       select 'texto_vaga', '$V_a', '{}', now() - interval '6 years', 'manter', 'Motivo sintético da decisão', now() - interval '6 years',
+              '$EQUIPE', now() - interval '6 years' from generate_series(1, 39)" >/dev/null; then
+    K=$((K + 1)); fim_k=$((K + 1))
+    sessao rotina "begin;
+set local corrida.k = '$K';
+select privado.corrida_rotina_$RUN('decisoes_escondidas_vencidas') -> 'falhas';
+commit;" "$TMP/e" & rodando=$!
+    if parada rotina "$rodando"; then
+      docker exec -i -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -X -q -v ON_ERROR_STOP=1 >"$TMP/c" 2>&1 <<SQL & marcando=$!
+set application_name = 'marca_$RUN';
+set deadlock_timeout = '1ms';
+do \$d\$
+declare
+  v_caiu integer := 0;
+  v_esperou integer := 0;
+  v_fim timestamptz := clock_timestamp() + interval '300 seconds';
+begin
+  perform 1 from public.vaga where id = '$V_a' for no key update;
+  while clock_timestamp() < v_fim and not exists (select 1 from privado.corrida_sinal_$RUN where k = $fim_k) loop
+    begin
+      perform set_config('lock_timeout', '3ms', true);
+      perform privado.operacao_marcar_contestacao('$T_a', 'em_analise', 'Contestação sintética da corrida', '$EQUIPE');
+      raise exception using errcode = 'P0999';
+    exception
+      when deadlock_detected then v_caiu := v_caiu + 1;
+      when lock_not_available then v_esperou := v_esperou + 1;
+      when sqlstate 'P0999' then null;
+    end;
+  end loop;
+  raise notice 'esperas=% quedas=%', v_esperou, v_caiu;
+end \$d\$;
+SQL
+      sleep 1; sinal; wait "$rodando"; saiu_rotina=$?; K=$fim_k; sinal; wait "$marcando"
+      contas=$(grep -o 'esperas=[0-9]* quedas=[0-9]*' "$TMP/c")
+      falhas=$(grep -E '^\[' "$TMP/e" | tail -1)
+      if [ "$saiu_rotina" = 0 ] && [ "$falhas" = '[]' ] && [ "${contas##*=}" = 0 ] && [[ $contas != esperas=0\ * ]]; then
+        echo "  ✓ a contestação insistente nunca é a escolhida para cair ($contas)"
+      else
+        echo "  ✗ contestação insistente: ${contas:-sem contagem} falhas=${falhas:-?} $(erro_de "$TMP/e" "$TMP/c")" >&2; falha=1
+      fi
+    else
+      echo "  ✗ a rotina não parou no portão: $(erro_de "$TMP/e")" >&2; falha=1; sinal; wait "$rodando"
+    fi
+  else
+    echo "  ✗ não montei o caso insistente" >&2; falha=1
+  fi
+
+  # O item ocupado não segura o lote: com A presa e o limite de um, a decisão seguinte é tratada.
+  um "select privado.apagar_decisoes_vencidas(5000)" >/dev/null
+  if montar_ligadas ligadas_conta && montar conta && um "insert into privado.conteudo_escondido
+       (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, devolvido_em)
+       values ('texto_vaga', '$VAGA', '{}', now() - interval '5 years 6 months', 'manter', 'Motivo sintético da decisão',
+               now() - interval '5 years 6 months', '$EQUIPE', now() - interval '5 years 6 months')" >/dev/null; then
+    K=$((K + 1))
+    sessao marca "begin;
+select 1 from public.vaga where id = '$V_a' for no key update;
+select privado.corrida_espera_$RUN($K);
+commit;" "$TMP/c" & marcando=$!
+    if parada marca "$marcando" && um "select privado.apagar_decisoes_vencidas(1)" >/dev/null 2>"$TMP/e" \
+       && [ "$(um "select bool_or(decisao_motivo = 'Expurgado (LGPD)') from privado.conteudo_escondido where referencia = '$VAGA'")" = t ]; then
+      echo "  ✓ o item ocupado fica para depois, e o seguinte é tratado"
+    else
+      echo "  ✗ o item ocupado segurou o lote $(erro_de "$TMP/e" "$TMP/c")" >&2; falha=1
+    fi
+    sinal; wait "$marcando"
+  else
+    echo "  ✗ não montei o lote" >&2; falha=1
+  fi
 ;; esac
 
 exit "$falha"
