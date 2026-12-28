@@ -338,7 +338,7 @@ update public.usuario set estado = 'suspensa' where id = pg_temp.id(15);
 select is(pg_temp.desfazer('nome') ->> 'conta_suspensa', 'true', 'G7 sobre nome, a prévia também avisa a conta suspensa');
 select is(pg_temp.desfaz('nome') ->> 'confirmada' || ' ' || pg_temp.decisao('nome'), 'true manter|2027-01-11', 'G2 a decisão sobre nome também se desfaz');
 select is((select count(*)::int from pg_temp.avisos('nome')), 0, 'G4 sobre nome, os e-mails vão à mão');
-select pg_temp.reanalisado('m', 33, 18);
+select pg_temp.reanalisado('m', 33, 34);
 select pg_temp.marca('m', 'em_analise');
 select is((privado.operacao_desfazer_reanalise(pg_temp.oc('m'), 'Depois da contestação, está dentro das regras', pg_temp.id(3))) ->> 'motivo_cita_contestacao',
   'true', 'G5 a prévia avisa quando o motivo fala em contestação');
