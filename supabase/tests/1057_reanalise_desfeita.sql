@@ -220,7 +220,7 @@ select pg_temp.agora('2027-07-20 12:00:00');
 select privado.vigiar_contestacoes();
 select pg_temp.rotina('2027-07-27 12:00:00');
 select is(pg_temp.guardado('d'), null, 'D1 passado o prazo, o original saiu');
-update public.usuario set estado = 'anonimizada' where id = pg_temp.id(12);
+update public.usuario set estado = 'anonimizada', anonimizado_em = privado.agora() where id = pg_temp.id(12);
 select is((select (r ->> 'confirmada') || ' ' || (r ->> 'original_guardado') || ' ' || coalesce(r ->> 'original_sai_a_partir_de', 'nada')
              from (select pg_temp.desfaz('d') as r) x), 'true false nada', 'D2 desfaz sem a contestação, que já não se marca, e diz que não há original');
 select is((select string_agg(lado, ',' order by lado) from pg_temp.avisos('d')), 'denunciou', 'D3 conta excluída não recebe e-mail');
