@@ -1,6 +1,6 @@
 -- 1050_chamada_so_para_aparelho_com_sessao_aberta.sql
 --
--- Quem a busca mostra e a chamada direta aceita tem aparelho que recebe o aviso (20261225396000): na versão mínima e com a sessão
+-- Quem a busca mostra e a chamada direta aceita tem aparelho que recebe o aviso (20261225400000): na versão mínima e com a sessão
 -- aberta, pela mesma regra do envio (20261225390000). Registro sem sessão anotada conta. 1 é a casa; 11 a 17, profissionais:
 -- 11 sessão aberta, 12 saiu, 13 sessão vencida, 14 registro sem sessão, 15 um aparelho fechado e um aberto, 16 navegador de quem
 -- saiu, 17 versão antiga aberta e versão nova fechada. Só dados sintéticos.
@@ -101,7 +101,8 @@ select is(pg_temp.chamar(16), '422 profissional_indisponivel nao_aceita_chamadas
 
 -- ── Quem volta a entrar volta a contar ────────────────────────────────────────
 update public.dispositivo set sessao_id = pg_temp.id(71) where token_fcm = 'token-sintetico-1050-12a';
-select is(pg_temp.na_busca(), '11,12,14,15', 'C1 o aparelho registrado de novo volta à busca');
+-- 11, 14 e 15 já têm chamada aberta desta casa, das verificações B, e saem pela regra de sempre.
+select is(pg_temp.na_busca(), '12', 'C1 o aparelho registrado de novo volta à busca');
 select is(array(select privado.recebe_chamada(pg_temp.id(n)) from generate_series(11, 17) n order by n),
   array[true, true, false, true, true, false, false], 'C2 a regra mora numa função só');
 select is((select coalesce(string_agg(r, ','), '') from unnest(array['anon', 'authenticated', 'service_role']) r
