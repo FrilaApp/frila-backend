@@ -16,8 +16,8 @@ declare
   c_depois constant text := E'      update privado.aviso_sem_conta s\n'
     || E'         set recibo = privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l))\n'
     || E'       where s.ocorrencia_id = v_id;';
-  c_antes constant text := E'      update privado.aviso_sem_conta s set recibo = true where s.ocorrencia_id = v_id;\n'
-    || E'      perform privado.gastar_email_do_aviso(1, null);';
+  c_antes constant text := E'      perform privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l));\n'
+    || E'      update privado.aviso_sem_conta s set recibo = true where s.ocorrencia_id = v_id;';
   v_def text := pg_get_functiondef(c_funcao);
 begin
   if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then

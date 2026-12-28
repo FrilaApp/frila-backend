@@ -72,8 +72,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
   )
   select coalesce((
     select not a.comum or not a.tem_anterior
-        or (select count(*) from denuncias b, hoje h
-             where b.id <> a.id and b.email_autor_em >= h.inicio and b.comum and b.tem_anterior) < l.por_dia
+        or (select count(*) from denuncias b where b.id <> a.id and b.comum and b.tem_anterior) < l.por_dia
       from denuncias a, privado.recibo_limite l
      where a.id = p_ocorrencia), true)
 $$;
@@ -83,9 +82,10 @@ revoke all on function privado.mudar_limite_de_recibo_com_conta(integer, uuid, t
 grant execute on function privado.mudar_limite_de_recibo_com_conta(integer, uuid, text), privado.recibo_pode_sair(uuid) to service_role;
 
 -- ── 3. O recibo de quem não tem conta ─────────────────────────────────────────
--- Sai do limite diário do aviso, e continua contado. Cada troca conferida: texto diferente para a migração.
+-- Deixa de parar no limite diário do aviso. É contado como antes, enquanto cabe no limite dele; passando disso sai do mesmo jeito,
+-- sem contar, para o lugar dos alertas à equipe não mudar. A troca é conferida: texto diferente para a migração.
 
-comment on column privado.aviso_sem_conta_limite.emails_recibo is 'Sem efeito: o recibo não para no limite do dia.';
+comment on column privado.aviso_sem_conta_limite.emails_recibo is 'Até onde o recibo entra na conta do dia. Passando disso, ele sai sem contar.';
 
 do $troca$
 declare
@@ -93,8 +93,8 @@ declare
   c_antes constant text := E'      update privado.aviso_sem_conta s\n'
     || E'         set recibo = privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l))\n'
     || E'       where s.ocorrencia_id = v_id;';
-  c_depois constant text := E'      update privado.aviso_sem_conta s set recibo = true where s.ocorrencia_id = v_id;\n'
-    || E'      perform privado.gastar_email_do_aviso(1, null);';
+  c_depois constant text := E'      perform privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l));\n'
+    || E'      update privado.aviso_sem_conta s set recibo = true where s.ocorrencia_id = v_id;';
   v_def text := pg_get_functiondef(c_funcao);
 begin
   if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
