@@ -28,14 +28,14 @@ begin
     ('privado.operacao_marcar_ordem_judicial(uuid,uuid)', 1,
      $a$update privado.ordem_de_autoridade
      set judicial = true$a$,
-     $b$lock table privado.ordem_de_autoridade in row exclusive mode;
+     $b$lock table only privado.ordem_de_autoridade in row exclusive mode;
   perform privado.travar_alcance(privado.vagas_do_alvo(m.alvo, m.alvo_id), false, true)
      from privado.ordem_de_autoridade m where m.id = p_ordem;
   update privado.ordem_de_autoridade
      set judicial = true$b$),
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])', 1,
      $a$insert into privado.ordem_de_autoridade ($a$,
-     $b$lock table privado.ordem_de_autoridade in row exclusive mode;
+     $b$lock table only privado.ordem_de_autoridade in row exclusive mode;
   perform privado.travar_alcance(privado.vagas_do_alvo(p_alvo, p_alvo_id), false, true);
   insert into privado.ordem_de_autoridade ($b$),
     ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)', 1,
