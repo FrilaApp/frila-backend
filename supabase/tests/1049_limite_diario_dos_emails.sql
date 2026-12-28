@@ -112,7 +112,7 @@ select is(pg_temp.lugar((select m from um), destino => 'titular') || ' ' || pg_t
 
 insert into privado.email_gasto (dia, classe) values ((privado.agora() at time zone 'UTC')::date - 36, 'prazo');
 insert into privado.aviso_sem_conta_gasto_a_parte (dia, emails) values ((privado.agora() at time zone 'UTC')::date - 36, 1);
-select pg_temp.lugar(pg_temp.pede()) \g /dev/null
+select pg_temp.lugar(pg_temp.pede(), 'comum') \g /dev/null
 select is((select count(*)::int from privado.email_gasto where dia < (privado.agora() at time zone 'UTC')::date - 35)
           + (select count(*)::int from privado.aviso_sem_conta_gasto_a_parte where dia < (privado.agora() at time zone 'UTC')::date - 35), 0,
   'D5 a conta de mais de 35 dias sai');
@@ -135,6 +135,7 @@ select is(pg_temp.lugar((select aviso from velhos), 'comum', 'titular'), 'envia'
 -- ── G. O que espera fica na fila ──────────────────────────────────────────────
 select pg_temp.hoje() \g /dev/null
 delete from pgmq.q_email;
+delete from privado.email_espera;
 create temp table f as select n, pg_temp.pede() as m from generate_series(1, 3) n;
 create function pg_temp.m(k int) returns bigint language sql stable as $$ select m from f where n = k $$;
 -- Adiados na ordem inversa da fila, como fariam duas rodadas ao mesmo tempo.
