@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1066';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(81);
+select plan(83);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10660000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -394,6 +394,22 @@ select is(jsonb_array_length(pg_temp.marcas('reanalise')), 1, 'P4: a nova decis�
 select pg_temp.agora('2029-08-29 12:00:00');
 select privado.limpar_impressoes_do_perfil() \g /dev/null
 select is(pg_temp.marcas('reanalise'), null, 'P5: 6 meses depois dela, o código sai');
+
+-- ── Q. O calendário do prazo ─────────────────────────────────────────────────
+-- Decidida em 01/03 à 01h em UTC, que em São Paulo ainda é 28/02: o prazo não depende do fuso da sessão.
+select pg_temp.denuncia('fuso', 43, 11);
+update public.ocorrencia set resolvido_em = '2027-03-01 01:00:00+00', resultado = 'Encerrada no teste' where id = pg_temp.oc('fuso');
+create function pg_temp.vencida(fuso text, em text) returns boolean language plpgsql as $$
+begin
+  perform set_config('timezone', fuso, true);
+  perform pg_temp.agora(em);
+  return pg_temp.oc('fuso') in (select privado.impressoes_do_perfil_vencidas());
+end $$;
+select is(array[pg_temp.vencida('UTC', '2027-08-29 00:59:00'), pg_temp.vencida('America/Sao_Paulo', '2027-08-29 00:59:00')],
+          array[false, false], 'Q1: um minuto antes, o código fica nos dois fusos');
+select is(array[pg_temp.vencida('UTC', '2027-08-29 01:00:00'), pg_temp.vencida('America/Sao_Paulo', '2027-08-29 01:00:00')],
+          array[true, true], 'Q2: no prazo, vence nos dois fusos');
+set local timezone = 'UTC';
 
 -- ── N. Quem lê o código ──────────────────────────────────────────────────────
 -- A linha traz o sal junto: nenhuma outra função, comando ou relatório a lê.

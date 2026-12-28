@@ -92,7 +92,7 @@ create trigger denuncia_detalhe_anota_a_impressao
 
 -- ── O prazo do código ────────────────────────────────────────────────────────
 
--- O que já venceu: 6 meses depois da última decisão, confirmada ou não, ou a conta denunciada excluída e sem o texto do perfil.
+-- O que já venceu: 6 meses depois da última decisão, contados no calendário de São Paulo, confirmada ou não, ou a conta denunciada excluída e sem o texto do perfil.
 -- Contestação em análise, apuração de menor e ordem sobre a denúncia seguram.
 create function privado.impressoes_do_perfil_vencidas()
 returns setof uuid language sql stable security definer set search_path to '' as $$
@@ -103,7 +103,7 @@ returns setof uuid language sql stable security definer set search_path to '' as
     left join privado.conteudo_escondido e on e.id = d.escondido_id
     left join privado.guarda_menor g on g.ocorrencia_id = o.id
    where (o.resolvido_em is not null
-            and greatest(o.resolvido_em, e.decidido_em) + interval '6 months' <= privado.agora()
+            and ((greatest(o.resolvido_em, e.decidido_em) at time zone 'America/Sao_Paulo') + interval '6 months') at time zone 'America/Sao_Paulo' <= privado.agora()
           or exists (select 1 from public.usuario u join public.profissional p on p.usuario_id = u.id
                       where u.id = o.usuario_id and u.estado = 'anonimizada' and privado.texto_do_perfil(p.id) = '{}'))
      and not (e.id is not null and privado.contestacao_pendente(e.id))
@@ -338,7 +338,7 @@ begin
      $a$     -- A decisão de 5 anos vencida também, mesmo sem original.$a$,
      $b$     or exists (select 1 from privado.impressao_do_perfil i join public.ocorrencia o on o.id = i.ocorrencia_id
                  join public.usuario u on u.id = o.usuario_id
-                 where o.resolvido_em + interval '6 months' <= privado.agora() or u.estado = 'anonimizada')
+                 where ((o.resolvido_em at time zone 'America/Sao_Paulo') + interval '6 months') at time zone 'America/Sao_Paulo' <= privado.agora() or u.estado = 'anonimizada')
      -- A decisão de 5 anos vencida também, mesmo sem original.$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);

@@ -32,7 +32,7 @@ begin
     ('privado.travar_ordens_para_apagar()',
      $a$     or exists (select 1 from privado.impressao_do_perfil i join public.ocorrencia o on o.id = i.ocorrencia_id
                  join public.usuario u on u.id = o.usuario_id
-                 where o.resolvido_em + interval '6 months' <= privado.agora() or u.estado = 'anonimizada')
+                 where ((o.resolvido_em at time zone 'America/Sao_Paulo') + interval '6 months') at time zone 'America/Sao_Paulo' <= privado.agora() or u.estado = 'anonimizada')
 $a$, '')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
