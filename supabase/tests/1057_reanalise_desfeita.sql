@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(32);
+select plan(45);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10570000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -107,15 +107,28 @@ begin
   perform pg_temp.marca(k, 'em_analise');
   perform pg_temp.aceita(k);
 end $$;
-create function pg_temp.desfazer(k text, codigo text default null, op int default 3) returns jsonb language sql as
-  $$ select privado.operacao_desfazer_reanalise(pg_temp.oc(k), 'O conteúdo está dentro das regras', pg_temp.id(op), codigo) $$;
+create function pg_temp.desfazer(k text, codigo text default null, op int default 3, just text default null) returns jsonb language sql as
+  $$ select privado.operacao_desfazer_reanalise(pg_temp.oc(k), 'O conteúdo está dentro das regras', pg_temp.id(op), codigo, just) $$;
+-- A pessoa 3 decidiu as anteriores, então justifica.
 create function pg_temp.desfaz(k text) returns jsonb language plpgsql as $$
 begin
-  return pg_temp.desfazer(k, pg_temp.desfazer(k) ->> 'confirmacao');
+  return pg_temp.desfazer(k, pg_temp.desfazer(k) ->> 'confirmacao', 3, 'Só eu da equipe estava disponível');
 end $$;
+create function pg_temp.avisos(k text) returns setof privado.aviso_da_reanalise_desfeita language sql as
+  $$ select * from privado.aviso_da_reanalise_desfeita where escondido_id = pg_temp.esc(k) $$;
+create function pg_temp.manda(k text, quem text) returns jsonb language sql as $$
+  select privado.dados_do_email_da_decisao('decisao_desfeita', a.id) from pg_temp.avisos(k) a
+   where a.lado = quem order by a.criado_em, a.id limit 1 $$;
 create function pg_temp.recusa(k text, op int default 3) returns text language plpgsql as $$
 begin
   perform pg_temp.desfazer(k, null, op);
+  return 'aceitou';
+exception when sqlstate 'PGRST' then
+  return (sqlerrm::jsonb ->> 'code');
+end $$;
+create function pg_temp.tenta_desfazer(k text) returns text language plpgsql as $$
+begin
+  perform pg_temp.desfazer(k, pg_temp.desfazer(k) ->> 'confirmacao');
   return 'aceitou';
 exception when sqlstate 'PGRST' then
   return (sqlerrm::jsonb ->> 'code');
@@ -124,7 +137,7 @@ create function pg_temp.linha(k text) returns privado.conteudo_escondido languag
   $$ select * from privado.conteudo_escondido where id = pg_temp.esc(k) $$;
 create function pg_temp.pedidos(k text) returns int language sql as
   $$ select count(*)::int from pgmq.q_email where message ->> 'escondido_id' = pg_temp.esc(k)::text $$;
-insert into privado.conta_equipe (usuario_id) values (pg_temp.id(11));
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(11)), (pg_temp.id(42));
 
 -- ── A. Recusas ───────────────────────────────────────────────────────────────
 update public.profissional set apresentacao = 'Texto que violava sintético a' where id = pg_temp.id(111);
@@ -142,14 +155,28 @@ select pg_temp.envio('a', 'decisao_reanalise') \g /dev/null
 select is(pg_temp.recusa('a'), 'aguarde_o_envio', 'A4 com o e-mail da reanálise saindo, espera');
 select pg_temp.agora('2027-01-11 12:05:00');
 
+select is(pg_temp.tenta_desfazer('a'), 'justificativa_insuficiente', 'A6 quem já decidiu no caso só desfaz justificando');
+select is((select (pg_temp.desfazer('a') ->> 'mesma_pessoa') || ' ' || (pg_temp.desfazer('a', null, 42) ->> 'mesma_pessoa')),
+  'true false', 'A7 a prévia avisa quem já decidiu, e não avisa outra pessoa');
+-- Duas outras denúncias do mesmo registro: uma sem resultado mandado, outra que o recebeu depois da reanálise.
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, relato, resolvido_em, resultado)
+select pg_temp.id(n), 'denuncia', pg_temp.id(quem), pg_temp.id(11), 'violencia_mulher', 'Relato sintético', privado.agora(), 'Encerrada no teste'
+  from (values (801, 30), (802, 32)) x (n, quem);
+insert into privado.denuncia_detalhe (ocorrencia_id, escondido_id, email_decisao_em)
+values (pg_temp.id(801), pg_temp.esc('a'), null), (pg_temp.id(802), pg_temp.esc('a'), privado.agora());
+
 -- ── B. A prévia ──────────────────────────────────────────────────────────────
 create temp table visto as select pg_temp.desfazer('a') as r;
 select is((select (r ->> 'confirmada') || ' ' || (r ->> 'decisao') || ' ' || (r -> 'antes' ->> 'regra') || ' ' || (r ->> 'original_guardado') || ' ' || (r ->> 'conta_suspensa') from visto),
   'false manter ofensa true false', 'B1 a prévia diz o que valia e o que passa a valer');
-select is((select (r ->> 'emails') || ' ' || (r ->> 'email_a_mao') from visto), '[] true', 'B2 o comando não manda e-mail');
+select is((select string_agg((x ->> 'lado') || ' ' || split_part(x ->> 'para', '@', 1) || ' ' || (x ->> 'modelo'), ', ' order by x ->> 'para')
+             from visto, jsonb_array_elements(r -> 'emails') x) || ' ' || (select r ->> 'email_a_mao' from visto),
+  'quem_publicou p11 desfeita_publicou, quem_denunciou p21 desfeita_denunciou, quem_denunciou p32 desfeita_denunciou false',
+  'B2 a prévia mostra os e-mails: quem publicou e quem ouviu que houve violação');
 select is(pg_temp.desfazer('a', 'errado') ->> 'confirmada', 'false', 'B3 com o código errado, não faz');
 select ok((pg_temp.linha('a')).decisao = 'retirar' and privado.contestacao_pendente(pg_temp.esc('a'))
           and (pg_temp.linha('a')).reanalises_desfeitas = '[]'
+          and not exists (select 1 from pg_temp.avisos('a'))
           and not exists (select 1 from privado.equipe_registro where acao = 'reanalise_desfeita' and ocorrencia_id = pg_temp.oc('a')),
   'B4 a prévia não muda nada');
 
@@ -165,8 +192,17 @@ select is((select concat_ws(' ', x ->> 'regra', x ->> 'classificacao', (x ->> 'd
 select ok(not privado.contestacao_pendente(pg_temp.esc('a'))
           and exists (select 1 from privado.equipe_registro where acao = 'reanalise_desfeita' and ocorrencia_id = pg_temp.oc('a')),
   'C5 a contestação fica respondida e a equipe registra');
-select ok(pg_temp.envio('a', 'decisao_reanalise') is null and pg_temp.pedidos('a') = (select pedidos from antes),
-  'C6 o e-mail da reanálise não sai mais, e nenhum outro é pedido');
+select ok(pg_temp.envio('a', 'decisao_reanalise') is null and pg_temp.pedidos('a') = (select pedidos from antes)
+          and (select count(*) from pgmq.q_email q join pg_temp.avisos('a') a on a.id::text = q.message ->> 'aviso_id') = 3,
+  'C6 o e-mail da reanálise não sai mais, e há um pedido para cada e-mail novo');
+select is((select (x.d ->> 'modelo') || ' ' || (x.d ->> 'outro_bloqueio') || ' ' || (x.d ->> 'motivo') from (select pg_temp.manda('a', 'publicou') as d) x),
+  'desfeita_publicou false O conteúdo está dentro das regras', 'C13 o envio a quem publicou leva o motivo, sem outro bloqueio');
+select is(pg_temp.manda('a', 'publicou'), '{"aguardar": true}'::jsonb, 'C14 uma segunda leitura, com a primeira mandando, espera');
+select privado.registrar_email_da_decisao('decisao_desfeita', (select id from pg_temp.avisos('a') where lado = 'publicou'));
+select ok(pg_temp.manda('a', 'publicou') is null and pg_temp.manda('a', 'denunciou') ->> 'modelo' = 'desfeita_denunciou',
+  'C15 marcado um, ele não sai de novo, e o outro continua por mandar');
+select is((select (pg_temp.linha('a')).reanalises_desfeitas -> 0 ->> 'justificativa_da_mesma_pessoa'), 'Só eu da equipe estava disponível',
+  'C16 a justificativa de quem já decidiu fica registrada');
 select is((select arquivo from antes)::text || ' ' || (select count(*) from privado.decisoes_da_denuncia(pg_temp.id(11))), '1 0',
   'C7 o arquivo dos dados deixa de mostrar a retirada');
 select ok(not exists (select 1 from privado.retiradas() t where t.retirada = pg_temp.esc('a')), 'C8 e ela sai da fila de classificação');
@@ -184,8 +220,10 @@ select pg_temp.agora('2027-07-20 12:00:00');
 select privado.vigiar_contestacoes();
 select pg_temp.rotina('2027-07-27 12:00:00');
 select is(pg_temp.guardado('d'), null, 'D1 passado o prazo, o original saiu');
+update public.usuario set estado = 'anonimizada' where id = pg_temp.id(12);
 select is((select (r ->> 'confirmada') || ' ' || (r ->> 'original_guardado') || ' ' || coalesce(r ->> 'original_sai_a_partir_de', 'nada')
              from (select pg_temp.desfaz('d') as r) x), 'true false nada', 'D2 desfaz sem a contestação, que já não se marca, e diz que não há original');
+select is((select string_agg(lado, ',' order by lado) from pg_temp.avisos('d')), 'denunciou', 'D3 conta excluída não recebe e-mail');
 
 -- ── E. Separado, apuração de menor e validado ───────────────────────────────
 select pg_temp.agora('2027-01-11 12:00:00');
@@ -218,14 +256,18 @@ select is((select (r -> 'outros_casos_com_violacao' = jsonb_build_array(pg_temp.
              from (select pg_temp.desfazer('g2') as r) x), 'true true', 'F1 a prévia mostra o outro caso e a conta suspensa');
 select pg_temp.desfaz('g2') \g /dev/null
 select is((select decisao from privado.conteudo_escondido where id = pg_temp.esc('g1')), 'retirar', 'F2 o outro caso continua valendo');
+select is((select bool_and(outro_bloqueio) from pg_temp.avisos('g2')), true, 'F4 com o outro caso em pé, os e-mails não prometem envio de novo');
 
 -- ── G. De novo, e o nome ─────────────────────────────────────────────────────
 select pg_temp.agora('2027-01-11 12:00:00');
 select pg_temp.reanalisado('h', 27, 17);
 select pg_temp.marca('h', 'em_analise');
 select pg_temp.desfaz('h') \g /dev/null
+create temp table primeiro as select id from pg_temp.avisos('h') where lado = 'publicou';
 select pg_temp.marca('h', 'em_analise');
 select pg_temp.aceita('h');
+select is(privado.dados_do_email_da_decisao('decisao_desfeita', (select id from primeiro)), null,
+  'G3 decidido de novo, o e-mail que ainda não saiu se descarta');
 select pg_temp.marca('h', 'em_analise');
 select pg_temp.desfaz('h') \g /dev/null
 select is(jsonb_array_length((pg_temp.linha('h')).reanalises_desfeitas), 2, 'G1 reanalisado e desfeito de novo, os dois ficam guardados');
@@ -238,6 +280,13 @@ select pg_temp.marca('nome', 'em_analise');
 select pg_temp.aceita('nome');
 select pg_temp.marca('nome', 'em_analise');
 select is(pg_temp.desfaz('nome') ->> 'confirmada' || ' ' || pg_temp.decisao('nome'), 'true manter|2027-01-11', 'G2 a decisão sobre nome também se desfaz');
+select is((select count(*)::int from pg_temp.avisos('nome')), 0, 'G4 sobre nome, os e-mails vão à mão');
+select pg_temp.reanalisado('m', 33, 18);
+select pg_temp.marca('m', 'em_analise');
+select is((privado.operacao_desfazer_reanalise(pg_temp.oc('m'), 'Depois da contestação, está dentro das regras', pg_temp.id(3))) ->> 'motivo_cita_contestacao',
+  'true', 'G5 a prévia avisa quando o motivo fala em contestação');
+select throws_like($$ select privado.operacao_desfazer_reanalise(pg_temp.oc('m'), 'A denúncia não procede', pg_temp.id(3)) $$, '%motivo_revela%',
+  'G6 e recusa o que cita a denúncia, como no comando da reanálise');
 
 -- ── H. Validado por outro registro da mesma foto, e quem chama ───────────────
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
@@ -259,11 +308,15 @@ insert into privado.denuncia_detalhe (ocorrencia_id, escondido_id) values (pg_te
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
 values (pg_temp.id(901), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date, 'canal sintético', privado.agora()::date);
 select is(pg_temp.recusa('foto'), 'conteudo_validado', 'H1 o que a autoridade validou não se desfaz por aqui');
-select is((select count(*)::int from unnest(array['privado.operacao_desfazer_reanalise(uuid,text,uuid,text)', 'privado.desfazer_reanalise(uuid,text,uuid)',
-                                                  'privado.original_apos_desfazer(uuid)', 'privado.avisar_reanalise_desfeita(uuid)',
-                                                  'privado.exigir_quem_julga_a_reanalise(uuid,uuid)']) f,
+select is((select count(*)::int from unnest(array['privado.operacao_desfazer_reanalise(uuid,text,uuid,text,text)', 'privado.desfazer_reanalise(uuid,text,uuid,text)',
+                                                  'privado.original_apos_desfazer(uuid)', 'privado.avisar_reanalise_desfeita(uuid,boolean,timestamptz)',
+                                                  'privado.exigir_quem_julga_a_reanalise(uuid,uuid,uuid)', 'privado.dados_do_aviso_desfeito(uuid)',
+                                                  'privado.reservar_aviso_desfeito(uuid)', 'privado.ja_decidiu_no_caso(uuid,uuid)']) f,
                                       unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute')), 0,
   'H2 o app não chama nenhuma delas');
+select is((select coalesce(string_agg(r, ','), '') from unnest(array['anon', 'authenticated', 'service_role']) r
+            where has_table_privilege(r, 'privado.aviso_da_reanalise_desfeita', 'select, insert, update, delete')), '',
+  'H3 a tabela dos e-mails não se alcança por fora');
 
 select * from finish();
 rollback;

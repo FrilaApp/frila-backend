@@ -1090,21 +1090,32 @@ SQL
 
   reanalise-desfeita)
     desfazer() {
-      psql -qtA -v oc="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" <<'SQL'
+      psql -qtA -v oc="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" -v justificativa="$5" <<'SQL'
 set time zone 'America/Sao_Paulo';
-select jsonb_pretty(privado.operacao_desfazer_reanalise(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', '')));
+select jsonb_pretty(privado.operacao_desfazer_reanalise(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), nullif(:'justificativa', '')));
 SQL
     }
-    previa=$(desfazer "${2:?protocolo}" "${3:?operador}" "${*:4}" "")
+    previa=$(desfazer "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "")
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
-    printf '%s\n' "$previa"
-    printf '\nO comando não manda e-mail: avise à mão quem publicou e quem contestou (equipe-frila.md).'
-    ! grep -q '"conta_suspensa": true' <<<"$previa" || printf '\nA conta de quem publicou está suspensa: se a suspensão veio deste caso, reveja à mão.'
-    printf '\nNada mudou ainda. Para desfazer, digite CONFIRMO: '
+    printf '%s\n\n' "$previa"
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    ! grep -q '"email_a_mao": true' <<<"$previa" || printf '\nÉ sobre nome: os dois e-mails vão à mão (texto em equipe-frila.md).\n'
+    ! grep -q '"motivo_cita_contestacao": true' <<<"$previa" || printf '\nATENÇÃO: o motivo parece citar contestação ou reanálise. O motivo vai aos dois lados: não cite.\n'
+    if grep -q '"conta_suspensa": true' <<<"$previa"; then
+      printf '\nA CONTA DE QUEM PUBLICOU ESTÁ SUSPENSA. Reveja neste atendimento (equipe-frila.md):\n'
+      printf '  1. Só esta decisão sustentava a suspensão: reative e avise.\n  2. Havia outros motivos: outra pessoa avalia se bastam.\n'
+      printf '  3. Confira turnos e vagas cancelados, falta ligada ao caso, marca de má-fé e, se a conta foi excluída suspensa, o bloqueio do CNPJ ou CPF.\n'
+    fi
+    justificativa=""
+    if grep -q '"mesma_pessoa": true' <<<"$previa"; then
+      printf '\nVOCÊ JÁ DECIDIU NESTE CASO. De preferência, passe a outra pessoa. Para seguir, escreva por que é você de novo: '
+      read -r justificativa || justificativa=""
+    fi
+    printf '\nNada mudou ainda. Para desfazer e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    desfazer "$2" "$3" "${*:4}" "$codigo"
+    desfazer "$2" "$3" "${*:4}" "$codigo" "$justificativa"
     ;;
 
   contestacao|contestacao-respondida)

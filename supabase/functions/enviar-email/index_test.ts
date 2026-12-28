@@ -2536,6 +2536,7 @@ const PEDIDOS_DE_DECISAO = [
   ["conteudo_escondido", { escondido_id: ESCONDIDO }, ESCONDIDO],
   ["decisao_conteudo", { escondido_id: ESCONDIDO }, ESCONDIDO],
   ["decisao_reanalise", { escondido_id: ESCONDIDO }, ESCONDIDO],
+  ["decisao_desfeita", { aviso_id: ESCONDIDO }, ESCONDIDO],
   ["decisao_denuncia", { ocorrencia_id: OCORRENCIA }, OCORRENCIA],
   ["ma_fe", { ocorrencia_id: OCORRENCIA }, OCORRENCIA],
 ] as const;
