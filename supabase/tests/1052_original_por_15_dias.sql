@@ -444,6 +444,10 @@ rollback to savepoint liberada;
 savepoint outra_retirada;
 insert into caso values ('mostra_b', pg_temp.denuncia(28, 'estabelecimento', 21, 'texto_vaga', 46));
 select privado.aplicar_decisao(pg_temp.oc('mostra_b'), 'retirar', 'O conteúdo não segue as regras', pg_temp.id(3), '{}', false, 'ofensa');
+-- A retirada de várias vagas guarda os nomes numa lista de eventos, e não numa chave só.
+update privado.conteudo_escondido set original = (original - 'evento_nome')
+  || jsonb_build_object('eventos', jsonb_build_array(jsonb_build_object('id', pg_temp.id(83), 'nome', 'Mostra Sintética')))
+ where id = pg_temp.esc('mostra');
 select is(pg_temp.valida('mostra'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'R10b: só o nome do evento sobrou: não responde que apaga');
 select ok((select responsavel_local = 'Texto não disponível' from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(45)),
   'R10c: o resto da retirada validada saiu');
