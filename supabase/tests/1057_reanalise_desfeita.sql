@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(30);
+select plan(32);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10570000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -144,8 +144,8 @@ select pg_temp.agora('2027-01-11 12:05:00');
 
 -- ── B. A prévia ──────────────────────────────────────────────────────────────
 create temp table visto as select pg_temp.desfazer('a') as r;
-select is((select (r ->> 'confirmada') || ' ' || (r ->> 'decisao') || ' ' || (r -> 'antes' ->> 'regra') || ' ' || (r ->> 'original_guardado') from visto),
-  'false manter ofensa true', 'B1 a prévia diz o que valia e o que passa a valer');
+select is((select (r ->> 'confirmada') || ' ' || (r ->> 'decisao') || ' ' || (r -> 'antes' ->> 'regra') || ' ' || (r ->> 'original_guardado') || ' ' || (r ->> 'conta_suspensa') from visto),
+  'false manter ofensa true false', 'B1 a prévia diz o que valia e o que passa a valer');
 select is((select (r ->> 'emails') || ' ' || (r ->> 'email_a_mao') from visto), '[] true', 'B2 o comando não manda e-mail');
 select is(pg_temp.desfazer('a', 'errado') ->> 'confirmada', 'false', 'B3 com o código errado, não faz');
 select ok((pg_temp.linha('a')).decisao = 'retirar' and privado.contestacao_pendente(pg_temp.esc('a'))
@@ -198,16 +198,23 @@ select pg_temp.marca('f', 'em_analise');
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
 values (pg_temp.oc('f'), 'sem_indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste');
 select is(pg_temp.recusa('f'), 'caso_separado', 'E2 e o que tem apuração de menor também');
+select pg_temp.reanalisado('k', 31, 18);
+select pg_temp.marca('k', 'em_analise');
+select set_config('frila.troca_de_classificacao', 'correcao', true);
+update privado.conteudo_escondido set classificacao = 'crianca' where id = pg_temp.esc('k');
+select set_config('frila.troca_de_classificacao', '', true);
+select is(pg_temp.recusa('k'), 'caso_separado', 'E3 nem o que a equipe classificou como caso de criança');
 
 -- ── F. Outro caso com violação no mesmo conteúdo, e conta suspensa ───────────
 update public.profissional set apresentacao = 'Texto que violava sintético g1' where id = pg_temp.id(116);
 insert into caso values ('g1', pg_temp.denuncia(25, 'profissional', 116, 'texto_perfil'));
 select privado.aplicar_decisao(pg_temp.oc('g1'), 'retirar', 'O texto ofende', pg_temp.id(3), '{}', false, 'ofensa');
+select is(pg_temp.recusa('g1'), 'sem_reanalise_para_desfazer', 'F3 retirada que não veio de reanálise não se desfaz por aqui');
 select pg_temp.agora('2027-01-11 13:00:00');
 select pg_temp.reanalisado('g2', 26, 16);
 select pg_temp.marca('g2', 'em_analise');
 update public.usuario set estado = 'suspensa' where id = pg_temp.id(16);
-select is((select (r -> 'outros_casos_com_violacao' ? pg_temp.oc('g1')::text)::text || ' ' || (r ->> 'conta_suspensa')
+select is((select (r -> 'outros_casos_com_violacao' = jsonb_build_array(pg_temp.oc('g1')))::text || ' ' || (r ->> 'conta_suspensa')
              from (select pg_temp.desfazer('g2') as r) x), 'true true', 'F1 a prévia mostra o outro caso e a conta suspensa');
 select pg_temp.desfaz('g2') \g /dev/null
 select is((select decisao from privado.conteudo_escondido where id = pg_temp.esc('g1')), 'retirar', 'F2 o outro caso continua valendo');
