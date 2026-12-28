@@ -2701,6 +2701,27 @@ Deno.test("alerta: o junto diz quantos são de criança e traz o roteiro do caso
   }
 });
 
+Deno.test("alerta: o junto e o das vítimas trazem todos os protocolos, e nada que não seja protocolo", () => {
+  const muitos = Array.from({ length: 300 }, (_, i) => i.toString(16).padStart(8, "0"));
+  for (const codigo of ["avisos_sem_conta", "avisos_de_vitimas"]) {
+    const texto = (protocolos: unknown) => alertaParaEquipe(codigo, 3, null, { valor: 3, protocolos }).texto;
+    for (const p of muitos) assertStringIncludes(texto(muitos), p);
+    assert(!texto(["alguem@exemplo.invalid", 7]).includes("@"));
+    for (const nada of [[], undefined, "0123abcd"]) assert(!texto(nada).includes("Protocolos"), `${codigo} ${nada}`);
+  }
+});
+
+Deno.test("alerta: o toque parado diz o que falta e quem espera, sem texto livre", () => {
+  const texto = (detalhes: Record<string, unknown>) => alertaParaEquipe("toque_falhou", 3, null, detalhes).texto;
+  assertStringIncludes(texto({ falta: "canal", protocolos: ["0123abcd", "0123abce"] }), "Falta o canal.\nCasos urgentes sem dono: 0123abcd, 0123abce.");
+  assertStringIncludes(texto({ falta: "destinatario" }), "Falta quem marcar.");
+  assertStringIncludes(texto({ falta: "chave" }), "Falta a chave do robô");
+  assertStringIncludes(texto({ falta: "endereco" }), "Falta o endereço da função");
+  const sem = texto({ falta: "alguem@exemplo.invalid", protocolos: null });
+  assertStringIncludes(sem, "NÃO está chegando ao Slack");
+  assert(!sem.includes("@") && !sem.includes("Falta") && !texto({ falta: "toString" }).includes("Falta"));
+});
+
 // O que o servidor achou muda estes campos; o que a pessoa escolheu, não.
 const SEM_CONTA = { motivo: "conteudo_intimo", sem_conta: { falta_dado: false, recibo: true, menor: false } };
 const RESULTADOS: Array<[string, Record<string, unknown>]> = [
