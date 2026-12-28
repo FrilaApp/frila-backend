@@ -58,6 +58,17 @@ returns uuid[] language sql stable security definer set search_path to '' as $$
     from privado.contestacao_do_texto_escondido c where c.vaga_id = p_vaga and c.respondida_em is null
 $$;
 
+-- Há contestação marcada, do texto escondido ou da vaga inteira, numa vaga que a retirada alcança.
+create function privado.retirada_com_vaga_contestada(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (
+    select 1
+      from unnest(privado.vagas_derivadas(array(select privado.vagas_do_registro(p_escondido)
+                                                union select privado.vagas_do_texto(p_escondido)))) v (id)
+     where cardinality(privado.contestacoes_abertas_do_texto(v.id)) > 0
+        or cardinality(privado.contestacoes_abertas_da_vaga(v.id)) > 0)
+$$;
+
 -- Trava os pedidos de autoridade antes de olhar, como na vaga inteira.
 create function privado.texto_escondido_preso(p_vaga uuid)
 returns boolean language plpgsql volatile security definer set search_path to '' as $$
@@ -66,7 +77,7 @@ begin
     return false;
   end if;
   lock table privado.ordem_de_autoridade in share mode;
-  return cardinality(privado.contestacoes_abertas_do_texto(p_vaga)) > 0
+  return cardinality(privado.contestacoes_abertas_do_texto(p_vaga) || privado.contestacoes_abertas_da_vaga(p_vaga)) > 0
       or privado.dado_segurado_por_outro(p_vaga, '00000000-0000-0000-0000-000000000000', true)
       or exists (select 1 from unnest(privado.vagas_derivadas(array[p_vaga])) d (id)
                   where cardinality(privado.ordens_que_prendem('vaga', d.id)) > 0)
@@ -97,7 +108,8 @@ begin
       or t.apagado_em is null and not coalesce(privado.texto_avisado_em(p_vaga) <= privado.agora() - interval '7 days', false);
 end $$;
 
--- Quem publicou saiu (conta excluída, ou a casa ficou sem ninguém) há 15 dias, e a vaga já não está em uso.
+-- Quem publicou saiu (conta excluída, ou a casa ficou sem ninguém) há 15 dias, e a vaga já não está em uso. O texto só sai
+-- por isso 15 dias depois de escondido.
 create function privado.quem_publicou_a_vaga_saiu(p_vaga uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select exists (
@@ -124,7 +136,7 @@ begin
   for v_r in
     select x.vaga_id, x.ocorrencia_id from privado.textos_escondidos_a_mao() x
      where x.apagado_em is null
-       and (privado.quem_publicou_a_vaga_saiu(x.vaga_id)
+       and (privado.quem_publicou_a_vaga_saiu(x.vaga_id) and x.oculto_em <= privado.agora() - interval '15 days'
             or privado.texto_avisado_em(x.vaga_id) <= privado.agora() - interval '7 days'
                and privado.texto_escondido_vence_em(x.vaga_id) <= privado.agora())
      order by x.vaga_id
@@ -135,7 +147,7 @@ begin
     continue when not found;
     select * into t from privado.texto_da_vaga_ocultado x where x.vaga_id = v_r.vaga_id for update;
     continue when not found or t.ocorrencia_id <> v_r.ocorrencia_id or t.apagado_em is not null
-      or not (privado.quem_publicou_a_vaga_saiu(v_r.vaga_id)
+      or not (privado.quem_publicou_a_vaga_saiu(v_r.vaga_id) and t.oculto_em <= privado.agora() - interval '15 days'
               or coalesce(privado.texto_avisado_em(v_r.vaga_id) <= privado.agora() - interval '7 days', false)
                  and privado.texto_escondido_vence_em(v_r.vaga_id) <= privado.agora());
     continue when privado.texto_escondido_preso(v_r.vaga_id);
@@ -221,8 +233,9 @@ begin
   -- Quem escondeu pode registrar a contestação; quem publicou, a casa e quem é parte na denúncia, não.
   perform privado.operacao_exigir_operador(p_op, v_vaga.publicado_por);
   if exists (select 1 from public.membro_estabelecimento m where m.usuario_id = p_op and m.estabelecimento_id = v_vaga.estabelecimento_id)
-     or exists (select 1 from public.ocorrencia c where c.id = p_oc and c.tipo = 'denuncia')
-        and privado.tem_relacao_com_a_denuncia(p_oc, p_op) then
+     or exists (select 1 from public.ocorrencia c
+                 where c.tipo = 'denuncia' and privado.tem_relacao_com_a_denuncia(c.id, p_op)
+                   and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = v_vaga.id)) then
     perform public.erro(403, 'sem_permissao', 'operador_id');
   end if;
   if p_acao is null or p_acao not in ('em_analise', 'respondida') then
@@ -259,7 +272,8 @@ end $$;
 revoke all on function privado.textos_escondidos_a_mao(), privado.texto_escondido_vence_em(uuid), privado.texto_avisado_em(uuid), privado.texto_escondido_preso(uuid),
   privado.contestacoes_abertas_do_texto(uuid), privado.texto_escondido_segura_o_expurgo(uuid),
   privado.quem_publicou_a_vaga_saiu(uuid), privado.apagar_texto_escondido_vencido(), privado.avisar_texto_escondido(),
-  privado.texto_escondido_do_protocolo(uuid), privado.marcar_contestacao_do_texto(uuid, text, text, uuid) from public, anon, authenticated;
+  privado.texto_escondido_do_protocolo(uuid), privado.marcar_contestacao_do_texto(uuid, text, text, uuid),
+  privado.retirada_com_vaga_contestada(uuid) from public, anon, authenticated;
 
 do $ajustes$
 declare
@@ -267,6 +281,24 @@ declare
   v_def text;
 begin
   for r in select * from (values
+    ('privado.retirada_ainda_presa(uuid)',
+     'select privado.contestacao_pendente(e.id)',
+     'select privado.contestacao_pendente(e.id) or privado.retirada_com_vaga_contestada(e.id)'),
+    -- A cópia do que não voltou guarda as vagas dela, que podem já não estar no registro.
+    ('privado.nao_voltou_segurado(uuid)',
+     $a$where cardinality(privado.ordens_que_prendem('vaga', (x ->> 'id')::uuid)) > 0$a$,
+     $b$where cardinality(privado.ordens_que_prendem('vaga', (x ->> 'id')::uuid)) > 0
+                            or cardinality(privado.contestacoes_abertas_do_texto((x ->> 'id')::uuid)
+                                           || privado.contestacoes_abertas_da_vaga((x ->> 'id')::uuid)) > 0$b$),
+    ('privado.vaga_escondida_presa(uuid)',
+     'cardinality(privado.contestacoes_abertas_da_vaga(p_vaga)) > 0',
+     'cardinality(privado.contestacoes_abertas_da_vaga(p_vaga) || privado.contestacoes_abertas_do_texto(p_vaga)) > 0'),
+    ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)',
+     $a$     or exists (select 1 from public.ocorrencia c where c.id = p_oc and c.tipo = 'denuncia')
+        and privado.tem_relacao_com_a_denuncia(p_oc, p_op) then$a$,
+     $b$     or exists (select 1 from public.ocorrencia c
+                 where c.tipo = 'denuncia' and privado.tem_relacao_com_a_denuncia(c.id, p_op)
+                   and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = v_vaga.id)) then$b$),
     ('privado.vigiar_contestacoes()',
      'v_total := v_total + privado.avisar_vaga_escondida();',
      $b$v_total := v_total + privado.avisar_vaga_escondida();

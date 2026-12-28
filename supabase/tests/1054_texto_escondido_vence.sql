@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1054';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(42);
+select plan(58);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10540000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -263,6 +263,99 @@ select pg_temp.confirma(44, true);
 select pg_temp.rotina('2027-08-15 12:00:00');
 select ok(pg_temp.apagado(44), 'O3: avisada, sai no prazo');
 rollback to savepoint novas;
+
+-- ── Os dois registros na mesma vaga ──────────────────────────────────────────
+savepoint juntos;
+select pg_temp.agora('2027-01-11 12:00:00');
+-- 8 é da equipe e denunciou as vagas 46 e 47.
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+values ('00000000-0000-0000-0000-000000000000', pg_temp.id(8), 'authenticated', 'authenticated', 'p8@t1054.invalid', now(), now(), false, false);
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(8), 'contratante', 'Conta Sintética', 'p8@t1054.invalid', '+5561999005308', '1990-01-01', '2026-11-13', now());
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(8));
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(v), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), '2027-01-12 22:00+00', '2027-01-13 02:00+00',
+       'Rua Sintética 1054, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Recebe ' || v,
+       'Traje ' || v, 'Observação ' || v, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
+  from unnest(array[46, 47, 48, 49, 50, 51, 53, 54, 55, 56, 57]) v;
+update public.vaga set republicada_de = pg_temp.id(55) where id = pg_temp.id(51);
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato)
+select pg_temp.id(600 + v), 'denuncia', pg_temp.id(case when v in (46, 47) then 8 else 22 end), pg_temp.id(21), 'outro', 'Relato sintético do caso de teste'
+  from unnest(array[46, 47, 48, 49, 50, 53]) v;
+insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id) select pg_temp.id(600 + v), pg_temp.id(v) from unnest(array[46, 47, 48, 49, 50, 53]) v;
+select pg_temp.esconde(v) from unnest(array[46, 47, 48, 49, 51, 54, 56, 57]) v;
+select privado.operacao_moderar_conteudo(pg_temp.id(v), 'ocultar', 'Motivo sintético do teste', pg_temp.id(3)) from unnest(array[47, 50, 56, 57]) v;
+create function pg_temp.oc_vaga(v int) returns uuid language sql as
+  $$ select ocorrencia_id from privado.vaga_ocultada where vaga_id = pg_temp.id(v) $$;
+-- A retirada do texto, já com o aviso dado; a mantida guarda a cópia do que não voltou.
+create function pg_temp.retirada(v int, decisao text, copia_de int default null) returns void language plpgsql as $$
+declare v_registro uuid;
+begin
+  insert into privado.conteudo_escondido (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por,
+                                          regra_aplicada, devolvido_em, nao_voltou, aviso_de_apagamento_em)
+  values ('texto_vaga', pg_temp.id(v), '{}', privado.agora(), decisao, 'Motivo sintético da decisão', privado.agora(), pg_temp.id(3),
+          case when decisao = 'retirar' then 'ofensa' end, case when decisao = 'manter' then privado.agora() end,
+          case when decisao = 'manter' then jsonb_build_object('vagas', jsonb_build_array(jsonb_build_object('id', pg_temp.id(coalesce(copia_de, v)), 'observacoes', 'Cópia sintética'))) end,
+          case when decisao = 'retirar' then '2027-07-04 12:00+00'::timestamptz end) returning id into v_registro;
+  update privado.denuncia_detalhe d set conteudo = 'texto_vaga', escondido_id = v_registro where d.ocorrencia_id = pg_temp.id(600 + v);
+  update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.id(600 + v);
+end $$;
+select pg_temp.retirada(v, 'retirar') from unnest(array[46, 47, 48, 55]) v;
+select pg_temp.retirada(v, 'manter') from unnest(array[49, 50]) v;
+select pg_temp.retirada(53, 'manter', 54);
+create function pg_temp.esc(v int) returns uuid language sql as
+  $$ select id from privado.conteudo_escondido where referencia = pg_temp.id(v) and conteudo = 'texto_vaga' $$;
+create function pg_temp.copia(v int) returns boolean language sql as
+  $$ select nao_voltou is not null from privado.conteudo_escondido where id = pg_temp.esc(v) $$;
+
+-- Quem é parte não responde, nem pela ocorrência de quem escondeu.
+select pg_temp.agora('2027-01-12 12:00:00');
+select throws_like($$ select pg_temp.marca(pg_temp.oc(46), 'em_analise', 8) $$, '%sem_permissao%', 'P1: quem denunciou a vaga não marca pelo protocolo do ocultar-texto');
+select throws_like($$ select pg_temp.marca(pg_temp.oc_vaga(47), 'em_analise', 8) $$, '%sem_permissao%', 'P2: nem pelo do ocultar da vaga inteira');
+select pg_temp.marca(pg_temp.oc(46), 'em_analise');
+select throws_like($$ select pg_temp.marca(pg_temp.oc(46), 'respondida', 8) $$, '%sem_permissao%', 'P3: e não responde');
+select pg_temp.marca(pg_temp.oc_vaga(47), 'em_analise'), pg_temp.marca(pg_temp.id(648), 'em_analise'), pg_temp.marca(pg_temp.oc(49), 'em_analise'),
+       pg_temp.marca(pg_temp.oc_vaga(50), 'em_analise'), pg_temp.marca(pg_temp.oc(54), 'em_analise'), pg_temp.marca(pg_temp.oc(51), 'em_analise'),
+       pg_temp.marca(pg_temp.oc_vaga(56), 'em_analise'), pg_temp.marca(pg_temp.oc(57), 'em_analise');
+
+-- A rotina das retiradas, com cada contestação marcada.
+select pg_temp.agora('2027-07-12 12:00:00');
+select privado.apagar_conteudo_retirado_vencido();
+select is(pg_temp.guardado(46), 'Recebe 46|Traje 46|Observação 46', 'R1: contestação pelo ocultar-texto segura a rotina das retiradas');
+select is(pg_temp.guardado(47), 'Recebe 47|Traje 47|Observação 47', 'R2: a da vaga inteira também');
+select ok(pg_temp.copia(49), 'R3: a cópia do que não voltou fica, com a contestação do texto');
+select ok(pg_temp.copia(50), 'R4: e com a da vaga inteira');
+select ok(pg_temp.copia(53), 'R5: vale a vaga que a cópia guarda, mesmo fora do registro');
+select ok(privado.retirada_ainda_presa(pg_temp.esc(55)), 'R6: contestação na vaga republicada segura a retirada de origem');
+
+-- As outras rotinas: a contestação de um lado segura o outro.
+update privado.texto_da_vaga_ocultado set aviso_de_apagamento_em = '2027-07-04 12:00+00' where vaga_id in (select pg_temp.id(v) from unnest(array[48, 56]) v);
+update privado.vaga_ocultada set aviso_de_apagamento_em = '2027-07-04 12:00+00' where vaga_id = pg_temp.id(57);
+select privado.apagar_texto_escondido_vencido(), privado.apagar_vaga_escondida_vencida();
+select is(pg_temp.guardado(48), 'Recebe 48|Traje 48|Observação 48', 'X1: a contestação da retirada segura o texto escondido à mão');
+select is(pg_temp.guardado(56), 'Recebe 56|Traje 56|Observação 56', 'X2: a da vaga inteira segura o texto escondido à mão');
+select is((select apagado_em from privado.vaga_ocultada where vaga_id = pg_temp.id(57)), null, 'X3: a do texto segura a vaga inteira');
+
+-- Respondida, a retirada segue.
+select pg_temp.marca(pg_temp.oc(46), 'respondida');
+select privado.apagar_conteudo_retirado_vencido();
+select ok(pg_temp.apagado(46), 'R7: respondida, sai');
+
+-- ── Quem saiu há mais de 15 dias, e o texto escondido agora ──────────────────
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(52), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), '2027-01-12 22:00+00', '2027-01-13 02:00+00',
+       'Rua Sintética 1054, sala 52', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false, 'Recebe 52',
+       'Traje 52', 'Observação 52', 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(5), '2027-01-10 12:00+00';
+select pg_temp.esconde(52);
+select pg_temp.rotina('2027-07-13 12:00:00');
+select is(pg_temp.guardado(52), 'Recebe 52|Traje 52|Observação 52', 'T1: escondido ontem, não sai, mesmo que a conta tenha saído há meses');
+select pg_temp.rotina('2027-07-27 11:00:00');
+select ok(not pg_temp.apagado(52), 'T2: antes dos 15 dias do ocultar-texto, fica');
+select pg_temp.rotina('2027-07-27 12:00:00');
+select ok(pg_temp.apagado(52), 'T3: aos 15 dias, sai');
+rollback to savepoint juntos;
 
 -- ── Rotina diária e quem chama ───────────────────────────────────────────────
 savepoint diaria;

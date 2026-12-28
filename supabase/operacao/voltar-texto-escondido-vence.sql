@@ -15,6 +15,24 @@ begin
     raise exception 'há contestação aberta de texto escondido: responda antes';
   end if;
   for r in select * from (values
+    ('privado.retirada_ainda_presa(uuid)',
+     'select privado.contestacao_pendente(e.id)',
+     'select privado.contestacao_pendente(e.id) or privado.retirada_com_vaga_contestada(e.id)'),
+    -- A cópia do que não voltou guarda as vagas dela, que podem já não estar no registro.
+    ('privado.nao_voltou_segurado(uuid)',
+     $a$where cardinality(privado.ordens_que_prendem('vaga', (x ->> 'id')::uuid)) > 0$a$,
+     $b$where cardinality(privado.ordens_que_prendem('vaga', (x ->> 'id')::uuid)) > 0
+                            or cardinality(privado.contestacoes_abertas_do_texto((x ->> 'id')::uuid)
+                                           || privado.contestacoes_abertas_da_vaga((x ->> 'id')::uuid)) > 0$b$),
+    ('privado.vaga_escondida_presa(uuid)',
+     'cardinality(privado.contestacoes_abertas_da_vaga(p_vaga)) > 0',
+     'cardinality(privado.contestacoes_abertas_da_vaga(p_vaga) || privado.contestacoes_abertas_do_texto(p_vaga)) > 0'),
+    ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)',
+     $a$     or exists (select 1 from public.ocorrencia c where c.id = p_oc and c.tipo = 'denuncia')
+        and privado.tem_relacao_com_a_denuncia(p_oc, p_op) then$a$,
+     $b$     or exists (select 1 from public.ocorrencia c
+                 where c.tipo = 'denuncia' and privado.tem_relacao_com_a_denuncia(c.id, p_op)
+                   and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = v_vaga.id)) then$b$),
     ('privado.vigiar_contestacoes()',
      'v_total := v_total + privado.avisar_vaga_escondida();',
      $b$v_total := v_total + privado.avisar_vaga_escondida();
@@ -62,6 +80,7 @@ drop function privado.apagar_texto_escondido_vencido();
 drop function privado.quem_publicou_a_vaga_saiu(uuid);
 drop function privado.texto_escondido_segura_o_expurgo(uuid);
 drop function privado.texto_escondido_preso(uuid);
+drop function privado.retirada_com_vaga_contestada(uuid);
 drop function privado.contestacoes_abertas_do_texto(uuid);
 drop function privado.texto_avisado_em(uuid);
 drop function privado.texto_escondido_vence_em(uuid);
