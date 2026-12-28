@@ -150,11 +150,9 @@ select set_eq(
     -- Tira o código da foto escondida por denúncia, com a chave ligada e pedido na fila (20261225388500).
     'calcular_codigo_da_foto',
     -- Com a denúncia urgente ligada, repete o que ela precisa para continuar valendo (20261225388500).
-    'vigiar_denuncia_urgente',
-    -- Devolve à fila, um por minuto, o e-mail que esperava lugar no dia, e manda o e-mail junto das denúncias (20261225395000).
-    'andar_emails_adiados'
+    'vigiar_denuncia_urgente'
   ],
-  'Os jobs agendados são exatamente os trinta e dois conhecidos: job novo entra aqui junto com a migração');
+  'Os jobs agendados são exatamente os trinta e um conhecidos: job novo entra aqui junto com a migração');
 
 select * from finish();
 rollback;

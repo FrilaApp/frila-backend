@@ -775,15 +775,11 @@ ele não pode existir, para um alerta de verdade nunca sair marcado como teste.
 
 ### 5.8. O limite diário dos e-mails de aviso
 
-O provedor tem um teto de e-mails por dia, e o mesmo teto serve o código de entrada. O limite daqui é o dos avisos; o dos pedidos de código é outro trabalho.
-
-Sem valor gravado, os e-mails saem como sempre saíram. Os valores são gravados por quem é da operação (não ficam no repositório):
+Sem valor gravado, os e-mails saem como sempre saíram. Os valores são gravados por quem é da operação e não ficam no repositório:
 
 ```sql
 select privado.mudar_limite_de_email(
-  p_avisos => <total de avisos no dia>, p_recibos => <até onde vai o recibo>,
-  p_por_conta => <denúncias de uma conta com e-mail próprio>, p_no_dia => <o mesmo, de todas>,
-  p_junto_horas => <de quantas em quantas horas sai o e-mail junto>,
+  p_avisos => <até onde vai o aviso comum>, p_recibos => <até onde vai o recibo>,
   p_operador => '<id de quem é da equipe>', p_motivo => '<por quê>');
 ```
 
@@ -791,13 +787,13 @@ O que olhar:
 
 ```sql
 select classe, count(*) from privado.email_gasto where dia = (now() at time zone 'UTC')::date group by 1;  -- o que saiu hoje
-select mensagem ->> 'tipo', count(*), min(sair_em) from privado.email_adiado group by 1;                    -- o que espera
-select ocorrencia_id, criado_em from privado.email_junto where avisado_em is null order by 2;               -- à espera do junto
+select count(*), min(volta_em) from privado.email_espera where volta_em > now();                             -- o que espera a virada
 ```
 
-- O alerta do servidor, o caso urgente e o aviso com prazo saem mesmo com o dia cheio ou com a contagem quebrada. O recibo e o aviso comum esperam o dia seguinte, um por minuto; o recibo com mais de 48 horas não sai.
+- O recibo e o aviso comum param no limite do dia (UTC), esperam na própria fila e voltam na virada, na ordem. O recibo com mais de 48 horas não sai.
+- O alerta do servidor, a decisão, o aviso à equipe, o recibo de caso urgente e a primeira confirmação do dia de cada conta saem sempre.
+- O monitor de fila parada não conta a mensagem que espera dentro do prazo. A que passou do prazo, ou não tem marca de espera, ele acusa.
 - A falha `falha_contar_email` na sonda de saúde quer dizer que um e-mail saiu sem contar, ou que um recibo está parado na fila porque a conta não respondeu.
-- O e-mail `denuncias_juntas` traz só os protocolos: cada denúncia continua com o prazo dela e se decide pela fila.
 - Volta: `supabase/operacao/voltar-limite-diario-dos-emails.sql`.
 
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)

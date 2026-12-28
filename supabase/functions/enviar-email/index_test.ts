@@ -110,11 +110,11 @@ function espiao(
   const ordem: string[] = [];
 
   const sql: SqlClient = {
-    limiteDaDenuncia: () => Promise.resolve({ urgente: false, repetida: false, acima: false, ja_respondida: false }),
+    reciboSaiSempre: () => Promise.resolve(false),
     reservarEmail: () => Promise.resolve("envia"),
+    devolverLugar: () => Promise.resolve(),
     contarEmail: () => Promise.resolve(),
     adiarEmail: () => Promise.resolve(),
-    juntarDenuncia: () => Promise.resolve(),
     lerFilaEmail: () => Promise.resolve(pedidos),
     emailDoAvisoSocial: () => Promise.resolve(null),
     registrarAvisoSocialEnviado: () => Promise.resolve(),
@@ -910,11 +910,11 @@ Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou
   let vtCapturado = 0;
 
   const mockSql: SqlClient = {
-    limiteDaDenuncia: () => Promise.resolve({ urgente: false, repetida: false, acima: false, ja_respondida: false }),
+    reciboSaiSempre: () => Promise.resolve(false),
     reservarEmail: () => Promise.resolve("envia"),
+    devolverLugar: () => Promise.resolve(),
     contarEmail: () => Promise.resolve(),
     adiarEmail: () => Promise.resolve(),
-    juntarDenuncia: () => Promise.resolve(),
     lerFilaEmail: (limite, vt) => {
       limiteCapturado = limite;
       vtCapturado = vt;

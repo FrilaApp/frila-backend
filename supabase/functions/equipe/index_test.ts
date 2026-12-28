@@ -159,7 +159,7 @@ Deno.test("equipe: o código vai por e-mail e não aparece na resposta", async (
   assert(a.enviados[0].texto.includes("123456"));
   assert(!a.enviados[0].assunto.includes("123456"), "o código não vai no assunto");
   assertEquals(a.naoSairam, []);
-  assertEquals(a.contados, ["codigo"], "o código conta no dia, depois de sair");
+  assertEquals(a.contados, ["equipe"], "conta no dia, depois de sair");
 });
 
 Deno.test("equipe: e-mail que não sai responde 503 e anula o código", async () => {
@@ -174,7 +174,7 @@ Deno.test("equipe: e-mail que não sai responde 503 e anula o código", async ()
   assertEquals(a.contados, [], "o que não saiu não conta");
 });
 
-Deno.test("equipe: a falha da contagem não segura o código, e o registro não leva quem o recebeu", async () => {
+Deno.test("equipe: a falha da contagem não segura o e-mail, e o registro não leva quem o recebeu", async () => {
   const a = ambiente({ status: 200, corpo: { reenviar_em_segundos: 60 }, codigo: "123456", para: "alguem@exemplo.invalid" });
   a.deps.sqlClient.contarEmail = () => Promise.reject(new Error("banco fora: alguem@exemplo.invalid"));
   const log: string[] = [];
@@ -187,7 +187,7 @@ Deno.test("equipe: a falha da contagem não segura o código, e o registro não 
   }
   assertEquals(a.enviados.length, 1);
   assertEquals(a.naoSairam, []);
-  assertEquals(log, ["equipe: o e-mail do código saiu e não foi contado"]);
+  assertEquals(log, ["equipe: o e-mail saiu e não foi contado"]);
 });
 
 Deno.test("equipe: erro do banco vira 503, e o registro da função não leva o que foi digitado", async () => {

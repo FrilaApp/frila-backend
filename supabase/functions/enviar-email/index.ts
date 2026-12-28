@@ -70,30 +70,22 @@ const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
   pedido_de_dado: "ocorrencia_id",
 };
 
-// O que o banco diz de uma denúncia de conta logada: se é caso com prazo em horas, se o mesmo conteúdo já tem um aberto, se a conta (ou o
-// dia) passou do limite de e-mails próprios, e se a mesma resposta já foi mandada hoje a essa conta.
-export interface LimiteDaDenuncia {
-  urgente: boolean;
-  repetida: boolean;
-  acima: boolean;
-  ja_respondida: boolean;
-}
-
-// Se há lugar no dia para um aviso que pode esperar.
-export type Lugar = "envia" | "sem_lugar" | "vencido";
+// Se há lugar no dia para um aviso que pode esperar. `ocupado`: outra leitura do mesmo pedido está mandando.
+export type Lugar = "envia" | "sem_lugar" | "vencido" | "ocupado";
 export type ClasseQueEspera = "comum" | "recibo";
 export type ClasseContada = "critico" | "prazo";
 
 export interface SqlClient {
-  limiteDaDenuncia: (ocorrenciaId: string) => Promise<LimiteDaDenuncia>;
-  // Só para o que pode esperar: conta antes de sair.
-  reservarEmail: (msgId: number, classe: ClasseQueEspera) => Promise<Lugar>;
-  // Para o que sai sempre: conta depois de sair.
+  // O recibo de caso urgente e a primeira confirmação do dia de cada conta saem sempre.
+  reciboSaiSempre: (ocorrenciaId: string) => Promise<boolean>;
+  // Só para o que pode esperar: conta antes de sair, uma vez por pedido e destinatário.
+  reservarEmail: (msgId: number, destino: string, classe: ClasseQueEspera) => Promise<Lugar>;
+  // A tentativa não saiu: a próxima usa o mesmo lugar.
+  devolverLugar: (msgId: number, destino: string) => Promise<void>;
+  // Para o que sai sempre: conta depois de registrada a entrega.
   contarEmail: (classe: ClasseContada) => Promise<void>;
-  // Tira o pedido da fila e o guarda para o dia seguinte.
+  // Deixa o pedido na fila, sem ser lido até a virada do dia.
   adiarEmail: (msgId: number) => Promise<void>;
-  // Guarda a denúncia para o e-mail junto da equipe.
-  juntarDenuncia: (ocorrenciaId: string) => Promise<void>;
   lerFilaEmail: (qtd: number, vt: number) => Promise<PedidoDaFila[]>;
   emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
   registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
@@ -123,6 +115,7 @@ export interface Dependencias {
   caixaDaEquipe?: string;
   caixaDosCasos?: string;
   caixaResponderPara?: string;
+  prazoDaContagemMs?: number;
 }
 
 const AGENDADOR_SECRET = Deno.env.get("AGENDADOR_SECRET");
@@ -210,16 +203,21 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
   };
 
   return {
-    limiteDaDenuncia: (ocorrenciaId) =>
+    reciboSaiSempre: (ocorrenciaId) =>
       com(async (sql) => {
-        const r = await sql`select privado.limite_do_email_da_denuncia(${ocorrenciaId}::uuid) as limite`;
-        return r[0]?.limite;
+        const r = await sql`select privado.recibo_sai_sempre(${ocorrenciaId}::uuid) as sai`;
+        return r[0]?.sai !== false;
       }),
 
-    reservarEmail: (msgId, classe) =>
+    reservarEmail: (msgId, destino, classe) =>
       com(async (sql) => {
-        const r = await sql`select privado.reservar_email(${msgId}::bigint, ${classe}::text) as lugar`;
+        const r = await sql`select privado.reservar_email(${msgId}::bigint, ${destino}::text, ${classe}::text) as lugar`;
         return r[0]?.lugar;
+      }),
+
+    devolverLugar: (msgId, destino) =>
+      com(async (sql) => {
+        await sql`select privado.devolver_lugar(${msgId}::bigint, ${destino}::text)`;
       }),
 
     contarEmail: (classe) =>
@@ -230,11 +228,6 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
     adiarEmail: (msgId) =>
       com(async (sql) => {
         await sql`select privado.adiar_email(${msgId}::bigint)`;
-      }),
-
-    juntarDenuncia: (ocorrenciaId) =>
-      com(async (sql) => {
-        await sql`select privado.juntar_denuncia(${ocorrenciaId}::uuid)`;
       }),
 
     lerFilaEmail: (qtd, vt) =>
@@ -347,10 +340,11 @@ async function registrarRastroDaFalha(sql: SqlClient, codigo: string): Promise<v
   }
 }
 
-// ── O limite do dia ───────────────────────────────────────────────────────────
-// O provedor tem um teto diário, e o mesmo teto serve o código de entrada. O alerta do servidor, o caso urgente e o aviso com prazo saem
-// sempre, e a contagem vem depois: um defeito nela nunca cala a equipe. O recibo e o aviso comum pedem lugar antes, e sem conseguir
-// contar não saem.
+// ── O limite diário dos e-mails de aviso ──────────────────────────────────────
+// O recibo e o aviso comum pedem lugar antes de sair, e sem conseguir contar não saem. O resto sai sempre: a entrega é registrada
+// primeiro, e a contagem vem depois, sem segurar o que vem atrás.
+
+const PRAZO_DA_CONTAGEM_MS = 2_000;
 
 async function contar(sql: SqlClient, classe: ClasseContada): Promise<void> {
   try {
@@ -362,10 +356,34 @@ async function contar(sql: SqlClient, classe: ClasseContada): Promise<void> {
   }
 }
 
+interface Contador {
+  conta: (classe: ClasseContada) => void;
+  fecha: () => Promise<void>;
+}
+
+// As contagens correm à parte. No fim da rodada, a resposta espera por elas só até o prazo.
+function criarContador(sql: SqlClient, prazoMs: number): Contador {
+  const emCurso: Promise<void>[] = [];
+  return {
+    conta: (classe) => {
+      emCurso.push(contar(sql, classe));
+    },
+    fecha: async () => {
+      if (emCurso.length === 0) return;
+      let relogio: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all(emCurso),
+        new Promise<void>((pronto) => relogio = setTimeout(pronto, prazoMs)),
+      ]);
+      clearTimeout(relogio);
+    },
+  };
+}
+
 // Sem a função no banco (publicada antes da migração), sai como antes.
-async function pedirLugar(sql: SqlClient, msgId: number, classe: ClasseQueEspera): Promise<Lugar | "nao_contou"> {
+async function pedirLugar(sql: SqlClient, msgId: number, destino: string, classe: ClasseQueEspera): Promise<Lugar | "nao_contou"> {
   try {
-    return await sql.reservarEmail(msgId, classe);
+    return await sql.reservarEmail(msgId, destino, classe);
   } catch (erro) {
     if ((erro as { code?: string })?.code === "42883") return "envia";
     console.error("enviar-email: não contei o e-mail, e ele fica na fila");
@@ -374,32 +392,28 @@ async function pedirLugar(sql: SqlClient, msgId: number, classe: ClasseQueEspera
   }
 }
 
-// Sem saber, a equipe recebe como urgente e nada se junta nem se dispensa.
-const LIMITE_DESCONHECIDO: LimiteDaDenuncia = { urgente: true, repetida: false, acima: false, ja_respondida: false };
-const SEM_LIMITE: LimiteDaDenuncia = { urgente: false, repetida: false, acima: false, ja_respondida: false };
-
-async function limiteDa(sql: SqlClient, tipo: string, ocorrenciaId: string): Promise<LimiteDaDenuncia> {
-  if (tipo !== "denuncia") return SEM_LIMITE;
+// Sem conseguir devolver, o lugar volta sozinho em poucos minutos.
+async function devolver(sql: SqlClient, msgId: number, destino: string): Promise<void> {
   try {
-    return await sql.limiteDaDenuncia(ocorrenciaId) ?? LIMITE_DESCONHECIDO;
+    await sql.devolverLugar(msgId, destino);
   } catch {
-    return LIMITE_DESCONHECIDO;
+    console.error("enviar-email: não devolvi o lugar do e-mail");
   }
 }
 
-// O que cada destinatário de uma ocorrência recebe. `junto`: a equipe lê no e-mail junto. `dispensado`: o recibo não vai, e a confirmação
-// de recebimento é o protocolo que o app mostrou. A decisão que já estava pronta é comunicação com prazo, e não recibo.
-function classeDoDestino(
+// A decisão que já está pronta é comunicação com prazo. Na dúvida, o recibo sai.
+async function classeDoDestino(
+  sql: SqlClient,
   destino: Destino,
-  limite: LimiteDaDenuncia,
   dados: DadosDoEmail,
-): ClasseContada | "recibo" | "junto" | "dispensado" {
-  if (destino === "equipe") {
-    if (limite.acima && !(limite.urgente && !limite.repetida)) return "junto";
-    return limite.urgente ? "critico" : "prazo";
+  ocorrenciaId: string,
+): Promise<ClasseContada | "recibo"> {
+  if (destino === "equipe" || dados.resposta_pronta) return "prazo";
+  try {
+    return await sql.reciboSaiSempre(ocorrenciaId) ? "prazo" : "recibo";
+  } catch {
+    return "prazo";
   }
-  if (dados.resposta_pronta && !limite.ja_respondida) return "prazo";
-  return limite.acima ? "dispensado" : "recibo";
 }
 
 // Recusa que diz algo sobre a infraestrutura de e-mail, e não sobre a caixa de uma
@@ -414,6 +428,7 @@ async function processarAlerta(
   enviar: Enviar,
   equipe: string,
   sql: SqlClient,
+  contador: Contador,
 ): Promise<LinhaDoRelatorio> {
   const codigo = typeof pedido.mensagem.codigo === "string"
     ? pedido.mensagem.codigo
@@ -442,8 +457,8 @@ async function processarAlerta(
   const r = await enviar({ para: equipe, assunto: modelo.assunto, texto: modelo.texto });
 
   if (r.ok) {
-    await contar(sql, "critico");
     await sql.concluir(pedido.msg_id);
+    contador.conta("critico");
     return { msg_id: pedido.msg_id, status: "enviado" };
   }
   if (r.transitorio && pedido.read_ct < TETO_DE_LEITURAS) {
@@ -483,8 +498,9 @@ async function processarAvisoSocial(
       return await arquivar("destinatario_invalido");
     }
 
-    const lugar = await pedirLugar(sql, msg_id, "comum");
+    const lugar = await pedirLugar(sql, msg_id, "titular", "comum");
     if (lugar === "nao_contou") return { msg_id, status: "pendente", detalhe: "falha_contar_email" };
+    if (lugar === "ocupado") return { msg_id, status: "pendente", detalhe: "em_curso" };
     if (lugar === "sem_lugar") {
       await sql.adiarEmail(msg_id);
       return { msg_id, status: "adiado" };
@@ -496,6 +512,8 @@ async function processarAvisoSocial(
       await sql.registrarAvisoSocialEnviado(usuario_id, provedor);
       return await arquivar();
     }
+
+    await devolver(sql, msg_id, "titular");
 
     // Expor somente códigos produzidos pelo classificador, nunca dados do SMTP.
     const codigo = resultado.codigo ?? "";
@@ -532,6 +550,7 @@ async function processarDecisao(
   enviar: Enviar,
   responderPara: string,
   sql: SqlClient,
+  contador: Contador,
 ): Promise<LinhaDoRelatorio> {
   const { msg_id, read_ct, mensagem } = pedido;
   const id = mensagem[ID_DO_PEDIDO_DE_DECISAO[tipo]];
@@ -564,9 +583,9 @@ async function processarDecisao(
 
   const r = await enviar({ para: dados.para, assunto: modelo.assunto, texto: modelo.texto, responderPara });
   if (r.ok) {
-    await contar(sql, "prazo");
     await sql.registrarDecisaoEnviada(tipo, id);
     await sql.concluir(msg_id);
+    contador.conta("prazo");
     return { msg_id, status: "enviado" };
   }
   const codigo = r.codigo ?? "erro_nao_classificado";
@@ -581,6 +600,7 @@ async function processarOcorrencia(
   casos: string,
   responderParaAutor: string,
   sql: SqlClient,
+  contador: Contador,
 ): Promise<LinhaDoRelatorio> {
   const ocorrenciaId = typeof pedido.mensagem.ocorrencia_id === "string"
     ? pedido.mensagem.ocorrencia_id
@@ -614,28 +634,11 @@ async function processarOcorrencia(
   let ultimoErro: ResultadoEnvio | null = null;
   let rastroDaSonda: string | null = null;
   let adiar = false;
-  let semContagem = false;
+  let parado: string | null = null;
   let saiu = false;
-  let deFora: string | undefined;
-  const limite = await limiteDa(sql, tipo, ocorrenciaId);
+  let vencido = false;
 
   for (const { destino, para } of destinos) {
-    let classe = classeDoDestino(destino, limite, dados);
-    if (classe === "junto") {
-      try {
-        await sql.juntarDenuncia(ocorrenciaId);
-        deFora = "junto";
-        continue;
-      } catch {
-        // Sem o junto, a equipe recebe o e-mail sozinho.
-        classe = "prazo";
-      }
-    }
-    if (classe === "dispensado") {
-      deFora ??= "dispensado";
-      continue;
-    }
-
     const modelo = modeloDe(tipo, destino, dados);
     if (!modelo) {
       // Tipo que esta função não sabe escrever. Arquivar em silêncio esconderia a
@@ -667,20 +670,23 @@ async function processarOcorrencia(
       responderPara,
     };
 
+    const classe = await classeDoDestino(sql, destino, dados, ocorrenciaId);
     if (classe === "recibo") {
-      const lugar = await pedirLugar(sql, pedido.msg_id, "recibo");
+      const lugar = await pedirLugar(sql, pedido.msg_id, destino, "recibo");
       if (lugar === "sem_lugar") adiar = true;
-      if (lugar === "nao_contou") semContagem = true;
-      if (lugar === "vencido") deFora = "vencido";
+      if (lugar === "nao_contou") parado = "falha_contar_email";
+      if (lugar === "ocupado") parado = "em_curso";
+      if (lugar === "vencido") vencido = true;
       if (lugar !== "envia") continue;
     }
 
     const r = await enviar(email);
     if (r.ok) {
       saiu = true;
-      if (classe !== "recibo") await contar(sql, classe);
       await sql.registrarEnviado(ocorrenciaId, destino, dados.prazo_resposta_ate ?? null);
+      if (classe !== "recibo") contador.conta(classe);
     } else {
+      if (classe === "recibo") await devolver(sql, pedido.msg_id, destino);
       ultimoErro = r;
       const codigoDaFalha = r.codigo ?? "erro_nao_classificado";
       if (
@@ -693,8 +699,8 @@ async function processarOcorrencia(
   }
 
   if (!ultimoErro) {
-    // Falta o recibo: ou fica na fila, porque não deu para contar, ou espera o dia seguinte, porque não há lugar hoje.
-    if (semContagem) return { msg_id: pedido.msg_id, status: "pendente", detalhe: "falha_contar_email" };
+    // Falta o recibo: ou fica na fila, porque não deu para contar ou outra leitura está mandando, ou espera o dia seguinte.
+    if (parado) return { msg_id: pedido.msg_id, status: "pendente", detalhe: parado };
     if (adiar) {
       await sql.adiarEmail(pedido.msg_id);
       return { msg_id: pedido.msg_id, status: "adiado" };
@@ -702,7 +708,7 @@ async function processarOcorrencia(
     await sql.concluir(pedido.msg_id);
     return saiu
       ? { msg_id: pedido.msg_id, status: "enviado" }
-      : { msg_id: pedido.msg_id, status: "arquivado", detalhe: deFora };
+      : { msg_id: pedido.msg_id, status: "arquivado", detalhe: vencido ? "vencido" : "nada_pendente" };
   }
 
   const codigo = ultimoErro.codigo ?? "erro_nao_classificado";
@@ -788,21 +794,23 @@ export async function processarEnvioEmail(
   }
 
   const relatorio: LinhaDoRelatorio[] = [];
+  const contador = criarContador(sql, deps.prazoDaContagemMs ?? PRAZO_DA_CONTAGEM_MS);
   for (const pedido of pedidos) {
     const tipo = typeof pedido.mensagem.tipo === "string" ? pedido.mensagem.tipo : "";
     if (tipo === "alerta") {
-      relatorio.push(await processarAlerta(pedido, enviar, equipe, sql));
+      relatorio.push(await processarAlerta(pedido, enviar, equipe, sql, contador));
     } else if (tipo === "identidade_social_vinculada") {
       relatorio.push(await processarAvisoSocial(pedido, enviar, sql));
     } else if (Object.hasOwn(ID_DO_PEDIDO_DE_DECISAO, tipo)) {
-      relatorio.push(await processarDecisao(pedido, tipo, enviar, responderParaAutor, sql));
+      relatorio.push(await processarDecisao(pedido, tipo, enviar, responderParaAutor, sql, contador));
     } else {
       relatorio.push(
-        await processarOcorrencia(pedido, tipo, enviar, casos, responderParaAutor, sql),
+        await processarOcorrencia(pedido, tipo, enviar, casos, responderParaAutor, sql, contador),
       );
     }
   }
 
+  await contador.fecha();
   return json({ ok: true, processados: pedidos.length, relatorio }, 200);
 }
 
