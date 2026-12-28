@@ -219,6 +219,8 @@ select is(pg_temp.pedidos(pg_temp.codigo(34, true)), 1, 'G2: com a violação co
 select is(pg_temp.pedidos(pg_temp.codigo(33)) + pg_temp.pedidos(pg_temp.codigo(43)), 0, 'G3: quem espera o turno ainda não é avisado');
 select pg_temp.confirma(v) from unnest(array[32, 35, 36, 37, 39, 40, 42]) v;
 select pg_temp.confirma(34, true);
+-- A retirada do texto também segura: o envio do alerta dela se confirma à parte.
+select privado.confirmar_aviso_de_apagamento('apagamento_em_7_dias_' || replace(pg_temp.id(634)::text, '-', ''));
 select is(pg_temp.rotina('2027-07-04 12:00:00'), 0, 'G4: no dia do aviso nada se apaga');
 select pg_temp.vigia('2027-07-05 13:00:00');
 select is(pg_temp.pedidos(pg_temp.codigo(31)), 2, 'G5: aviso sem confirmação é pedido de novo no dia seguinte');
