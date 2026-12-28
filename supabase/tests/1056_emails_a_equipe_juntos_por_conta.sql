@@ -5,7 +5,7 @@
 -- Contas: 3 é da operação, 11 a 13 denunciam. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(36);
+select plan(37);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10560000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -120,7 +120,10 @@ select is((select string_agg(distinct k, ',' order by k) from jsonb_array_elemen
              jsonb_object_keys(x) k), 'motivo,ocorrencia_id,prazo_ate', 'D6 e nada do relato nem de quem denunciou');
 
 -- ── E. Enviado, ou não ────────────────────────────────────────────────────────
+select pg_temp.agora('2032-03-20 14:00:40') \g /dev/null
+select is(privado.pedir_emails_juntos() || ' ' || pg_temp.pedidos(), '0 2', 'D7 passado outro intervalo, com o pedido ainda na fila, não há outro');
 select pg_temp.arquivar_pedidos() \g /dev/null
+select pg_temp.agora('2032-03-20 13:40:00') \g /dev/null
 select is(privado.pedir_emails_juntos(), 0, 'E1 o que falhou não é pedido de novo antes do intervalo');
 select pg_temp.agora('2032-03-20 14:00:40') \g /dev/null
 select is(privado.pedir_emails_juntos() || ' ' || pg_temp.pendentes(11), '2 3,4', 'E2 e depois dele é: nada some');
