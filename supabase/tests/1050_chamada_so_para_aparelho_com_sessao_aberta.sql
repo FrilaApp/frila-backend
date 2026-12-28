@@ -32,6 +32,9 @@ select pg_temp.id(100 + n), pg_temp.garcom(), 'hora', 5000 from generate_series(
 insert into public.profissional_preferencia_chamada (profissional_id, aceita_chamadas, aceita_chamadas_em, versao_texto_busca)
 select pg_temp.id(100 + n), true, privado.agora(), 'busca-v1' from generate_series(11, 17) n;
 
+-- Todos na equipe de confiança da casa: na chamada, só o aparelho decide.
+insert into public.equipe_confianca (estabelecimento_id, profissional_id) select pg_temp.id(21), pg_temp.id(100 + n) from generate_series(11, 17) n;
+
 -- Sessões: 71 a 77 são de quem tem o mesmo número menos 60; 73 venceu; as de 82, 86 e 87 não existem (saiu).
 insert into auth.sessions (id, user_id, created_at, updated_at, not_after)
 select pg_temp.id(s), pg_temp.id(s - 60), now(), now(), case when s = 73 then '2032-03-10 14:00+00'::timestamptz end
