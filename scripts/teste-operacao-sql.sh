@@ -1170,6 +1170,7 @@ SQL
   ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo_id = '$oc_ordem' and encerrada_em is null")
   [ -n "$ordem" ] && grep -qF "Ordem marcada: $ordem" <<<"$saida" && grep -qF "registros (texto do perfil: 1)" <<<"$saida" \
     || falhou "moderar.sh ordem-marcar: não mostrou o que fica guardado" "$saida"
+  grep -qF "denúncia sobre texto de perfil. Chame o Jurídico e o Maestro agora." <<<"$saida" || falhou "moderar.sh ordem-marcar: não chamou a equipe" "$saida"
   saida=$(moderar_local ordens "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordens" "$saida"
   grep -qF "$ordem" <<<"$saida" || falhou "moderar.sh ordens: não listou" "$saida"
   recusa "ordem-encerrar sem CONFIRMO" "Nada foi feito" moderar_local ordem-encerrar "$ordem" "$OPERADOR_ID"

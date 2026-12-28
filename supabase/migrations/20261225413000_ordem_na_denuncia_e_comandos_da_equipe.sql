@@ -3,7 +3,7 @@
 -- 1. A ordem sobre a denúncia segura, sozinha, a denúncia, a decisão, a contestação, as decisões desfeitas e o conteúdo denunciado
 --    com as cópias, sejam quais forem as peças. Não segura os dados das partes que não são o conteúdo denunciado, os registros de
 --    acesso nem outras vagas.
--- 2. O texto do perfil denunciado que o autor troca fica copiado enquanto a ordem vale.
+-- 2. O texto do perfil escondido fica guardado, e o resumo avisa quando a equipe precisa agir.
 -- 3. A equipe vê, em número, o que só uma ordem segura, e lista as ordens em vigor.
 -- 4. O nome escolhido depois da retirada segue a regra de nome do cadastro e pode ser corrigido.
 -- 5. Liberar um caso separado sem conteúdo escondido pede a marca antes.
@@ -34,7 +34,7 @@ returns uuid language sql stable security definer set search_path to '' as $$
    where o.id = p_ocorrencia and o.tipo = 'denuncia'
 $$;
 
--- Nome e texto do perfil mudam: a ordem vale para a versão denunciada.
+-- Nome e texto do perfil têm versões: a ordem vale para a denunciada.
 
 -- Do nome, a versão muda quando a equipe grava um nome novo.
 create function privado.mesma_versao_do_nome(p_ref uuid, p_de timestamptz, p_ate timestamptz)
@@ -43,12 +43,6 @@ returns boolean language sql stable security definer set search_path to '' as $$
     select 1 from privado.troca_de_nome t join privado.conteudo_escondido e on e.id = t.escondido_id
      where e.conteudo = 'nome' and e.referencia = p_ref and t.acao = 'novo'
        and t.em > least(p_de, p_ate) and t.em <= greatest(p_de, p_ate))
-$$;
-
--- A chave da cópia do perfil: uma por denúncia, com o texto que ela denunciou.
-create function privado.versao_do_perfil(p_profissional uuid, p_ocorrencia uuid)
-returns uuid language sql immutable security definer set search_path to '' as $$
-  select md5(p_profissional::text || ':' || p_ocorrencia::text)::uuid
 $$;
 
 -- O texto do registro, sem o que é anotação do sistema. Nulo quando já não há texto.
@@ -103,10 +97,6 @@ returns uuid[] language sql stable security definer set search_path to '' as $$
            when 'chamada' then o.chamada_id = p_id and coalesce(d.conteudo, 'recado_chamada') = 'recado_chamada'
            when 'nome' then d.conteudo = 'nome' and coalesce(o.usuario_id, o.estabelecimento_id) = p_id
              and privado.mesma_versao_do_nome(p_id, o.criada_em, privado.agora())
-           -- A cópia do perfil tem a chave da denúncia que a pediu (privado.versao_do_perfil).
-           when 'perfil' then d.conteudo = 'texto_perfil'
-             and exists (select 1 from public.profissional p
-                          where p.usuario_id = o.usuario_id and privado.versao_do_perfil(p.id, o.id) = p_id)
            when 'foto' then privado.foto_denunciada(o.id) = p_id
            else false
          end
@@ -141,6 +131,11 @@ begin
      or exists (select 1 from privado.conteudo_escondido c where c.conteudo = 'nome' and c.devolvido_em is not null and c.original ? 'nome')
      or exists (select 1 from privado.conteudo_escondido c where c.nao_voltou is not null)
      or exists (select 1 from privado.guarda_da_apuracao g where g.nunca_antes_de <= privado.agora())
+     -- A vaga ocultada vencida, cujo passo pergunta pelas ordens com a vaga já presa.
+     or exists (select 1 from privado.vaga_ocultada x
+                 where (x.apagado_em is null or x.endereco_apagado_em is null)
+                   and privado.vaga_avisada_em(x.vaga_id) <= privado.agora() - interval '7 days'
+                   and privado.vaga_escondida_vence_em(x.vaga_id) <= privado.agora())
      -- A decisão de 5 anos vencida também, mesmo sem original.
      or exists (select 1 from privado.conteudo_escondido c where c.decidido_em <= privado.agora() - interval '5 years') then
     lock table privado.ordem_de_autoridade in share mode;
@@ -203,68 +198,7 @@ begin
   end loop;
 end $ajustes$;
 
--- ── 3. O texto do perfil denunciado, quando o autor troca ────────────────────
-
-alter table privado.guarda_da_apuracao drop constraint guarda_da_apuracao_origem_check;
-alter table privado.guarda_da_apuracao add constraint guarda_da_apuracao_origem_check
-  check (origem in ('vaga', 'evento', 'chamada', 'ocorrencia', 'estabelecimento', 'convite', 'nome', 'email', 'foto', 'perfil'));
-
--- Copia o texto do perfil como estava antes da troca, uma cópia por denúncia com ordem. A primeira vale: é a versão denunciada.
-create function privado.guardar_perfil_denunciado()
-returns trigger language plpgsql security definer set search_path to '' as $$
-declare
-  v_velho   jsonb := to_jsonb(old);
-  v_prof    uuid := coalesce(v_velho ->> 'profissional_id', v_velho ->> 'id')::uuid;
-  v_usuario uuid;
-  v_dados   jsonb;
-  v_oc      uuid;
-begin
-  -- Sem ordem sobre denúncia, não há o que perguntar.
-  if exists (select 1 from privado.ordem_de_autoridade m where m.alvo = 'ocorrencia' and m.encerrada_em is null) then
-    select p.usuario_id into v_usuario from public.profissional p where p.id = v_prof;
-    for v_oc in
-      select o.id from public.ocorrencia o join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
-       where o.tipo = 'denuncia' and o.usuario_id = v_usuario and d.conteudo = 'texto_perfil'
-         and cardinality(privado.ordens_na_denuncia('perfil', privado.versao_do_perfil(v_prof, o.id))) > 0
-         -- Depois de o texto dela sair do ar, o que o autor escreve é outro.
-         and not exists (select 1 from privado.conteudo_escondido r
-                          where r.conteudo = 'texto_perfil' and r.referencia = v_prof and r.devolvido_em is null and r.escondido_em >= o.criada_em)
-         and not exists (select 1 from privado.guarda_da_apuracao g
-                          where g.origem = 'perfil' and g.origem_id = privado.versao_do_perfil(v_prof, o.id))
-    loop
-      if v_dados is null then
-        select jsonb_strip_nulls(jsonb_build_object(
-                 'apresentacao', p.apresentacao, 'onde_trabalhei', p.onde_trabalhei, 'cursos', to_jsonb(p.cursos),
-                 'servicos', (select jsonb_object_agg(s.funcao_id, jsonb_build_object('descricao_pacote', s.descricao_pacote, 'inclui', s.inclui))
-                                from public.profissional_servico s
-                               where s.profissional_id = p.id and (s.descricao_pacote is not null or s.inclui is not null))))
-          into v_dados from public.profissional p where p.id = v_prof;
-      end if;
-      if v_dados <> '{}' then
-        perform privado.guardar_peca('perfil', privado.versao_do_perfil(v_prof, v_oc), null,
-                                     v_dados || jsonb_build_object('profissional_id', v_prof), privado.agora());
-      end if;
-    end loop;
-  end if;
-  return case when tg_op = 'DELETE' then old else new end;
-end $$;
-
--- Só quando há texto para sair: devolver o que estava escondido não é uma versão nova.
-create trigger profissional_guarda_do_perfil_denunciado
-  before update of apresentacao, onde_trabalhei, cursos on public.profissional for each row
-  when (old.apresentacao is not null and old.apresentacao is distinct from new.apresentacao
-        or old.onde_trabalhei is not null and old.onde_trabalhei is distinct from new.onde_trabalhei
-        or old.cursos is not null and old.cursos is distinct from new.cursos)
-  execute function privado.guardar_perfil_denunciado();
-create trigger servico_guarda_do_perfil_denunciado
-  before update of descricao_pacote, inclui on public.profissional_servico for each row
-  when (old.descricao_pacote is not null and old.descricao_pacote is distinct from new.descricao_pacote
-        or old.inclui is not null and old.inclui is distinct from new.inclui)
-  execute function privado.guardar_perfil_denunciado();
-create trigger servico_apagado_guarda_do_perfil_denunciado
-  before delete on public.profissional_servico for each row
-  when (old.descricao_pacote is not null or old.inclui is not null)
-  execute function privado.guardar_perfil_denunciado();
+-- ── 3. O nome denunciado da casa ─────────────────────────────────────────────
 
 -- O nome da casa que sai na exclusão da conta. Só o nome: documento e endereço não são o conteúdo denunciado.
 create trigger estabelecimento_nome_guarda_da_apuracao
@@ -315,8 +249,8 @@ begin
      'return v_id;',
      E'if privado.relacao_com_a_ordem(v_id, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n  return v_id;'),
     ('privado.operacao_encerrar_ordem(uuid,uuid)',
-     'update privado.ordem_de_autoridade set encerrada_em',
-     E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(404, \'nao_encontrado\', \'ordem_id\');\n  end if;\n  update privado.ordem_de_autoridade set encerrada_em'),
+     E'if privado.tem_relacao_com_o_caso(p_ordem, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');',
+     E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(404, \'nao_encontrado\', \'ordem_id\');'),
     -- O nome escolhido depois da retirada: a regra do cadastro, e a correção enquanto a última troca for esta.
     ('privado.operacao_trocar_nome(uuid,uuid,text,text,text)',
      $a$if v_e.decisao is distinct from 'retirar' or v_encerrada or v_nome <> c_retirado then$a$,
@@ -381,6 +315,8 @@ begin
     select jsonb_build_object(
       'ordem', v_o.id, 'alvo', v_o.alvo, 'referencia', v_o.referencia, 'pecas', to_jsonb(v_o.pecas), 'vale_ate', v_o.vale_ate,
       'encerrada', v_o.encerrada_em is not null,
+      'texto_de_perfil', v_o.alvo = 'ocorrencia' and exists (
+         select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.alvo_id and d.conteudo = 'texto_perfil'),
       'registros', (select coalesce(jsonb_object_agg(q.peca, q.n), '{}') from (select s.peca, count(*) n from so s where s.tipo = 'registro' group by s.peca) q),
       'copias', (select coalesce(jsonb_object_agg(q.peca, q.n), '{}') from (select s.peca, count(*) n from so s where s.tipo = 'copia' group by s.peca) q),
       'originais_ja_apagados', (select count(*) from so s join privado.conteudo_escondido e on e.id = s.id
@@ -402,8 +338,8 @@ begin
 end $$;
 
 revoke all on function privado.foto_denunciada(uuid), privado.mesma_versao_do_nome(uuid, timestamptz, timestamptz),
-  privado.versao_do_perfil(uuid, uuid), privado.texto_da_peca(jsonb), privado.denuncia_da_versao(uuid, uuid), privado.ordens_na_denuncia(text, uuid), privado.ordem_na_denuncia_do_registro(uuid),
-  privado.guardar_perfil_denunciado(), privado.equipe_impedida(uuid, uuid), privado.relacao_com_a_ordem(uuid, uuid),
+  privado.texto_da_peca(jsonb), privado.denuncia_da_versao(uuid, uuid), privado.ordens_na_denuncia(text, uuid), privado.ordem_na_denuncia_do_registro(uuid),
+  privado.equipe_impedida(uuid, uuid), privado.relacao_com_a_ordem(uuid, uuid),
   privado.guardado_por_ordem(), privado.operacao_resumo_da_ordem(uuid, uuid), privado.operacao_listar_ordens(uuid),
   privado.travar_ordens_para_apagar()
   from public, anon, authenticated;

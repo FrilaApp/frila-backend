@@ -898,8 +898,9 @@ Chegou ofício ou pedido de autoridade sobre uma denúncia: marque no mesmo dia,
 ./scripts/moderar.sh <banco> ordem-marcar denuncia <protocolo> <uuid-do-operador> sem-data "<número do ofício ou do processo>"
 ```
 
-- **A ordem sobre a denúncia segura sozinha** a denúncia, a decisão, a contestação, as decisões desfeitas e o conteúdo denunciado (texto ou endereço da vaga, foto, texto do perfil, nome, recado ou motivo de cancelamento), com as cópias. O que o autor trocar ou apagar fica guardado enquanto ela valer.
-- **Cada ordem vale para a versão denunciada** do nome e do texto do perfil: o nome novo que a equipe gravar e o texto escrito depois de o denunciado sair do ar não entram.
+- **A ordem sobre a denúncia segura sozinha** a denúncia, a decisão, a contestação, as decisões desfeitas e o conteúdo denunciado (texto ou endereço da vaga, foto, texto do perfil escondido, nome, recado ou motivo de cancelamento), com as cópias, enquanto ela valer.
+- **Denúncia sobre texto de perfil:** leia o aviso do comando e chame o Jurídico e o Maestro no mesmo dia.
+- **Cada ordem vale para a versão denunciada** do nome e do texto do perfil.
 - **Denúncia que não diz o conteúdo** segura só o registro dela (e a vaga ou a chamada que apontar): marque também a conta ou a casa, com as peças do ofício.
 - **Não segura:** nome, e-mail e foto das partes que não sejam o conteúdo denunciado, os registros de acesso nem outras vagas. Se o ofício pedir algum deles, marque também a conta, a casa, a vaga ou a chamada, dizendo as peças (`vaga,chamada,ocorrencia,estabelecimento,nome,email,foto`). Registro de acesso tem guarda própria, que exige data final.
 - O comando mostra, em número, o que fica guardado só por aquela ordem. O que já estava apagado não volta, e o que está escondido continua escondido: guardar não é devolver ao ar.
