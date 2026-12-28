@@ -52,6 +52,9 @@ async function rodar(c: Cenario) {
       passos.push(`anotar:${codigo}`);
       return Promise.resolve(1);
     },
+    deixarParaOJunto: () => Promise.resolve(false),
+    listaDoJunto: () => Promise.resolve([]),
+    juntoEnviado: () => Promise.resolve(),
     anotarReciboForaDoLimite: () => {
       passos.push("corte");
       return c.registro === "falha" ? falhar() : Promise.resolve();
