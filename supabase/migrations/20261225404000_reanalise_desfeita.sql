@@ -94,8 +94,8 @@ begin
     return null;
   end if;
   if v_a.lado = 'publicou' then
-    select u.email::text into v_email from public.usuario u
-     where u.id = privado.quem_publicou(v_e.conteudo, v_e.referencia) and u.estado <> 'anonimizada';
+    -- quem_publicou não devolve conta excluída nem sem endereço.
+    select u.email::text into v_email from public.usuario u where u.id = privado.quem_publicou(v_e.conteudo, v_e.referencia);
     if v_email is null then
       return null;
     end if;

@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(45);
+select plan(49);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10570000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -252,11 +252,13 @@ select pg_temp.agora('2027-01-11 13:00:00');
 select pg_temp.reanalisado('g2', 26, 16);
 select pg_temp.marca('g2', 'em_analise');
 update public.usuario set estado = 'suspensa' where id = pg_temp.id(16);
+update public.usuario set estado = 'anonimizada', anonimizado_em = privado.agora() where id = pg_temp.id(26);
 select is((select (r -> 'outros_casos_com_violacao' = jsonb_build_array(pg_temp.oc('g1')))::text || ' ' || (r ->> 'conta_suspensa')
              from (select pg_temp.desfazer('g2') as r) x), 'true true', 'F1 a prévia mostra o outro caso e a conta suspensa');
 select pg_temp.desfaz('g2') \g /dev/null
 select is((select decisao from privado.conteudo_escondido where id = pg_temp.esc('g1')), 'retirar', 'F2 o outro caso continua valendo');
 select is((select bool_and(outro_bloqueio) from pg_temp.avisos('g2')), true, 'F4 com o outro caso em pé, os e-mails não prometem envio de novo');
+select is((select string_agg(lado, ',' order by lado) from pg_temp.avisos('g2')), 'publicou', 'F5 quem denunciou e teve a conta excluída não recebe');
 
 -- ── G. De novo, e o nome ─────────────────────────────────────────────────────
 select pg_temp.agora('2027-01-11 12:00:00');
@@ -279,6 +281,8 @@ update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.o
 select pg_temp.marca('nome', 'em_analise');
 select pg_temp.aceita('nome');
 select pg_temp.marca('nome', 'em_analise');
+-- A denúncia do nome pode estar ligada ao registro: mesmo assim, os dois e-mails são à mão.
+update privado.denuncia_detalhe set escondido_id = pg_temp.esc('nome') where ocorrencia_id = pg_temp.oc('nome');
 select is(pg_temp.desfaz('nome') ->> 'confirmada' || ' ' || pg_temp.decisao('nome'), 'true manter|2027-01-11', 'G2 a decisão sobre nome também se desfaz');
 select is((select count(*)::int from pg_temp.avisos('nome')), 0, 'G4 sobre nome, os e-mails vão à mão');
 select pg_temp.reanalisado('m', 33, 18);
@@ -287,6 +291,20 @@ select is((privado.operacao_desfazer_reanalise(pg_temp.oc('m'), 'Depois da conte
   'true', 'G5 a prévia avisa quando o motivo fala em contestação');
 select throws_like($$ select privado.operacao_desfazer_reanalise(pg_temp.oc('m'), 'A denúncia não procede', pg_temp.id(3)) $$, '%motivo_revela%',
   'G6 e recusa o que cita a denúncia, como no comando da reanálise');
+
+-- ── I. Quem já decidiu, por um caminho de cada vez ──────────────────────────
+update public.profissional set apresentacao = 'Texto que violava sintético n' where id = pg_temp.id(119);
+insert into caso values ('n', pg_temp.denuncia(34, 'profissional', 119, 'texto_perfil'));
+update public.profissional set apresentacao = 'Texto trocado sintético n' where id = pg_temp.id(119);
+select pg_temp.manter('n');
+select pg_temp.marca('n', 'em_analise');
+-- A reanálise é de outra pessoa: a 3 só encerrou, a 42 só decidiu, a 11 não fez nada.
+select privado.operacao_aceitar_contestacao(pg_temp.oc('n'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(42),
+  privado.operacao_aceitar_contestacao(pg_temp.oc('n'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(42)) ->> 'confirmacao') \g /dev/null
+select pg_temp.marca('n', 'em_analise');
+select is((select pg_temp.desfazer('n') ->> 'mesma_pessoa'), 'true', 'I1 quem tomou a primeira decisão é avisado');
+select is((select pg_temp.desfazer('n', null, 42) ->> 'mesma_pessoa'), 'true', 'I2 quem fez a reanálise também');
+select is((select pg_temp.desfazer('n', null, 11) ->> 'mesma_pessoa'), 'false', 'I3 quem não decidiu nada no caso, não');
 
 -- ── H. Validado por outro registro da mesma foto, e quem chama ───────────────
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
