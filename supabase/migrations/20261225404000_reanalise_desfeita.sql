@@ -144,7 +144,7 @@ declare
   v_e     privado.conteudo_escondido%rowtype;
   v_id    uuid;
   v_dados jsonb;
-  v_r     jsonb := '[]';
+  v_r     jsonb := '[]'::jsonb;
   r       record;
 begin
   select * into v_e from privado.conteudo_escondido e where e.id = p_escondido;
