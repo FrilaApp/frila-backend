@@ -54,7 +54,8 @@ begin
   for i in 1 .. vezes loop r := r || pg_temp.lugar(pg_temp.pede(), classe); end loop;
   return array_to_string(r, ' ');
 end $$;
-create function pg_temp.gasto(mais int default 0) returns int language sql stable as
+-- Volátil: conta também o que a própria consulta acabou de gravar.
+create function pg_temp.gasto(mais int default 0) returns int language sql as
   $$ select count(*)::int from privado.email_gasto where dia = (privado.agora() at time zone 'UTC')::date + mais $$;
 create function pg_temp.limites(a int, r int, quem int default 3) returns void language sql as
   $$ select privado.mudar_limite_de_email(a, r, pg_temp.id(quem), 'valores de teste') $$;
