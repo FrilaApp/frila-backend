@@ -2819,6 +2819,15 @@ Deno.test("decisão já avisada ao mesmo endereço: registra e arquiva, sem segu
   assertEquals([e.enviados.length, e.ordem], [0, [`registrar:decisao_denuncia:${OCORRENCIA}`, "concluir:1"]]);
 });
 
+Deno.test("alerta de apagamento: o e-mail mostra o começo do protocolo, e não o inteiro", () => {
+  for (const turno of ["", "turno_"]) {
+    const m = alertaParaEquipe(`apagamento_em_7_dias_${turno}0123abcd4567ef890123abcd4567ef89`, 1);
+    assertEquals(m.assunto, `[Frila] Alerta: apagamento_em_7_dias_${turno}0123abcd`);
+    assertStringIncludes(m.texto, `Código: apagamento_em_7_dias_${turno}0123abcd\n`);
+    assert(!m.texto.includes("4567ef89"));
+  }
+});
+
 Deno.test("alerta de apagamento: o banco só ouve a confirmação quando o e-mail saiu", async () => {
   const codigo = "apagamento_em_7_dias_turno_0123abcd";
   const pedidoDoAlerta = () => pedido({ mensagem: { tipo: "alerta", codigo, valor: 1 } });
