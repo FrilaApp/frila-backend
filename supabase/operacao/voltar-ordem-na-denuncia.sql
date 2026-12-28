@@ -1,7 +1,6 @@
 -- Volta de 20261225413000_ordem_na_denuncia_e_comandos_da_equipe.sql. Rodar numa transação: psql -X -1 -v ON_ERROR_STOP=1 -f.
 -- Recusa enquanto houver ordem em vigor sobre denúncia, porque sem a regra o conteúdo dela volta aos prazos de sempre.
--- A restrição de privado.guarda_da_apuracao fica como está, para não perder cópia já guardada. Depois, apague a linha da migração
--- em supabase_migrations.schema_migrations.
+-- Depois, apague a linha da migração em supabase_migrations.schema_migrations.
 
 do $confere$
 begin
@@ -55,8 +54,8 @@ begin
      E'if privado.relacao_com_a_ordem(v_id, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');\n  end if;\n  return v_id;',
      'return v_id;'),
     ('privado.operacao_encerrar_ordem(uuid,uuid)',
-     E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(404, \'nao_encontrado\', \'ordem_id\');\n  end if;\n  update privado.ordem_de_autoridade set encerrada_em',
-     'update privado.ordem_de_autoridade set encerrada_em'),
+     E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(404, \'nao_encontrado\', \'ordem_id\');',
+     E'if privado.tem_relacao_com_o_caso(p_ordem, p_operador) then\n    perform public.erro(403, \'sem_permissao\', \'operador_id\');'),
     ('privado.operacao_trocar_nome(uuid,uuid,text,text,text)',
      $b$if v_e.decisao is distinct from 'retirar' or v_encerrada
          or v_nome <> c_retirado
@@ -78,13 +77,10 @@ begin
   end loop;
 end $ajustes$;
 
-drop trigger profissional_guarda_do_perfil_denunciado on public.profissional;
-drop trigger servico_guarda_do_perfil_denunciado on public.profissional_servico;
-drop trigger servico_apagado_guarda_do_perfil_denunciado on public.profissional_servico;
 drop trigger estabelecimento_nome_guarda_da_apuracao on public.estabelecimento;
 
 drop function privado.operacao_listar_ordens(uuid), privado.operacao_resumo_da_ordem(uuid, uuid), privado.guardado_por_ordem(),
-  privado.relacao_com_a_ordem(uuid, uuid), privado.equipe_impedida(uuid, uuid), privado.guardar_perfil_denunciado(),
+  privado.relacao_com_a_ordem(uuid, uuid), privado.equipe_impedida(uuid, uuid),
   privado.ordem_na_denuncia_do_registro(uuid), privado.ordens_na_denuncia(text, uuid), privado.foto_denunciada(uuid),
   privado.travar_ordens_para_apagar(), privado.denuncia_da_versao(uuid, uuid), privado.texto_da_peca(jsonb),
-  privado.versao_do_perfil(uuid, uuid), privado.mesma_versao_do_nome(uuid, timestamptz, timestamptz);
+  privado.mesma_versao_do_nome(uuid, timestamptz, timestamptz);

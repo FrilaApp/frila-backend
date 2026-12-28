@@ -308,7 +308,7 @@ with n (tipo, chave, nome) as (values
   ('texto_vaga', 'r', 'texto da vaga'), ('foto_perfil', 'r', 'foto de perfil'), ('texto_perfil', 'r', 'texto do perfil'), ('nome', 'r', 'nome'),
   ('recado_chamada', 'r', 'recado da chamada'), ('motivo_cancelamento', 'r', 'motivo de cancelamento'),
   ('vaga', 'c', 'vaga'), ('evento', 'c', 'evento'), ('chamada', 'c', 'chamada'), ('ocorrencia', 'c', 'ocorrência'), ('estabelecimento', 'c', 'casa'),
-  ('convite', 'c', 'convite'), ('nome', 'c', 'nome'), ('email', 'c', 'e-mail'), ('foto', 'c', 'foto'), ('perfil', 'c', 'texto do perfil')),
+  ('convite', 'c', 'convite'), ('nome', 'c', 'nome'), ('email', 'c', 'e-mail'), ('foto', 'c', 'foto')),
 t as (
   select string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'r') as registros,
          string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'c') as copias
@@ -327,8 +327,10 @@ union all
 select '=> ATENÇÃO: em ' || (:'r'::jsonb ->> 'originais_ja_apagados') || ' registro(s) o original já tinha sido apagado. A ordem não o traz de volta.'
  where (:'r'::jsonb ->> 'originais_ja_apagados')::int > 0
 union all
-select '=> O que estiver no ar continua no ar. O conteúdo denunciado que o autor trocar ou apagar fica guardado enquanto a ordem valer.'
- where :'r'::jsonb ->> 'alvo' = 'ocorrencia';
+select '=> ATENÇÃO: denúncia sobre texto de perfil. Chame o Jurídico e o Maestro agora.'
+ where (:'r'::jsonb ->> 'texto_de_perfil')::boolean
+union all
+select '=> A ordem guarda: não esconde nem devolve ao ar.' where :'r'::jsonb ->> 'alvo' = 'ocorrencia';
 SQL
 }
 # Encerrar a denúncia faz voltar a contar a falta que ela suspendia: quem opera lê antes de confirmar. Sem a posição: ela é de quem denunciou.
