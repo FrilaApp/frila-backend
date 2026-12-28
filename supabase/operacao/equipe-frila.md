@@ -580,18 +580,19 @@ O comando mostra de quem é a conta, o texto que a pessoa vai ler e o que sai co
 
 As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados" de quem publicou, em frases prontas e só com o dia. O `motivo` que a equipe escreve não sai.
 
-**Vaga inteira escondida: o que se apaga e quando.** Seis meses depois do `ocultar`, a rotina diária apaga quem recebe, o traje e as observações. A que foi escondida **sem denúncia** sobre ela espera o fim do último turno; a escondida **com denúncia**, não. Sete dias antes a equipe recebe o alerta `apagamento_em_7_dias_<protocolo>`, com o começo da `ocorrencia_id` do `ocultar`.
+**Vaga inteira escondida: o que se apaga e quando.** Seis meses depois do que vier por último, o `ocultar` ou a decisão `retirar` sobre o texto da vaga, a rotina diária apaga quem recebe, o traje e as observações. Sem essa decisão, espera também o fim do último turno: denúncia recusada, encerrada sem decisão ou sobre outra coisa não dispensa a espera. Antes, a equipe recebe o alerta `apagamento_em_7_dias_<protocolo>`, com o começo da `ocorrencia_id` do `ocultar`. **Os 7 dias contam de quando o e-mail saiu:** enquanto ele não sai, o alerta se repete a cada dia e nada se apaga.
 
 - **Alerta `apagamento_em_7_dias_turno_<protocolo>`:** há turno por terminar. Antes de apagar, avise quem tem o turno de quem recebe e do traje, se esse não for o trecho que violou as Regras.
-
-- **Endereço e ponto no mapa:** com turno confirmado, ficam 5 anos depois do fim do turno; sem turno, saem junto com os textos. Se o problema está no endereço, marque, e eles saem junto mesmo com turno:
+- **Endereço e ponto no mapa:** com turno confirmado, mesmo que cancelado depois, ficam 5 anos depois do horário marcado para o fim dele; sem turno, saem junto com os textos. Se o problema está no endereço, marque, e eles saem junto mesmo com turno. Quem é parte na denúncia não marca. Marcou errado, desfaça antes de apagar:
   ```bash
   ./scripts/moderar.sh <banco> endereco-no-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
+  ./scripts/moderar.sh <banco> endereco-sem-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
   ```
-- **Segura:** denúncia aberta ou caso em apuração, contestação marcada, outra retirada do mesmo texto ainda no prazo e pedido de autoridade.
-- **Quem publicou contestou:** `contestacao <protocolo>`, com a `ocorrencia_id` do `ocultar` ou o protocolo da denúncia sobre a vaga; ao responder, `contestacao-respondida`. Depois de apagado não há o que contestar.
+- **Segura:** denúncia aberta ou caso em apuração, contestação marcada, outra retirada do mesmo texto ainda no prazo e pedido de autoridade. Vale em toda rotina que apaga, inclusive a de 5 anos.
+- **Quem publicou contestou:** `contestacao <protocolo>`, com a `ocorrencia_id` do `ocultar` ou o protocolo da denúncia sobre a vaga; ao responder, `contestacao-respondida` no mesmo protocolo. Cada protocolo é uma contestação, e a vaga só se solta com todas respondidas. Depois de apagado não há o que contestar.
 - Depois de apagado, `reexibir` recusa (`409 conteudo_apagado`).
-- Quem publicou excluiu a conta: valem os 15 dias da exclusão, com as mesmas guardas.
+- Quem publicou excluiu a conta: o texto sai nos prazos da exclusão. Com contestação em análise, o que sai na hora vai para a guarda da apuração, ligado ao protocolo da contestação (`privado.operacao_ler_guarda`, com cada leitura anotada).
+- **Evento:** o nome e o endereço do evento da vaga não saem junto. Se o problema estiver neles, a equipe trata o evento à parte.
 - **Não copie o texto escondido no motivo** de comando nenhum: o motivo não se apaga junto.
 
 **Classifique toda retirada, na própria decisão.** Toda retirada nasce `pendente` e só entra no arquivo de quem publicou depois de classificada: com a regra aplicada, ou tirada do arquivo. A classificação é **de cada retirada**, e não da denúncia nem da foto: duas retiradas da mesma foto têm cada uma a sua. Retirada é o que estava no ar e saiu: foto recusada na conferência do envio não é. A decisão de `retirar` já grava a regra. Quem publicou lê a regra, e nunca o motivo marcado por quem denunciou:
