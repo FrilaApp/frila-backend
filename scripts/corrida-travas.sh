@@ -40,6 +40,8 @@ limpar() {
 drop function if exists privado.corrida_travas_$RUN(text);
 drop function if exists privado.corrida_ligadas_$RUN(boolean, boolean, boolean);
 drop function if exists privado.corrida_rotina_$RUN(text);
+drop trigger if exists corrida_pausa_$RUN on privado.conteudo_escondido;
+drop function if exists privado.corrida_pausa_$RUN();
 drop function if exists privado.corrida_espera_$RUN(integer);
 drop table if exists privado.corrida_sinal_$RUN;
 begin;
@@ -57,6 +59,11 @@ begin
   end loop;
 end \$\$;
 delete from privado.conteudo_escondido where referencia in (select id from vagas);
+delete from privado.codigo_do_caso where escondido_id::text like 'ee0$RUN-%';
+delete from privado.codigo_de_reenvio where id::text ~ '^[0f]e0$RUN-';
+delete from privado.codigo_de_texto where id::text ~ '^[0f]e0$RUN-';
+delete from privado.conteudo_escondido where id::text like 'ee0$RUN-%';
+delete from privado.revisao_de_codigo where feito_por = '$EQUIPE';
 delete from privado.guarda_da_apuracao where origem_id in (select id from vagas);
 delete from privado.equipe_registro where ocorrencia_id in (select id from casos);
 delete from privado.ordem_de_autoridade where alvo_id in (select id from vagas union select id from contas);
@@ -374,6 +381,44 @@ montar_ligadas() {
   read -r V_a V_b T_a <<<"$(um "select privado.corrida_ligadas_$RUN($como)")"
   [ -n "${T_a:-}" ]
 }
+# Duas retiradas vencidas de texto ou de foto, cada uma com um código do mesmo mês: a mais antiga (fim 1) com o de id maior,
+# a seguinte (fim 2) com o de id menor. Deixa armado o gatilho que para a rotina depois de apagar a primeira.
+montar_revisao() {
+  local d1 d2 baixo alto conteudo codigos
+  d1=$(printf 'ee%06d-0000-4000-8000-%012d' "$RUN" 1); d2=$(printf 'ee%06d-0000-4000-8000-%012d' "$RUN" 2)
+  baixo=$(printf '0e%06d-0000-4000-8000-%012d' "$RUN" 1); alto=$(printf 'fe%06d-0000-4000-8000-%012d' "$RUN" 1)
+  if [ "$1" = texto ]; then
+    conteudo=texto_perfil
+    codigos="insert into privado.codigo_de_texto (id, codigo, escondido_id, criado_em)
+      values ('$alto', repeat('a', 64), '$d1', '2001-03-15 12:00+00'), ('$baixo', repeat('b', 64), '$d2', '2001-03-15 12:00+00');"
+  else
+    conteudo=foto_perfil
+    codigos="insert into privado.codigo_de_reenvio (id, exato, criado_em)
+      values ('$alto', repeat('c', 64), '2001-03-15 12:00+00'), ('$baixo', repeat('d', 64), '2001-03-15 12:00+00');
+      insert into privado.codigo_do_caso (escondido_id, codigo_id) values ('$d1', '$alto'), ('$d2', '$baixo');"
+  fi
+  psql >/dev/null <<SQL
+delete from privado.codigo_do_caso where escondido_id::text like 'ee0$RUN-%';
+delete from privado.codigo_de_reenvio where id::text ~ '^[0f]e0$RUN-';
+delete from privado.codigo_de_texto where id::text ~ '^[0f]e0$RUN-';
+set session_replication_role = 'replica';
+delete from privado.conteudo_escondido where id::text like 'ee0$RUN-%';
+reset session_replication_role;
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
+  decidido_em, decidido_por)
+select x.id::uuid, '$conteudo', x.id::uuid, '{}', now() - interval '21 years', 'retirar', 'ofensa', 'Motivo sintético da decisão',
+       now() - x.idade, '$EQUIPE'
+  from (values ('$d1', interval '20 years'), ('$d2', interval '19 years')) x (id, idade);
+$codigos
+create or replace function privado.corrida_pausa_$RUN() returns trigger language plpgsql as \$f\$
+begin
+  perform privado.corrida_espera_$RUN(current_setting('corrida.k')::integer);
+  return null;
+end \$f\$;
+create trigger corrida_pausa_$RUN after delete on privado.conteudo_escondido for each row
+  when (old.id = '$d1' and current_setting('corrida.k', true) <> '') execute function privado.corrida_pausa_$RUN();
+SQL
+}
 marca_do_dia() {
   case "$1" in
     ligadas*) echo "select privado.operacao_marcar_contestacao('$T_a', 'em_analise', 'Contestação sintética da corrida', '$EQUIPE')" ;;
@@ -519,6 +564,84 @@ SQL
     fi
   else
     echo "  ✗ não montei o caso insistente" >&2; falha=1
+  fi
+
+  # A revisão anual prende os códigos do lote do id menor ao maior; a rotina solta primeiro o maior (a decisão mais antiga).
+  # Um gatilho só desta corrida para a rotina entre as duas, e o comando da equipe entra nesse meio: nenhum dos dois cai.
+  for tipo in texto foto; do
+    um "select privado.apagar_decisoes_vencidas(5000)" >/dev/null
+    if ! montar_revisao "$tipo"; then echo "  ✗ não montei a revisão de $tipo" >&2; falha=1; continue; fi
+    K=$((K + 1)); : >"$TMP/c"; : >"$TMP/e"
+    sessao rotina "begin;
+set local corrida.k = '$K';
+select 'para depois=' || current_setting('frila.decisoes_para_depois')
+  from (select privado.apagar_decisoes_vencidas(500)) x;
+commit;" "$TMP/e" & rodando=$!
+    if parada rotina "$rodando"; then
+      sessao marca "select privado.operacao_manter_codigos('$tipo', '03/2001', 'em_uso', '$EQUIPE');" "$TMP/c" & marcando=$!
+      como=$(sobreposicao marca rotina "$marcando")
+      sinal; wait "$rodando"; saiu_rotina=$?; wait "$marcando"; saiu_marca=$?
+      sobrou=$(um "select string_agg(right(id::text, 1), '' order by id) from privado.conteudo_escondido where id::text like 'ee0$RUN-%'")
+      if [ "$como" = esperou ] && [ "$saiu_rotina" = 0 ] && [ "$saiu_marca" = 0 ] && [ "$sobrou" = 2 ]; then
+        echo "  ✓ revisão do lote de $tipo no meio da rotina: ninguém cai, e a decisão seguinte fica para depois"
+      else
+        echo "  ✗ revisão do lote de $tipo: $como, rotina=$saiu_rotina comando=$saiu_marca sobrou=$sobrou $(erro_de "$TMP/e") $(erro_de "$TMP/c")" >&2; falha=1
+      fi
+    else
+      echo "  ✗ a rotina não parou depois da primeira decisão: $(erro_de "$TMP/e")" >&2; falha=1; sinal; wait "$rodando"
+    fi
+    um "drop trigger corrida_pausa_$RUN on privado.conteudo_escondido" >/dev/null
+  done
+
+  # Registro ocupado: o que já se tinha preso do conteúdo se solta na hora, não no fim da rotina.
+  um "select privado.apagar_decisoes_vencidas(5000)" >/dev/null
+  if montar conta && um "insert into privado.conteudo_escondido
+       (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, devolvido_em)
+       values ('texto_vaga', '$VAGA', '{}', now() - interval '6 years', 'manter', 'Motivo sintético da decisão',
+               now() - interval '6 years', '$EQUIPE', now() - interval '6 years')" >/dev/null; then
+    K=$((K + 1))
+    sessao marca "begin;
+select 1 from privado.conteudo_escondido where referencia = '$VAGA' for update;
+select privado.corrida_espera_$RUN($K);
+commit;" "$TMP/c" & marcando=$!
+    if parada marca "$marcando"; then
+      K=$((K + 1))
+      sessao rotina "begin;
+select privado.apagar_decisoes_vencidas(500);
+select privado.corrida_espera_$RUN($K);
+commit;" "$TMP/e" & rodando=$!
+      livre=""; parada rotina "$rodando" && livre=$(um "select count(*) from (select id from public.vaga where id = '$VAGA' for no key update skip locked) x")
+      sinal; wait "$rodando"; K=$((K - 1)); sinal; wait "$marcando"; K=$((K + 1))
+      if [ "$livre" = 1 ]; then
+        echo "  ✓ registro ocupado: o conteúdo dele não fica preso"
+      else
+        echo "  ✗ registro ocupado: o conteúdo ficou preso $(erro_de "$TMP/e" "$TMP/c")" >&2; falha=1
+      fi
+    else
+      echo "  ✗ não prendi o registro: $(erro_de "$TMP/c")" >&2; falha=1; sinal; wait "$marcando"
+    fi
+  else
+    echo "  ✗ não montei o registro ocupado" >&2; falha=1
+  fi
+
+  # Uma trava que a lista não prevê (a tabela inteira): o teto curto a alcança, e a rotina não fica esperando.
+  um "select privado.apagar_decisoes_vencidas(5000)" >/dev/null
+  if montar_revisao texto; then
+    um "drop trigger corrida_pausa_$RUN on privado.conteudo_escondido" >/dev/null
+    K=$((K + 1))
+    sessao marca "begin;
+lock table privado.liberacao_de_texto in access exclusive mode;
+select privado.corrida_espera_$RUN($K);
+commit;" "$TMP/c" & marcando=$!
+    if parada marca "$marcando" && um "set statement_timeout = '20s'; select privado.apagar_decisoes_vencidas(500)" >/dev/null 2>"$TMP/e" \
+       && [ "$(um "select count(*) from privado.conteudo_escondido where id::text like 'ee0$RUN-%'")" = 2 ]; then
+      echo "  ✓ trava fora da lista: a rotina não espera, e as decisões ficam para depois"
+    else
+      echo "  ✗ trava fora da lista: a rotina esperou $(erro_de "$TMP/e" "$TMP/c")" >&2; falha=1
+    fi
+    sinal; wait "$marcando"
+  else
+    echo "  ✗ não montei a trava fora da lista" >&2; falha=1
   fi
 
   # O item ocupado não segura o lote: com A presa e o limite de um, a decisão seguinte é tratada.

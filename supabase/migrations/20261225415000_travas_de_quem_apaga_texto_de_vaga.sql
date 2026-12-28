@@ -98,9 +98,42 @@ begin
 end $$;
 revoke all on function privado.travar_conteudo_sem_esperar(text, uuid) from public, anon, authenticated;
 
--- Na rotina diária as decisões vêm depois de passos que prendem vaga: aqui nada se espera. O item ocupado fica para a
--- próxima vez, o limite conta só o que foi tratado, e a rotina devolve quantos ficaram. As trocas entram de uma vez, porque
--- sozinha nenhuma compila.
+-- O que a saída e a limpeza do registro alcançam por gatilho e por ligação, preso antes e sem esperar, no modo que cada um
+-- usa. Linha ocupada levanta lock_not_available. p_apaga: o registro vai sair; senão, só a limpeza do motivo.
+create function privado.travar_ligadas_sem_esperar(p_escondido uuid, p_apaga boolean)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_retirada boolean;
+  v_codigos  uuid[];
+begin
+  -- privado.anotar_foto_sensivel, nos dois casos.
+  perform 1 from privado.retirada_de_foto_sensivel x where x.retirada = p_escondido for update nowait;
+  if not p_apaga then
+    return;
+  end if;
+  select e.decisao = 'retirar' and e.devolvido_em is null into v_retirada from privado.conteudo_escondido e where e.id = p_escondido;
+  -- privado.acompanhar_escondido e, pelas ligações do código, a foto barrada.
+  perform 1 from privado.codigo_do_caso k where k.escondido_id = p_escondido for update nowait;
+  v_codigos := array(select k.codigo_id from privado.codigo_do_caso k where k.escondido_id = p_escondido);
+  if v_retirada then
+    perform 1 from privado.codigo_de_reenvio c where c.id = any (v_codigos) for no key update nowait;
+  else
+    perform 1 from privado.codigo_de_reenvio c where c.id = any (v_codigos) for update nowait;
+    perform 1 from privado.foto_barrada b where b.codigo_id = any (v_codigos) for no key update nowait;
+  end if;
+  -- privado.acompanhar_codigo_de_texto.
+  perform 1 from privado.codigo_de_texto t where t.escondido_id = p_escondido for update nowait;
+  -- As ligações com o registro.
+  perform 1 from privado.liberacao_de_texto l where l.escondido_id = p_escondido for no key update nowait;
+  perform 1 from privado.contestacao_da_retirada c where c.escondido_id = p_escondido for update nowait;
+  perform 1 from privado.troca_de_nome n where n.escondido_id = p_escondido for update nowait;
+  perform 1 from privado.aviso_da_reanalise_desfeita a where a.escondido_id = p_escondido for update nowait;
+end $$;
+revoke all on function privado.travar_ligadas_sem_esperar(uuid, boolean) from public, anon, authenticated;
+
+-- Na rotina diária as decisões vêm depois de passos que prendem vaga: aqui nada se espera. O que o passo sabe que vai tocar
+-- é preso sem espera, e o teto de 1 ms cobre o resto. O item ocupado fica para a próxima vez, sem segurar trava, o limite
+-- conta só o que foi tratado, e a rotina devolve quantos ficaram. As trocas entram de uma vez, porque sozinha nenhuma compila.
 do $decisoes$
 declare
   r     record;
@@ -109,11 +142,12 @@ begin
   for r in select * from (values
     ($a$v_c       record;$a$,
      $b$v_c       record;
+  v_espera  text := current_setting('lock_timeout');
   v_feitas  integer := 0;
   v_depois  integer := 0;
   v_limite  integer := least(greatest(coalesce(p_limite, 500), 1), 5000);$b$),
     (E'\n     limit least(greatest(coalesce(p_limite, 500), 1), 5000)\n  loop\n    -- A mesma ordem dos comandos',
-     E'\n  loop\n    exit when v_feitas >= v_limite;\n    begin\n    -- A mesma ordem dos comandos'),
+     E'\n  loop\n    exit when v_feitas >= v_limite;\n    begin\n    perform set_config(''lock_timeout'', ''1ms'', true);\n    -- A mesma ordem dos comandos'),
     ($a$if v_c.conteudo = 'nome' then
       perform 1 from public.usuario u where u.id = v_c.referencia for no key update;
       perform 1 from public.estabelecimento c where c.id = v_c.referencia for no key update;
@@ -122,11 +156,19 @@ begin
     end if;$a$,
      $b$perform privado.travar_conteudo_sem_esperar(v_c.conteudo, v_c.referencia);$b$),
     (E'for update skip locked;\n    continue when not found;',
-     E'for update skip locked;\n    if not found then\n      v_depois := v_depois + 1;\n      continue;\n    end if;'),
+     E'for update skip locked;\n    if not found then\n      raise exception using errcode = ''lock_not_available'';\n    end if;'),
+    ($a$delete from privado.conteudo_escondido e where e.id = v_c.id;$a$,
+     $b$perform privado.travar_ligadas_sem_esperar(v_c.id, true);
+      delete from privado.conteudo_escondido e where e.id = v_c.id;$b$),
+    ($a$update privado.conteudo_escondido e
+         set decisao_motivo = c_marca,$a$,
+     $b$perform privado.travar_ligadas_sem_esperar(v_c.id, false);
+      update privado.conteudo_escondido e
+         set decisao_motivo = c_marca,$b$),
     ($a$lock table privado.ordem_de_autoridade in share mode;$a$,
      $b$lock table privado.ordem_de_autoridade in share mode nowait;$b$),
     (E'\n  end loop;\n  return v_n;',
-     E'\n    v_feitas := v_feitas + 1;\n    exception when lock_not_available then\n      v_depois := v_depois + 1;\n    end;\n  end loop;\n  perform set_config(''frila.decisoes_para_depois'', v_depois::text, true);\n  return v_n;')
+     E'\n    v_feitas := v_feitas + 1;\n    exception when lock_not_available then\n      v_depois := v_depois + 1;\n    end;\n  end loop;\n  perform set_config(''lock_timeout'', v_espera, true);\n  perform set_config(''frila.decisoes_para_depois'', v_depois::text, true);\n  return v_n;')
   ) x (antes, depois) loop
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
       raise exception 'travas_de_quem_apaga_texto_de_vaga: trecho esperado não encontrado em privado.apagar_decisoes_vencidas';
