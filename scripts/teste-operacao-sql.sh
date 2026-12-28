@@ -1144,7 +1144,11 @@ SQL
     on conflict (ocorrencia_id) do update set conteudo = excluded.conteudo, escondido_id = excluded.escondido_id, separada_em = excluded.separada_em" >/dev/null
   saida=$(moderar_local marca dddddddd "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do primeiro" "$saida"
   ! grep -qF "A separação acabou" <<<"$saida" || falhou "marca nao-menor: disse que soltou antes da hora" "$saida"
-  saida=$(moderar_local marca eeeeeeee "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do segundo" "$saida"
+  # A marca que solta o caso pede CONFIRMO: sem ele, nada muda.
+  recusa "marca nao-menor sem CONFIRMO" "DEIXA DE SER SEPARADO" moderar_local marca eeeeeeee "$OPERADOR_ID" nao-menor "$local_por_que"
+  [ "$(psql_cmd -tAc "select count(*) from privado.denuncia_detalhe where ocorrencia_id in ('$comum', '$intima') and separada_em is not null")" = 2 ] \
+    || falhou "marca nao-menor sem CONFIRMO: soltou mesmo assim" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local marca eeeeeeee "$OPERADOR_ID" nao-menor "$local_por_que" 2>&1) || falhou "marca nao-menor do segundo" "$saida"
   grep -qF "A separação acabou" <<<"$saida" && grep -qF "manter (ou retirar) $intima,$comum " <<<"$saida" \
     || falhou "marca nao-menor: não disse o próximo comando, com o que se decide na frente" "$saida"
   # O manter pergunta se o motivo cita alguém antes da prévia: responde que não, e não digita CONFIRMO.
@@ -1153,6 +1157,27 @@ SQL
     || falhou "moderar.sh manter na ordem trocada: não reordenou" "$saida"
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id in ('$comum', '$intima'); delete from privado.conteudo_escondido where id = '$local_texto'; select pgmq.delete('email', msg_id) from pgmq.q_email where message->>'escondido_id' = '$local_texto'; commit" >/dev/null
   echo "  ✓ moderar.sh: solta a separação e diz o próximo comando, e o manter aceita qualquer ordem"
+
+  # ── Ordem de autoridade: marcar, listar e encerrar ──────────────────────────
+  oc_ordem=$(uuid_gen) esc_ordem=$(uuid_gen)
+  psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;
+    insert into privado.conteudo_escondido (id, conteudo, referencia, original) values ('$esc_ordem', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto sintetico\"}');
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado) values ('$oc_ordem', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id) values ('$oc_ordem', 'texto_perfil', '$esc_ordem')" >/dev/null
+  saida=$(moderar_local ordem-marcar denuncia "${oc_ordem:0:8}" "$OPERADOR_ID" sem-data "oficio sintetico" 2>&1) || falhou "moderar.sh ordem-marcar" "$saida"
+  ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo_id = '$oc_ordem' and encerrada_em is null")
+  [ -n "$ordem" ] && grep -qF "Ordem marcada: $ordem" <<<"$saida" && grep -qF "registros (texto do perfil: 1)" <<<"$saida" \
+    || falhou "moderar.sh ordem-marcar: não mostrou o que fica guardado" "$saida"
+  saida=$(moderar_local ordens "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordens" "$saida"
+  grep -qF "$ordem" <<<"$saida" || falhou "moderar.sh ordens: não listou" "$saida"
+  recusa "ordem-encerrar sem CONFIRMO" "Nada foi feito" moderar_local ordem-encerrar "$ordem" "$OPERADOR_ID"
+  [ "$(psql_cmd -tAc "select count(*) from privado.ordem_de_autoridade where id = '$ordem' and encerrada_em is null")" = 1 ] \
+    || falhou "ordem-encerrar sem CONFIRMO: encerrou" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-encerrar "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-encerrar" "$saida"
+  grep -qF "registros (texto do perfil: 1)" <<<"$saida" && grep -qF "Ordem encerrada." <<<"$saida" || falhou "moderar.sh ordem-encerrar: resposta" "$saida"
+  recusa "ordem-marcar com alvo errado" "Diga conta" moderar_local ordem-marcar outra x "$OPERADOR_ID" sem-data "oficio sintetico"
+  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from privado.ordem_de_autoridade where alvo_id = '$oc_ordem'; delete from public.ocorrencia where id = '$oc_ordem'; delete from privado.conteudo_escondido where id = '$esc_ordem'; commit" >/dev/null
+  echo "  ✓ moderar.sh: marca a ordem na denúncia, mostra o que fica guardado e só encerra com CONFIRMO"
 
   # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
   caso_sep=$(uuid_gen)
