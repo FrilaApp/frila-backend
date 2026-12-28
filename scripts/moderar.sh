@@ -180,6 +180,13 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
+# Os protocolos abertos sobre o mesmo conteúdo, quando a prévia traz algum.
+denuncias_abertas() {
+  local lista
+  lista=$(sed -n '/"denuncias_abertas": \[/,/\]/p' <<<"$1" | grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || true)
+  [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
+}
+
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
@@ -1082,7 +1089,8 @@ SQL
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
     ! grep -q '"email_a_mao": true' <<<"$previa" || printf '\nÉ sobre nome: o e-mail a quem publicou vai à mão.\n'
-    printf '\nResponda à parte a quem contestou, em até 24 horas (texto em equipe-frila.md).\nNada mudou ainda, e não há comando para desfazer. Para decidir e enviar, digite CONFIRMO: '
+    denuncias_abertas "$previa"
+    printf '\nResponda à parte a quem contestou, em até 24 horas (texto em equipe-frila.md).\nNada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     aceitar "$2" "$3" "$4" "${*:5}" "$codigo"
@@ -1102,14 +1110,18 @@ SQL
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
     ! grep -q '"email_a_mao": true' <<<"$previa" || printf '\nÉ sobre nome: os dois e-mails vão à mão (texto em equipe-frila.md).\n'
     ! grep -q '"motivo_cita_contestacao": true' <<<"$previa" || printf '\nATENÇÃO: o motivo parece citar contestação ou reanálise. O motivo vai aos dois lados: não cite.\n'
+    denuncias_abertas "$previa"
     if grep -q '"conta_suspensa": true' <<<"$previa"; then
       printf '\nA CONTA DE QUEM PUBLICOU ESTÁ SUSPENSA. Reveja neste atendimento (equipe-frila.md):\n'
       printf '  1. Só esta decisão sustentava a suspensão: reative e avise.\n  2. Havia outros motivos: outra pessoa avalia se bastam.\n'
       printf '  3. Confira turnos e vagas cancelados, falta ligada ao caso, marca de má-fé e, se a conta foi excluída suspensa, o bloqueio do CNPJ ou CPF.\n'
     fi
     justificativa=""
-    if grep -q '"mesma_pessoa": true' <<<"$previa"; then
-      printf '\nVOCÊ JÁ DECIDIU NESTE CASO. De preferência, passe a outra pessoa. Para seguir, escreva por que é você de novo: '
+    pede=""
+    ! grep -q '"original_guardado": false' <<<"$previa" || pede="O ORIGINAL JÁ NÃO EXISTE, e não há contestação marcada. Escreva por que desfazer mesmo assim"
+    ! grep -q '"mesma_pessoa": true' <<<"$previa" || pede="VOCÊ JÁ DECIDIU NESTE CASO. De preferência, passe a outra pessoa. Para seguir, escreva por que é você de novo"
+    if [ -n "$pede" ]; then
+      printf '\n%s: ' "$pede"
       read -r justificativa || justificativa=""
     fi
     printf '\nNada mudou ainda. Para desfazer e enviar, digite CONFIRMO: '
