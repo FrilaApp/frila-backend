@@ -72,6 +72,9 @@ const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
 };
 
 export interface SqlClient {
+  // O recibo de quem denuncia com a conta, do segundo do dia em diante, tem limite diário.
+  reciboPodeSair: (ocorrenciaId: string) => Promise<boolean>;
+  anotarReciboForaDoLimite: (ocorrenciaId: string) => Promise<void>;
   lerFilaEmail: (qtd: number, vt: number) => Promise<PedidoDaFila[]>;
   emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
   registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
@@ -188,6 +191,12 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
   };
 
   return {
+    reciboPodeSair: (ocorrenciaId) =>
+      com(async (sql) => {
+        const r = await sql`select privado.recibo_pode_sair(${ocorrenciaId}::uuid) as pode`;
+        return r[0]?.pode !== false;
+      }),
+
     lerFilaEmail: (qtd, vt) =>
       com(async (sql) => {
         const r = await sql`
@@ -251,6 +260,11 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${ocorrenciaId}::uuid, ${destino}::text, ${prazo}::date
           )
         `;
+      }),
+
+    anotarReciboForaDoLimite: (ocorrenciaId) =>
+      com(async (sql) => {
+        await sql`select privado.anotar_recibo_fora_do_limite(${ocorrenciaId}::uuid)`;
       }),
 
     registrarFalha: (ocorrenciaId, codigo) =>
@@ -460,6 +474,22 @@ async function processarDecisao(
   return await arquivar(r.transitorio ? "teto_de_leituras_excedido" : codigo, codigo);
 }
 
+// Recibo de denúncia: a resposta já pronta é decisão, e sai sempre. Na dúvida, ou sem a função no banco, o recibo sai.
+async function reciboForaDoLimite(
+  sql: SqlClient,
+  tipo: string,
+  destino: Destino,
+  dados: DadosDoEmail,
+  ocorrenciaId: string,
+): Promise<boolean> {
+  if (tipo !== "denuncia" || destino !== "autor" || dados.resposta_pronta) return false;
+  try {
+    return !(await sql.reciboPodeSair(ocorrenciaId));
+  } catch {
+    return false;
+  }
+}
+
 async function processarOcorrencia(
   pedido: PedidoDaFila,
   tipo: string,
@@ -499,6 +529,8 @@ async function processarOcorrencia(
 
   let ultimoErro: ResultadoEnvio | null = null;
   let rastroDaSonda: string | null = null;
+  let saiu = false;
+  let semRecibo = false;
 
   for (const { destino, para } of destinos) {
     const modelo = modeloDe(tipo, destino, dados);
@@ -532,8 +564,14 @@ async function processarOcorrencia(
       responderPara,
     };
 
+    if (await reciboForaDoLimite(sql, tipo, destino, dados, ocorrenciaId)) {
+      semRecibo = true;
+      continue;
+    }
+
     const r = await enviar(email);
     if (r.ok) {
+      saiu = true;
       await sql.registrarEnviado(ocorrenciaId, destino, dados.prazo_resposta_ate ?? null);
     } else {
       ultimoErro = r;
@@ -548,8 +586,19 @@ async function processarOcorrencia(
   }
 
   if (!ultimoErro) {
+    // Só com o resto resolvido: com a equipe por mandar, o pedido volta e o recibo é olhado de novo. A anotação é só o código, sem
+    // destinatário nem texto, e falhar nela não segura o pedido.
+    if (semRecibo) {
+      try {
+        await sql.anotarReciboForaDoLimite(ocorrenciaId);
+      } catch {
+        console.error("enviar-email: não anotei o recibo fora do limite");
+      }
+    }
     await sql.concluir(pedido.msg_id);
-    return { msg_id: pedido.msg_id, status: "enviado" };
+    return semRecibo && !saiu
+      ? { msg_id: pedido.msg_id, status: "arquivado", detalhe: "recibo_fora_do_limite" }
+      : { msg_id: pedido.msg_id, status: "enviado" };
   }
 
   const codigo = ultimoErro.codigo ?? "erro_nao_classificado";

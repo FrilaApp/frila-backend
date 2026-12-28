@@ -788,6 +788,28 @@ ele não pode existir, para um alerta de verdade nunca sair marcado como teste.
 
 ---
 
+### 5.8. O recibo por e-mail
+
+A confirmação de recebimento é o protocolo na tela; o recibo por e-mail pode não sair.
+
+**Quem perdeu o protocolo do aviso sem conta:** Se a pessoa não tiver o protocolo, procure o caso pelo e-mail que ela informou no aviso. Responda só para esse e-mail.
+
+O limite diário daqui vale só para o segundo recibo em diante, no mesmo dia, de quem denuncia com a conta. A primeira confirmação do
+dia, o recibo de caso urgente, a decisão, a resposta pronta e o pedido de dado dessa conta saem como antes. O recibo de quem não tem
+conta segue o limite do aviso. Sem valor gravado, nada muda. O valor é gravado por quem é da operação e não fica no repositório:
+
+```sql
+select privado.mudar_limite_de_recibo_com_conta(<recibos a mais por dia>, '<id de quem é da equipe>', '<por quê>');
+```
+
+O recibo que não saiu por causa do limite fica anotado na ocorrência:
+
+```sql
+select count(*) from public.ocorrencia where email_ultimo_erro = 'recibo_fora_do_limite' and criada_em > now() - interval '1 day';
+```
+
+Volta: `supabase/operacao/voltar-limite-diario-dos-emails.sql`.
+
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
 O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art. 6º, III; art. 18; RN15, RF25, D9, SU-RN11):
