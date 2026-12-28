@@ -21,8 +21,10 @@ end $agendar$;
 
 lock table privado.denuncia_no_junto in exclusive mode;
 
-select count(pgmq.send('email', jsonb_build_object('tipo', 'denuncia', 'ocorrencia_id', j.ocorrencia_id)))
-  from privado.denuncia_no_junto j where j.enviado_em is null;
+select count(*)
+  from privado.denuncia_no_junto j
+ cross join lateral pgmq.send('email', jsonb_build_object('tipo', 'denuncia', 'ocorrencia_id', j.ocorrencia_id)) m
+ where j.enviado_em is null;
 select count(pgmq.archive('email', q.msg_id)) from pgmq.q_email q where q.message ->> 'tipo' = 'denuncias_juntas';
 
 drop function privado.mudar_email_junto_da_equipe(integer, integer, uuid, text);

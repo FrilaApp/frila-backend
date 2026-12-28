@@ -92,7 +92,11 @@ select is(array[pg_temp.espera(11), pg_temp.espera(12), pg_temp.espera(13)], arr
   'C6 outra conta tem as primeiras dela');
 insert into public.ocorrencia (id, tipo, autor_id, motivo, relato, criada_em)
 values (pg_temp.id(900), 'denuncia', null, 'outro', 'Relato sintético', privado.agora());
-select is(privado.deixar_para_o_junto(pg_temp.id(900)), false, 'C7 o aviso de quem não tem conta não entra');
+select pg_temp.valor(0, 60) \g /dev/null
+select is(pg_temp.tenta(format('select privado.deixar_para_o_junto(%L)', pg_temp.id(900))) || ' '
+  || (select count(*) from privado.denuncia_no_junto where ocorrencia_id = pg_temp.id(900)), 'passou 0',
+  'C7 o aviso de quem não tem conta não entra, mesmo com nenhuma saindo na hora');
+select pg_temp.valor(2, 60) \g /dev/null
 select pg_temp.denuncia(9, 11, 'revisao_despacho', 'revisao_despacho') \g /dev/null
 select is(pg_temp.espera(9) or privado.deixar_para_o_junto(gen_random_uuid()), false, 'C8 o que não é denúncia, ou não se acha, não entra');
 select pg_temp.valor(50, 60) \g /dev/null
