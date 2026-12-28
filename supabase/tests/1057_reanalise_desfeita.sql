@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(49);
+select plan(51);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10570000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -335,6 +335,10 @@ select is((select count(*)::int from unnest(array['privado.operacao_desfazer_rea
 select is((select coalesce(string_agg(r, ','), '') from unnest(array['anon', 'authenticated', 'service_role']) r
             where has_table_privilege(r, 'privado.aviso_da_reanalise_desfeita', 'select, insert, update, delete')), '',
   'H3 a tabela dos e-mails não se alcança por fora');
+select throws_ok($$ insert into privado.aviso_da_reanalise_desfeita (escondido_id, lado, decidido_em, outro_bloqueio)
+  values (pg_temp.esc('a'), 'outro', now(), false) $$, '23514', null, 'H4 o e-mail é de um dos dois lados');
+select throws_ok($$ insert into privado.aviso_da_reanalise_desfeita (escondido_id, lado, decidido_em, outro_bloqueio)
+  values (pg_temp.esc('a'), 'denunciou', now(), false) $$, '23514', null, 'H5 e o de quem denunciou diz de qual denúncia');
 
 select * from finish();
 rollback;
