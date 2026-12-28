@@ -142,8 +142,8 @@ select is(
 
 select is(
   (select timeout_milliseconds from net.http_request_queue where id > (select maxid from m729 where marco = 's2') order by id desc limit 1),
-  5000,
-  'timeout_milliseconds configurado para 5000 ms'
+  10000,
+  'timeout_milliseconds configurado para 10000 ms'
 );
 
 -- Uma linha externa (a que o cron escreveria, com a URL padrão) entra na fila e muda o total, mas não a contagem

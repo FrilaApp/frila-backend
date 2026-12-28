@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.126
+  version: 0.2.160
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -72,8 +72,8 @@ info:
     | 409 | `checkin_pendente` | Check-out ou confirmação de um turno que ainda não teve check-in. O código diz qual é o passo que falta |
     | 409 | `checkin_ja_confirmado` | Confirmação de um check-in geolocalizado, que já nasceu verificado. Desde a 0.2.68, também o código pedido ou lido num turno com a presença já verificada; desde a 0.2.69, a confirmação manual de turno verificado pelo código |
     | 409 | `codigo_bloqueado` | Check-in por código bloqueado no turno (0.2.68); `details`: `temporario` (3 tentativas erradas: espere o bloqueio) ou `encerrado` (2 bloqueios: o código fecha para o turno e vale a confirmação manual) |
-    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
-    | 409 | `candidatura_indisponivel` | A candidatura foi retirada, expirou ou já foi escolhida |
+    | 409 | `posicao_nao_cancelavel` | A posição não está confirmada: aberta não tem o que cancelar, cumprida não volta atrás, ou posição cancelada pela outra parte. Com `details: presenca_confirmada` (0.2.136), a presença já foi confirmada ou a saída já foi registrada; em `cancelar_vaga` (0.2.137), em qualquer turno da vaga. Passar do horário de início não basta: a posição confirmada continua cancelável (0.2.48). Reenvio pelo mesmo autor devolve 200 (0.2.35) |
+    | 409 | `candidatura_indisponivel` | A candidatura foi retirada, expirou, já foi escolhida ou não pode mais ser escolhida |
     | 409 | `avaliacao_ja_registrada` | Já existe avaliação **deste lado** do turno, com outra resposta — de quem chama ou de outro membro do mesmo estabelecimento |
     | 409 | `conta_existente`, `documento_ja_cadastrado` | Cadastro repetido |
     | 409 | `documento_ja_em_uso` | O documento já está associado a outra conta do mesmo perfil; orienta procurar o suporte, sem revelar dados de outra conta |
@@ -107,7 +107,7 @@ info:
     | 422 | `horario_invalido` | Fim antes do início, ou turno no passado |
     | 422 | `inelegivel` | `details`: `turno_sobreposto` (RN21), `perfil_suspenso` (RN13) ou `funcao_incompativel` (RN05) |
     | 422 | `avaliacao_indisponivel` | `details`: `antes_do_fim` ou `sem_presenca_verificada` (RN07) |
-    | 422 | `fora_da_janela` | Check-in ou check-out fora da janela que a regra permite para o turno (RN22); desde a 0.2.80 (check-in) e a 0.2.83 (check-out), inclui toques que chegam ao servidor depois do limite (fim previsto para check-in, fim previsto + 60 min para check-out) |
+    | 422 | `fora_da_janela` | Check-in ou check-out fora da janela que a regra permite para o turno (RN22); desde a 0.2.80 (check-in) e a 0.2.83 (check-out), inclui toques que chegam ao servidor depois do limite (fim previsto para check-in, fim previsto + 60 min para check-out); o reenvio do registro já gravado não entra nessa recusa (0.2.160). `details: antes_do_inicio` no check-out feito antes do início do turno (0.2.130). Desde a 0.2.139, também a contestação de uma decisão depois do prazo (`details: contestacao`) |
     | 422 | `fora_do_raio` | Leitura do código de check-in com distância superior ao raio de validação (50 m provisório). Não conta como tentativa errada (0.2.76) |
     | 422 | `sem_localizacao` | Leitura do código de check-in sem posição do aparelho (`distancia_m` nulo). Não conta como tentativa errada; orienta confirmação manual (0.2.76) |
     | 422 | `codigo_invalido` | Código de check-in recusado (0.2.68): errado, vencido ou de outro turno lido dentro do raio de validação (0.2.76). Um código só, sem `details`. Conta como tentativa errada |
@@ -116,10 +116,211 @@ info:
     | 422 | `reabertura_antes_da_tolerancia` | Reabrir por atraso antes dos 15 minutos (D06) |
     | 422 | `sem_suspensao_ativa` | Contestação sem suspensão em vigor (RF24) |
     | 422 | `evidencia_incompleta` | `confirmar_envio_verificacao` sem todas as partes no bucket; `details`: `frente`, `verso` ou `selfie`, a primeira que falta (RN14) |
+    | 403 | `sem_permissao` + `precisa_codigo` ou `termo_pendente` | Área da equipe (0.2.152): falta o código de entrada, ele venceu ou a área fechou por inatividade; ou falta aceitar o termo |
+    | 409 | `caso_ja_assumido` | Área da equipe (0.2.152): outra pessoa está com o caso e ainda não é a última hora |
+    | 409 | `caso_mudou` | Área da equipe (0.2.152): a `versao` enviada é antiga. Nada foi feito, e `caso` traz como está agora |
+    | 409 | `caso_nao_esta_com_voce` | Área da equipe (0.2.152): a ação é de quem está com o caso |
+    | 409 | `caso_encerrado` | Área da equipe (0.2.152): o caso já foi encerrado |
+    | 409 | `suspensao_decidida_por_voce` | Área da equipe (0.2.152): quem decidiu a suspensão não decide a contestação |
+    | 422 | `codigo_invalido` | Área da equipe (0.2.152), em `/equipe/codigo/confirmar`: código de entrada errado ou vencido. O mesmo `code` do check-in, noutra operação |
     | 429 | `limite_excedido` | Limite de requisições |
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.160, de 28/12/2026.** Nenhuma função, nenhum campo e nenhum código de erro novo, e nenhum app precisa mudar.
+    - **Reenvio da chegada e da saída depois do limite:** `fazer_checkin` e `fazer_checkout` respondem `200` com o registro já
+      gravado quando recebem de novo o mesmo turno e o mesmo `registrado_em`, em posição não cancelada, mesmo depois do limite, sem
+      gravar nada. Substitui o item "Repetição" da 0.2.83. A primeira chegada e a primeira saída tardias seguem recusadas com
+      `422 fora_da_janela`.
+
+    **Versão 0.2.159, de 28/12/2026.** Um recurso novo e opcional; nenhum app antigo precisa mudar, e nenhuma função, nenhum
+    parâmetro e nenhum código de erro novo.
+    - **`RecursosDoApp.cancelar_convite`:** desligado por padrão e, desligado, o campo não vem. Ligado, o app mostra à
+      administração da casa a lista de convites pendentes e o cancelar convite; desligado, a tela é a de antes. Sem versão
+      mínima por plataforma.
+
+    **Versão 0.2.158, de 27/12/2026.** Só acréscimo: nada do que existe muda de sentido, e nenhum app antigo precisa mudar.
+    - **`cancelar_convite_membro`:** quem administra a casa cancela um convite ainda pendente. O convite sai, com o e-mail de
+      quem foi convidado, e o código dele passa a responder `422 convite_invalido`, como o de um convite que venceu. Códigos
+      novos: `409 convite_ja_aceito` e `409 convite_expirado`.
+    - **`convites_do_estabelecimento`:** os convites pendentes da casa, para quem administra. Sem a lista, a tela só
+      conseguiria cancelar o convite que acabou de criar.
+    - **`MeusDados.ocorrencias[].desfecho`:** na suspensão que a equipe desfez, a frase "Suspensão desfeita em DD/MM/AAAA.".
+
+    **Versão 0.2.156, de 27/12/2026.** Aceite da regra do bloqueio na tela de bloquear. Um parâmetro opcional, um recurso novo e
+    uma coleção na exportação; nenhum app antigo precisa mudar, e nenhum código de erro novo.
+    - **`RecursosDoApp.aceite_do_bloqueio`:** desligado por padrão e, desligado, o campo não vem. Sem versão mínima por plataforma.
+    - **Turno confirmado e bloqueio:** a regra da 0.2.133 (o turno segue, com o código de chegada e a vaga acessíveis) passa a
+      valer só com `recursos.aceite_do_bloqueio` ligado. Desligado ou ausente, `gerar_codigo_checkin`, `validar_codigo_checkin`
+      e `detalhe_vaga` voltam a responder `404 nao_encontrado` por causa do bloqueio. O bloqueio não cancela o turno em nenhum
+      dos dois casos.
+    - **`bloquear`** ganha `regra_do_bloqueio`, opcional: a versão da frase que a tela mostrou (hoje `2026-12-27`). O bloqueio
+      nunca deixa de acontecer por causa dela.
+    - **`MeusDados.aceites_do_bloqueio`:** as versões aceitas e a hora de cada uma.
+
+    **Versão 0.2.155, de 27/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`candidatos_da_vaga`** e **`candidatos_pendentes`** (em `painel_estabelecimento`): a candidatura que não pode mais ser
+      escolhida não aparece nem conta, e continua pendente. Turno no mesmo horário não tira da lista: a escolha responde
+      `422 inelegivel` com `turno_sobreposto`.
+    - **`escolher_candidato`:** `409 candidatura_indisponivel` também quando a candidatura não pode mais ser escolhida.
+
+    **Versão 0.2.154, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`definir_preferencia_chamadas`:** na hora de gravar, uma pausa guardada cujo dia já passou vale como sem pausa, e "até
+      hoje" vale pelo dia de Brasília (America/Sao_Paulo). `pausado_ate: null` continua tirando a pausa, e o campo omitido a mantém.
+
+    **Versão 0.2.153, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`registrar_dispositivo`:** só registra com a sessão do token ainda aberta. Sessão encerrada ou token sem sessão respondem
+      `401 nao_autenticado`, e o aparelho não entra na lista de avisos.
+    - **`revogar-dispositivos` (sair de todos):** tira também todos os aparelhos da conta da lista de avisos. O aparelho volta à
+      lista quando a pessoa entra de novo.
+
+    **Versão 0.2.152, de 26/12/2026.** Só acréscimo: nenhuma operação, campo ou código existente muda.
+    - **Área da equipe, parte 1** (`/equipe/...`, etiqueta `Equipe`): entrada com código próprio e termo, fila, caso só para leitura,
+      assumir, passar e mostrar quem denunciou. Não é usada pelos apps. Ocultar, encerrar, responder e suspender vêm em versões
+      seguintes.
+    - **Códigos novos:** `409 caso_ja_assumido`, `caso_mudou`, `caso_nao_esta_com_voce`, `caso_encerrado` e
+      `suspensao_decidida_por_voce`; `403 sem_permissao` com `details: precisa_codigo` ou `termo_pendente`.
+
+    **Versão 0.2.151, de 26/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`cadastrar_estabelecimento`, documento de estabelecimento sem ninguém na equipe:** o cadastro cria um estabelecimento
+      novo e vazio, em vez de `409 documento_ja_cadastrado`.
+    - **`cadastrar_estabelecimento`, limite:** depois de 5 recusas por documento na última hora, `429 limite_excedido`.
+
+    **Versão 0.2.150, de 26/12/2026.** Dois campos opcionais, e nenhum app antigo precisa mudar.
+    - **`MeusDados.ocorrencias`:** na denúncia que o próprio titular fez, `respondida_em` diz quando a equipe respondeu a ele, e
+      `informacao_pedida_em`, quando lhe pediu mais informação. Só as datas; sem registro, o campo não vem.
+
+    **Versão 0.2.149, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`denunciar`, `vaga_id`:** é a vaga a partir da qual se denuncia, em qualquer motivo, e vale sozinha, sem `conteudo`.
+
+    **Versão 0.2.148, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`MeusDados.revisoes_de_foto`, `motivo`:** a foto de estabelecimento recusada por não mostrar o que devia sai com frase própria:
+      `a foto não mostra o estabelecimento, o logotipo nem o serviço dele`.
+
+    **Versão 0.2.147, de 25/12/2026.** Um campo novo no arquivo dos dados, e nenhum app antigo precisa mudar.
+    - **`MeusDados.revisoes_de_foto`:** as revisões de foto de perfil que o titular pediu e que uma pessoa da equipe já concluiu.
+
+    **Versão 0.2.146, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`cancelar_posicao` e `cancelar_vaga`:** o `motivo` com telefone, e-mail, link, rede social (`@`) ou chave Pix é recusado com
+      `422 campo_invalido`, `details: motivo`, como os outros textos. Nada fica cancelado: a pessoa troca o texto e cancela.
+
+    **Versão 0.2.145, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`minhas_midias` e `MeusDados.midias`:** a foto removida ou trocada sai na hora, em vez de continuar com o estado `removida`.
+
+    **Versão 0.2.144, de 25/12/2026.** Nenhum campo ou código novo, e nenhum app antigo precisa mudar.
+    - **`pedir_nova_analise_midia`:** com o pedido feito, a foto espera a resposta, e nada é apagado por demora.
+    - **`confirmar_upload_midia`:** outra foto troca a que espera uma nova análise pedida pela pessoa, em vez de ser recusada.
+    - **`MeusDados.decisoes`:** a retirada só aparece depois que a equipe a classifica.
+
+    **Versão 0.2.143, de 24/12/2026.** Só texto: nenhum campo, código ou resposta muda, e nenhum app antigo precisa mudar.
+    - **`parece_menor` também na denúncia de foto de perfil, por qualquer motivo.** O app faz a mesma pergunta, com a mesma ajuda, sempre
+      que a denúncia for de foto. Os efeitos são os da 0.2.141.
+    - **Foto de perfil por motivo comum:** com `recursos.denuncia_urgente` ligado, ela pode sair do ar já na 1ª denúncia, até a equipe
+      decidir. A resposta de `denunciar` nesses motivos continua sem `conteudo_oculto` e sem `decidir_ate`: quem denunciou fica sabendo
+      por e-mail.
+    - **`MeusDados.decisoes` ganha duas frases,** sobre a denúncia que a equipe concluiu que foi feita de má-fé. O formato é o mesmo:
+      uma lista de frases prontas, que o app não interpreta.
+
+    **Versão 0.2.142, de 24/12/2026.** Leitura nova `valores_para_comparar`: a tabela da convenção coletiva para dez funções, que a
+    tela de publicar a vaga mostra como texto de apoio, até 30/04/2027. Recurso novo `RecursosDoApp.valor_sugerido`, desligado por
+    padrão; desligado, o campo não vem, e a resposta de `configuracao_do_app` é a mesma de antes. O valor digitado pela casa continua
+    livre, e nenhuma operação o compara com a tabela. Nenhum código de erro novo.
+
+    **Versão 0.2.141, de 24/12/2026.** Na denúncia de imagem íntima e de violência contra a mulher, uma pergunta a mais: se a pessoa
+    que aparece no conteúdo parece ter menos de 18 anos. E, na de violência, quem avisa. Um campo opcional e um enum novo; nenhum app
+    precisa mudar.
+    - **`denunciar`** e **`notificar_conteudo`** ganham `parece_menor` (`sim`, `nao` ou `nao_sei`). A resposta não trava nem atrasa o
+      envio. Sem ela, vale o mesmo que `nao_sei`.
+    - **Com `sim`,** o caso segue um roteiro próprio: quem publicou não recebe aviso, e quem denunciou recebe só um recibo.
+    - **`papel` também em `violencia_mulher`,** opcional como antes. O app pergunta "Este conteúdo é sobre você?". Sem a resposta, a
+      denúncia vale igual, mas o servidor não sabe que é a pessoa exposta quem avisa.
+    - **Sem código de erro novo.** `campo_invalido` ganha `details: parece_menor`.
+
+    **Versão 0.2.140, de 24/12/2026.** `/exportar-meus-dados`: o arquivo passa a avisar que não traz tudo e a dizer as decisões
+    sobre o conteúdo da pessoa. Só acréscimo; nenhum app precisa mudar, porque os três entregam o arquivo como ele vem.
+    - **`MeusDados.aviso`** (texto) é a mesma frase em todas as contas, e **`MeusDados.decisoes`** (lista de frases prontas) traz
+      os conteúdos da pessoa que a equipe retirou, e os que voltaram depois disso, só com o dia.
+    - **`MeusDados.midias`**: `estado` passa a ser o da última decisão sobre a foto. O app continua lendo o estado do momento em
+      `/rpc/minhas_midias`, que não muda.
+    - **`MeusDados.ocorrencias`** passa a sair por lista do que entra: o que a pessoa abriu, e a suspensão e o cancelamento que
+      atingiram a conta dela. A forma de cada item não muda.
+
+    **Versão 0.2.139, de 24/12/2026.** Denúncia de imagem íntima e de violência contra a mulher, com os prazos do Decreto
+    12.976/2026. Só campos opcionais, dois valores novos num enum que o app envia e três operações novas; nenhum app antigo
+    precisa mudar. Desenho: `arquitetura/desenho-denuncia-urgente.md`.
+    - **`MotivoDenuncia`** ganha `conteudo_intimo` e `violencia_mulher`. O app só os mostra com `recursos.denuncia_urgente`.
+    - **`denunciar`** ganha `conteudo`, `vaga_id`, `papel` e `representacao`. Nos dois motivos novos, o servidor esconde na
+      hora o conteúdo indicado, e uma pessoa da equipe decide depois. `Protocolo` ganha `conteudo_oculto` e `decidir_ate`.
+    - **`notificar_conteudo`**, sem login: o mesmo aviso, para quem não tem conta.
+    - **`acompanhar_denuncia`** e **`contestar_decisao`:** a decisão, com o motivo e o caminho para contestar, para quem
+      denunciou e para quem publicou. Quem publicou nunca fica sabendo quem denunciou.
+    - **Sem código de erro novo.** `campo_obrigatorio` e `campo_invalido` ganham os `details` dos campos novos.
+
+    **Versão 0.2.138, de 24/12/2026.** Operação nova `parar_de_procurar`: a casa fecha só os lugares vazios da vaga, com as
+    candidaturas e as chamadas, antes ou depois do início. Quem já aceitou não muda, e nenhum lugar reabre depois. Com isso,
+    `reabrir_por_atraso` e `cancelar_posicao` podem responder `reaberta: false` também nessa vaga. O painel ganha
+    `busca_encerrada_em` e `posicoes_abertas` em cada vaga. Nenhum código de erro novo.
+
+    **Versão 0.2.137, de 24/12/2026.** `cancelar_vaga` recusa quando alguém da vaga já tem a presença confirmada ou a
+    saída registrada: `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, e nada muda. Depois do início, a
+    resposta é `409 vaga_encerrada`, como já estava escrito. Nenhum campo e nenhum código de erro novos.
+
+    **Versão 0.2.136, de 24/12/2026.** Com a presença confirmada, ou com a saída registrada, o turno não se cancela
+    mais: `cancelar_posicao` responde `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, para o
+    profissional e para a casa. A chegada que a casa ainda não confirmou continua cancelável. Nenhum campo e nenhum
+    código de erro novos; o `details` é novo.
+
+    **Versão 0.2.135, de 24/12/2026.** A vaga que acabou só abre para quem tem ligação com ela. `detalhe_vaga` de vaga
+    `encerrada` ou `cancelada` responde `404 nao_encontrado` ao profissional que não se candidatou nem ocupou posição
+    nela. Quem se candidatou, em qualquer estado da candidatura, ou teve o turno recebe `200`, como antes. Nenhum campo
+    e nenhum código de erro novos.
+
+    **Versão 0.2.134, de 24/12/2026.** O cartão da pessoa em `meus_turnos` (`Turno.contraparte`, para a casa) e em
+    `painel_estabelecimento` (`profissional` de cada posição) traz sempre `id`, `tipo`, `nome`, `funcoes` e `reputacao`,
+    para qualquer leitor. Os campos do perfil completo, todos opcionais em `PerfilPublico`, deixam de vir nessas duas
+    respostas; continuam em `/rpc/perfil_publico`. Nenhum campo muda de tipo.
+    `criar_conta` passa a recusar `nome` com telefone, e-mail, link, rede social ou chave Pix, com o erro que já
+    existe: `422 campo_invalido`, `details: nome`.
+    `vagas_abertas` passa a recusar `deslocamento` acima de 10.000, com o erro do deslocamento negativo.
+
+    **Versão 0.2.133, de 24/12/2026** (desde a 0.2.156, vale com `recursos.aceite_do_bloqueio` ligado)**.** O bloqueio não mexe no turno já confirmado; vale dali em diante. Nenhum campo e
+    nenhum código de erro novos: três operações deixam de responder `404 nao_encontrado` por causa do bloqueio.
+    - **`gerar_codigo_checkin` e `validar_codigo_checkin`:** funcionam no turno confirmado, com bloqueio de qualquer
+      lado. Chegada, saída, confirmação à mão, avaliação e cancelamento já funcionavam.
+    - **`detalhe_vaga`:** o profissional com o turno confirmado na vaga continua abrindo-a enquanto a saída ainda pode
+      ser registrada (até 60 minutos depois do fim) ou até cancelar; depois, volta o `404`.
+    - **O que os apps podem dizer:** depois do bloqueio, o turno confirmado segue e pode ser cancelado por
+      `/rpc/cancelar_posicao`.
+
+    **Versão 0.2.132, de 24/12/2026.** Os metros entre o profissional e o local são só do profissional. Para a casa,
+    `Turno.checkin_distancia_m`, `Turno.checkout_distancia_m` e o `distancia_m` de `confirmar_checkin_manual` vêm
+    sempre nulos; ela segue sabendo como está a presença por `checkin_tipo` e `verificacao`. Os campos continuam na
+    resposta e já aceitavam nulo: nada quebra. A 0.2.128 é a do chat do turno e tem o seu PR.
+
+    **Versão 0.2.131, de 24/12/2026.** O que a vaga mostra antes da confirmação do turno. Para o profissional
+    sem turno confirmado nela: em toda casa, `responsavel_local` vem com um texto no lugar do nome; na casa
+    sem CNPJ, `local` vem com um texto no lugar do endereço, `ponto` é o centro da região administrativa e
+    `distancia_km` é medida até esse centro, em degraus de 5 km. Casa com CNPJ continua mostrando endereço,
+    ponto e distância. O profissional com o turno confirmado e a casa recebem tudo, como antes; o turno
+    cancelado volta à regra de quem não confirmou. `Vaga` e `VagaNaLista` ganham dois campos **opcionais**,
+    `distancia_faixa` e `endereco_liberado`. Nenhum campo muda de tipo nem deixa de vir: o app antigo mostra
+    os textos como vieram. A 0.2.128 é a do chat do turno e tem o seu PR.
+
+    **Versão 0.2.130, de 24/12/2026.** Duas correções na presença; nenhum campo e nenhum código de erro novos.
+    - **`POST /rpc/fazer_checkout`:** a saída só vale **a partir do início previsto** do turno; antes valia desde
+      60 minutos antes. A recusa é `422 fora_da_janela`, o código que os apps já tratam, com
+      `details: antes_do_inicio`. O limite de fim + 60 min não muda e segue com `details` nulo.
+    - **`POST /rpc/fazer_checkin`:** com a chave do código ligada, a chegada que ainda vale (dentro do raio e do
+      prazo) não é trocada por um toque longe ou sem posição. A resposta traz a chegada mantida.
+
+    A 0.2.128 é a do chat do turno e tem o seu PR. O número 0.2.129 não foi usado.
+
+    **Versão 0.2.127, de 24/12/2026.** `MeusDados` ganha duas coleções **opcionais**, os registros da entrada
+    na conta que a Política 1.7.7 descreve e que hoje a pessoa só recebe pedindo ao suporte:
+    `aparelhos_lembrados` e `pedidos_de_confirmacao`. Nada quebra: os apps entregam o arquivo como ele vem.
+    O código do aparelho, o do e-mail e as versões embaralhadas deles nunca saem. Este PR muda só o contrato; o
+    servidor tem o seu PR, e a frase da Política que manda pedir ao suporte só muda depois de ele estar no ar.
 
     **Versão 0.2.126, de 20/12/2026.** Só a descrição de `excluirConta`: a revogação da Apple passa a terminar em
     segundo plano, com prazo próprio. Pedido e resposta não mudam.
@@ -2323,6 +2524,33 @@ tags:
     description: Configuração que o app precisa antes de ter sessão — versão mínima e aviso de atualização.
   - name: Telemetria
     description: Eventos do dicionário de métricas, só com identificadores (RN15).
+  - name: Equipe
+    description: |
+      0.2.152. Operações internas da Equipe Frila, usadas só pela web. Valem para todas as operações desta etiqueta.
+
+      **Quem não pode ver.** Quem não está autorizado, quem não tem sessão e quem manda sessão vencida recebem o mesmo `404` de
+      uma rota que não existe (`RotaInexistente`): mesmo status, mesmo corpo, mesmos cabeçalhos e tempo de resposta equivalente,
+      qualquer que seja o método, o caminho abaixo de `/equipe` ou o corpo enviado. Nunca `401` nem `403` para essa pessoa. Por
+      isso o cliente renova a sessão antes de chamar, e mostra "Página não encontrada" no `404` de rota.
+
+      **Ordem das conferências, em toda chamada:** autorização, código de entrada, termo, se a pessoa é parte do caso e, por fim,
+      o estado do caso. O código de entrada é próprio desta área, vale 12 horas para aquela sessão e a área fecha depois de 30
+      minutos sem chamada. A sessão comum e o aparelho lembrado não bastam. Toda chamada autorizada conta como atividade: o cliente
+      não consulta sozinho, em segundo plano.
+
+      **Parte** é quem denunciou, quem foi denunciado e quem é da equipe do estabelecimento envolvido, inclusive quem entrou nela
+      depois. Para essa pessoa o caso não existe: some da fila e dos sinais dela, e responde `404 nao_encontrado`. O mesmo vale
+      para quem passou o caso por conhecer alguém. Caso com criança ou adolescente não aparece para ninguém.
+
+      **Dado.** Relato, conteúdo e nomes só vão para quem está com o caso; quem o perdeu deixa de recebê-los na mesma hora. Nunca
+      saem, em resposta nenhuma: e-mail, telefone, CPF, CNPJ, data de nascimento ou endereço. Toda entrega de relato, de conteúdo
+      ou do nome de quem denunciou fica num registro com pessoa, caso, hora, ação e motivo, sem o relato, guardado por 5 anos, que
+      ninguém desta área apaga e que continua dizendo quem foi se a conta for excluída.
+
+      **Forma.** Tudo é `POST` com corpo JSON, para nada ir no endereço. Toda resposta vai com `Cache-Control: no-store`. As
+      ações sobre um caso levam `versao` (a que a tela mostrou) e `chave` (uma por envio): com versão antiga nada é feito e volta o
+      caso atual; com a mesma chave volta o resultado da primeira vez, **mas o caso que vai junto obedece à permissão de agora**.
+      O relato nunca vai para registro de erro, alerta ou e-mail interno.
   - name: Catálogo
     description: Dados de referência lidos direto da tabela.
 
@@ -2562,6 +2790,10 @@ paths:
         nunca a data vinda do aparelho nem identificador do sistema — e não os devolve: são
         prova de conformidade (ECA Digital), não dado do perfil. Quem não envia o campo é
         cadastrado como hoje.
+
+        **Nome sem contato (0.2.134):** `nome` com telefone, e-mail, link, rede social (`@`) ou chave Pix é
+        recusado com o mesmo `422 campo_invalido` e `details: nome`. A mensagem do app precisa servir aos
+        dois casos, por exemplo "Use só o seu nome". Vale para conta nova.
 
         O `nome` passa pelo filtro de texto da diretriz 1.2 da App Store: termo da lista de
         bloqueio, como palavra inteira, é recusado com `422 campo_invalido` e `details: nome`. A
@@ -3290,7 +3522,12 @@ paths:
         0.2.54. Confere que o arquivo chegou ao bucket (`422 evidencia_incompleta`, como na RN14), o
         tipo pelo cabeçalho do arquivo e a ausência de EXIF (`422 midia_invalida`, `formato` ou
         `metadados`). Passou, a mídia vai a `em_analise` e a análise automática é **enfileirada**; a
-        resposta não espera a análise e nada é publicado antes da decisão. As verificações do servidor
+        resposta não espera a análise e nada é publicado antes da decisão.
+        Cada titular tem uma foto em análise por vez: enquanto a primeira conferência não termina,
+        confirmar outra é `422 midia_invalida` (`limite_atingido`). Se a que está em análise espera uma
+        nova análise pedida pela pessoa, confirmar outra troca a pendente: o pedido antigo se encerra, a
+        foto antiga sai como qualquer foto trocada e a nova entra na conferência (0.2.144).
+        As verificações do servidor
         (tipo real pelos bytes, tamanho, dimensões, recodificação sem EXIF) valem para o original, e a
         miniatura é gerada pelo servidor a partir dele; nunca vem do cliente.
         Idempotente: confirmar de novo devolve o estado atual.
@@ -3376,7 +3613,8 @@ paths:
       operationId: minhasMidias
       summary: Listar as próprias fotos
       description: |
-        0.2.54. Todas as mídias do chamador, em qualquer estado, com o motivo genérico de recusa.
+        0.2.54. Todas as mídias do chamador, menos as removidas, com o motivo genérico de recusa. A foto
+        removida ou trocada sai da lista na hora (0.2.145).
         Nunca traz o código fino da análise, o caminho no Storage nem o registro interno da decisão.
         Desde a 0.2.82, a foto `aprovada` vem com `url` (link da `ler-midia`) quando a chamada é por
         `POST`. Por `GET` (transação só-leitura), `url` fica ausente.
@@ -3410,10 +3648,12 @@ paths:
         0.2.54. Uma vez por foto, para mídia `recusada` ou `nao_publicada`: volta a `em_analise` e a
         análise automática é refeita uma vez. Repetir o pedido da mesma foto não gera outra
         análise e devolve o estado atual. Mídia em outro estado é `409 midia_indisponivel`
-        (`estado_invalido`). Só enquanto o arquivo ainda existe: depois do expurgo da recusada (até
-        24 h, RN14) é `409 midia_indisponivel` (`expurgada`), e o app orienta enviar outra foto. O
-        pedido **não** estende a retenção do arquivo. Depois disso, o caminho é o e-mail do suporte,
-        sem prazo prometido; o app não promete revisão por pessoa.
+        (`estado_invalido`). Só enquanto o arquivo ainda existe: depois do expurgo da recusada (24 h
+        depois da recusa, na rotina horária) é `409 midia_indisponivel` (`expurgada`), e o app orienta
+        enviar outra foto. Com o pedido feito, o arquivo é guardado até a resposta: recusa mantida, ele
+        é apagado 24 h depois da segunda decisão; aprovada, segue o prazo das outras fotos. Se a nova
+        análise automática não sair em até 7 dias, uma pessoa da equipe decide; nada é apagado por
+        demora (0.2.144). Depois do expurgo, o caminho é o e-mail do suporte, sem prazo prometido.
       x-requisitos: [RN37, RN46]
       requestBody:
         required: true
@@ -3539,6 +3779,18 @@ paths:
         `11222333000181`; se esse valor já estiver cadastrado, responde `409`, não `422`. Exemplo
         oficial de CNPJ alfanumérico: `12ABC34501DE35` (Manual de Cálculo do DV do CNPJ
         Alfanumérico, Receita Federal/Serpro: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf).
+
+        **Estabelecimento sem ninguém na equipe (0.2.151).** Quando o documento é de um estabelecimento sem
+        nenhum membro, o cadastro cria um estabelecimento novo, que começa vazio, e o número sai do antigo.
+        Turnos, avaliações, vagas, convites, foto e equipe não passam para o novo. A passagem não acontece
+        enquanto houver suspensão em vigor, ou denúncia em aberto, ligada ao estabelecimento ou a quem estava
+        na equipe. Toda recusa por documento é o mesmo `409 documento_ja_cadastrado`, com o mesmo corpo, e não
+        diz o motivo: o app mostra a mesma orientação em todos os casos (entrar com o e-mail daquele cadastro,
+        pedir convite a quem administra ou falar com o suporte).
+
+        **Limite (0.2.151).** Cada recusa por documento conta. Depois de 5 na última hora, a conta recebe
+        `429 limite_excedido`, no formato dos outros 429 e sem `Retry-After`. Repetir o cadastro do próprio
+        estabelecimento continua `200` e não conta.
       x-requisitos: [RF02, RF21, RN25, UC10]
       requestBody:
         required: true
@@ -3561,6 +3813,8 @@ paths:
           $ref: '#/components/responses/Conflito'
         '422':
           $ref: '#/components/responses/RegraRecusou'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
 
   /rpc/meus_estabelecimentos:
     get:
@@ -3895,6 +4149,122 @@ paths:
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
+  /rpc/convites_do_estabelecimento:
+    get:
+      tags: [Estabelecimento]
+      operationId: convitesDoEstabelecimento
+      summary: Convites pendentes da casa, para o administrador
+      description: |
+        0.2.158. Os convites que ainda podem ser aceitos: nem usados, nem vencidos, nem cancelados, do mais novo para o mais
+        antigo. **Sem o token**: ele só sai na resposta de `convidar_membro`, e o banco não o guarda.
+
+        Recusas: `401 nao_autenticado` sem sessão; `422 perfil_incompativel` em conta de profissional; `403 sem_permissao`
+        para quem não administra a casa, e também quando a casa não existe.
+      x-requisitos: [RF21, US24]
+      parameters:
+        - name: estabelecimento_id
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Convites pendentes, ou lista vazia.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [convite_id, email, papel, criado_em, expira_em]
+                  properties:
+                    convite_id:
+                      $ref: '#/components/schemas/Uuid'
+                    email:
+                      type: string
+                      format: email
+                    papel:
+                      $ref: '#/components/schemas/PapelMembro'
+                    criado_em:
+                      $ref: '#/components/schemas/Instante'
+                    expira_em:
+                      $ref: '#/components/schemas/Instante'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/cancelar_convite_membro:
+    post:
+      tags: [Estabelecimento]
+      operationId: cancelarConviteMembro
+      summary: Cancelar um convite pendente
+      description: |
+        0.2.158. Só quem pode convidar cancela: o administrador da casa. O convite é apagado, com o e-mail de quem foi
+        convidado, e quem tiver o código recebe `422 convite_invalido` ao tentar aceitar.
+
+        Recusas, nesta ordem: `401 nao_autenticado`; `422 perfil_incompativel` em conta de profissional; `404 nao_encontrado`
+        para convite que não existe (inclusive o já cancelado) ou de casa de que o chamador não faz parte; `403 sem_permissao`
+        para membro da casa que não a administra; `409 convite_ja_aceito`; `409 convite_expirado`.
+
+        **Repetir o cancelamento responde `404`.** Depois de uma resposta perdida, a tela relê a lista.
+      x-requisitos: [RF21, US24]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [convite_id]
+              properties:
+                convite_id:
+                  $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Convite cancelado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [convite_id, cancelado]
+                properties:
+                  convite_id:
+                    $ref: '#/components/schemas/Uuid'
+                  cancelado:
+                    type: boolean
+                    enum: [true]
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          description: |
+            `convite_ja_aceito`: a pessoa já entrou na equipe (para tirá-la, `remover_membro`). `convite_expirado`: o prazo de
+            7 dias passou e o convite já não vale.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                convite_ja_aceito:
+                  value:
+                    code: convite_ja_aceito
+                    message: convite_ja_aceito
+                    details: null
+                    hint: null
+                convite_expirado:
+                  value:
+                    code: convite_expirado
+                    message: convite_expirado
+                    details: null
+                    hint: null
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
   /rpc/membros_do_estabelecimento:
     get:
       tags: [Estabelecimento]
@@ -4100,6 +4470,107 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Funcao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+
+  /rpc/valores_para_comparar:
+    get:
+      tags: [Catálogo]
+      operationId: valoresParaComparar
+      summary: Tabela da convenção coletiva, para comparar ao publicar a vaga
+      description: |
+        O texto de apoio que a casa vê embaixo do campo de valor ao publicar uma vaga (0.2.142): os valores da convenção coletiva para
+        a função. A tela está em `design/valor-para-comparar-ao-publicar-a-vaga.md`.
+
+        **Uma leitura por abertura da tela**, com todas as funções da tabela de uma vez. Não há parâmetro: o app não manda a função
+        escolhida nem o valor digitado. Ligue cada linha à função por `funcao_id`.
+
+        A lista só traz o que pode aparecer hoje. Vem **vazia, com `200`**, quando o recurso `valor_sugerido` está desligado no servidor
+        ou quando a tabela venceu. Função sem linha não tem o que mostrar. Diferente dos outros recursos (RN46), desligado aqui não é
+        `403`: é só um texto de apoio, e a casa publica do mesmo jeito.
+
+        **É só leitura.** O valor da vaga continua livre. Nenhuma operação preenche, recusa, ordena, avisa ou registra nada por causa
+        desta tabela, e o servidor não guarda nem calcula quem ficou perto, acima ou abaixo dela.
+      responses:
+        '200':
+          description: As funções da tabela em vigor, em ordem de título. Vazia quando não há o que mostrar. No exemplo, os `funcao_id` são inventados; o resto é o da convenção.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ValorParaComparar'
+              example:
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000001
+                  titulo: "Para comparar: auxiliar de bar em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000002
+                  titulo: "Para comparar: auxiliar de cozinha em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000003
+                  titulo: "Para comparar: bartender em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000004
+                  titulo: "Para comparar: chapeiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000005
+                  titulo: "Para comparar: churrasqueiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 22000
+                  valor_fora_centavos: 30500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000006
+                  titulo: "Para comparar: copeiro em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 14600
+                  valor_fora_centavos: 20200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000007
+                  titulo: "Para comparar: cozinheiro de festa em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 22000
+                  valor_fora_centavos: 30500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000008
+                  titulo: "Para comparar: garçom em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000009
+                  titulo: "Para comparar: garçonete em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 17800
+                  valor_fora_centavos: 25200
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
+                - funcao_id: 7b0f3c52-2f5e-4a57-9a35-000000000010
+                  titulo: "Para comparar: maître em serviço de bufê no DF"
+                  valor_no_estabelecimento_centavos: 26500
+                  valor_fora_centavos: 37500
+                  horas_limite: 7
+                  fonte_url: https://sindhobar.com.br/wp-content/uploads/2026/06/CCT-2026-2028.pdf
+                  valido_ate: "2027-04-30"
         '401':
           $ref: '#/components/responses/NaoAutenticado'
 
@@ -4499,13 +4970,24 @@ paths:
         confirmados são avisados (`cancelamento`, com `reaberta = false`). Cancelamento pelo
         contratante não gera falta para ninguém.
 
+        **Quando a vaga não se cancela (0.2.137):** com a presença confirmada ou a saída registrada em qualquer
+        turno dela, `409 posicao_nao_cancelavel` com `details: presenca_confirmada`. A casa ainda pode cancelar, um a
+        um, quem não teve a presença confirmada (`cancelar_posicao`), mas antes do início cada lugar cancelado assim
+        **reabre** e volta a ser oferecido. Depois de `inicio_em`, `409 vaga_encerrada`: quem não veio segue por
+        `reabrir_por_atraso`, que também reabre o lugar. Nos dois casos nada muda e ninguém é avisado.
+
+        **Para o lugar não reabrir (0.2.138):** a casa usa `parar_de_procurar` antes. Ela fecha os lugares vazios, inclusive
+        o reaberto por atraso, e depois disso quem for cancelado um a um não deixa lugar aberto.
+
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo contratante
         autor do cancelamento original devolve `200` com o objeto da vaga já cancelada, sem reprocessar
-        cancelamentos nem disparar notificações repetidas. Continua sendo `409 vaga_encerrada` se a
-        vaga já começou, ou se foi cancelada por outro autor (outro membro da casa ou moderação).
+        cancelamentos nem disparar notificações repetidas, mesmo depois do início. É `409 vaga_encerrada` se a
+        vaga foi cancelada por outro autor (outro membro da casa ou moderação).
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
-        diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`. Vaga que não
+        diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`. **Contato (0.2.146):**
+        telefone, e-mail, link, `@` e chave Pix no motivo recebem o mesmo `422 campo_invalido`; o reenvio
+        de um cancelamento que já aconteceu continua respondendo `200`. Vaga que não
         existe, ou de outra casa, é `404 nao_encontrado`. É do contratante: conta de profissional
         recebe `422 perfil_incompativel` (RN25).
       x-requisitos: [RF14, RN12]
@@ -4548,6 +5030,64 @@ paths:
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
+  /rpc/parar_de_procurar:
+    post:
+      tags: [Vagas]
+      operationId: pararDeProcurar
+      summary: Parar de procurar gente para a vaga
+      description: |
+        A casa desiste de preencher o que falta (0.2.138). Fecham-se só os lugares vazios, com as candidaturas pendentes
+        (aviso `selecao_encerrada`) e as chamadas abertas (aviso `chamada_cancelada`). Vale antes e depois do início, até o
+        fim do turno.
+
+        Quem já aceitou não muda e não recebe aviso: segue no turno e, se não vier, vale `reabrir_por_atraso`, com a falta
+        de sempre. Com alguém confirmado, a vaga fica `preenchida`; sem ninguém, `encerrada`.
+
+        Depois disso **nenhum lugar reabre**, saia quem sair: nem em `cancelar_posicao`, nem em `reabrir_por_atraso`, nem na
+        exclusão ou na suspensão da conta de quem trabalha. A vaga sai de `vagas_abertas` na mesma hora. Se a
+        última pessoa sair antes do início, a vaga vira `encerrada`. A vaga de seleção deixa de oferecer `republicar_posicoes_restantes` (`sem_posicoes_restantes`).
+
+        Idempotente: repetir, por qualquer pessoa da casa, devolve `200` com o estado de agora e a hora da primeira vez, sem
+        avisar de novo. Vaga cancelada, encerrada ou que já terminou, sem a busca encerrada antes, é `409 vaga_encerrada`.
+        Vaga que não existe, ou de outra casa, é `404 nao_encontrado`. Conta de profissional recebe `422 perfil_incompativel`.
+      x-requisitos: [RF14]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vaga_id]
+              properties:
+                vaga_id:
+                  $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: A vaga não procura mais ninguém.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vaga_id, estado, busca_encerrada_em]
+                properties:
+                  vaga_id:
+                    $ref: '#/components/schemas/Uuid'
+                  estado:
+                    $ref: '#/components/schemas/EstadoVaga'
+                  busca_encerrada_em:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
   /rpc/vagas_abertas:
     get:
       tags: [Vagas]
@@ -4559,7 +5099,8 @@ paths:
 
         Todas as vagas abertas, ordenadas pela distância até o ponto informado (ou até o ponto base do
         profissional, se nenhum for enviado). A distância aqui **ordena**, não filtra: o limite de
-        15 km vale só para a notificação (B07). Vagas de estabelecimentos com bloqueio entre as partes
+        15 km vale só para a notificação (B07). Para a casa sem CNPJ, a ordem, o filtro
+        `distancia_max_km` e o limite da notificação contam do centro da região administrativa (0.2.131). Vagas de estabelecimentos com bloqueio entre as partes
         não aparecem (RF26), nem a vaga ocultada pela moderação da Equipe Frila (diretriz 1.2, 0.2.23).
         A ordem não pode ser comprada (RN06).
 
@@ -4613,10 +5154,12 @@ paths:
             maximum: 100
             default: 30
         - name: deslocamento
+          description: Acima de 10.000 (0.2.134), `422 campo_invalido`, `details` com `deslocamento`.
           in: query
           schema:
             type: integer
             minimum: 0
+            maximum: 10000
             default: 0
       responses:
         '200':
@@ -4645,6 +5188,9 @@ paths:
         profissional com turno confirmado nela. Antes do aceite, o profissional chamado lê o
         trabalho só por `detalhe_chamada`, sem endereço (RN28, RN36).
 
+        **Antes da confirmação (0.2.131):** quem recebe no local vem só para o profissional com o turno
+        confirmado; o endereço e o ponto também, quando a casa não tem CNPJ. Veja `endereco_liberado`.
+
         Tudo o que o profissional vê antes de se candidatar (UC03, passo 2). Sem documento do
         estabelecimento e sem contato de ninguém: o Frila não troca contato entre as partes, antes ou
         depois da confirmação (0.2.122).
@@ -4656,12 +5202,21 @@ paths:
         ocupa posição ou tem candidatura na vaga ocultada recebe `200` com `oculta: true`, o mesmo
         que já vê em `minhas_candidaturas` ou `meus_turnos`.
 
+        **Turno confirmado e bloqueio (0.2.133):** com `recursos.aceite_do_bloqueio` ligado (0.2.156), o bloqueio não esconde a
+        vaga do profissional que já tem o turno confirmado nela: ele a abre como antes, até 60 minutos depois do fim (o limite de
+        `fazer_checkout`) ou até o turno ser cancelado. Desligado ou ausente, o bloqueio vale também para essa vaga:
+        `404 nao_encontrado`.
+
         **Depois do início**, o detalhe continua respondendo `200`, com o `estado` real (o início
         não muda o estado da vaga: a `publicada` segue `publicada` até o fim). `posicoes_abertas` conta só as posições reabertas por atraso
         (`reabrir_por_atraso`) ainda antes de `fim_em - 1 h` (decisão 8zLfn0mt, item 5); fora
-        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário: o toque numa notificação
-        antiga abre a vaga. A tela mostra o botão de candidatura só com `estado = publicada` e
+        desse prazo, ou sem reabertura, é `0`. Não há `404` por horário. A tela mostra o botão de candidatura só com `estado = publicada` e
         `posicoes_abertas > 0`, nunca pelo relógio do aparelho.
+
+        **Vaga que acabou (0.2.135):** com `estado` `encerrada` ou `cancelada`, a vaga responde `200` só ao
+        profissional que se candidatou a ela, em qualquer estado da candidatura, ou que ocupa ou ocupou posição
+        nela. Aos outros, `404 nao_encontrado`: o toque numa notificação antiga mostra que a vaga não está mais
+        disponível.
       x-requisitos: [RF04, RF16, RN02, UC03]
       parameters:
         - name: vaga_id
@@ -4926,6 +5481,9 @@ paths:
         É do contratante: conta de profissional recebe `422 perfil_incompativel` (RN25). `vaga_id`
         nulo responde `422 campo_obrigatorio`, com `details: vaga_id` (declarados na 0.2.32).
         Candidatos com bloqueio mútuo com o estabelecimento não aparecem na listagem (RF26, RN10, frila-backend#184).
+
+        A candidatura que não pode mais ser escolhida não aparece nem conta em `candidatos_pendentes` (`painel_estabelecimento`), e
+        continua pendente. Turno no mesmo horário não tira da lista: a escolha responde `422 inelegivel` com `turno_sobreposto`.
       x-requisitos: [RF09, RF16, RF26, RN08, RN10, RN25, UC04]
       parameters:
         - name: vaga_id
@@ -4960,7 +5518,7 @@ paths:
         Confirma o candidato numa posição aberta da vaga, com a mesma escrita condicional do modo
         urgência (RN19). Respostas: `200` com o turno (`contato` vem `null`, 0.2.122); `409
         posicao_ja_preenchida` se todas as posições já foram ocupadas; `409 candidatura_indisponivel`
-        se o candidato retirou ou a candidatura expirou; `422 inelegivel` com `turno_sobreposto` se ele
+        se o candidato retirou, a candidatura expirou ou ela não pode mais ser escolhida; `422 inelegivel` com `turno_sobreposto` se ele
         foi confirmado em outro turno que se cruza com este (RN21); `422 vaga_oculta` se a vaga foi
         ocultada pela moderação da Equipe Frila — a candidatura segue pendente, e a escolha volta a
         valer se a Equipe reexibir a vaga (0.2.23).
@@ -5670,6 +6228,9 @@ paths:
         `422 campo_obrigatorio` (`nenhum_campo`); data no passado, `422 campo_invalido`
         (`pausado_ate`). Conta de contratante, `422 perfil_incompativel` (RN25).
 
+        0.2.154. Na hora de gravar, uma pausa guardada cujo dia já passou vale como sem pausa, e "até hoje" vale pelo dia de Brasília
+        (America/Sao_Paulo).
+
         **"Aceito chamadas diretas" (0.2.88, CD-P10 a CD-P12, RN40):** `aceita_chamadas: true` põe o
         profissional na busca e o deixa receber chamadas de qualquer contratante; o padrão é `false`.
         Ligar exige `versao_texto_busca`, a versão do texto da tela (0.2.102: `busca-1` é "Aceito
@@ -5917,7 +6478,11 @@ paths:
         início até o fim previsto do turno) é recusado com `422 fora_da_janela` (RN22). Além da conferência
         da janela pelo instante informado pelo aparelho (`registrado_em`), o servidor recusa com `422 fora_da_janela`
         qualquer toque que ele receber após o término previsto do turno (`fim_em`), sem tolerância
-        (tolerância zero, 0.2.80), inclusive toques guardados offline e sincronizados após o fim. A conta de
+        (tolerância zero, 0.2.80), inclusive toques guardados offline e sincronizados após o fim. A exceção é
+        o reenvio da chegada já gravada (o mesmo turno e o mesmo `registrado_em`), em posição não cancelada: responde `200` com o
+        registro, sem gravar nada. Já com a chegada verificada, ou gravada quando o check-in por código não vale para o
+        estabelecimento, qualquer reenvio responde `200` com o registro, com qualquer `registrado_em`, mesmo depois do limite ou em
+        posição cancelada, sem gravar nada. A conta de
         demonstração/revisão da App Store (`usuario.demonstracao`) atravessa a janela de turno sem recusa
         de `fora_da_janela` para permitir inspeção assíncrona da diretriz 2.1, mas mantém a trava de
         `registro_no_futuro`.
@@ -5927,7 +6492,9 @@ paths:
         para todos os estabelecimentos, 0.2.78), o toque nunca verifica sozinho pelo GPS: o check-in fica `manual`,
         a presença fica `pendente`, a resposta traz `codigo_exigido: true`, e `codigo_disponivel: true`
         se a chegada ocorreu a até 50 m (raio provisório de proximidade) recebida nos últimos 900 s
-        (15 minutos provisórios) pelo relógio do servidor. Isso vale com ou sem `sinais`, incluindo
+        (15 minutos provisórios) pelo relógio do servidor. Uma chegada que ainda vale só é trocada por outra
+        dentro do raio, que renova o prazo; um toque longe ou sem posição não a apaga, e a resposta traz a
+        chegada mantida (0.2.130). Isso vale com ou sem `sinais`, incluindo
         apps legados 1.0, 1.1 e Android. A casa recebe o aviso
         `checkin_manual_pendente` e atesta a presença pelo código (`gerar_codigo_checkin` e
         `validar_codigo_checkin`) ou por confirmação manual (`confirmar_checkin_manual`). Com a chave
@@ -6030,8 +6597,9 @@ paths:
         `403 sem_permissao`, como em `confirmar_checkin_manual`. Chave `checkin_por_codigo`
         desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem tocar em
         dado. Conta excluída (token de conta já anonimizada, RF25): `401 nao_autenticado`. Conta
-        suspensa: `403 sem_permissao` (`conta_suspensa`). Turno que não existe, ou com bloqueio
-        entre as partes: `404 nao_encontrado`. Sem check-in, com chegada a mais de 50 m (raio
+        suspensa: `403 sem_permissao` (`conta_suspensa`). Turno que não existe:
+        `404 nao_encontrado`. Com `recursos.aceite_do_bloqueio` ligado (0.2.156), o bloqueio entre as partes não impede o código
+        do turno já confirmado (0.2.133); desligado ou ausente, o bloqueio responde `404 nao_encontrado`. Sem check-in, com chegada a mais de 50 m (raio
         provisório de proximidade) ou toque recebido há mais de 900 s (15 minutos provisórios) pelo
         relógio do servidor: `409 checkin_pendente`. Presença já verificada: `409 checkin_ja_confirmado`. Caminho do código encerrado no turno
         (2 bloqueios): `409 codigo_bloqueado` (`encerrado`), e vale a confirmação manual. Fora da
@@ -6111,8 +6679,9 @@ paths:
         `409 checkin_ja_confirmado`, como toda leitura que chega com a presença já verificada por
         qualquer caminho; o app trata como presença verificada e relê o turno. Sem check-in:
         `409 checkin_pendente`. Fora da janela do check-in: `422 fora_da_janela`. Turno que não
-        existe, que não é de quem chama ou com bloqueio entre as partes: `404 nao_encontrado`. Chave
-        desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
+        existe ou que não é de quem chama: `404 nao_encontrado`. Com `recursos.aceite_do_bloqueio` ligado (0.2.156),
+        o bloqueio entre as partes não impede a leitura no turno já confirmado (0.2.133); desligado ou ausente, o bloqueio responde
+        `404 nao_encontrado`. Chave desligada (global, 0.2.78): `403 sem_permissao` (`recurso_desligado`), sem
         tocar em dado nem no contador. Conta excluída (token de conta já anonimizada, RF25):
         `401 nao_autenticado`. Conta suspensa: `403 sem_permissao` (`conta_suspensa`). Conta de
         contratante: `422 perfil_incompativel` (RN25). `codigo` fora do formato de 6 dígitos é
@@ -6180,13 +6749,15 @@ paths:
         Check-out de um turno que ainda não teve check-in registrado é recusado com `409 checkin_pendente`
         (indica o passo que falta para a tela direcionar a pessoa). Toque com `registrado_em` adiantado
         em mais de 2 minutos em relação ao relógio do servidor recusa `422 registro_no_futuro`, e fora da
-        janela permitida do turno recusa `422 fora_da_janela` (RN22). A janela do check-out vai de
-        **60 minutos antes do início previsto até 60 minutos depois do fim previsto** (`fim_em`),
-        conferida pelo `registrado_em` (0.2.81). Além da conferência da janela pelo instante informado pelo
+        janela permitida do turno recusa `422 fora_da_janela` (RN22). A janela do check-out vai do
+        **início previsto até 60 minutos depois do fim previsto** (`fim_em`), conferida pelo
+        `registrado_em`. Antes do início, a recusa traz `details: antes_do_inicio` (0.2.130): a saída não se
+        desfaz, então a tela só mostra "Encerrar o turno" depois do início, e pede confirmação no toque. Além da conferência da janela pelo instante informado pelo
         aparelho (`registrado_em`), o servidor recusa com `422 fora_da_janela` qualquer check-out que ele
         **receber** após `fim_em + 60 min`, sem tolerância (tolerância zero, 0.2.83; mesmo desenho da 0.2.80 no
-        check-in), inclusive toques guardados offline e sincronizados após o limite. Reenvios após o limite em
-        turno já com check-out também são recusados com `422 fora_da_janela`, mantendo o check-out anterior intacto.
+        check-in), inclusive toques guardados offline e sincronizados após o limite. O reenvio do check-out já gravado
+        (o mesmo turno e o mesmo `registrado_em`), em posição não cancelada, responde `200` com o registro mesmo depois do limite,
+        sem gravar nada. Com outro `registrado_em` depois do limite, `422 fora_da_janela`.
         Para a tela, "Fazer check-out" só faz sentido até `fim_em + 60 min`; depois disso o servidor recusa. A conta
         de demonstração/revisão da App Store (`usuario.demonstracao`) é isenta da janela de turno (atravessa sem
         recusa de `fora_da_janela`), mantendo a trava de `registro_no_futuro`.
@@ -6238,13 +6809,25 @@ paths:
         `inicio_em − 15 min` ou depois, desistência até `confirmado_em + 10 min` (inclusive)
         encerra sem falta; depois da carência volta a valer a regra normal. A casa não ganha falta. Nenhum cancelamento suspende ninguém (RN13).
 
+        **Motivo (0.2.146):** com menos de 3 caracteres é `422 campo_obrigatorio`; recusado pelo filtro da
+        diretriz 1.2, ou com telefone, e-mail, link, `@` ou chave Pix, é `422 campo_invalido`, os dois com
+        `details: motivo`. Nada fica cancelado, e a pessoa troca o texto e cancela.
+
         Reenvio idempotente (0.2.35): repetir a chamada após queda de rede pelo mesmo autor do
         cancelamento (o próprio profissional, ou o mesmo membro da casa) devolve `200` com o
         objeto `ResultadoCancelamento`, sem duplicar penalidade na taxa de comparecimento, ocorrências,
         notificações ou abertura de posições substitutas. Continua sendo `409 posicao_nao_cancelavel`
         se a posição está aberta sem confirmação, se já foi cumprida, ou se foi cancelada pela outra
-        parte. O que decide é o estado da posição, e não o relógio: depois de `inicio_em`, a posição
-        `confirmada` ainda pode ser cancelada, sem posição nova e sem despacho novo (0.2.48).
+        parte. O relógio não decide: depois de `inicio_em`, a posição `confirmada` ainda pode ser
+        cancelada, sem posição nova e sem despacho novo (0.2.48), se ninguém confirmou a presença.
+
+        **Presença confirmada (0.2.136):** com o turno `verificado`, ou com a saída registrada, a
+        resposta é `409 posicao_nao_cancelavel` com `details: presenca_confirmada`, para qualquer das
+        partes, antes ou depois do início. Quem foi não recebe falta, e o turno termina `cumprida`. A
+        tela não mostra "Cancelar" nesse caso; se o `409` chegar, ela relê o turno. A chegada com
+        `verificacao = pendente` e sem saída ainda pode ser cancelada, com a regra de falta de sempre.
+        `cancelar_vaga` recusa no mesmo caso (0.2.137). A exclusão e a suspensão da conta não mudam: cancelam
+        também o turno futuro com presença confirmada.
 
         Motivo com menos de 3 caracteres é `422 campo_obrigatorio`, e motivo que o filtro da
         diretriz 1.2 recusa é `422 campo_invalido`, os dois com `details: motivo`: a tela pede para
@@ -6296,6 +6879,9 @@ paths:
         Após `greatest(inicio_em, confirmado_em) + 15 min`, sem check-in, o contratante decide esperar ou
         reabrir (D06). Reabrir abre uma nova posição, que é notificada de novo. **Regra 4 (0.2.107):** confirmado em
         `inicio_em − 15 min` ou depois encerra sem falta; confirmado antes mantém a falta normal. Antes dos 15 minutos: `422 reabertura_antes_da_tolerancia`. Com check-in já feito: `409`.
+
+        **Busca encerrada (0.2.138):** depois de `parar_de_procurar`, a falta é marcada do mesmo jeito, mas o lugar
+        não reabre: `reaberta: false` e `nova_posicao_id: null`.
       x-requisitos: [RF13, RF14, RN12, UC05, UC08]
       requestBody:
         required: true
@@ -6482,6 +7068,25 @@ paths:
         (`campo_invalido`, com o campo em `details`: `alvo_tipo` fora do enum, `alvo_id` não UUID,
         `motivo` fora do enum `MotivoDenuncia`, `relato` com menos de 10 caracteres, `chave` não UUID,
         `midia_id` que não seja foto de perfil do alvo, ou `chamada_id` inexistente ou de terceiros).
+
+        **Imagem íntima e violência contra a mulher (0.2.139).** Com `motivo` `conteudo_intimo` ou `violencia_mulher`:
+        - `conteudo` é obrigatório. O servidor tira do ar, na mesma transação, o que ele indica, e responde
+          `conteudo_oculto: true`. Vaga, chamada e turno continuam valendo; some só o texto ou a foto.
+        - `conteudo_oculto: false` quer dizer que nada saiu do ar sozinho: a equipe foi avisada e responde até `decidir_ate`.
+        - `papel` é obrigatório em `conteudo_intimo`, e `representacao`, quando `papel` é `representante`.
+        - Em `violencia_mulher`, `papel` é opcional (0.2.141). A tela pergunta "Este conteúdo é sobre você?": "Sim" envia `vitima`;
+          "Represento a pessoa", `representante`, com `representacao`; "Não", `outra_pessoa`. Sem resposta, não envie o campo.
+        - Conteúdo que a equipe já analisou e manteve só sai do ar de novo com fato novo. Sem ele, `conteudo_oculto` é `false`, e uma
+          pessoa da equipe lê a denúncia.
+        - Em `texto_vaga`, `vaga_id` é obrigatório; em `recado_chamada`, `chamada_id`; em `motivo_cancelamento`, `turno_id`.
+          Em `foto_perfil`, sem `midia_id`, vale a foto que está no ar no perfil do alvo.
+        - Mais recusas: `campo_obrigatorio` com `conteudo`, `vaga_id`, `chamada_id`, `turno_id`, `papel` ou `representacao` em
+          `details`; `campo_invalido` com `conteudo` (fora da lista, ou que o alvo não tem), `vaga_id` (não é da casa
+          denunciada), `papel` ou `representacao`.
+        - `parece_menor` (0.2.141) é opcional e não muda a resposta. Com `sim`, a tela mostra o texto próprio, com `conteudo_oculto`
+          dizendo se o conteúdo já saiu do ar. Fora da lista: `campo_invalido` com `details: parece_menor`.
+        - A pergunta de `parece_menor` vale também para foto de perfil em qualquer motivo (0.2.143). Nos motivos comuns a resposta não traz
+          `conteudo_oculto`: com `sim`, a tela diz "A equipe já foi avisada."
       x-requisitos: [RF26, RN13, RN15, UC17, CD-S13]
       requestBody:
         required: true
@@ -6528,6 +7133,21 @@ paths:
                   oneOf:
                     - $ref: '#/components/schemas/Uuid'
                     - type: 'null'
+                conteudo:
+                  description: 0.2.139. O que se denuncia. Obrigatório em `conteudo_intimo` e `violencia_mulher`; opcional nos outros.
+                  $ref: '#/components/schemas/ConteudoDenunciado'
+                vaga_id:
+                  description: 0.2.139. A vaga a partir da qual se denuncia; tem de ser da casa denunciada. Vale sozinha, sem `conteudo` (0.2.149).
+                  $ref: '#/components/schemas/Uuid'
+                papel:
+                  description: 0.2.139. Quem avisa. Obrigatório em `conteudo_intimo`; opcional em `violencia_mulher`, e a tela pergunta (0.2.141).
+                  $ref: '#/components/schemas/PapelDeQuemAvisa'
+                representacao:
+                  description: 0.2.139. Só com `papel` `representante`, e aí obrigatório.
+                  $ref: '#/components/schemas/RepresentacaoDeQuemAvisa'
+                parece_menor:
+                  description: 0.2.141. Opcional. O app pergunta em `conteudo_intimo` e `violencia_mulher` e, em qualquer motivo, quando a denúncia for de foto (0.2.143).
+                  $ref: '#/components/schemas/PareceMenor'
       responses:
         '200':
           description: Denúncia registrada.
@@ -6541,6 +7161,182 @@ paths:
           $ref: '#/components/responses/ContaSuspensa'
         '404':
           $ref: '#/components/responses/NaoEncontrado'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/notificar_conteudo:
+    post:
+      tags: [Confiança e direitos]
+      operationId: notificarConteudo
+      summary: Avisar de imagem íntima ou violência contra a mulher, sem ter conta
+      description: |
+        0.2.139. A página pública `frilabr.com/app/denunciar-imagem-intima`. **Dispensa o token do usuário:** a chave
+        publicável basta. Quem está com a sessão aberta usa `denunciar`.
+
+        O servidor procura o conteúdo pelo `link` da vaga ou pelo nome do perfil, como ele aparece no Frila. Achou um só:
+        esconde na hora, como em `denunciar`. Não achou, ou achou mais de um: a equipe é avisada, e a pessoa recebe por
+        e-mail o pedido do dado que falta.
+
+        **A resposta é sempre a mesma,** ache ou não: não diz se o perfil existe. O que aconteceu vai por e-mail, com o link
+        de `acompanhar_denuncia`.
+
+        Recusas: `campo_obrigatorio` (`nome`, `email`, `papel`, `representacao`, `motivo`, `conteudo`, `relato`, `chave`, ou
+        `perfil_nome` quando não há `link`) e `campo_invalido` com o campo em `details`. `motivo` aceita só `conteudo_intimo` e
+        `violencia_mulher`.
+      x-requisitos: [RF26, RN13, RN15]
+      security:
+        - chaveDoProjeto: []
+        - chaveDoProjeto: []
+          tokenDoUsuario: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nome, email, papel, motivo, conteudo, relato, chave]
+              properties:
+                nome:
+                  description: Quem avisa. Não aparece para quem publicou.
+                  type: string
+                  minLength: 2
+                  maxLength: 120
+                email:
+                  type: string
+                  format: email
+                papel:
+                  $ref: '#/components/schemas/PapelDeQuemAvisa'
+                representacao:
+                  $ref: '#/components/schemas/RepresentacaoDeQuemAvisa'
+                parece_menor:
+                  description: 0.2.141. Opcional.
+                  $ref: '#/components/schemas/PareceMenor'
+                motivo:
+                  $ref: '#/components/schemas/MotivoDenuncia'
+                conteudo:
+                  $ref: '#/components/schemas/ConteudoDenunciado'
+                perfil_tipo:
+                  $ref: '#/components/schemas/TipoDeAlvo'
+                perfil_nome:
+                  description: O nome da pessoa ou do estabelecimento, como aparece no Frila.
+                  type: string
+                  maxLength: 120
+                regiao:
+                  description: A região administrativa, para separar perfis de mesmo nome.
+                  type: string
+                  maxLength: 60
+                link:
+                  description: O endereço da vaga no Frila, se a pessoa tiver.
+                  type: string
+                  maxLength: 300
+                relato:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+      responses:
+        '200':
+          description: Aviso registrado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [protocolo, criada_em]
+                properties:
+                  protocolo:
+                    $ref: '#/components/schemas/Uuid'
+                  criada_em:
+                    $ref: '#/components/schemas/Instante'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/acompanhar_denuncia:
+    post:
+      tags: [Confiança e direitos]
+      operationId: acompanharDenuncia
+      summary: Ver em que pé está uma denúncia
+      description: |
+        0.2.139. Para quem denunciou e para quem publicou o conteúdo. Com sessão, basta o `protocolo` da própria denúncia. Sem
+        sessão, vale a `chave_acesso` do link que foi no e-mail; cada lado tem a sua.
+
+        Quem publicou lê só o conteúdo, a regra e a decisão: a resposta dele não diz que houve denúncia, nem quem a fez, nem o
+        motivo escolhido. Protocolo que não existe, de outra pessoa ou com a chave errada recebe o mesmo `404 nao_encontrado`.
+      x-requisitos: [RF26, RN13, RN15]
+      security:
+        - chaveDoProjeto: []
+        - chaveDoProjeto: []
+          tokenDoUsuario: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [protocolo]
+              properties:
+                protocolo:
+                  $ref: '#/components/schemas/Uuid'
+                chave_acesso:
+                  type: string
+      responses:
+        '200':
+          description: A situação de agora.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacaoDaDenuncia'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/contestar_decisao:
+    post:
+      tags: [Confiança e direitos]
+      operationId: contestarDecisao
+      summary: Contestar a decisão sobre um conteúdo denunciado
+      description: |
+        0.2.139. Para os dois lados, com a mesma identificação de `acompanhar_denuncia`: quem publicou contesta o conteúdo
+        escondido ou retirado, e quem denunciou contesta o que ficou no ar. Uma contestação por lado; o prazo são 5 dias úteis
+        depois da decisão. Nos motivos `conteudo_intimo` e `violencia_mulher`, a equipe responde em até 24 horas.
+
+        Repetir com a mesma `chave` devolve a mesma resposta. Recusas: `404 nao_encontrado`; `409 contestacao_ja_aberta`;
+        `422 campo_obrigatorio` ou `campo_invalido` com `relato` ou `chave`; `422 fora_da_janela` com `details: contestacao`, vencido o prazo.
+      x-requisitos: [RF24, RF26, RN13]
+      security:
+        - chaveDoProjeto: []
+        - chaveDoProjeto: []
+          tokenDoUsuario: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [protocolo, relato, chave]
+              properties:
+                protocolo:
+                  $ref: '#/components/schemas/Uuid'
+                chave_acesso:
+                  type: string
+                relato:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+      responses:
+        '200':
+          description: Contestação registrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacaoDaDenuncia'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
@@ -6621,6 +7417,18 @@ paths:
         voltam a se cruzar em notificação, lista ou candidatura. Quando uma delas é membro de
         estabelecimento, vale para as vagas do estabelecimento inteiro. Idempotente.
 
+        **Turno já confirmado:** o bloqueio não o cancela, e o perfil da outra parte continua escondido. **Com
+        `recursos.aceite_do_bloqueio` ligado** (0.2.156), o turno segue até o fim, com o código de chegada e a avaliação, e quem
+        não o quer mais cancela por `/rpc/cancelar_posicao`, com as regras de sempre (0.2.133). **Desligado ou ausente,** vale o
+        comportamento anterior à 0.2.133: por causa do bloqueio, `gerar_codigo_checkin`, `validar_codigo_checkin` e
+        `detalhe_vaga` respondem `404 nao_encontrado`; chegada, saída, confirmação à mão, avaliação e cancelamento continuam.
+
+        **Aceite da regra (0.2.156):** com `recursos.aceite_do_bloqueio` ligado, a tela mostra a frase da regra acima do botão e
+        manda `regra_do_bloqueio`. O servidor guarda conta, versão e hora, à parte do aceite dos Termos (não muda
+        `termos_versao`); vale a primeira vez de cada versão. Versão desconhecida é ignorada, e falha no registro não impede o
+        bloqueio. Sem a frase na tela, o app não manda o campo. Só se a chamada com o campo responder `404` com o código
+        `PGRST202` (servidor sem o parâmetro), o app repete uma vez sem ele.
+
         Recusas: campo obrigatório ausente (`campo_obrigatorio`, com o nome do campo em `details`:
         `alvo_tipo` ou `alvo_id`, RF26); valor recusado pela regra (`campo_invalido`, com o campo em
         `details`: `alvo_tipo` fora do enum, `alvo_id` não UUID ou tentativa de bloquear a si mesmo).
@@ -6638,6 +7446,10 @@ paths:
                 alvo_id:
                   description: O `id` do `PerfilPublico` da outra parte, como ele chegou ao app.
                   $ref: '#/components/schemas/Uuid'
+                regra_do_bloqueio:
+                  description: 0.2.156. Versão da frase da regra que a tela mostrou. Ausente quando a tela não a mostrou.
+                  type: string
+                  examples: ['2026-12-27']
       responses:
         '200':
           description: Bloqueio em vigor.
@@ -6973,6 +7785,10 @@ paths:
 
         **Conta suspensa registra normalmente** (`200`): RN15 não exige conta ativa para registrar o
         token do aparelho. Esta operação não responde `403`.
+
+        0.2.153. **Só registra com a sessão do token ainda aberta.** Sessão encerrada (sair, ou sair de todos os dispositivos)
+        ou vencida, e token sem sessão, respondem `401 nao_autenticado`, mesmo com o token de acesso ainda dentro do prazo, e o
+        aparelho não entra na lista de avisos.
 
         A resposta traz o `vinculo_id` deste token com a conta que chama. O mesmo id vem em todo
         push mandado a este aparelho para esta conta, e é por ele que o app sabe que o aviso é de
@@ -7667,6 +8483,10 @@ paths:
         0.2.112. Revoga todos os registros em `privado.dispositivos_confiaveis`, remove todas as
         entradas de `privado.sessoes_verificadas` e encerra todas as sessões ativas no GoTrue
         (`scope=global`).
+
+        0.2.153. Tira também todos os aparelhos da conta da lista de avisos: os avisos novos não vão para nenhum deles até a pessoa
+        entrar de novo nele, quando o app volta a chamar `/rpc/registrar_dispositivo`. Um aviso que já estava sendo enviado ainda
+        pode chegar. `dispositivos_revogados` continua contando só os registros de confiança.
       security:
         - tokenDoUsuario: []
           chaveDoProjeto: []
@@ -7998,6 +8818,1419 @@ paths:
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
+  # ───────────────────────────────────────────── Equipe (0.2.152)
+
+  /equipe/entrada:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeEntrada
+      summary: "Saber o que falta para entrar, e manter a área aberta"
+      description: |
+        A primeira chamada da tela, e também o "Continuar aqui" do aviso de 5 minutos: conta como atividade.
+        `precisa_codigo` é `true` sem código nas últimas 12 horas ou depois de 30 minutos sem chamada.
+      responses:
+        '200':
+          description: "O que falta."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                precisa_de_codigo:
+                  summary: "Primeira entrada"
+                  value:
+                    {
+                      "precisa_codigo": true,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": false,
+                      "termo_versao": "2026-12-26"
+                    }
+                dentro:
+                  summary: "Já entrou"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": true,
+                      "termo_versao": "2026-12-26"
+                    }
+                texto_novo:
+                  summary: "Saiu um texto novo do termo: pede aceite de novo"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": false,
+                      "termo_versao": "2027-01-15"
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/codigo:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipePedirCodigo
+      summary: "Pedir o código de entrada por e-mail"
+      description: |
+        Envia um código de 6 dígitos ao e-mail da conta. A resposta não mostra o e-mail. Só sai com o toque da pessoa. Cada código
+        vale 10 minutos, e o novo substitui o anterior.
+
+        **Os limites são por conta de usuário, nunca por endereço de internet.** Com um código ainda não usado, outro só sai depois de
+        60 segundos: antes disso, a resposta é `200` com o tempo que falta em `reenviar_em_segundos`, e **nada** é enviado. Código já
+        usado, morto por erros ou que não saiu não impõe essa espera. São até 5 códigos por hora, contada do primeiro deles (o que não
+        saiu também conta); o pedido seguinte responde `429 limite_excedido`.
+      responses:
+        '200':
+          description: "Código pedido, ou ainda na espera."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeCodigoPedido'
+              examples:
+                enviado:
+                  summary: "Código a caminho"
+                  value:
+                    {
+                      "reenviar_em_segundos": 60
+                    }
+        '429':
+          description: "Pedidos em excesso."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                limite_excedido:
+                  summary: "Muitos pedidos"
+                  value:
+                    {
+                      "code": "limite_excedido",
+                      "message": "limite_excedido",
+                      "details": null,
+                      "hint": null
+                    }
+        '503':
+          description: "O e-mail não saiu."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                indisponivel:
+                  summary: "Envio indisponível"
+                  value:
+                    {
+                      "code": "indisponivel",
+                      "message": "indisponivel",
+                      "details": null,
+                      "hint": null
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/codigo/confirmar:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeConfirmarCodigo
+      summary: "Entrar com o código"
+      description: |
+        Libera a área para a sessão de quem chama por 12 horas. Cada erro conta, por conta de usuário, nunca por endereço de internet.
+        No 5º erro o código morre (essa chamada ainda responde `422 codigo_invalido`) e, por 1 minuto, confirmar responde
+        `429 limite_excedido`, mesmo com um código novo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [codigo]
+              additionalProperties: false
+              properties:
+                codigo:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+            examples:
+              codigo:
+                value:
+                  {
+                    "codigo": "000000"
+                  }
+      responses:
+        '200':
+          description: "Entrou."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                entrou:
+                  summary: "Falta aceitar o termo"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": false,
+                      "termo_versao": "2026-12-26"
+                    }
+        '422':
+          description: "Código recusado."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                codigo_invalido:
+                  summary: "Errado ou vencido"
+                  value:
+                    {
+                      "code": "codigo_invalido",
+                      "message": "codigo_invalido",
+                      "details": null,
+                      "hint": null
+                    }
+                campo_obrigatorio:
+                  summary: "Sem o código"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "codigo",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Fora do formato"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "codigo",
+                      "hint": null
+                    }
+        '429':
+          description: "Muitas tentativas."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                limite_excedido:
+                  summary: "Espere 1 minuto"
+                  value:
+                    {
+                      "code": "limite_excedido",
+                      "message": "limite_excedido",
+                      "details": null,
+                      "hint": null
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/termo:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeAceitarTermo
+      summary: "Aceitar o termo de sigilo"
+      description: |
+        Aceite por versão: a tela mostra o texto e manda a `termo_versao` que veio em `/equipe/entrada`. Texto novo pede aceite novo, e
+        até lá as outras operações respondem `403 sem_permissao` (`termo_pendente`). Repetir a mesma versão não muda nada. Versão que
+        não é a que vale é `422 campo_invalido` (`termo_versao`): a tela lê a entrada de novo e mostra o texto atual.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termo_versao]
+              additionalProperties: false
+              properties:
+                termo_versao:
+                  type: string
+                  pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+            examples:
+              aceito:
+                value:
+                  {
+                    "termo_versao": "2026-12-26"
+                  }
+      responses:
+        '200':
+          description: "Aceito."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                aceito:
+                  summary: "Termo registrado"
+                  value:
+                    {
+                      "precisa_codigo": false,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": true,
+                      "termo_versao": "2026-12-26"
+                    }
+        '422':
+          description: "Versão ausente ou diferente da que vale."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem a versão"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "termo_versao",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Não é a versão que vale"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "termo_versao",
+                      "hint": null
+                    }
+        '403':
+          description: "Falta o código."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                precisa_codigo:
+                  summary: "Código ausente ou vencido"
+                  value:
+                    {
+                      "code": "sem_permissao",
+                      "message": "sem_permissao",
+                      "details": "precisa_codigo",
+                      "hint": null
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/sair:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeSair
+      summary: "Sair da área"
+      description: |
+        Encerra a entrada desta sessão na área, sem sair da conta. O caso assumido continua com a pessoa até o prazo de volta à fila.
+      responses:
+        '200':
+          description: "Saiu."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeEntrada'
+              examples:
+                saiu:
+                  summary: "Vai pedir código de novo"
+                  value:
+                    {
+                      "precisa_codigo": true,
+                      "reenviar_em_segundos": 0,
+                      "termo_aceito": true,
+                      "termo_versao": "2026-12-26"
+                    }
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/fila:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeFila
+      summary: "Os casos que esperam decisão"
+      description: |
+        Só o que a pessoa pode ver: os casos de que ela é parte ou que passou por conhecer alguém não aparecem. Ordenados por
+        `decidir_ate`, o que vence antes primeiro. Sem relato, nome ou estabelecimento. Os grupos da tela saem dos campos, nesta ordem:
+        "Prazo no fim" (`ultima_hora` sem `com_voce`), "Com você" (`com_voce`), "Sem ninguém" (`assumido_por` nulo) e "Com
+        outra pessoa".
+      responses:
+        '200':
+          description: "A fila."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeFila'
+              examples:
+                com_casos:
+                  summary: "Três casos"
+                  value:
+                    {
+                      "atualizado_em": "2026-12-26T17:30:00Z",
+                      "existe_caso_com_roteiro_proprio": false,
+                      "casos": [
+                        {
+                          "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                          "protocolo_curto": "3E94A1B6",
+                          "motivo": "risco_seguranca",
+                          "tipo": "denuncia",
+                          "decidir_ate": "2026-12-26T18:20:00Z",
+                          "vencido": false,
+                          "prazo_por_lei_horas": null,
+                          "com_voce": false,
+                          "assumido_por": "Davi",
+                          "assumido_em": "2026-12-26T16:20:00Z",
+                          "posso_assumir": true,
+                          "ultima_hora": true,
+                          "decidido_por_mim": false
+                        },
+                        {
+                          "id": "4f0d22b8-1a9c-4c33-8f10-6b7e5d2a9c40",
+                          "protocolo_curto": "4F0D22B8",
+                          "motivo": "discriminacao",
+                          "tipo": "denuncia",
+                          "decidir_ate": "2026-12-27T11:05:00Z",
+                          "vencido": false,
+                          "prazo_por_lei_horas": null,
+                          "com_voce": false,
+                          "assumido_por": null,
+                          "assumido_em": null,
+                          "posso_assumir": true,
+                          "ultima_hora": false,
+                          "decidido_por_mim": false
+                        },
+                        {
+                          "id": "5d09e3c6-2b7f-4a15-9c02-8e4d1f6a3b27",
+                          "protocolo_curto": "5D09E3C6",
+                          "motivo": null,
+                          "tipo": "contestacao",
+                          "decidir_ate": "2026-12-30",
+                          "vencido": false,
+                          "prazo_por_lei_horas": null,
+                          "com_voce": false,
+                          "assumido_por": null,
+                          "assumido_em": null,
+                          "posso_assumir": false,
+                          "ultima_hora": false,
+                          "decidido_por_mim": true
+                        }
+                      ]
+                    }
+                vazia:
+                  summary: "Nenhum caso"
+                  value:
+                    {
+                      "atualizado_em": "2026-12-26T17:30:00Z",
+                      "existe_caso_com_roteiro_proprio": false,
+                      "casos": []
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          $ref: '#/components/responses/RotaInexistente'
+
+  /equipe/caso:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeCaso
+      summary: "Abrir um caso para leitura"
+      description: |
+        A resposta depende de quem está com o caso (`situacao`):
+
+        - `antes_de_assumir`: ninguém, ou outra pessoa. Só os dados da fila, a `versao` e quando o caso volta para a fila (se já tem
+          dono, a hora dele; se não, a de quem assumisse agora). Sem relato nem nome.
+        - `comigo`: tudo o que a parte 1 mostra. Cada resposta destas fica no registro de abertura.
+        - `encerrado`: quem encerrou e quando.
+
+        O cliente que perdeu o caso compara com o que tinha: `assumido_por` diz quem está com ele agora, e a última
+        `volta_para_a_fila_em` que mostrou diz quando ele voltou para a fila. Caso de foto não traz a imagem nesta versão.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+            examples:
+              caso:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1"
+                  }
+      responses:
+        '200':
+          description: "O caso, conforme quem está com ele."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeVisaoDoCaso'
+              examples:
+                livre:
+                  summary: "Antes de assumir"
+                  value:
+                    {
+                      "situacao": "antes_de_assumir",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": false,
+                      "assumido_por": null,
+                      "assumido_em": null,
+                      "posso_assumir": true,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "7",
+                      "volta_para_a_fila_em": "2026-12-26T18:30:00Z"
+                    }
+                com_outra_pessoa:
+                  summary: "Com outra pessoa"
+                  value:
+                    {
+                      "situacao": "antes_de_assumir",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": false,
+                      "assumido_por": "Bruno",
+                      "assumido_em": "2026-12-26T15:10:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                    }
+                comigo_de_turno:
+                  summary: "Comigo, sobre um turno"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "comum",
+                      "relato": "Relato de exemplo: a escada do depósito está quebrada e mandaram subir com caixa pesada.",
+                      "conteudo": {
+                        "de_que_se_trata": null,
+                        "campos": [],
+                        "no_ar": null,
+                        "vaga": null,
+                        "turno": {
+                          "funcao": "Auxiliar de cozinha",
+                          "inicio": "2026-12-24T19:00:00Z",
+                          "fim": "2026-12-25T01:00:00Z"
+                        }
+                      },
+                      "denunciado": {
+                        "nome": "Buffet de Faz de Conta",
+                        "papel": "estabelecimento",
+                        "conta_estado": "ativa",
+                        "publicada_por": "Ivo Encenado"
+                      },
+                      "contestacao": null,
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+                comigo_de_vaga:
+                  summary: "Comigo, sobre o texto de uma vaga"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "4f0d22b8-1a9c-4c33-8f10-6b7e5d2a9c40",
+                      "protocolo_curto": "4F0D22B8",
+                      "motivo": "discriminacao",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "conteudo",
+                      "relato": "Relato de exemplo: a vaga diz que só aceita homem jovem.",
+                      "conteudo": {
+                        "de_que_se_trata": "texto_vaga",
+                        "campos": [
+                          {
+                            "rotulo": "Observações",
+                            "texto": "Texto de exemplo da vaga."
+                          }
+                        ],
+                        "no_ar": true,
+                        "turno": null,
+                        "vaga": {
+                          "funcao": "Garçom",
+                          "inicio": "2026-12-27T21:00:00Z",
+                          "fim": "2026-12-28T03:00:00Z",
+                          "casa": "Bar Exemplo da Esquina",
+                          "estado": "publicada",
+                          "confirmados": 2,
+                          "candidaturas_pendentes": 3
+                        }
+                      },
+                      "denunciado": {
+                        "nome": "Bar Exemplo da Esquina",
+                        "papel": "estabelecimento",
+                        "conta_estado": "ativa",
+                        "publicada_por": "Hugo Simulado"
+                      },
+                      "contestacao": null,
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+                comigo_contestacao:
+                  summary: "Comigo, contestação de suspensão"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "5D09E3C6",
+                      "motivo": null,
+                      "tipo": "contestacao",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "contestacao",
+                      "relato": null,
+                      "conteudo": null,
+                      "denunciado": null,
+                      "contestacao": {
+                        "texto": "Texto de exemplo da contestação.",
+                        "suspensa_em": "2026-12-19T15:00:00Z",
+                        "suspensa_por": "Carla",
+                        "motivo_lido_pela_pessoa": "Agressão verbal durante um turno, contra a seção 8 dos Termos de Uso.",
+                        "houve_cancelamento": true,
+                        "suspensa_ate": null
+                      },
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+                encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "situacao": "encerrado",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "encerrado_por": "Bruno",
+                      "encerrado_por_mim": false,
+                      "encerrado_em": "2026-12-26T17:12:00Z"
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o id"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "id",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Id fora do formato"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "id",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/assumir:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeAssumir
+      summary: "Assumir e abrir o caso"
+      description: |
+        Se duas pessoas tentam ao mesmo tempo, só uma consegue. Na última hora (`decidir_ate` em 1 hora ou menos, ou vencido, sem
+        decisão), também assume o caso que está com outra pessoa, que perde o acesso na hora ("Assumir no lugar de"). O caso volta para
+        a fila no menor entre 4 horas parado e o maior entre 30 minutos parado e `decidir_ate` menos 4 horas; parado é sem ação enviada
+        no caso, e voltar não reinicia o prazo.
+
+        Repetir com a mesma `chave` um pedido que deu certo, depois de ter perdido o caso, responde `409 caso_nao_esta_com_voce` com o
+        caso como a pessoa o vê agora, sem relato nem nome. Se o caso deixou de existir para ela, `404 nao_encontrado`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, versao, chave]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+                versao:
+                  type: string
+                  description: A `versao` que a tela mostrou.
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+            examples:
+              assumir:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "7",
+                    "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                  }
+      responses:
+        '200':
+          description: "O caso é da pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeCasoAberto'
+              examples:
+                assumido:
+                  summary: "Assumido"
+                  value:
+                    {
+                      "situacao": "comigo",
+                      "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                      "protocolo_curto": "3E94A1B6",
+                      "motivo": "risco_seguranca",
+                      "tipo": "denuncia",
+                      "decidir_ate": "2026-12-26T18:20:00Z",
+                      "vencido": false,
+                      "prazo_por_lei_horas": null,
+                      "com_voce": true,
+                      "assumido_por": "Carla",
+                      "assumido_em": "2026-12-26T14:00:00Z",
+                      "posso_assumir": false,
+                      "ultima_hora": false,
+                      "decidido_por_mim": false,
+                      "versao": "8",
+                      "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                      "criada_em": "2026-12-25T18:20:00Z",
+                      "caminho": "comum",
+                      "relato": "Relato de exemplo: a escada do depósito está quebrada e mandaram subir com caixa pesada.",
+                      "conteudo": {
+                        "de_que_se_trata": null,
+                        "campos": [],
+                        "no_ar": null,
+                        "vaga": null,
+                        "turno": {
+                          "funcao": "Auxiliar de cozinha",
+                          "inicio": "2026-12-24T19:00:00Z",
+                          "fim": "2026-12-25T01:00:00Z"
+                        }
+                      },
+                      "denunciado": {
+                        "nome": "Buffet de Faz de Conta",
+                        "papel": "estabelecimento",
+                        "conta_estado": "ativa",
+                        "publicada_por": "Ivo Encenado"
+                      },
+                      "contestacao": null,
+                      "tem_foto": false,
+                      "falta_parada": false,
+                      "houve_medida": false,
+                      "feito_por_mim": [
+                        {
+                          "em": "2026-12-26T14:00:00Z",
+                          "acao": "assumir",
+                          "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                        }
+                      ]
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Repetição depois de ter perdido o caso"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_ja_assumido:
+                  summary: "Outra pessoa foi mais rápida"
+                  value:
+                    {
+                      "code": "caso_ja_assumido",
+                      "message": "caso_ja_assumido",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": null,
+                        "assumido_em": null,
+                        "posso_assumir": true,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "7",
+                        "volta_para_a_fila_em": "2026-12-26T18:30:00Z"
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+                suspensao_decidida_por_voce:
+                  summary: "Quem suspendeu não decide a contestação"
+                  value:
+                    {
+                      "code": "suspensao_decidida_por_voce",
+                      "message": "suspensao_decidida_por_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": null,
+                        "tipo": "contestacao",
+                        "decidir_ate": "2026-12-30",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": null,
+                        "assumido_em": null,
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": true,
+                        "versao": "2",
+                        "volta_para_a_fila_em": "2026-12-26T20:00:00Z"
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Falta um campo"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "chave",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Campo fora do formato"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "id",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/passar:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipePassar
+      summary: "Passar o caso"
+      description: |
+        Só quem está com o caso. Ele volta para a fila e a equipe é avisada; o que já foi feito continua valendo. Com
+        `por_que: conheco`, o caso deixa de existir para a pessoa. `texto` é obrigatório com `outro` e só a equipe lê.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, versao, chave, por_que]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+                versao:
+                  type: string
+                  description: A `versao` que a tela mostrou.
+                chave:
+                  $ref: '#/components/schemas/ChaveDeIdempotencia'
+
+                por_que:
+                  type: string
+                  enum: [conheco, sem_tempo, outro]
+                texto:
+                  type: [string, 'null']
+                  maxLength: 500
+            examples:
+              conhece_alguem:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11",
+                    "por_que": "conheco"
+                  }
+              outro_motivo:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "versao": "8",
+                    "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11",
+                    "por_que": "outro",
+                    "texto": "Texto de exemplo."
+                  }
+      responses:
+        '200':
+          description: "Passado."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeCasoPassado'
+              examples:
+                passado:
+                  summary: "Voltou para a fila"
+                  value:
+                    {
+                      "passado": true
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "Outra pessoa assumiu, ou voltou para a fila"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_mudou:
+                  summary: "A versão é antiga"
+                  value:
+                    {
+                      "code": "caso_mudou",
+                      "message": "caso_mudou",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "comigo",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": true,
+                        "assumido_por": "Carla",
+                        "assumido_em": "2026-12-26T14:00:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T15:00:00Z",
+                        "criada_em": "2026-12-25T18:20:00Z",
+                        "caminho": "comum",
+                        "relato": "Relato de exemplo: a escada do depósito está quebrada e mandaram subir com caixa pesada.",
+                        "conteudo": {
+                          "de_que_se_trata": null,
+                          "campos": [],
+                          "no_ar": null,
+                          "vaga": null,
+                          "turno": {
+                            "funcao": "Auxiliar de cozinha",
+                            "inicio": "2026-12-24T19:00:00Z",
+                            "fim": "2026-12-25T01:00:00Z"
+                          }
+                        },
+                        "denunciado": {
+                          "nome": "Buffet de Faz de Conta",
+                          "papel": "estabelecimento",
+                          "conta_estado": "ativa",
+                          "publicada_por": "Ivo Encenado"
+                        },
+                        "contestacao": null,
+                        "tem_foto": false,
+                        "falta_parada": false,
+                        "houve_medida": false,
+                        "feito_por_mim": [
+                          {
+                            "em": "2026-12-26T14:00:00Z",
+                            "acao": "assumir",
+                            "chave": "a1d4c7f0-55b2-4e8a-9d31-0c6b2f9e8a11"
+                          }
+                        ]
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o motivo, ou sem o texto em `outro`"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "por_que",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Valor fora da lista"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "por_que",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
+  /equipe/caso/mostrar-quem-denunciou:
+    servers:
+      - url: https://{projeto}.supabase.co/functions/v1
+        variables:
+          projeto:
+            default: frila
+    post:
+      tags: [Equipe]
+      operationId: equipeMostrarQuemDenunciou
+      summary: "Mostrar o nome de quem denunciou"
+      description: |
+        Só quem está com o caso. Devolve só o nome, e fica registrado quem viu e por quê, a cada chamada. O cliente não guarda o nome
+        depois de sair do caso. Não se aplica à contestação.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, motivo]
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/Uuid'
+
+                motivo:
+                  type: string
+                  enum: [entender_relato, saber_se_repete, outro]
+            examples:
+              entender:
+                value:
+                  {
+                    "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                    "motivo": "entender_relato"
+                  }
+      responses:
+        '200':
+          description: "O nome."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeQuemDenunciou'
+              examples:
+                com_nome:
+                  summary: "Conta ativa"
+                  value:
+                    {
+                      "nome": "Vera Fantasia"
+                    }
+                conta_excluida:
+                  summary: "A conta foi excluída"
+                  value:
+                    {
+                      "nome": null
+                    }
+        '409':
+          description: "O estado do caso não permite. Nada foi feito, e `caso` traz como está agora."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipeRecusaComCaso'
+              examples:
+                caso_nao_esta_com_voce:
+                  summary: "O caso não é desta pessoa"
+                  value:
+                    {
+                      "code": "caso_nao_esta_com_voce",
+                      "message": "caso_nao_esta_com_voce",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "antes_de_assumir",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "motivo": "risco_seguranca",
+                        "tipo": "denuncia",
+                        "decidir_ate": "2026-12-26T18:20:00Z",
+                        "vencido": false,
+                        "prazo_por_lei_horas": null,
+                        "com_voce": false,
+                        "assumido_por": "Bruno",
+                        "assumido_em": "2026-12-26T15:10:00Z",
+                        "posso_assumir": false,
+                        "ultima_hora": false,
+                        "decidido_por_mim": false,
+                        "versao": "8",
+                        "volta_para_a_fila_em": "2026-12-26T19:10:00Z"
+                      }
+                    }
+                caso_encerrado:
+                  summary: "Já encerrado"
+                  value:
+                    {
+                      "code": "caso_encerrado",
+                      "message": "caso_encerrado",
+                      "details": null,
+                      "hint": null,
+                      "caso": {
+                        "situacao": "encerrado",
+                        "id": "3e94a1b6-7c21-4d0a-9b8e-2a51c0f4d7e1",
+                        "protocolo_curto": "3E94A1B6",
+                        "encerrado_por": "Bruno",
+                        "encerrado_por_mim": false,
+                        "encerrado_em": "2026-12-26T17:12:00Z"
+                      }
+                    }
+        '422':
+          description: "Pedido incompleto."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                campo_obrigatorio:
+                  summary: "Sem o motivo"
+                  value:
+                    {
+                      "code": "campo_obrigatorio",
+                      "message": "campo_obrigatorio",
+                      "details": "motivo",
+                      "hint": null
+                    }
+                campo_invalido:
+                  summary: "Contestação não tem quem denunciou"
+                  value:
+                    {
+                      "code": "campo_invalido",
+                      "message": "campo_invalido",
+                      "details": "id",
+                      "hint": null
+                    }
+        '403':
+          $ref: '#/components/responses/EquipeSemEntrada'
+        '404':
+          description: "Rota inexistente para quem não pode ver; ou o caso não existe para esta pessoa."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                rota_inexistente:
+                  summary: "Fora da área: o mesmo de uma rota que não existe"
+                  value:
+                    {
+                      "code": "NOT_FOUND",
+                      "message": "Requested function was not found"
+                    }
+                caso_nao_encontrado:
+                  summary: "Caso inexistente, de que a pessoa é parte, passado por conhecer alguém, ou separado"
+                  value:
+                    {
+                      "code": "nao_encontrado",
+                      "message": "nao_encontrado",
+                      "details": null,
+                      "hint": null
+                    }
+
 components:
 
   securitySchemes:
@@ -8282,6 +10515,41 @@ components:
             details: null
             hint: null
 
+    RotaInexistente:
+      description: A rota não existe. Nada no corpo depende de quem chamou nem do que foi pedido.
+      headers:
+        sb-error-code:
+          schema:
+            type: string
+          example: NOT_FOUND
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            code: NOT_FOUND
+            message: Requested function was not found
+    EquipeSemEntrada:
+      description: Autorizada, mas falta o código de entrada ou o termo.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          examples:
+            precisa_codigo:
+              summary: Sem código, código vencido ou área fechada por inatividade
+              value:
+                code: sem_permissao
+                message: sem_permissao
+                details: precisa_codigo
+                hint: null
+            termo_pendente:
+              summary: Falta aceitar o termo, ou saiu um texto novo
+              value:
+                code: sem_permissao
+                message: sem_permissao
+                details: termo_pendente
+                hint: null
   schemas:
 
     # ── Tipos base
@@ -8369,7 +10637,71 @@ components:
       enum: [administrador, operador]
     MotivoDenuncia:
       type: string
-      enum: [assedio, discriminacao, risco_seguranca, outro]
+      description: |
+        Desde a 0.2.139, também `conteudo_intimo` (imagem ou texto íntimo sem autorização, inclusive feito ou alterado por
+        inteligência artificial) e `violencia_mulher` (violência contra a mulher). O app mostra os dois só com
+        `recursos.denuncia_urgente`.
+      enum: [assedio, discriminacao, risco_seguranca, outro, conteudo_intimo, violencia_mulher]
+    ConteudoDenunciado:
+      description: |
+        0.2.139. O que se denuncia. `texto_perfil` só existe no profissional; `texto_vaga` e `recado_chamada`, só no
+        estabelecimento. `nome` é o nome do perfil. `nenhum` é o caso que não está escrito nem publicado no Frila.
+      type: string
+      enum: [foto_perfil, texto_perfil, texto_vaga, recado_chamada, motivo_cancelamento, nome, nenhum]
+    PapelDeQuemAvisa:
+      description: 0.2.139. A pessoa exposta, quem a representa, ou outra pessoa que viu o conteúdo.
+      type: string
+      enum: [vitima, representante, outra_pessoa]
+    RepresentacaoDeQuemAvisa:
+      description: 0.2.139. A resposta a "Como você representa essa pessoa?". Nenhum documento é pedido.
+      type: string
+      enum: [advogado, autoridade, responsavel_legal, pessoa_autorizada]
+    PareceMenor:
+      description: |
+        0.2.141. A resposta a "A pessoa que aparece no conteúdo parece ter menos de 18 anos?". Ajuda da tela: "Na dúvida, escolha
+        "Não sei". Isso não atrasa a denúncia."
+      type: string
+      enum: [sim, nao, nao_sei]
+    SituacaoDaDenuncia:
+      type: object
+      required: [protocolo, estado, contestacao]
+      description: 0.2.139. O que um dos lados lê de uma denúncia de conteúdo.
+      properties:
+        protocolo:
+          $ref: '#/components/schemas/Uuid'
+        conteudo:
+          $ref: '#/components/schemas/ConteudoDenunciado'
+        estado:
+          description: |
+            `em_analise`: a equipe ainda vai decidir. `retirado` e `mantido`: decidido. `sem_dados`: falta saber qual é o conteúdo.
+          type: string
+          enum: [em_analise, retirado, mantido, sem_dados]
+        conteudo_oculto:
+          description: Se o conteúdo está fora do ar agora.
+          type: boolean
+        motivo_da_decisao:
+          description: O motivo concreto, escrito pela equipe. Nulo antes da decisão.
+          type: [string, 'null']
+        regra:
+          description: A regra da comunidade aplicada. Nulo quando nenhuma foi.
+          type: [string, 'null']
+        decidir_ate:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        decidida_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        contestar_ate:
+          description: Até quando dá para contestar. Nulo quando não cabe contestação deste lado.
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        contestacao:
+          description: A contestação deste lado.
+          type: string
+          enum: [nenhuma, em_analise, aceita, recusada]
     CategoriaSuporte:
       description: |
         O motivo do chamado de suporte, escolhido pela pessoa na tela do turno (UC14). Não é o
@@ -8981,6 +11313,31 @@ components:
             `criar_conta` aplica a mesma regra quando recebe `plataforma` e `versao_app`. Ausente ou
             `false` vale como recurso desligado.
           type: boolean
+        valor_sugerido:
+          description: |
+            0.2.142. O texto "Para comparar" ao publicar a vaga (`valores_para_comparar`). Segue a regra da 0.2.65 (chave e versão mínima
+            por plataforma). **Só vem quando está ligado:** desligado, o campo não aparece na resposta. Ausente vale `false`, e o app nem
+            pede a tabela.
+          type: boolean
+        denuncia_urgente:
+          description: |
+            0.2.139. Os motivos `conteudo_intimo` e `violencia_mulher` e a entrada "Denunciar imagem íntima". Segue a regra da
+            0.2.65 (chave e versão mínima por plataforma) e só vem `true` com o esconder na hora ligado no servidor. Ausente
+            vale `false`.
+          type: boolean
+        aceite_do_bloqueio:
+          description: |
+            0.2.156. A tela de bloquear mostra a frase da regra e `bloquear` leva `regra_do_bloqueio`. Ligado, o turno já
+            confirmado segue depois do bloqueio, com o código de chegada e a vaga acessíveis (0.2.133); desligado ou ausente, vale
+            o comportamento anterior à 0.2.133 (ver `bloquear`). Segue só a chave do servidor, sem versão mínima. **Só vem quando
+            está ligado.** Ausente vale `false`.
+          type: boolean
+        cancelar_convite:
+          description: |
+            0.2.159. Ligado, o app mostra à administração da casa a lista de convites pendentes
+            (`convites_do_estabelecimento`) e o cancelar convite (`cancelar_convite_membro`); desligado, a tela é a de antes.
+            Segue só a chave do servidor, sem versão mínima. **Só vem quando está ligado.** Ausente vale `false`.
+          type: boolean
     TipoMidia:
       type: string
       description: |
@@ -8992,7 +11349,7 @@ components:
       type: string
       description: |
         0.2.54. `enviando` → `em_analise` → `aprovada`, `recusada` ou `nao_publicada` (a análise
-        falhou 4 vezes); `aprovada` → `ocultada` (duas denúncias, até a reanálise) ou `removida`
+        falhou 4 vezes); `aprovada` → `ocultada` (por denúncia, até a análise) ou `removida`
         (pelo dono). Só `aprovada` aparece para outra conta.
       enum: [enviando, em_analise, aprovada, recusada, nao_publicada, ocultada, removida]
     MotivoRecusaMidia:
@@ -9160,6 +11517,7 @@ components:
       description: |
         0.2.56. A chamada por inteiro. `local`, `ponto` e `responsavel_local` só vêm com
         `estado = aceita`; antes, o profissional decide pela região e pela faixa de distância.
+        Cancelado o turno, o profissional volta a ver o que `Vaga` mostra antes da confirmação (0.2.131).
       allOf:
         - $ref: '#/components/schemas/ChamadaResumo'
         - type: object
@@ -9173,7 +11531,9 @@ components:
             regiao_administrativa:
               type: string
             distancia_faixa:
-              description: Do ponto base do profissional ao local; só para o profissional.
+              description: |
+                Do ponto base do profissional ao local; só para o profissional. Na casa sem CNPJ, antes do aceite,
+                até o centro da região administrativa (0.2.131).
               type: string
               enum: [ate_5_km, de_5_a_15_km, mais_de_15_km]
             inclui_refeicao:
@@ -9351,6 +11711,37 @@ components:
           $ref: '#/components/schemas/Uuid'
         profissional_id:
           $ref: '#/components/schemas/Uuid'
+    ValorParaComparar:
+      type: object
+      description: |
+        0.2.142. Uma função da tabela da convenção coletiva. Se algum campo faltar ou vier fora do esperado, o app não mostra o bloco.
+      required: [funcao_id, titulo, valor_no_estabelecimento_centavos, valor_fora_centavos, horas_limite, fonte_url, valido_ate]
+      properties:
+        funcao_id:
+          $ref: '#/components/schemas/Uuid'
+        titulo:
+          type: string
+          description: O título pronto, como a tela o mostra.
+        valor_no_estabelecimento_centavos:
+          type: integer
+          minimum: 1
+          description: O valor da tabela para o serviço no próprio estabelecimento. Não é um mínimo.
+        valor_fora_centavos:
+          type: integer
+          minimum: 1
+          description: O valor da tabela para o serviço fora do estabelecimento. Não é um máximo.
+        horas_limite:
+          type: integer
+          minimum: 1
+          description: Até quantas horas de serviço a tabela vale.
+        fonte_url:
+          type: string
+          format: uri
+          description: O endereço da convenção, em `https`.
+        valido_ate:
+          type: string
+          format: date
+          description: O último dia em que a referência aparece, no horário de Brasília. O app também confere, para a tela que ficou aberta.
     Funcao:
       type: object
       required: [id, nome, categoria]
@@ -9870,14 +12261,32 @@ components:
         fim_em:
           $ref: '#/components/schemas/Instante'
         local:
+          description: |
+            Com `endereco_liberado: false` (0.2.131), um texto no lugar do endereço. Mostre como veio.
           type: string
         regiao_administrativa:
           type: string
           description: Região Administrativa do Distrito Federal onde o turno será executado.
           example: Plano Piloto
         distancia_km:
+          description: |
+            Até a vaga. Com `endereco_liberado: false` (0.2.131), até o centro da região administrativa,
+            arredondada para cima de 5 em 5 km, com o mínimo de 5. O centro é um ponto fixo e público, igual
+            para todas as casas da região.
           type: number
           minimum: 0
+        distancia_faixa:
+          description: |
+            0.2.131. A distância em faixa, contada como `distancia_km`. Opcional: o servidor anterior não a
+            manda.
+          type: string
+          enum: [ate_5_km, de_5_a_15_km, mais_de_15_km]
+        endereco_liberado:
+          description: |
+            0.2.131. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa e escreva "até X km do centro
+            da região", nunca só "até X km": a casa pode estar mais longe. Ausente vale `true`.
+          type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'
         posicoes_abertas:
@@ -9912,15 +12321,32 @@ components:
         fim_em:
           $ref: '#/components/schemas/Instante'
         local:
+          description: |
+            Com `endereco_liberado: false` (0.2.131), um texto no lugar do endereço. Mostre como veio.
           type: string
         regiao_administrativa:
           type: string
           description: Região Administrativa do Distrito Federal onde o turno será executado.
           example: Plano Piloto
         ponto:
+          description: |
+            O ponto da vaga. Com `endereco_liberado: false` (0.2.131), o centro da região administrativa.
           $ref: '#/components/schemas/Coordenada'
         distancia_km:
+          description: Como em `VagaNaLista.distancia_km`; nula sem ponto base no perfil.
           type: [number, 'null']
+        distancia_faixa:
+          description: |
+            0.2.131. A distância em faixa, contada como `distancia_km`. Opcional: o servidor anterior não a
+            manda. Nula sem ponto base no perfil.
+          type: [string, 'null']
+          enum: [ate_5_km, de_5_a_15_km, mais_de_15_km, null]
+        endereco_liberado:
+          description: |
+            0.2.131. `true` quando `local` e a distância são os da vaga; `false` quando a casa não tem CNPJ e
+            quem lê não tem o turno confirmado. Com `false`, não desenhe o mapa e escreva "até X km do centro
+            da região", nunca só "até X km": a casa pode estar mais longe. Ausente vale `true`.
+          type: boolean
         valor_centavos:
           $ref: '#/components/schemas/Centavos'
         posicoes:
@@ -9930,6 +12356,9 @@ components:
         inclusos:
           $ref: '#/components/schemas/Inclusos'
         responsavel_local:
+          description: |
+            Quem recebe o profissional. Só o profissional com o turno confirmado e a casa recebem o nome
+            (0.2.131); os outros recebem um texto no lugar. Mostre como veio.
           type: string
         traje:
           type: [string, 'null']
@@ -9970,6 +12399,9 @@ components:
         funcao:
           type: string
         local:
+          description: |
+            Na casa sem CNPJ, vem um texto no lugar do endereço enquanto o turno não está confirmado e depois
+            de cancelado (0.2.131). A casa recebe sempre o endereço.
           type: string
         regiao_administrativa:
           type: string
@@ -10118,7 +12550,8 @@ components:
       description: |
         Corpo das ações de presença (`fazer_checkout` e base de `fazer_checkin`). Desde a 0.2.83,
         check-out recebido pelo servidor após `fim_em + 60 min` é recusado com `422 fora_da_janela`
-        mesmo que `registrado_em` esteja dentro da janela permitida.
+        mesmo que `registrado_em` esteja dentro da janela permitida. A exceção é o reenvio da saída já gravada (0.2.160, ver
+        `fazer_checkout`).
       properties:
         turno_id:
           $ref: '#/components/schemas/Uuid'
@@ -10135,7 +12568,8 @@ components:
         0.2.68. O corpo de `fazer_checkin`: `RegistroDePresenca` mais os `sinais` opcionais. O
         check-out continua com `RegistroDePresenca` e não aceita `sinais`. Desde a 0.2.80, toques
         recebidos pelo servidor após o fim previsto do turno são recusados com `422 fora_da_janela`
-        mesmo que `registrado_em` esteja dentro da janela.
+        mesmo que `registrado_em` esteja dentro da janela. A exceção é o reenvio da chegada já gravada (0.2.160, ver
+        `fazer_checkin`).
       allOf:
         - $ref: '#/components/schemas/RegistroDePresenca'
         - type: object
@@ -10176,6 +12610,7 @@ components:
         registrado_em:
           $ref: '#/components/schemas/Instante'
         distancia_m:
+          description: Metros até o local. Em `confirmar_checkin_manual`, que é da casa, sempre nulo (0.2.132).
           oneOf:
             - type: integer
               minimum: 0
@@ -10239,6 +12674,9 @@ components:
         vaga:
           $ref: '#/components/schemas/VagaResumo'
         contraparte:
+          description: |
+            A outra parte. Quando é o profissional, só o cartão básico: `id`, `tipo`, `nome`, `funcoes` e
+            `reputacao` (0.2.134). O perfil completo está em `/rpc/perfil_publico`.
           $ref: '#/components/schemas/PerfilPublico'
         contato_visivel_ate:
           deprecated: true
@@ -10271,6 +12709,7 @@ components:
             - $ref: '#/components/schemas/TipoRegistro'
             - type: 'null'
         checkin_distancia_m:
+          description: Metros até o local na chegada. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         checkin_confirmado_em:
           oneOf:
@@ -10281,6 +12720,7 @@ components:
             - $ref: '#/components/schemas/Instante'
             - type: 'null'
         checkout_distancia_m:
+          description: Metros até o local na saída. Só para o profissional do turno; para a casa, sempre nulo (0.2.132).
           type: [integer, 'null']
         verificacao:
           $ref: '#/components/schemas/Verificacao'
@@ -10427,6 +12867,22 @@ components:
           $ref: '#/components/schemas/ModoPreenchimento'
         estado:
           $ref: '#/components/schemas/EstadoVaga'
+        posicoes_abertas:
+          type: integer
+          minimum: 0
+          description: |
+            0.2.138. Quantos lugares ainda estão em oferta agora, pela mesma regra de `Vaga.posicoes_abertas`: o lugar
+            comum vale até o início, e o reaberto por atraso, até `fim_em - 1 h`. A tela usa este número, e não o relógio
+            do aparelho nem o `estado` de cada posição, para dizer que a vaga está aberta e para mostrar "Parar de
+            procurar" (só quando é maior que zero). Ausente: servidor anterior à 0.2.138.
+        busca_encerrada_em:
+          description: |
+            0.2.138. Quando a casa parou de procurar gente para esta vaga (`parar_de_procurar`), ou nulo. Preenchido,
+            nenhum lugar reabre: a tela não oferece parar de novo, e o caminho do atraso só marca a falta. Os lugares
+            fechados assim vêm em `posicoes` com `estado: cancelada` e `profissional: null`. Ausente vale nulo.
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
         oculta:
           type: boolean
           description: |
@@ -10452,6 +12908,9 @@ components:
         estado:
           $ref: '#/components/schemas/EstadoPosicao'
         profissional:
+          description: |
+            Quem ocupa ou ocupou o lugar, só com o cartão básico: `id`, `tipo`, `nome`, `funcoes` e
+            `reputacao` (0.2.134).
           oneOf:
             - $ref: '#/components/schemas/PerfilPublico'
             - type: 'null'
@@ -10637,6 +13096,15 @@ components:
         prazo_resposta_ate:
           type: string
           format: date
+        conteudo_oculto:
+          description: |
+            0.2.139. Só na denúncia de `conteudo_intimo` ou `violencia_mulher`: se o conteúdo indicado já saiu do ar.
+          type: boolean
+        decidir_ate:
+          description: |
+            0.2.139. Só na denúncia de `conteudo_intimo` ou `violencia_mulher`: até quando a equipe decide. Nela,
+            `prazo_resposta_ate` é o dia deste instante, e não os 5 dias úteis.
+          $ref: '#/components/schemas/Instante'
     Bloqueio:
       type: object
       required: [alvo_tipo, alvo_id, criado_em]
@@ -10765,7 +13233,7 @@ components:
       type: object
       required: [gerado_em, conta, turnos, avaliacoes_dadas, avaliacoes_recebidas, dispositivos,
                  candidaturas, ocorrencias, bloqueios, notificacoes, despachos, equipe_confianca,
-                 pedido_de_exclusao]
+                 pedido_de_exclusao, aceites_do_bloqueio]
       description: |
         Portabilidade da LGPD: o que o titular forneceu e o que o sistema registrou sobre ele.
 
@@ -10835,16 +13303,14 @@ components:
             $ref: '#/components/schemas/Candidatura'
         ocorrencias:
           description: |
-            Os registros em que o titular saiu do curso normal, de um lado ou do outro: denúncia
-            que ele abriu, contestação de suspensão, pedido de revisão de despacho, atendimento de
-            suporte, suspensão aplicada a ele e cancelamento registrado no nome dele. `papel` diz
-            de que lado ele está em cada um.
+            Só o que está nesta lista (0.2.140): o que o próprio titular abriu, de qualquer tipo
+            (`papel: autor`), e a suspensão e o cancelamento que atingiram a conta dele (`papel: alvo`).
+            Tipo novo de registro não entra sozinho. O arquivo diz isso ao titular em `aviso`, com a
+            mesma frase para todas as contas.
 
-            **`motivo` vem só quando o titular é o autor**, ou quando o tipo é `suspensao` — nesse
-            caso o motivo é da Equipe Frila e ele já o lê em `/rpc/situacao_da_conta`. Quando ele é
-            o alvo de uma denúncia, o texto foi escrito por outra pessoa, e devolvê-lo aqui abriria
-            pela porta da portabilidade o que RF26 e RN07 fecham: quem denuncia precisa poder
-            denunciar sem ser identificado.
+            **`motivo` vem só quando o titular é o autor**, ou quando o tipo é `suspensao`: nesse caso
+            o motivo é da Equipe Frila, diz a regra descumprida, e ele já o lê em
+            `/rpc/situacao_da_conta`. No cancelamento de outra pessoa, o texto é dela e não vem.
 
             **Sem `resultado`.** O desfecho que a Equipe Frila escreve fala das duas partes; o que
             o titular precisa saber do próprio caso é se ele foi resolvido, e `resolvido_em` diz.
@@ -10868,12 +13334,105 @@ components:
                 oneOf:
                   - type: string
                   - type: 'null'
-                description: Nulo quando o titular é o alvo e o tipo não é `suspensao`.
+                description: Nulo no cancelamento feito por outra pessoa.
               criada_em:
                 $ref: '#/components/schemas/Instante'
               resolvido_em:
                 oneOf:
                   - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+              desfecho:
+                type: string
+                description: |
+                  0.2.158. Só na `suspensao` com `papel: alvo` que a equipe desfez: a frase "Suspensão desfeita em
+                  DD/MM/AAAA.", com o dia no fuso de Brasília. Ausente enquanto a suspensão vale.
+                example: Suspensão desfeita em 27/12/2026.
+              respondida_em:
+                $ref: '#/components/schemas/Instante'
+                description: |
+                  0.2.150. Só na `denuncia` com `papel: autor`: quando a equipe respondeu a quem denunciou. Ausente enquanto
+                  não há resposta registrada.
+              informacao_pedida_em:
+                $ref: '#/components/schemas/Instante'
+                description: |
+                  0.2.150. Só na `denuncia` com `papel: autor`: quando a equipe pediu mais informação a quem denunciou.
+                  Ausente quando não pediu.
+        aviso:
+          description: |
+            0.2.140. O que o arquivo não traz e como pedir mais. É a mesma frase no arquivo de todas as contas, e o app não a
+            interpreta.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: string
+        decisoes:
+          description: |
+            0.2.140. Os conteúdos do titular (vaga, texto da vaga e foto) que a equipe retirou e, desde a 0.2.143, as denúncias
+            dele que a equipe concluiu que foram feitas de má-fé, da decisão mais antiga para a mais nova, em frases prontas. Só o
+            dia, no fuso de Brasília, sem hora. Número, só o protocolo da denúncia que o próprio titular fez. As frases:
+
+            - "Conteúdo retirado em DD/MM/AAAA, porque as Regras da Comunidade [regra]. Você pode contestar." A regra é a que a
+              equipe gravou ao decidir.
+            - "Conteúdo retirado em DD/MM/AAAA, com base na seção 8 dos Termos de Uso (regras de conduta). Você pode contestar."
+              Quando a equipe classifica a retirada como regra de conduta. Retirada que ninguém classificou não aparece no arquivo (0.2.144).
+            - "Conteúdo voltou a aparecer em DD/MM/AAAA." Só depois de uma retirada desfeita.
+            - "Em DD/MM/AAAA, a equipe concluiu que a sua denúncia de protocolo [número] foi feita de má-fé. Motivo: [motivo]."
+              0.2.143. A decisão desfeita não aparece.
+            - "Até DD/MM/AAAA, as fotos que você denunciar por motivo comum esperam a análise da equipe antes de sair do ar."
+              0.2.143. Só enquanto valer, e depois da frase de má-fé.
+
+            "Você pode contestar." sai até o quinto dia útil depois da retirada; passado o prazo, a frase vem sem ela.
+
+            O arquivo não diz se um conteúdo ficou escondido durante uma análise, e `aviso` conta isso a todas as contas. Lista
+            vazia quando não há nenhuma dessas decisões. O app não interpreta o texto. Há decisão que não sai no arquivo automático e só é
+            respondida por uma pessoa, em suporte@frilabr.com; `aviso` já diz a todos que o arquivo não é completo.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: string
+        revisoes_de_foto:
+          description: |
+            0.2.147. As revisões de foto de perfil que o titular pediu e que uma pessoa da equipe já concluiu, da mais antiga para a
+            mais nova. Só o dia, no fuso de Brasília, sem hora.
+
+            Pedido em aberto, ou encerrado sem decisão, não aparece. A aprovação só aparece depois de a foto ser publicada. O arquivo
+            não diz quem da equipe decidiu nem traz a nota dela, que se pede a suporte@frilabr.com.
+
+            Os textos são para ler: o app não os interpreta. Lista vazia quando não há nenhuma. Opcional nesta versão, pelo mesmo
+            motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [pedida_em, decidida_em, origem, foto, decisao, motivo, publicada_em]
+            properties:
+              pedida_em:
+                type: string
+                format: date
+              decidida_em:
+                type: string
+                format: date
+              origem:
+                type: string
+                description: '`nova análise no app` ou `pedido ao suporte`.'
+              foto:
+                type: string
+                description: '`perfil profissional` ou `estabelecimento`.'
+              decisao:
+                type: string
+                enum: [aprovada, recusada]
+              motivo:
+                description: |
+                  Só na recusa: `foto inadequada para o perfil`, `texto ou dado pessoal na foto` ou
+                  `a foto não mostra uma pessoa nem um serviço`. Na foto de estabelecimento, no lugar da última sai
+                  `a foto não mostra o estabelecimento, o logotipo nem o serviço dele`. Nulo na aprovação.
+                oneOf:
+                  - type: string
+                  - type: 'null'
+              publicada_em:
+                description: O dia em que a foto aprovada foi publicada. Nulo na recusa.
+                oneOf:
+                  - type: string
+                    format: date
                   - type: 'null'
         bloqueios:
           description: |
@@ -10987,10 +13546,13 @@ components:
             - type: 'null'
         midias:
           description: |
-            0.2.59. As fotos do titular, em qualquer estado, no mesmo objeto que `/rpc/minhas_midias`
+            0.2.59. As fotos do titular, menos as removidas (0.2.145), no mesmo objeto que `/rpc/minhas_midias`
             devolve, e com as mesmas exclusões: nunca o caminho no Storage, o código fino da análise,
             o classificador usado nem o hash. `url`, quando vem, vale 1 h, como lá. Mídia já expurgada
             (RN14) aparece só com o que sobrou do registro dela, sem `url`.
+
+            0.2.140: aqui, `estado` é o da última decisão sobre a foto, e não se ela está no ar neste momento. `ocultada` não
+            sai no arquivo; `aviso` diz a todas as contas o que ele não conta.
 
             Opcional nesta versão, como as sete coleções da 0.2.33 antes de o servidor devolvê-las
             sempre: passa a `required` na versão em que a exportação do backend publicado a montar.
@@ -11074,6 +13636,75 @@ components:
                       oneOf:
                         - $ref: '#/components/schemas/Instante'
                         - type: 'null'
+        aparelhos_lembrados:
+          description: |
+            0.2.127. Os aparelhos e navegadores em que a pessoa marcou "Lembrar este dispositivo por 30 dias"
+            (LGPD, art. 18, II): o tipo e as datas. Vêm todos os que ainda estão guardados, inclusive os
+            vencidos e os cancelados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de
+            vencerem ou de serem cancelados, salvo enquanto houver sessão aberta no aparelho.
+
+            **Sem nada que reconheça o aparelho:** nem o código dele, nem a versão embaralhada desse código, nem
+            o id do registro. Não confundir com `dispositivos`, que são os que recebem avisos.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [plataforma, criado_em, ultimo_uso_em, expira_em, revogado_em]
+            properties:
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_uso_em:
+                $ref: '#/components/schemas/Instante'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              revogado_em:
+                description: Quando a pessoa cancelou a lembrança, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+        pedidos_de_confirmacao:
+          description: |
+            0.2.127. Os pedidos de confirmação de aparelho: cada vez que a entrada com a senha, num aparelho
+            não lembrado, mandou um código ao e-mail da pessoa (LGPD, art. 18, II). Vêm todos os que ainda
+            estão guardados, do mais antigo para o mais novo. O servidor os apaga 30 dias depois de o código
+            vencer ou ser usado.
+
+            **Sem o código**, sem a versão embaralhada do e-mail e sem o id do registro.
+
+            Opcional nesta versão, pelo mesmo motivo de `midias`.
+          type: array
+          items:
+            type: object
+            required: [email, plataforma, tentativas, reenvios, criado_em, ultimo_reenvio_em, expira_em, usado_em]
+            properties:
+              email:
+                description: O e-mail do titular para onde o código foi.
+                type: string
+              plataforma:
+                $ref: '#/components/schemas/Plataforma'
+              tentativas:
+                description: Quantas vezes um código foi digitado para este pedido, certo ou errado.
+                type: integer
+                minimum: 0
+              reenvios:
+                type: integer
+                minimum: 0
+              criado_em:
+                $ref: '#/components/schemas/Instante'
+              ultimo_reenvio_em:
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
+              expira_em:
+                $ref: '#/components/schemas/Instante'
+              usado_em:
+                description: Quando o código foi usado, ou `null`.
+                oneOf:
+                  - $ref: '#/components/schemas/Instante'
+                  - type: 'null'
         eventos_app:
           description: |
             Eventos de telemetria emitidos pelo aplicativo e vinculados à conta do titular (LGPD art. 18,
@@ -11101,6 +13732,18 @@ components:
               ocorrido_em:
                 $ref: '#/components/schemas/Instante'
               criado_em:
+                $ref: '#/components/schemas/Instante'
+        aceites_do_bloqueio:
+          description: |
+            0.2.156. As versões da regra do bloqueio que o titular aceitou na tela de bloquear. Sem aceite, `[]`.
+          type: array
+          items:
+            type: object
+            required: [versao, aceito_em]
+            properties:
+              versao:
+                type: string
+              aceito_em:
                 $ref: '#/components/schemas/Instante'
 
     Dispositivo:
@@ -11135,3 +13778,377 @@ components:
           type: integer
           minimum: 0
           example: 2
+    EquipePrazo:
+      description: Instante; ou só o dia, quando o prazo é contado em dias (vale o fim do dia em America/Sao_Paulo).
+      anyOf:
+        - $ref: '#/components/schemas/Instante'
+        - type: string
+          format: date
+    EquipeEntrada:
+      type: object
+      required: [precisa_codigo, reenviar_em_segundos, termo_aceito, termo_versao]
+      properties:
+        precisa_codigo:
+          type: boolean
+        reenviar_em_segundos:
+          type: integer
+          minimum: 0
+        termo_aceito:
+          type: boolean
+          description: A pessoa aceitou a versão de `termo_versao`.
+        termo_versao:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: A versão do termo que vale agora, e que a tela deve mostrar.
+    EquipeCodigoPedido:
+      type: object
+      required: [reenviar_em_segundos]
+      properties:
+        reenviar_em_segundos:
+          type: integer
+          minimum: 0
+    EquipeCasoNaFila:
+      type: object
+      required: [id, protocolo_curto, motivo, tipo, decidir_ate, vencido, prazo_por_lei_horas, com_voce, assumido_por, assumido_em, posso_assumir, ultima_hora, decidido_por_mim]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+          pattern: '^[0-9A-F]{8}$'
+        motivo:
+          description: Nulo em foto e contestação.
+          oneOf:
+            - $ref: '#/components/schemas/MotivoDenuncia'
+            - type: 'null'
+        tipo:
+          type: string
+          enum: [denuncia, foto, contestacao]
+        decidir_ate:
+          $ref: '#/components/schemas/EquipePrazo'
+        vencido:
+          type: boolean
+        prazo_por_lei_horas:
+          type: [integer, 'null']
+          description: 2 ou 6, o prazo da lei em horas; nulo nos demais.
+        com_voce:
+          type: boolean
+          description: O caso está com quem chama.
+        assumido_por:
+          type: [string, 'null']
+          description: Primeiro nome de quem está com o caso, inclusive o de quem chama. Nulo sem ninguém.
+        assumido_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        posso_assumir:
+          type: boolean
+        ultima_hora:
+          type: boolean
+          description: Falta 1 hora ou menos, ou venceu, e não há decisão.
+        decidido_por_mim:
+          type: boolean
+          description: Contestação de uma suspensão que a própria pessoa decidiu.
+    EquipeFila:
+      type: object
+      required: [atualizado_em, existe_caso_com_roteiro_proprio, casos]
+      properties:
+        atualizado_em:
+          $ref: '#/components/schemas/Instante'
+        existe_caso_com_roteiro_proprio:
+          type: boolean
+          description: Só sim ou não, sem número, prazo ou protocolo.
+        casos:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquipeCasoNaFila'
+    EquipeCasoAntes:
+      type: object
+      required: [situacao, id, protocolo_curto, motivo, tipo, decidir_ate, vencido, prazo_por_lei_horas, com_voce, assumido_por, assumido_em, posso_assumir, ultima_hora, decidido_por_mim, versao, volta_para_a_fila_em]
+      properties:
+        situacao:
+          type: string
+          const: antes_de_assumir
+
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+          pattern: '^[0-9A-F]{8}$'
+        motivo:
+          description: Nulo em foto e contestação.
+          oneOf:
+            - $ref: '#/components/schemas/MotivoDenuncia'
+            - type: 'null'
+        tipo:
+          type: string
+          enum: [denuncia, foto, contestacao]
+        decidir_ate:
+          $ref: '#/components/schemas/EquipePrazo'
+        vencido:
+          type: boolean
+        prazo_por_lei_horas:
+          type: [integer, 'null']
+          description: 2 ou 6, o prazo da lei em horas; nulo nos demais.
+        com_voce:
+          type: boolean
+          description: O caso está com quem chama.
+        assumido_por:
+          type: [string, 'null']
+          description: Primeiro nome de quem está com o caso, inclusive o de quem chama. Nulo sem ninguém.
+        assumido_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        posso_assumir:
+          type: boolean
+        ultima_hora:
+          type: boolean
+          description: Falta 1 hora ou menos, ou venceu, e não há decisão.
+        decidido_por_mim:
+          type: boolean
+          description: Contestação de uma suspensão que a própria pessoa decidiu.
+
+        versao:
+          type: string
+        volta_para_a_fila_em:
+          $ref: '#/components/schemas/Instante'
+    EquipeCasoAberto:
+      type: object
+      required: [situacao, id, protocolo_curto, motivo, tipo, decidir_ate, vencido, prazo_por_lei_horas, com_voce, assumido_por, assumido_em, posso_assumir, ultima_hora, decidido_por_mim, versao, volta_para_a_fila_em, criada_em, caminho, relato, conteudo, denunciado, contestacao, tem_foto, falta_parada, houve_medida, feito_por_mim]
+      properties:
+        situacao:
+          type: string
+          const: comigo
+
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+          pattern: '^[0-9A-F]{8}$'
+        motivo:
+          description: Nulo em foto e contestação.
+          oneOf:
+            - $ref: '#/components/schemas/MotivoDenuncia'
+            - type: 'null'
+        tipo:
+          type: string
+          enum: [denuncia, foto, contestacao]
+        decidir_ate:
+          $ref: '#/components/schemas/EquipePrazo'
+        vencido:
+          type: boolean
+        prazo_por_lei_horas:
+          type: [integer, 'null']
+          description: 2 ou 6, o prazo da lei em horas; nulo nos demais.
+        com_voce:
+          type: boolean
+          description: O caso está com quem chama.
+        assumido_por:
+          type: [string, 'null']
+          description: Primeiro nome de quem está com o caso, inclusive o de quem chama. Nulo sem ninguém.
+        assumido_em:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        posso_assumir:
+          type: boolean
+        ultima_hora:
+          type: boolean
+          description: Falta 1 hora ou menos, ou venceu, e não há decisão.
+        decidido_por_mim:
+          type: boolean
+          description: Contestação de uma suspensão que a própria pessoa decidiu.
+
+        versao:
+          type: string
+          description: Muda a cada ação no caso e a cada mudança no que ele mostra. Opaca.
+        volta_para_a_fila_em:
+          $ref: '#/components/schemas/Instante'
+        criada_em:
+          $ref: '#/components/schemas/Instante'
+        caminho:
+          type: string
+          enum: [comum, conteudo, foto, contestacao]
+        relato:
+          type: [string, 'null']
+          description: Nulo na contestação e na foto.
+        conteudo:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeConteudo'
+            - type: 'null'
+        denunciado:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeDenunciado'
+            - type: 'null'
+        contestacao:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeContestacao'
+            - type: 'null'
+        tem_foto:
+          type: boolean
+        falta_parada:
+          type: boolean
+          description: Há uma falta suspensa enquanto este caso está aberto.
+        houve_medida:
+          type: boolean
+        feito_por_mim:
+          type: array
+          description: O que esta pessoa já fez no caso. É por aqui que o cliente descobre se um envio sem resposta foi feito.
+          items:
+            $ref: '#/components/schemas/EquipeAcaoFeita'
+    EquipeCasoEncerrado:
+      type: object
+      required: [situacao, id, protocolo_curto, encerrado_por, encerrado_por_mim, encerrado_em]
+      properties:
+        situacao:
+          type: string
+          const: encerrado
+        id:
+          $ref: '#/components/schemas/Uuid'
+        protocolo_curto:
+          type: string
+        encerrado_por:
+          type: string
+          description: Primeiro nome de quem encerrou.
+        encerrado_por_mim:
+          type: boolean
+        encerrado_em:
+          $ref: '#/components/schemas/Instante'
+    EquipeVisaoDoCaso:
+      oneOf:
+        - $ref: '#/components/schemas/EquipeCasoAntes'
+        - $ref: '#/components/schemas/EquipeCasoAberto'
+        - $ref: '#/components/schemas/EquipeCasoEncerrado'
+      discriminator:
+        propertyName: situacao
+        mapping:
+          antes_de_assumir: '#/components/schemas/EquipeCasoAntes'
+          comigo: '#/components/schemas/EquipeCasoAberto'
+          encerrado: '#/components/schemas/EquipeCasoEncerrado'
+    EquipeConteudo:
+      type: object
+      required: [de_que_se_trata, campos, no_ar, vaga, turno]
+      properties:
+        de_que_se_trata:
+          description: Nulo quando a denúncia é sobre o turno ou a conduta.
+          oneOf:
+              - $ref: '#/components/schemas/ConteudoDenunciado'
+              - type: 'null'
+        campos:
+          type: array
+          items:
+            type: object
+            required: [rotulo, texto]
+            properties:
+              rotulo:
+                type: string
+              texto:
+                type: string
+        no_ar:
+          type: [boolean, 'null']
+        vaga:
+          oneOf:
+              - $ref: '#/components/schemas/EquipeVaga'
+              - type: 'null'
+        turno:
+          oneOf:
+            - $ref: '#/components/schemas/EquipeTurno'
+            - type: 'null'
+    EquipeVaga:
+      type: object
+      required: [funcao, inicio, fim, casa, estado, confirmados, candidaturas_pendentes]
+      properties:
+        funcao:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/Instante'
+        fim:
+          $ref: '#/components/schemas/Instante'
+        casa:
+          type: string
+        estado:
+          type: string
+          description: Estado da vaga, como no painel.
+        confirmados:
+          type: integer
+          minimum: 0
+        candidaturas_pendentes:
+          type: integer
+          minimum: 0
+    EquipeTurno:
+      type: object
+      required: [funcao, inicio, fim]
+      properties:
+        funcao:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/Instante'
+        fim:
+          $ref: '#/components/schemas/Instante'
+    EquipeDenunciado:
+      type: object
+      required: [nome, papel, conta_estado, publicada_por]
+      properties:
+        nome:
+          type: [string, 'null']
+          description: Nulo se a conta foi excluída.
+        papel:
+          $ref: '#/components/schemas/TipoDeAlvo'
+        conta_estado:
+          type: string
+          enum: [ativa, suspensa, anonimizada]
+        publicada_por:
+          type: [string, 'null']
+          description: No estabelecimento, o nome de quem publicou a vaga.
+    EquipeContestacao:
+      type: object
+      required: [texto, suspensa_em, suspensa_por, motivo_lido_pela_pessoa, houve_cancelamento, suspensa_ate]
+      properties:
+        texto:
+          type: string
+        suspensa_em:
+          $ref: '#/components/schemas/Instante'
+        suspensa_por:
+          type: string
+        motivo_lido_pela_pessoa:
+          type: string
+        houve_cancelamento:
+          type: boolean
+        suspensa_ate:
+          oneOf:
+            - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+    EquipeAcaoFeita:
+      type: object
+      required: [em, acao, chave]
+      properties:
+        em:
+          $ref: '#/components/schemas/Instante'
+        acao:
+          type: string
+          description: "Nesta versão: `assumir`, `passar` ou `mostrar_quem_denunciou`. A lista cresce; o cliente tolera valor novo."
+        chave:
+          type: [string, 'null']
+          description: Nula em `mostrar_quem_denunciou`.
+    EquipeCasoPassado:
+      type: object
+      required: [passado]
+      properties:
+        passado:
+          type: boolean
+    EquipeQuemDenunciou:
+      type: object
+      required: [nome]
+      properties:
+        nome:
+          type: [string, 'null']
+    EquipeRecusaComCaso:
+      description: A recusa de regra, mais o caso como está agora para quem chamou.
+      allOf:
+        - $ref: '#/components/schemas/Erro'
+        - type: object
+          required: [caso]
+          properties:
+            caso:
+              $ref: '#/components/schemas/EquipeVisaoDoCaso'

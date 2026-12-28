@@ -28,9 +28,19 @@ create function pg_temp.como(conta uuid, sql text) returns jsonb
 language plpgsql as $$
 declare r jsonb;
 begin
+  -- A sessão que o registro de aparelho confere. O id dela é o da conta. Esta suíte cria a conta só em public.usuario, e a
+  -- sessão precisa da linha dela no Auth.
+  if sql like '%registrar_dispositivo%' then
+    insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+    values ('00000000-0000-0000-0000-000000000000', conta, 'authenticated', 'authenticated', conta || '@auth.invalid',
+            now(), now(), false, false)
+    on conflict (id) do nothing;
+    insert into auth.sessions (id, user_id, created_at, updated_at)
+    select u.id, u.id, now(), now() from auth.users u where u.id = conta on conflict (id) do nothing;
+  end if;
   execute 'set local role authenticated';
   execute format('set local request.jwt.claims = %L',
-                 json_build_object('sub', conta, 'role', 'authenticated')::text);
+                 json_build_object('sub', conta, 'role', 'authenticated', 'session_id', conta)::text);
   execute sql into r;
   reset role;
   execute 'reset request.jwt.claims';
@@ -214,7 +224,7 @@ select throws_ok(
 create temp table susp_res as
   select privado.suspender(
     'f7000000-0000-4000-8000-000000000002',
-    'Denúncia grave confirmada de fraude',
+    'Fraude confirmada no turno',
     'f7000000-0000-4000-8000-000000000001'
   ) as r;
 
@@ -228,7 +238,7 @@ select is(
   (select count(*)::int from public.ocorrencia o
     where o.usuario_id = 'f7000000-0000-4000-8000-000000000002'
       and o.tipo = 'suspensao'
-      and o.motivo = 'Denúncia grave confirmada de fraude'
+      and o.motivo = 'Fraude confirmada no turno'
       and o.autor_id = 'f7000000-0000-4000-8000-000000000001'),
   1,
   'ocorrencia de suspensao foi registrada com motivo e assinada pelo operador'
@@ -300,7 +310,7 @@ select is(
 
 select is(
   ((select s from sit_antes)->'suspensao'->>'motivo'),
-  'Denúncia grave confirmada de fraude',
+  'Fraude confirmada no turno',
   'situacao_da_conta expõe o motivo registrado ao titular'
 );
 

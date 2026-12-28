@@ -116,6 +116,9 @@ values
   ('d7000000-0000-4000-8000-000000000005', 'profissional', 'Davi Candidato',        '+5561955550005', 'operacao-prof3@frila.test',  '1993-01-01', 'ativa', '2026-09-22', now()),
   ('d7000000-0000-4000-8000-000000000006', 'contratante',  'Casa Suspensa',         '+5561955550006', 'operacao-casa2@frila.test',  '1980-01-01', 'ativa', '2026-09-22', now());
 
+-- O operador das ações é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values ('d7000000-0000-4000-8000-000000000003');
+
 insert into public.profissional (id, usuario_id, ponto_base)
 values ('d7000000-0000-4000-8000-000000000014', 'd7000000-0000-4000-8000-000000000004', 'POINT(-47.8800 -15.7900)'::extensions.geography),
        ('d7000000-0000-4000-8000-000000000015', 'd7000000-0000-4000-8000-000000000005', 'POINT(-47.8800 -15.7900)'::extensions.geography);
@@ -240,7 +243,7 @@ create temp table taxa_antes as
    where p.id = 'd7000000-0000-4000-8000-000000000011';
 
 create temp table res_suspensao as
-  select privado.operacao_suspender_conta('d7000000-0000-4000-8000-000000000001', 'Denúncia grave de assédio confirmada', 'd7000000-0000-4000-8000-000000000003') as r;
+  select privado.operacao_suspender_conta('d7000000-0000-4000-8000-000000000001', 'Assédio confirmado no turno', 'd7000000-0000-4000-8000-000000000003') as r;
 
 select is(
   (select u.estado from public.usuario u where u.id = 'd7000000-0000-4000-8000-000000000001'),
@@ -251,7 +254,7 @@ select is(
   (select count(*)::int from public.ocorrencia o
     where o.tipo = 'suspensao'
       and o.usuario_id = 'd7000000-0000-4000-8000-000000000001'
-      and o.motivo = 'Denúncia grave de assédio confirmada'),
+      and o.motivo = 'Assédio confirmado no turno'),
   1,
   'ocorrência de suspensão foi registrada com motivo');
 
@@ -633,7 +636,7 @@ select is(
   (select o.motivo from public.ocorrencia o
     where o.tipo = 'suspensao'
       and o.usuario_id = 'd7000000-0000-4000-8000-000000000001'),
-  'Denúncia grave de assédio confirmada',
+  'Assédio confirmado no turno',
   'o motivo da suspensão sobrevive à limpeza da conta suspensa');
 
 rollback;

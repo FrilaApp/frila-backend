@@ -12,7 +12,7 @@
 // Execução: deno test supabase/functions/exportar-turnos/
 
 import { assert, assertEquals, assertStringIncludes, assertRejects } from "jsr:@std/assert@1.0.19";
-import { PDFDocument, StandardFonts } from "npm:pdf-lib@1.17.1";
+import { PDFDocument, PDFPage, StandardFonts } from "npm:pdf-lib@1.17.1";
 import {
   handler,
   criarSqlClient,
@@ -254,6 +254,45 @@ Deno.test("recusa parâmetro 'ate' com data inválida com 422 campo_invalido", a
   assertEquals(json.details, "ate");
 });
 
+// Cartão aNZJBSqS (item 210): `Date.parse` aceita hora 24 ("T24:00:00Z" vira 00:00 do dia seguinte) e o contrato (RFC 3339 `date-time`
+// de `Instante`) não: a hora vai de 00 a 23. Sem a recusa, "de" ou "ate" com hora 24 deslocava o período em silêncio.
+Deno.test("recusa 'de' e 'ate' com hora 24 com 422 campo_invalido, em qualquer forma de fuso", async () => {
+  const comHora24 = [
+    "2026-09-30T24:00:00Z",
+    "2026-09-30T24:00:00.000Z",
+    "2026-09-30t24:00:00z",
+    "2026-09-30T24:00:00+00:00",
+    "2026-09-30T24:00:00-03:00",
+    "2026-09-30T24:30:00Z",
+  ];
+  for (const campo of ["de", "ate"] as const) {
+    for (const valor of comHora24) {
+      const e = criarEspiao();
+      const corpo = campo === "de"
+        ? { de: valor, ate: "2026-10-05T00:00:00Z", formato: "csv" }
+        : { de: "2026-09-01T00:00:00Z", ate: valor, formato: "csv" };
+      const res = await chamar(e, requisicao(corpo));
+      assertEquals(res.status, 422, `${campo}=${valor}`);
+      const json = await res.json();
+      assertEquals(json.code, "campo_invalido", `${campo}=${valor}`);
+      assertEquals(json.details, campo, `${campo}=${valor}`);
+      assertEquals(e.pedidos.length, 0, `${campo}=${valor}: não pode chegar ao banco`);
+    }
+  }
+});
+
+Deno.test("aceita 'de' e 'ate' com hora 00 e 23 (fronteiras da hora válida)", async () => {
+  for (const [de, ate] of [
+    ["2026-09-01T00:00:00Z", "2026-09-30T23:59:59Z"],
+    ["2026-09-01T00:00:00-03:00", "2026-09-30T23:59:59.999+00:00"],
+  ]) {
+    const e = criarEspiao();
+    const res = await chamar(e, requisicao({ de, ate, formato: "csv" }));
+    assert(res.status !== 422, `${de} .. ${ate}: devolveu ${res.status}`);
+    assertEquals(e.pedidos.length, 1, `${de} .. ${ate}`);
+  }
+});
+
 Deno.test("recusa período com 'de' posterior a 'ate' com 422 campo_invalido", async () => {
   const e = criarEspiao();
   const res = await chamar(
@@ -365,7 +404,7 @@ Deno.test("exportação CSV devolve 200 com Content-Type text/csv e campos da RN
   // Cabeçalho
   assertEquals(
     linhas[0],
-    "Data,Funcao,Inicio Previsto,Fim Previsto,Checkin,Checkout,Valor Acordado,Contraparte,Status",
+    "Data,Função,Início Previsto,Fim Previsto,Checkin,Checkout,Valor Acordado,Contraparte,Status",
   );
 
   // Turno 1: verificado
@@ -377,7 +416,7 @@ Deno.test("exportação CSV devolve 200 com Content-Type text/csv e campos da RN
   // Turno 2: nao_verificado (UC13 2a: marcado como tal)
   assertStringIncludes(linhas[2], "Carla Nunes");
   assertStringIncludes(linhas[2], "R$ 140,00");
-  assertStringIncludes(linhas[2], "Nao verificado");
+  assertStringIncludes(linhas[2], "Não verificado");
 
   // Garante que o banco foi chamado com o id retornado pelo auth e estabelecimento_id
   assertEquals(e.pedidos.length, 1);
@@ -569,7 +608,7 @@ Deno.test("RN17 / RN15 / LGPD: CSV e PDF gerados contêm estritamente as colunas
   const linhas = csvTexto.replace(/^\uFEFF/, "").split("\r\n");
 
   // 1. Cabeçalho deve bater 100% com as 9 colunas da RN17
-  const cabecalhoEsperado = "Data,Funcao,Inicio Previsto,Fim Previsto,Checkin,Checkout,Valor Acordado,Contraparte,Status";
+  const cabecalhoEsperado = "Data,Função,Início Previsto,Fim Previsto,Checkin,Checkout,Valor Acordado,Contraparte,Status";
   assertEquals(linhas[0], cabecalhoEsperado, "colunas do CSV devem ser estritamente as 9 da RN17");
 
   // 2. Colunas proibidas não podem existir
@@ -1144,6 +1183,44 @@ Deno.test("exportar-turnos: usuario com id nao-string no Auth retorna 401 nao_au
   assertEquals(json.code, "nao_autenticado");
 });
 
+// Auth fora do ar não é token inválido: 401 desloga a pessoa (o app trata 401 como sessão perdida), e 502 pede só para tentar de novo.
+Deno.test("exportar-turnos: Auth com 5xx retorna 502 erro_interno, e nao 401, sem consultar o banco", async () => {
+  for (const status of [500, 502, 503, 504]) {
+    const e = criarEspiao();
+    e.fetchFn = () => Promise.resolve(new Response(JSON.stringify({ message: "error" }), { status }));
+    const res = await chamar(e, requisicao());
+    assertEquals(res.status, 502, `Auth ${status}`);
+    assertEquals((await res.json()).code, "erro_interno", `Auth ${status}`);
+    assertEquals(e.pedidos.length, 0, `Auth ${status}`);
+  }
+});
+
+Deno.test("exportar-turnos: falha de rede ao chamar o Auth retorna 502 erro_interno, e nao 401", async () => {
+  const e = criarEspiao();
+  e.fetchFn = () => Promise.reject(new TypeError("error sending request"));
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const res = await chamar(e, requisicao());
+    assertEquals(res.status, 502);
+    assertEquals((await res.json()).code, "erro_interno");
+    assertEquals(e.pedidos.length, 0);
+  } finally {
+    console.error = original;
+  }
+});
+
+Deno.test("exportar-turnos: o Auth recusando o token (4xx) segue retornando 401 nao_autenticado", async () => {
+  for (const status of [400, 401, 403]) {
+    const e = criarEspiao();
+    e.fetchFn = () => Promise.resolve(new Response(JSON.stringify({ message: "invalid" }), { status }));
+    const res = await chamar(e, requisicao());
+    assertEquals(res.status, 401, `Auth ${status}`);
+    assertEquals((await res.json()).code, "nao_autenticado", `Auth ${status}`);
+    assertEquals(e.pedidos.length, 0, `Auth ${status}`);
+  }
+});
+
 Deno.test("exportar-turnos: corpo com JSON quebrado ou nao-objeto retorna 422 campo_obrigatorio formato", async () => {
   const e = criarEspiao();
   const reqQuebrado = new Request(`${URL_BASE}/functions/v1/exportar-turnos`, {
@@ -1234,4 +1311,57 @@ Deno.test("aceita 'de' e 'ate' ISO-8601 com Z, com milissegundos (o que o iOS ma
     assertEquals(e.pedidos[0].de, de);
     assertEquals(e.pedidos[0].ate, ate);
   }
+});
+
+// Um turno de cada situação. O cancelado nunca tem presença verificada: no banco ele fica como `nao_verificado`.
+const SITUACOES: TurnoExportacao[] = [
+  { ...TURNOS_MOCK[0], verificacao: "verificado", cancelado: false },
+  { ...TURNOS_MOCK[0], verificacao: "nao_verificado", cancelado: false },
+  { ...TURNOS_MOCK[0], verificacao: "nao_verificado", cancelado: true },
+  { ...TURNOS_MOCK[0], verificacao: "pendente", cancelado: true },
+  { ...TURNOS_MOCK[0], verificacao: "pendente", cancelado: false },
+];
+const ESPERADAS = ["Verificado", "Não verificado", "Cancelado", "Cancelado", "Pendente"];
+
+Deno.test("CSV: o turno cancelado sai como cancelado, e os acentos chegam à planilha", () => {
+  const csv = gerarCsv(SITUACOES);
+  assert(csv.startsWith(BOM_UTF8), "sem a marca, a planilha troca as letras acentuadas");
+  assertEquals(csv.split("\r\n").slice(1).map((linha) => linha.split(",").at(-1)), ESPERADAS);
+  assertEquals(new TextDecoder("utf-8", { ignoreBOM: true }).decode(new TextEncoder().encode(csv)), csv);
+  assert(!/Funcao|Inicio|Nao verificado/.test(csv));
+});
+
+/** Tudo o que o PDF desenha como texto. */
+async function textosDoPdf(turnos: TurnoExportacao[]): Promise<string[]> {
+  const textos: string[] = [];
+  const original = PDFPage.prototype.drawText;
+  PDFPage.prototype.drawText = function (texto, opcoes) {
+    textos.push(texto);
+    return original.call(this, texto, opcoes);
+  };
+  try {
+    await gerarPdf(turnos, "2026-09-01T00:00:00Z", "2026-09-30T23:59:59Z");
+  } finally {
+    PDFPage.prototype.drawText = original;
+  }
+  return textos;
+}
+
+Deno.test("PDF: o turno cancelado sai como cancelado, e nada sai sem acento", async () => {
+  const textos = await textosDoPdf(SITUACOES);
+  assertEquals(textos.filter((texto) => ESPERADAS.includes(texto)), ESPERADAS);
+  for (const esperado of ["Frila - Relatório Consolidado de Turnos", "Função", "Início", "Check-in", "Check-out"]) assert(textos.includes(esperado), esperado);
+  assert(textos.some((texto) => texto.startsWith("Período: ")));
+  assert(textos.includes("O valor exibido é o acordado e registrado entre as partes, nunca um pagamento processado pelo Frila."));
+  assert(!textos.some((texto) => texto.includes("RN09")), "código interno não vai para quem usa");
+  assert(!textos.some((texto) => /Relatorio|Periodo|Funcao|Inicio|Nao verificado|exibido e o/.test(texto)));
+});
+
+Deno.test("PDF: o turno cancelado fica fora do valor, e a linha diz quantos", async () => {
+  const turno = (cancelado: boolean): TurnoExportacao => ({ ...TURNOS_MOCK[0], valor_acordado_centavos: 18000, cancelado });
+  const total = async (cancelados: boolean[]) =>
+    (await textosDoPdf(cancelados.map(turno))).find((texto) => texto.startsWith("Total: "));
+  assertEquals(await total([false, false, true, true, false]), "Total: 5 turnos | Valor acordado: R$ 540,00 | 2 cancelados, fora do valor");
+  assertEquals(await total([true]), "Total: 1 turno | Valor acordado: R$ 0,00 | 1 cancelado, fora do valor");
+  assertEquals(await total([false, false]), "Total: 2 turno(s) | Valor total acordado: R$ 360,00");
 });

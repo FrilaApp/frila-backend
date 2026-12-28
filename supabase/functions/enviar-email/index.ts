@@ -32,6 +32,9 @@ import {
 import {
   alertaParaEquipe,
   avisoIdentidadeSocial,
+  DadosDaDecisao,
+  decisaoSobreConteudo,
+  denunciasJuntasParaEquipe,
   ProvedorSocial,
   rotuloDoAmbiente,
   DadosDaOcorrencia,
@@ -58,10 +61,40 @@ export interface DadosDoEmail extends DadosDaOcorrencia {
   tentativas: number;
 }
 
+// Pedidos sobre conteúdo denunciado: o aviso de que saiu do ar e a decisão, um por lado, e a decisão sobre a má-fé de uma denúncia. O id é
+// o do conteúdo ou o da denúncia.
+const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
+  conteudo_escondido: "escondido_id",
+  decisao_conteudo: "escondido_id",
+  decisao_reanalise: "escondido_id",
+  decisao_desfeita: "aviso_id",
+  decisao_denuncia: "ocorrencia_id",
+  ma_fe: "ocorrencia_id",
+  pedido_de_dado: "ocorrencia_id",
+};
+
+export interface ItemDoJunto {
+  ocorrencia_id: string;
+  motivo: string;
+  prazo_ate: string;
+  separada?: boolean;
+}
+
 export interface SqlClient {
+  // O recibo de quem denuncia com a conta, do segundo do dia em diante, tem limite diário.
+  reciboPodeSair: (ocorrenciaId: string) => Promise<boolean>;
+  anotarReciboForaDoLimite: (ocorrenciaId: string) => Promise<void>;
+  deixarParaOJunto: (ocorrenciaId: string) => Promise<boolean>;
+  listaDoJunto: (contaId: string) => Promise<ItemDoJunto[]>;
+  juntoEnviado: (ocorrenciaIds: string[]) => Promise<void>;
   lerFilaEmail: (qtd: number, vt: number) => Promise<PedidoDaFila[]>;
   emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
   registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
+  // Nulo: nada a enviar. `aguardar`: o primeiro aviso ainda está a caminho.
+  dadosDaDecisao: (tipo: string, id: string) => Promise<DadosDaDecisao | { aguardar: true } | { ja_enviada: true } | null>;
+  registrarDecisaoEnviada: (tipo: string, id: string) => Promise<void>;
+  // Diz ao banco que esta versão sabe mandar as decisões: é uma das condições para ligar a denúncia urgente.
+  confirmarDecisoes: () => Promise<void>;
   dadosDoEmail: (ocorrenciaId: string) => Promise<DadosDoEmail | null>;
   registrarEnviado: (
     ocorrenciaId: string,
@@ -73,6 +106,8 @@ export interface SqlClient {
   // `/saude` lê. Só o código, sem destinatário nem texto de erro (RN15). Cartão bB0tV5R8.
   registrarFalhaOperacional: (codigo: string) => Promise<void>;
   concluir: (msgId: number) => Promise<void>;
+  // O alerta de apagamento saiu para a equipe: os 7 dias contam daqui.
+  confirmarAvisoDeApagamento: (codigo: string) => Promise<void>;
 }
 
 export interface Dependencias {
@@ -170,6 +205,12 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
   };
 
   return {
+    reciboPodeSair: (ocorrenciaId) =>
+      com(async (sql) => {
+        const r = await sql`select privado.recibo_pode_sair(${ocorrenciaId}::uuid) as pode`;
+        return r[0]?.pode !== false;
+      }),
+
     lerFilaEmail: (qtd, vt) =>
       com(async (sql) => {
         const r = await sql`
@@ -198,6 +239,26 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         `;
       }),
 
+    dadosDaDecisao: (tipo, id) =>
+      com(async (sql) => {
+        const r = await sql`
+          select privado.dados_do_email_da_decisao(${tipo}::text, ${id}::uuid) as dados
+        `;
+        return r[0]?.dados ?? null;
+      }),
+
+    registrarDecisaoEnviada: (tipo, id) =>
+      com(async (sql) => {
+        await sql`
+          select privado.registrar_email_da_decisao(${tipo}::text, ${id}::uuid)
+        `;
+      }),
+
+    confirmarDecisoes: () =>
+      com(async (sql) => {
+        await sql`select privado.confirmar_correio_das_decisoes()`;
+      }),
+
     dadosDoEmail: (ocorrenciaId) =>
       com(async (sql) => {
         const r = await sql`
@@ -213,6 +274,28 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${ocorrenciaId}::uuid, ${destino}::text, ${prazo}::date
           )
         `;
+      }),
+
+    anotarReciboForaDoLimite: (ocorrenciaId) =>
+      com(async (sql) => {
+        await sql`select privado.anotar_recibo_fora_do_limite(${ocorrenciaId}::uuid)`;
+      }),
+
+    deixarParaOJunto: (ocorrenciaId) =>
+      com(async (sql) => {
+        const r = await sql`select privado.deixar_para_o_junto(${ocorrenciaId}::uuid) as espera`;
+        return r[0]?.espera === true;
+      }),
+
+    listaDoJunto: (contaId) =>
+      com(async (sql) => {
+        const r = await sql`select privado.lista_do_junto(${contaId}::uuid) as itens`;
+        return (r[0]?.itens ?? []) as ItemDoJunto[];
+      }),
+
+    juntoEnviado: (ocorrenciaIds) =>
+      com(async (sql) => {
+        await sql`select privado.junto_enviado(${ocorrenciaIds}::uuid[])`;
       }),
 
     registrarFalha: (ocorrenciaId, codigo) =>
@@ -232,6 +315,11 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             'enviar_email'::text, ${codigo}::text, null
           )
         `;
+      }),
+
+    confirmarAvisoDeApagamento: (codigo) =>
+      com(async (sql) => {
+        await sql`select privado.confirmar_aviso_de_apagamento(${codigo}::text)`;
       }),
 
     concluir: (msgId) =>
@@ -265,6 +353,55 @@ async function registrarRastroDaFalha(sql: SqlClient, codigo: string): Promise<v
 // causa de um usuário. Já a caixa da equipe e as falhas de autenticação e de conexão são.
 const CODIGOS_DE_INFRAESTRUTURA = new Set(["falha_de_autenticacao", "falha_de_conexao"]);
 
+// Se o e-mail desta denúncia à equipe vai no junto. Na dúvida, não: ele sai agora.
+async function esperaOJunto(sql: SqlClient, dados: DadosDoEmail, ocorrenciaId: string): Promise<boolean> {
+  if (dados.tipo !== "denuncia" || !dados.equipe_pendente) return false;
+  try {
+    return await sql.deixarParaOJunto(ocorrenciaId);
+  } catch {
+    console.error("enviar-email: não consultei o e-mail junto");
+    return false;
+  }
+}
+
+// O e-mail junto de uma conta. A lista é lida agora, e só o que foi nela é marcado, depois de o envio ser aceito. Sem isso, o que
+// está pendente continua pendente, e a rotina pede de novo.
+async function processarJunto(
+  pedido: PedidoDaFila,
+  enviar: Enviar,
+  casos: string,
+  sql: SqlClient,
+): Promise<LinhaDoRelatorio> {
+  const { msg_id, read_ct, mensagem } = pedido;
+  const conta = mensagem.conta_id;
+  const arquivar = async (status: "enviado" | "arquivado", detalhe?: string): Promise<LinhaDoRelatorio> => {
+    await sql.concluir(msg_id);
+    return { msg_id, status, detalhe };
+  };
+
+  try {
+    const itens = typeof conta === "string" && UUID.test(conta) ? await sql.listaDoJunto(conta) : [];
+    if (itens.length === 0) return await arquivar("arquivado", "nada_pendente");
+
+    const modelo = denunciasJuntasParaEquipe(itens);
+    const r = await enviar({ para: casos, assunto: modelo.assunto, texto: modelo.texto });
+
+    if (r.ok) {
+      await sql.juntoEnviado(itens.map((i) => i.ocorrencia_id));
+      return await arquivar("enviado");
+    }
+    if (r.transitorio && read_ct < TETO_DE_LEITURAS) return { msg_id, status: "pendente", detalhe: r.codigo };
+    await registrarRastroDaFalha(sql, r.codigo ?? "erro_nao_classificado");
+    return await arquivar("arquivado", r.codigo);
+  } catch {
+    // Um erro aqui não pode parar os outros pedidos do lote.
+    console.error("enviar-email: o e-mail junto não andou");
+    if (read_ct < TETO_DE_LEITURAS) return { msg_id, status: "pendente", detalhe: "erro_no_junto" };
+    await registrarRastroDaFalha(sql, "erro_no_junto");
+    return await arquivar("arquivado", "erro_no_junto");
+  }
+}
+
 // Um pedido de alerta do monitoramento (cartão 5bPJvMIo). Não tem ocorrência: nada é
 // registrado no banco além do arquivamento do pedido.
 async function processarAlerta(
@@ -284,7 +421,13 @@ async function processarAlerta(
   const valor = typeof pedido.mensagem.valor === "number"
     ? pedido.mensagem.valor
     : undefined;
-  const modelo = alertaParaEquipe(codigo, valor, rotuloDoAmbiente());
+  const detalhes = pedido.mensagem.detalhes;
+  const modelo = alertaParaEquipe(
+    codigo,
+    valor,
+    rotuloDoAmbiente(),
+    detalhes && typeof detalhes === "object" ? detalhes as Record<string, unknown> : {},
+  );
   if (!validarDestinatario(equipe) || !validarTextoCabecalhoSmtp(modelo.assunto)) {
     await registrarRastroDaFalha(sql, "destinatario_invalido");
     await sql.concluir(pedido.msg_id);
@@ -294,6 +437,7 @@ async function processarAlerta(
   const r = await enviar({ para: equipe, assunto: modelo.assunto, texto: modelo.texto });
 
   if (r.ok) {
+    if (codigo.startsWith("apagamento_em_7_dias_")) await sql.confirmarAvisoDeApagamento(codigo);
     await sql.concluir(pedido.msg_id);
     return { msg_id: pedido.msg_id, status: "enviado" };
   }
@@ -366,6 +510,72 @@ async function processarAvisoSocial(
   }
 }
 
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+// Um e-mail por pedido. Falha definitiva deixa rastro na sonda: ninguém mais avisa que a decisão não chegou.
+async function processarDecisao(
+  pedido: PedidoDaFila,
+  tipo: string,
+  enviar: Enviar,
+  responderPara: string,
+  sql: SqlClient,
+): Promise<LinhaDoRelatorio> {
+  const { msg_id, read_ct, mensagem } = pedido;
+  const id = mensagem[ID_DO_PEDIDO_DE_DECISAO[tipo]];
+  const arquivar = async (detalhe: string, rastro?: string): Promise<LinhaDoRelatorio> => {
+    if (rastro) await registrarRastroDaFalha(sql, rastro);
+    await sql.concluir(msg_id);
+    return { msg_id, status: "arquivado", detalhe };
+  };
+  if (typeof id !== "string" || !UUID.test(id)) return await arquivar("pedido_invalido");
+
+  const dados = await sql.dadosDaDecisao(tipo, id);
+  if (!dados) return await arquivar("nada_pendente");
+  if ("aguardar" in dados) {
+    return read_ct < TETO_DE_LEITURAS
+      ? { msg_id, status: "pendente", detalhe: "aguarda_o_primeiro_aviso" }
+      : await arquivar("teto_de_leituras_excedido");
+  }
+
+  // Outro aviso do mesmo conteúdo já levou a decisão a este endereço hoje: este fica como avisado, sem e-mail repetido.
+  if ("ja_enviada" in dados) {
+    await sql.registrarDecisaoEnviada(tipo, id);
+    return await arquivar("ja_avisado");
+  }
+
+  const modelo = decisaoSobreConteudo(dados);
+  if (!modelo) return await arquivar("modelo_incompleto", "modelo_incompleto");
+  if (!validarDestinatario(dados.para) || !validarDestinatario(responderPara) || !validarTextoCabecalhoSmtp(modelo.assunto)) {
+    return await arquivar("destinatario_invalido", "destinatario_invalido");
+  }
+
+  const r = await enviar({ para: dados.para, assunto: modelo.assunto, texto: modelo.texto, responderPara });
+  if (r.ok) {
+    await sql.registrarDecisaoEnviada(tipo, id);
+    await sql.concluir(msg_id);
+    return { msg_id, status: "enviado" };
+  }
+  const codigo = r.codigo ?? "erro_nao_classificado";
+  if (r.transitorio && read_ct < TETO_DE_LEITURAS) return { msg_id, status: "pendente", detalhe: codigo };
+  return await arquivar(r.transitorio ? "teto_de_leituras_excedido" : codigo, codigo);
+}
+
+// Recibo de denúncia: a resposta já pronta é decisão, e sai sempre. Na dúvida, ou sem a função no banco, o recibo sai.
+async function reciboForaDoLimite(
+  sql: SqlClient,
+  tipo: string,
+  destino: Destino,
+  dados: DadosDoEmail,
+  ocorrenciaId: string,
+): Promise<boolean> {
+  if (tipo !== "denuncia" || destino !== "autor" || dados.resposta_pronta) return false;
+  try {
+    return !(await sql.reciboPodeSair(ocorrenciaId));
+  } catch {
+    return false;
+  }
+}
+
 async function processarOcorrencia(
   pedido: PedidoDaFila,
   tipo: string,
@@ -390,18 +600,24 @@ async function processarOcorrencia(
   }
 
   const destinos: Array<{ destino: Destino; para: string }> = [];
-  if (dados.equipe_pendente) destinos.push({ destino: "equipe", para: casos });
+  const noJunto = await esperaOJunto(sql, dados, ocorrenciaId);
+  if (dados.equipe_pendente && !noJunto) destinos.push({ destino: "equipe", para: casos });
   if (dados.autor_pendente && dados.autor_email) {
     destinos.push({ destino: "autor", para: dados.autor_email });
   }
 
+  // A quem não tem conta o recibo sai antes: a hora dele não muda conforme a equipe também receba este caso, ou não.
+  if (dados.sem_conta) destinos.reverse();
+
   if (destinos.length === 0) {
     await sql.concluir(pedido.msg_id);
-    return { msg_id: pedido.msg_id, status: "arquivado", detalhe: "nada_pendente" };
+    return { msg_id: pedido.msg_id, status: "arquivado", detalhe: noJunto ? "no_junto" : "nada_pendente" };
   }
 
   let ultimoErro: ResultadoEnvio | null = null;
   let rastroDaSonda: string | null = null;
+  let saiu = false;
+  let semRecibo = false;
 
   for (const { destino, para } of destinos) {
     const modelo = modeloDe(tipo, destino, dados);
@@ -435,8 +651,14 @@ async function processarOcorrencia(
       responderPara,
     };
 
+    if (await reciboForaDoLimite(sql, tipo, destino, dados, ocorrenciaId)) {
+      semRecibo = true;
+      continue;
+    }
+
     const r = await enviar(email);
     if (r.ok) {
+      saiu = true;
       await sql.registrarEnviado(ocorrenciaId, destino, dados.prazo_resposta_ate ?? null);
     } else {
       ultimoErro = r;
@@ -451,8 +673,19 @@ async function processarOcorrencia(
   }
 
   if (!ultimoErro) {
+    // Só com o resto resolvido: com a equipe por mandar, o pedido volta e o recibo é olhado de novo. A anotação é só o código, sem
+    // destinatário nem texto, e falhar nela não segura o pedido.
+    if (semRecibo) {
+      try {
+        await sql.anotarReciboForaDoLimite(ocorrenciaId);
+      } catch {
+        console.error("enviar-email: não anotei o recibo fora do limite");
+      }
+    }
     await sql.concluir(pedido.msg_id);
-    return { msg_id: pedido.msg_id, status: "enviado" };
+    if (saiu) return { msg_id: pedido.msg_id, status: "enviado" };
+    if (semRecibo) return { msg_id: pedido.msg_id, status: "arquivado", detalhe: "recibo_fora_do_limite" };
+    return noJunto ? { msg_id: pedido.msg_id, status: "arquivado", detalhe: "no_junto" } : { msg_id: pedido.msg_id, status: "enviado" };
   }
 
   const codigo = ultimoErro.codigo ?? "erro_nao_classificado";
@@ -525,6 +758,13 @@ export async function processarEnvioEmail(
   const casos = caixaDosCasos(deps.caixaDosCasos);
   const responderParaAutor = caixaResponderPara(deps.caixaResponderPara);
 
+  try {
+    await sql.confirmarDecisoes();
+  } catch {
+    // Publicada antes da migração, a função do banco ainda não existe. Os e-mails seguem.
+    console.error("enviar-email: não confirmei ao banco o envio das decisões");
+  }
+
   const pedidos = await sql.lerFilaEmail(limite, vt);
   if (pedidos.length === 0) {
     return json({ ok: true, processados: 0, mensagem: "nenhum_pedido_na_fila" }, 200);
@@ -535,8 +775,12 @@ export async function processarEnvioEmail(
     const tipo = typeof pedido.mensagem.tipo === "string" ? pedido.mensagem.tipo : "";
     if (tipo === "alerta") {
       relatorio.push(await processarAlerta(pedido, enviar, equipe, sql));
+    } else if (tipo === "denuncias_juntas") {
+      relatorio.push(await processarJunto(pedido, enviar, casos, sql));
     } else if (tipo === "identidade_social_vinculada") {
       relatorio.push(await processarAvisoSocial(pedido, enviar, sql));
+    } else if (Object.hasOwn(ID_DO_PEDIDO_DE_DECISAO, tipo)) {
+      relatorio.push(await processarDecisao(pedido, tipo, enviar, responderParaAutor, sql));
     } else {
       relatorio.push(
         await processarOcorrencia(pedido, tipo, enviar, casos, responderParaAutor, sql),

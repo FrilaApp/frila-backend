@@ -93,9 +93,51 @@ function respostaJson(status: number, corpo: Record<string, unknown>): Response 
 
 function textoNaoVazio(valor: unknown, tamanhoMaximo = 160): string | null {
   if (typeof valor !== "string") return null;
+  // PostgreSQL rejeita U+0000 (0x00) em colunas text com SQLSTATE 22021.
+  if (valor.includes("\0")) return null;
   const limpo = valor.trim();
   if (limpo.length === 0 || limpo.length > tamanhoMaximo) return null;
   return limpo;
+}
+
+/**
+ * Lê o corpo em stream respeitando `limiteBytes` antes de bufferizar ou calcular o hash.
+ * Se ultrapassar o limite, cancela imediatamente o stream e devolve apenas os primeiros
+ * `limiteBytes` bytes (memória e CPU limitadas a `limiteBytes`).
+ */
+export async function lerCorpoLimitado(
+  req: Request,
+  limiteBytes: number,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; excedeu: boolean }> {
+  if (!req.body) {
+    return { bytes: new Uint8Array(new ArrayBuffer(0)), excedeu: false };
+  }
+  const reader = req.body.getReader();
+  const buffer = new Uint8Array(new ArrayBuffer(limiteBytes));
+  let total = 0;
+  let excedeu = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const restante = limiteBytes - total;
+      if (value.byteLength > restante) {
+        if (restante > 0) {
+          buffer.set(value.subarray(0, restante), total);
+          total += restante;
+        }
+        excedeu = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      buffer.set(value, total);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return { bytes: buffer.slice(0, total), excedeu };
 }
 
 export async function chaveSemIdDoCorpo(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -253,18 +295,20 @@ export async function handler(
     return respostaJson(401, { code: "nao_autorizado", message: "nao_autorizado" });
   }
 
-  let bytes: Uint8Array<ArrayBuffer>;
+  let leitura: { bytes: Uint8Array<ArrayBuffer>; excedeu: boolean };
   try {
-    bytes = new Uint8Array(await req.arrayBuffer());
+    leitura = await lerCorpoLimitado(req, TAMANHO_MAXIMO_CORPO_BYTES);
   } catch {
     // Falha ao ler o corpo (ex.: conexão interrompida no meio): responde 500 sem gravar,
     // para que o Asaas reenvie o aviso íntegro.
     return respostaJson(500, { code: "erro_leitura_corpo", message: "erro_leitura_corpo" });
   }
+  const { bytes, excedeu } = leitura;
+  // Quando excede 64 KiB, `bytes` contém apenas os primeiros 64 KiB (stream já cancelado).
   const chaveFallback = await chaveSemIdDoCorpo(bytes);
 
   let aviso: AvisoAsaasNormalizado;
-  if (bytes.byteLength > TAMANHO_MAXIMO_CORPO_BYTES) {
+  if (excedeu) {
     aviso = {
       provedor: "asaas",
       provedorEventoId: chaveFallback,

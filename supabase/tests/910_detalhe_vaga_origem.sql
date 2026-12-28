@@ -63,10 +63,10 @@ select is((select count(*) from detalhe where jsonb_typeof(j->'origem') is disti
 
 -- ── D. O resto não mudou ──────────────────────────────────────────────────────
 select is((select array_agg(k order by k) from (select distinct jsonb_object_keys(j) k from detalhe) x),
-  array['distancia_km', 'estabelecimento', 'estado', 'fim_em', 'funcao', 'id', 'inclusos', 'inicio_em', 'local',
+  array['distancia_faixa', 'distancia_km', 'endereco_liberado', 'estabelecimento', 'estado', 'fim_em', 'funcao', 'id', 'inclusos', 'inicio_em', 'local',
         'modo', 'observacoes', 'oculta', 'origem', 'participa_rateio', 'ponto', 'posicoes', 'posicoes_abertas', 'publicado_em',
         'regiao_administrativa', 'responsavel_local', 'traje', 'vaga_origem_id', 'valor_centavos'],
-  'D1 as chaves são as de antes mais origem e vaga_origem_id');
+  'D1 as chaves são as do schema Vaga (0.2.131)');
 select is(
   (select j->>'valor_centavos' from detalhe where quem = 'comum'),
   (select valor_centavos::text from public.vaga where id = (select comum from ids)), 'D2 o valor é o da tabela');

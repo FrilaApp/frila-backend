@@ -12,7 +12,7 @@ Roteiro de quem executa a medição no banco local. A primeira execução (2026-
 | `scripts/medir-painel-volume.sh` e `.sql` | Mede p50 e p95 com 5 casas de 200 vagas x 10 posições nas janelas de 7 e 31 dias. Seção **p50 e p95 com 5 casas** no fim deste documento. |
 | `scripts/teste-medir-painel-volume.sh` | Autoteste do script acima, sem Docker nem Postgres. |
 
-Os volumes dos cenários são **hipótese de volume, não dado de produto**. O Cauê ou o Jota confirmam o que é plausível para uma casa do DF.
+Os volumes dos cenários são **hipótese de volume, não dado de produto**. Um sócio confirma o que é plausível para uma casa do DF.
 
 | Cenário | Casa | Vagas x posições x candidaturas | Janela `de..ate` |
 |---|---|---|---|
@@ -82,7 +82,7 @@ Se o `auto_explain` não puder ser ligado neste banco, o relatório diz `NAO MED
 
 O `auto_explain` só carrega para superusuário. No Supabase local o superusuário é `supabase_admin` (o `postgres` não é), e é o padrão de `DB_USER`, como em `scripts/ciclo-completo.sh` e `scripts/teste-operacao-sql.sh`. O papel muda só a conexão do `psql`: o contêiner continua sendo o de `DB_CONTAINER`, o gerador mantém as salvaguardas e a transação termina em `rollback`; a medição dos cenários roda como `authenticated`, então RLS vale igual. O cabeçalho do relatório imprime o papel e se ele é superusuário. Se a senha de `supabase_admin` não for a que o script usa, o script sai com 2 (`NAO MEDI`) na primeira consulta, sem tocar nada.
 
-## Referência para decidir (sugestão do plano, quem decide é o Cauê ou o Jota)
+## Referência para decidir (sugestão do plano, quem decide é um sócio)
 
 Não há SLA do painel no repositório. O plano propõe reaproveitar a escala de `scripts/planos-com-carga.sh` (mediana até 100 ms) e uma resposta de até cerca de 200 KB, lendo S1 e S2:
 
@@ -90,7 +90,7 @@ Não há SLA do painel no repositório. O plano propõe reaproveitar a escala de
 |---|---|
 | Mediana e tamanho dentro da referência, sem `Seq Scan` em tabela grande | Não paginar. Registrar os números e fechar. |
 | `Seq Scan` em `posicao` ou `ocorrencia`, e S3 ou S4 com plano ruim | Só índice (migração nova, sem mudar contrato). |
-| Mesmo com índice S3 ou S4 passam do teto, ou S5 é inaceitável | Limitar janela ou paginar. **Muda contrato: decisão do Cauê, com o ok do Fabrício (UI).** |
+| Mesmo com índice S3 ou S4 passam do teto, ou S5 é inaceitável | Limitar janela ou paginar. **Muda contrato: decisão de um sócio.** |
 
 Migração, índice e paginação estão **fora** desta entrega.
 
@@ -113,9 +113,9 @@ Antes da execução o banco local foi atualizado de 180 para 230 migrações (`s
 
 Fatos da execução, sem interpretação: S4 e S5 têm a mesma contagem na janela, os mesmos bytes e os mesmos buffers; a mediana de S5 é menor que a de S4; a mediana de S2 é menor que o `Execution Time` do `explain` de S2; S1 e S2 têm só 1 e 4 vagas na janela.
 
-Leitura contra a referência do plano (mediana até 100 ms e resposta até cerca de 200 KB, lendo S1 e S2): S1 e S2 ficam abaixo dos dois limites. Os ramos "`Seq Scan` em `posicao` ou `ocorrencia`" e "índice" da tabela de decisão **não podem ser avaliados** sem o plano interno. A decisão (índice, janela limitada ou paginação) é do Cauê ou do Jota; paginação muda contrato e exige o ok do Fabrício (UI).
+Leitura contra a referência do plano (mediana até 100 ms e resposta até cerca de 200 KB, lendo S1 e S2): S1 e S2 ficam abaixo dos dois limites. Os ramos "`Seq Scan` em `posicao` ou `ocorrencia`" e "índice" da tabela de decisão **não podem ser avaliados** sem o plano interno. A decisão (índice, janela limitada ou paginação) é de um sócio; paginação muda contrato e também a tela.
 
-Depende de humano ou de Prod (fora do alcance da medição local): confirmar volumes plausíveis por casa e o teto de latência aceitável do painel (Cauê ou Jota); medir o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod, somente leitura, antes de qualquer índice. Não medido nessa execução: autovacuum e versões mortas deixadas pelo `rollback`.
+Depende de humano ou de Prod (fora do alcance da medição local): confirmar volumes plausíveis por casa e o teto de latência aceitável do painel (um sócio); medir o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod, somente leitura, antes de qualquer índice. Não medido nessa execução: autovacuum e versões mortas deixadas pelo `rollback`.
 
 ### Segunda execução (Forja, 20/11/2026)
 
@@ -167,7 +167,7 @@ O formato textual de saída do `auto_explain` do PostgreSQL não gera mensagens 
 - **Fato (plano):** o `SubPlan 6` (lista de posições de cada vaga, linhas 131 a 145) leva 2,337 ms por volta × 124 vagas ≈ 290 ms dos ~306 ms da chamada (≈ 95%) e 147.996 dos 159.970 buffers (≈ 92,5%). Os dois `Seq Scan` em `posicao` (linhas 122 e 139) custam ≈ 0,074 ms por volta × 124 × 2 ≈ 18 ms (≈ 6% do tempo) e 13.392 buffers (≈ 8,4%).
 - **Fato (migrações):** o único índice por `vaga_id` em `posicao` é parcial, `posicao_abertas` (`20260922150600_avaliacao_rn07_e_indices.sql:67`, `where estado = 'aberta'`); não há índice geral.
 - **Inferência:** um índice em `posicao(vaga_id)` tiraria no máximo esses ~6% a 8%; o grosso (≈ 2,2 ms por vaga) fica dentro do `SubPlan 6`, fora dos nós listados (o `auto_explain` aqui não loga as consultas internas das funções chamadas por posição, por exemplo `privado.perfil_publico_profissional`). Para confirmar, medir com `auto_explain.log_nested_statements = on`. Não foi feito.
-- **Fato:** o tempo cresce com o volume da janela: S6 tem 1,49× as vagas de S3 e 1,51× a mediana (267,27 ms ÷ 177,39 ms). Pela tabela de decisão deste roteiro, "índice sem mudar contrato" só resolve se o tempo estiver nos `Seq Scan`; aqui não parece estar. Limitar a janela ou paginar muda o contrato e é decisão do Cauê, com o ok do Fabrício (UI).
+- **Fato:** o tempo cresce com o volume da janela: S6 tem 1,49× as vagas de S3 e 1,51× a mediana (267,27 ms ÷ 177,39 ms). Pela tabela de decisão deste roteiro, "índice sem mudar contrato" só resolve se o tempo estiver nos `Seq Scan`; aqui não parece estar. Limitar a janela ou paginar muda o contrato e é decisão de um sócio.
 - **Cuidado ao comparar com a 1ª execução:** os números das duas execuções diferem muito para o mesmo cenário (S3: 608,85 ms em 18/11 × 177,39 ms em 20/11; S4: 6.371 ms × 2.136 ms). Comparar cenários **dentro** de uma execução, não entre elas; a causa da diferença não foi investigada.
 
 ### Terceira execução (22/11/2026)
@@ -203,7 +203,7 @@ Limites de leitura, sem interpretação do desempenho:
 - Com 10 amostras não se afirma p95. O máximo de S6 (714,29 ms) e o de S3_membro5 (1.041,54 ms) são picos de uma amostra.
 - Volume é **HIPÓTESE**: S1 e S2 agora têm 3 e 21 vagas, mas 3 por dia é o limite do gerador. Uma casa com mais de 3 vagas por dia não é representável sem mudar o gerador.
 
-Não medido nesta execução: p95; autovacuum e versões mortas depois do `rollback`; consultas internas com menos de 1 ms na casa B; qualquer volume ou janela de produto (Cauê ou Jota); o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod. A decisão entre índice, janela limitada e paginação não está neste documento.
+Não medido nesta execução: p95; autovacuum e versões mortas depois do `rollback`; consultas internas com menos de 1 ms na casa B; qualquer volume ou janela de produto (um sócio); o tamanho real de `posicao`, `ocorrencia` e `vaga` no Prod. A decisão entre índice, janela limitada e paginação não está neste documento.
 
 ## p50 e p95 com 5 casas (`medir-painel-volume.sh`)
 
@@ -254,8 +254,8 @@ Leitura (sem decisão):
 ### Recomendação (não implementada; fora do escopo do cartão)
 
 1. Com o volume e a hipótese acima, a meta de p95 <= 1.000 ms é atendida localmente em 7 e em 31 dias. **Não é evidência para o Prod**: o tempo local não transfere (plano gratuito, CPU e disco compartilhados).
-2. Antes de decidir paginação ou RPC agregada, vale medir o efeito do Seq Scan em `posicao` com a tabela maior (por exemplo, 50 casas), porque o custo desse nó depende do tamanho da tabela e não da janela. Um índice não muda o contrato; paginação ou limite de janela mudam e são decisão do Cauê, com o ok do Fabrício (UI).
-3. A decisão sobre meta, índice, janela limitada ou paginação é do Cauê ou do Jota.
+2. Antes de decidir paginação ou RPC agregada, vale medir o efeito do Seq Scan em `posicao` com a tabela maior (por exemplo, 50 casas), porque o custo desse nó depende do tamanho da tabela e não da janela. Um índice não muda o contrato; paginação ou limite de janela mudam e são decisão de um sócio.
+3. A decisão sobre meta, índice, janela limitada ou paginação é de um sócio.
 
 ### Não medido
 

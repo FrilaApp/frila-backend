@@ -314,3 +314,73 @@ Deno.test("143.005 (número ou string) nunca vira 14300 nem 14301: fica null com
   assertEquals(linhas.get("asaas:evt_str_3casas")!.valorCentavos, null);
   assertEquals(linhas.get("asaas:evt_str_3casas")!.motivoRevisao, "valor_invalido");
 });
+
+Deno.test("U+0000 em qualquer campo texto JSON é descartado antes do SQL e retorna 200 sem retry", async () => {
+  const { linhas, deps } = criarBancoEmMemoria();
+  const payload = {
+    id: "evt_nul\u0000_1",
+    event: "PAYMENT_\u0000RECEIVED",
+    dateCreated: "2026-12-21 19:30:00\u0000",
+    payment: {
+      id: "pay_\u00001",
+      externalReference: "ref_\u00001",
+      status: "REC\u0000EIVED",
+      value: 143.0,
+    },
+  };
+  const r1 = await handler(criarRequisicao(payload), deps);
+  const r2 = await handler(criarRequisicao(payload), deps);
+  assertEquals(r1.status, 200);
+  assertEquals(await r1.json(), { ok: true, duplicado: false });
+  assertEquals(r2.status, 200);
+  assertEquals(await r2.json(), { ok: true, duplicado: true });
+  assertEquals(linhas.size, 1);
+
+  const salvo = Array.from(linhas.values())[0];
+  assertEquals(salvo.motivoRevisao, "campo_obrigatorio_ausente");
+  assertEquals(/^sem_id:[0-9a-f]{64}$/.test(salvo.provedorEventoId), true);
+  assertEquals(salvo.tipoEvento, "desconhecido");
+  assertEquals(salvo.recursoId, null);
+  assertEquals(salvo.referenciaExterna, null);
+  assertEquals(salvo.statusRecurso, null);
+  assertEquals(salvo.eventoCriadoEm, null);
+  assertEquals(JSON.stringify(salvo).includes("\\u0000"), false);
+});
+
+Deno.test("limite de 64 KiB cancela o stream antes de ler/bufferizar o corpo inteiro", async () => {
+  const { linhas, deps } = criarBancoEmMemoria();
+  const chunk = new Uint8Array(16 * 1024).fill(0x61); // 16 KiB de 'a'
+  let chunksPuxados = 0;
+  let cancelado = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunksPuxados++;
+      if (chunksPuxados > 100) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelado = true;
+    },
+  });
+  const req = new Request("https://local.invalid/functions/v1/webhook-asaas", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "asaas-access-token": TOKEN_SINTETICO,
+    },
+    body: stream,
+  });
+
+  const resp = await handler(req, deps);
+  assertEquals(resp.status, 200);
+  assertEquals(await resp.json(), { ok: true, duplicado: false });
+  assertEquals(cancelado, true, "stream deve ser cancelado ao exceder 64 KiB");
+  assertEquals(chunksPuxados <= 6, true, `nao deveria ler o corpo inteiro (puxou ${chunksPuxados} chunks de 16 KiB)`);
+  assertEquals(linhas.size, 1);
+  const salvo = Array.from(linhas.values())[0];
+  assertEquals(salvo.motivoRevisao, "corpo_grande_demais");
+  assertEquals(/^sem_id:[0-9a-f]{64}$/.test(salvo.provedorEventoId), true);
+});
