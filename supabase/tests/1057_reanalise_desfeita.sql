@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(70);
+select plan(73);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10570000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -337,12 +337,19 @@ select pg_temp.marca('nome', 'em_analise');
 update privado.denuncia_detalhe set escondido_id = pg_temp.esc('nome') where ocorrencia_id = pg_temp.oc('nome');
 update public.usuario set estado = 'suspensa' where id = pg_temp.id(15);
 select is(pg_temp.desfazer('nome') ->> 'conta_suspensa', 'true', 'G7 sobre nome, a prévia também avisa a conta suspensa');
+select is(privado.operacao_desfazer_reanalise(pg_temp.oc('nome'), 'Outro motivo, visto por ninguém', pg_temp.id(3),
+            pg_temp.desfazer('nome') ->> 'confirmacao', 'Só eu da equipe estava disponível') ->> 'confirmada', 'false',
+  'G8 sem e-mail, o código vale só para o motivo da prévia');
 select is(pg_temp.desfaz('nome') ->> 'confirmada' || ' ' || pg_temp.decisao('nome'), 'true manter|2027-01-11', 'G2 a decisão sobre nome também se desfaz');
 select is((select count(*)::int from pg_temp.avisos('nome')), 0, 'G4 sobre nome, os e-mails vão à mão');
 select pg_temp.reanalisado('m', 33, 34);
 select pg_temp.marca('m', 'em_analise');
 select is((privado.operacao_desfazer_reanalise(pg_temp.oc('m'), 'Depois da contestação, está dentro das regras', pg_temp.id(3))) ->> 'motivo_cita_contestacao',
   'true', 'G5 a prévia avisa quando o motivo fala em contestação');
+select is(pg_temp.desfazer('m') ->> 'ordem_de_autoridade_no_registro', 'false', 'G9 sem ordem, a prévia não avisa');
+select privado.operacao_marcar_ordem('conta', pg_temp.id(34), 'oficio sintetico 1057 m', null, pg_temp.id(3), array['vaga']) \g /dev/null
+select is((select (r ->> 'ordem_de_autoridade_no_registro') || ' ' || (r ->> 'decisao') from (select pg_temp.desfazer('m') as r) x),
+  'true manter', 'G10 com ordem no próprio registro, a prévia avisa e não recusa');
 select throws_like($$ select privado.operacao_desfazer_reanalise(pg_temp.oc('m'), 'A denúncia não procede', pg_temp.id(3)) $$, '%motivo_revela%',
   'G6 e recusa o que cita a denúncia, como no comando da reanálise');
 

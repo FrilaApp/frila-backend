@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(40);
+select plan(41);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10550000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -166,7 +166,7 @@ select is(pg_temp.com($$ insert into privado.guarda_menor (ocorrencia_id, marca,
                                  'canal sintético', privado.agora()::date) $$),
   'caso_separado', 'G9: validado pela autoridade');
 select is(pg_temp.com($$ select privado.operacao_marcar_ordem('conta', pg_temp.id(34), 'oficio sintetico 1055', null, pg_temp.id(3), array['vaga']) $$),
-  'ordem_de_autoridade', 'G10: ou com ordem de autoridade');
+  'aceitou', 'G10: ordem de autoridade não recusa: aceitar guarda por mais tempo e barra o reenvio');
 delete from privado.denuncia_detalhe where ocorrencia_id in (pg_temp.id(811), pg_temp.id(812), pg_temp.id(821));
 delete from privado.conteudo_escondido where id = pg_temp.id(920);
 
@@ -234,6 +234,8 @@ update public.usuario set nome = 'Nome Novo Sintetico' where id = pg_temp.id(15)
 select privado.operacao_trocar_nome(pg_temp.oc('nome'), pg_temp.id(3), 'devolver', 'motivo sintético');
 update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.oc('nome');
 select pg_temp.marca('nome', 'em_analise');
+select is(privado.operacao_aceitar_contestacao(pg_temp.oc('nome'), 'ofensa', 'Outro motivo, visto por ninguém', pg_temp.id(3),
+            pg_temp.previa('nome') ->> 'confirmacao') ->> 'confirmada', 'false', 'F3: sem e-mail, o código vale só para o motivo da prévia');
 select is(pg_temp.aceita('nome') ->> 'email_a_mao', 'true', 'F1: decisão sobre nome: aceita, e o e-mail vai à mão');
 select is(pg_temp.fila('nome', 'decisao_reanalise'), 0, 'F2: sem pedido de e-mail na fila');
 

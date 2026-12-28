@@ -6,7 +6,9 @@
 --
 --   * Julga uma pessoa da equipe sem relação com nenhuma denúncia do mesmo conteúdo nem com quem o publicou. Se ela já decidiu
 --     antes no caso, ou se o original já não existe, o comando pede uma justificativa.
---   * Outro registro do mesmo conteúdo separado, de criança, com apuração de menor (validada ou não) ou com ordem de autoridade: recusa.
+--   * Outro registro do mesmo conteúdo separado, de criança ou com apuração de menor (validada ou não): recusa.
+--   * Ordem de autoridade: desfazer recusa quando ela está em outro registro, e a prévia avisa quando está no próprio. Aceitar
+--     a contestação não recusa por ordem: só guarda por mais tempo e barra o reenvio.
 --   * Recebem e-mail quem publicou e quem ouviu o resultado "houve violação" desta vez. Conta excluída não recebe. Nome vai à mão.
 --   * A prévia não devolve endereço de ninguém.
 --
@@ -152,9 +154,6 @@ begin
                  where privado.denuncia_separada(x.id)
                     or exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = x.id and g.marca in ('indicio', 'sem_indicio'))) then
     perform public.erro(409, 'caso_separado');
-  end if;
-  if exists (select 1 from unnest(v_outros) r (id) where privado.ordem_sobre_o_registro(r.id)) then
-    perform public.erro(409, 'ordem_de_autoridade');
   end if;
 end $$;
 
@@ -339,6 +338,11 @@ begin
     perform public.erro(409, 'conteudo_validado');
   end if;
   perform privado.recusar_pelo_mesmo_conteudo(v_e.id);
+  -- Desfazer solta o bloqueio: ordem de autoridade em outro registro do mesmo conteúdo recusa.
+  if exists (select 1 from privado.conteudo_escondido x where x.conteudo = v_e.conteudo and x.referencia = v_e.referencia
+                and x.id <> v_e.id and privado.ordem_sobre_o_registro(x.id)) then
+    perform public.erro(409, 'ordem_de_autoridade');
+  end if;
   -- Sem o original não há como marcar a contestação: aí ela não é pedida.
   v_tem := not privado.conteudo_ja_apagado(v_e.id);
   if v_tem and not privado.contestacao_pendente(v_e.id) then
@@ -393,6 +397,8 @@ begin
     'original_sai_a_partir_de', privado.original_apos_desfazer(v_e.id),
     'outros_casos_com_violacao', v_outros,
     'denuncias_abertas', privado.denuncias_abertas_do_conteudo(v_e.id),
+    -- No próprio registro a ordem não recusa: o original segue guardado, e o bloqueio de reenvio cai.
+    'ordem_de_autoridade_no_registro', privado.ordem_sobre_o_registro(v_e.id),
     -- Sobre nome não há peça publicada: vale a conta do nome, ou quem administra a casa.
     'conta_suspensa', exists (select 1 from public.usuario u
                                where u.estado = 'suspensa'
@@ -421,7 +427,7 @@ begin
     v_r := privado.desfazer_reanalise(operacao_desfazer_reanalise.ocorrencia_id, operacao_desfazer_reanalise.motivo,
                                       operacao_desfazer_reanalise.operador_id, operacao_desfazer_reanalise.justificativa);
     -- Os pedidos de e-mail nascem com id novo a cada vez: ficam fora do código.
-    v_codigo := left(md5((v_r - 'original_sai_a_partir_de')::text), 8);
+    v_codigo := left(md5((v_r - 'original_sai_a_partir_de')::text || operacao_desfazer_reanalise.motivo), 8);
     if operacao_desfazer_reanalise.confirmacao is distinct from v_codigo then
       raise exception 'falta_confirmar' using errcode = 'FR002';
     end if;
@@ -501,7 +507,7 @@ begin
     v_r := v_r || jsonb_build_object('emails', coalesce(
       (select jsonb_build_array((d.dados - 'para') || jsonb_build_object('lado', 'quem_publicou'))
          from (select privado.dados_do_email_da_reanalise((v_r ->> 'escondido_id')::uuid) as dados) d where d.dados is not null), '[]'));
-    v_codigo := left(md5((v_r - 'guardado_ate_pelo_menos')::text), 8);
+    v_codigo := left(md5((v_r - 'guardado_ate_pelo_menos')::text || operacao_aceitar_contestacao.motivo), 8);
     if operacao_aceitar_contestacao.confirmacao is distinct from v_codigo then
       raise exception 'falta_confirmar' using errcode = 'FR002';
     end if;

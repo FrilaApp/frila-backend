@@ -180,10 +180,17 @@ EOF
 }
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
+# A resposta depois do CONFIRMO. Se o caso mudou desde a prévia, o código não confere e nada é gravado.
+conferir_gravacao() {
+  printf '%s\n' "$1"
+  ! grep -q '"confirmada": false' <<<"$1" || { echo "NADA FOI GRAVADO: o caso mudou desde a prévia. Rode o comando de novo e leia o que mudou." >&2; exit 1; }
+}
+
 # Os protocolos abertos sobre o mesmo conteúdo, quando a prévia traz algum.
 denuncias_abertas() {
   local lista
-  lista=$(sed -n '/"denuncias_abertas": \[/,/\]/p' <<<"$1" | grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || true)
+  # Para no fim desta lista, venha ela vazia numa linha ou em várias: o que vem depois são casos já decididos.
+  lista=$(awk '/"denuncias_abertas": \[/{f=1} f{print} f&&/\]/{exit}' <<<"$1" | grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || true)
   [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
 }
 
@@ -1093,7 +1100,8 @@ SQL
     printf '\nResponda à parte a quem contestou, em até 24 horas (texto em equipe-frila.md).\nNada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    aceitar "$2" "$3" "$4" "${*:5}" "$codigo"
+    resultado=$(aceitar "$2" "$3" "$4" "${*:5}" "$codigo")
+    conferir_gravacao "$resultado"
     ;;
 
   reanalise-desfeita)
@@ -1111,6 +1119,7 @@ SQL
     ! grep -q '"email_a_mao": true' <<<"$previa" || printf '\nÉ sobre nome: os dois e-mails vão à mão (texto em equipe-frila.md).\n'
     ! grep -q '"motivo_cita_contestacao": true' <<<"$previa" || printf '\nATENÇÃO: o motivo parece citar contestação ou reanálise. O motivo vai aos dois lados: não cite.\n'
     denuncias_abertas "$previa"
+    ! grep -q '"ordem_de_autoridade_no_registro": true' <<<"$previa" || printf '\nHÁ ORDEM DE AUTORIDADE sobre este registro. Desfazer não a encerra: o original segue guardado, e o bloqueio de reenvio cai.\n'
     if grep -q '"conta_suspensa": true' <<<"$previa"; then
       printf '\nA CONTA DE QUEM PUBLICOU ESTÁ SUSPENSA. Reveja neste atendimento (equipe-frila.md):\n'
       printf '  1. Só esta decisão sustentava a suspensão: reative e avise.\n  2. Havia outros motivos: outra pessoa avalia se bastam.\n'
@@ -1127,7 +1136,8 @@ SQL
     printf '\nNada mudou ainda. Para desfazer e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    desfazer "$2" "$3" "${*:4}" "$codigo" "$justificativa"
+    resultado=$(desfazer "$2" "$3" "${*:4}" "$codigo" "$justificativa")
+    conferir_gravacao "$resultado"
     ;;
 
   contestacao|contestacao-respondida)
