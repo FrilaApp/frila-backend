@@ -563,17 +563,26 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
         : {}),
     };
     exigirSplits(n.splits, n.splits.map((s) => s.splitId), n.valorCentavos);
+    const assinaturaEstorno = (e: Estorno) =>
+      JSON.stringify([
+        e.valorCentavos,
+        e.splits.map((s) => [s.splitId, s.valorCentavos]).sort(([a], [b]) => a.localeCompare(b)),
+      ]);
     const estornoBate = (e: Estorno) =>
       e.valorCentavos === n.valorCentavos &&
       e.splits.length === n.splits.length &&
       n.splits.every((s) => e.splits.some((x) => x.splitId === s.splitId && x.valorCentavos === s.valorCentavos));
-    let iguaisAntes = 0;
-    const iguais = (c: Cobranca) => c.estornos.filter(estornoBate).length;
-    // O Asaas não dá identificador ao estorno: a prova é haver exatamente um a mais, com este valor e estes splits.
+    let assinaturasAntes: string[] = [];
+    // O Asaas não dá identificador ao estorno: exige que os anteriores sigam na mesma ordem com mesmo valor e splits
+    // e que o único registro novo no fim corresponda exatamente ao pedido. Qualquer divergência ou reordenação vai
+    // para conferência e bloqueia novo POST.
     const julgar = (c: Cobranca): Escrita<Cobranca> | null => {
       if (c.id !== id) return { tipo: "conferencia", motivo: "divergente" };
       if (c.estornos.length === n.estornosConhecidos) return null;
-      return c.estornos.length === n.estornosConhecidos + 1 && iguais(c) === iguaisAntes + 1
+      if (c.estornos.length !== n.estornosConhecidos + 1) return { tipo: "conferencia", motivo: "estornos_mudaram" };
+      const anterioresIntactos = assinaturasAntes.every((a, i) => assinaturaEstorno(c.estornos[i]) === a);
+      const novo = c.estornos[n.estornosConhecidos];
+      return anterioresIntactos && estornoBate(novo)
         ? { tipo: "aceito", valor: c }
         : { tipo: "conferencia", motivo: "estornos_mudaram" };
     };
@@ -585,7 +594,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
         if (r.valor.estornos.length !== n.estornosConhecidos) {
           return { tipo: "conferencia", motivo: "estornos_mudaram" };
         }
-        iguaisAntes = iguais(r.valor);
+        assinaturasAntes = r.valor.estornos.map(assinaturaEstorno);
         return null;
       },
       enviar: () => chamar("emissora", "POST", `payments/${id}/refund`, corpo),

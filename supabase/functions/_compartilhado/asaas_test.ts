@@ -483,6 +483,29 @@ Deno.test("asaas: estorno com mesmo total mas splits divergentes ou ausentes ped
   }
 });
 
+Deno.test("asaas: estorno anterior que muda splits não valida novo estorno sem rateio ou divergente", async () => {
+  const anteriorAntes = { status: "CANCELLED", value: 143, refundedSplits: [] };
+  const anteriorMutado = {
+    status: "CANCELLED",
+    value: 143,
+    refundedSplits: [{ id: "s1", value: 130, done: true }],
+  };
+  const casos: [string, Json][] = [
+    ["novo sem rateio", { status: "PENDING", value: 143, refundedSplits: [] }],
+    ["novo com s2/R$130", { status: "PENDING", value: 143, refundedSplits: [{ id: "s2", value: 130, done: true }] }],
+  ];
+  for (const [nome, novo] of casos) {
+    const pedido = { ...ESTORNO, estornosConhecidos: 1 };
+    const m = comCobranca({
+      post: { executa: false, resposta: semTempo },
+      get: (_r, n) => n === 2 ? responder(cobranca({ refunds: [anteriorMutado, novo] })) : undefined,
+    }, { refunds: [anteriorAntes] });
+    assertEquals(await m.cliente.solicitarEstorno(pedido), { tipo: "conferencia", motivo: "estornos_mudaram" }, nome);
+    assertEquals(await m.cliente.solicitarEstorno(pedido), { tipo: "conferencia", motivo: "estornos_mudaram" }, nome);
+    assertEquals(m.posts().length, 1, nome);
+  }
+});
+
 // --- Garantia --------------------------------------------------------------------------
 
 const ATIVA = { id: "g1", status: "ACTIVE", expirationDate: "2026-12-22", finishDate: null, finishReason: null };
