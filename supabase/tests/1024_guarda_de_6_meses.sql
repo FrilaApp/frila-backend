@@ -8,7 +8,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1024';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(23);
+select plan(24);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10240000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -37,7 +37,7 @@ insert into public.evento (id, estabelecimento_id, nome, data, local, chave, vag
 values (pg_temp.id(90), pg_temp.id(21), 'Evento Sintético 1024', '2027-01-12', 'Rua Sintética 1024, sala 1', gen_random_uuid(), array[pg_temp.id(31), pg_temp.id(33)]);
 insert into public.vaga (id, estabelecimento_id, evento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
   inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
-select pg_temp.id(v), pg_temp.id(21), case when v <> 32 then pg_temp.id(90) end, (select id from public.funcao where nome = 'garçom'),
+select pg_temp.id(v), pg_temp.id(21), case when v in (31, 33) then pg_temp.id(90) end, (select id from public.funcao where nome = 'garçom'),
        '2027-01-12 21:00+00', '2027-01-13 02:00+00', local, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false,
        'Recebe Sintético', obs, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
   from (values (31, 'Rua Sintética 1024, sala 1', 'Texto sintético que expõe'), (33, 'Rua Sintética 1024, sala 1', 'Texto sintético que expõe'),
@@ -120,6 +120,10 @@ update caso set esc = pg_temp.decide(oc) where k = 'no_endereco';
 -- O apagamento só vem com o aviso feito há 7 dias.
 select pg_temp.agora('2027-07-04 12:00:00');
 select privado.vigiar_contestacoes();
+select ok(not privado.arquivo_da_foto_existe(pg_temp.id(64))
+          and exists (select 1 from privado.conteudo_escondido e join caso c on c.esc = e.id
+                       where c.k = 'foto_sem_troca' and e.aviso_de_apagamento_em is not null),
+  'B0: a foto de motivo urgente é avisada também quando o arquivo já não existe');
 
 savepoint fotos;
 -- ── B. Foto ──────────────────────────────────────────────────────────────────
@@ -192,7 +196,7 @@ select is(concat_ws(' / ', pg_temp.vaga_guardada(31), pg_temp.vaga_guardada(33),
   'A6: um dia depois sai o texto, da vaga e da cópia; o endereço fica só onde houve turno');
 select is((select string_agg(c.k || ' ' || (e.original ?| array['apresentacao', 'evento_nome'] or e.original::text like '%Evento Sintético%')::text, ', ' order by c.k)
              from privado.conteudo_escondido e join caso c on c.esc = e.id where c.k in ('com_turno', 'perfil', 'comum')),
-  'com_turno false, comum true, perfil false', 'A7: sai o original do perfil e o nome do evento; o de outro motivo fica');
+  'com_turno false, comum false, perfil false', 'A7: sai o original do perfil e o nome do evento, também o da retirada por outro motivo');
 select is((select count(*)::int from privado.conteudo_escondido e join caso c on c.esc = e.id
             where c.k in ('com_turno', 'sem_turno', 'perfil') and e.decisao = 'retirar' and e.decidido_por = pg_temp.id(3)
               and e.decisao_motivo is not null and e.decidido_em is not null), 3, 'A8: o registro da decisão fica');
