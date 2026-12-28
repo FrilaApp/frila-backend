@@ -141,7 +141,8 @@ create function pg_temp.troca_o_nome() returns void language sql as $$
 create function pg_temp.fecha() returns void language sql as $$
   update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.p() $$;
 
-create function pg_temp.limpa(quando text default '2027-01-12 12:00:00+00') returns text language plpgsql as $$
+-- Por padrão a rotina passa 16 dias depois da decisão, já vencido o prazo de contestar.
+create function pg_temp.limpa(quando text default '2027-01-27 12:00:00+00') returns text language plpgsql as $$
 begin
   perform set_config('frila.agora', quando, true);
   perform privado.apagar_conteudo_retirado_vencido();
@@ -175,8 +176,8 @@ rollback to savepoint trocado;
 
 select pg_temp.exclui();
 select is(pg_temp.devolve(), 'true/true/false', 'L1: conta excluída: a resposta diz que não voltou, e o próprio caso, aberto, não segura');
-select is(array[pg_temp.nome(), pg_temp.original()], array['Conta encerrada', 'Zuleica Quirino Sintetica'], 'L2: até a rotina, o original fica');
-select is(pg_temp.limpa(), '-', 'L3: a rotina diária seguinte apaga, sem contar 6 meses');
+select is(array[pg_temp.nome(), pg_temp.original()], array['Conta encerrada', 'Zuleica Quirino Sintetica'], 'L2: até o prazo, o original fica');
+select is(pg_temp.limpa(), '-', 'L3: vencido o prazo de contestar, a rotina apaga, sem contar 6 meses');
 rollback to savepoint trocado;
 select pg_temp.troca_o_nome();
 select pg_temp.fecha();
@@ -267,7 +268,7 @@ select pg_temp.troca((select id from o), 'trocar');
 select pg_temp.troca((select id from o), 'retirar');
 select pg_temp.fecha();
 update public.ocorrencia set resolvido_em = privado.agora() where id = (select id from o);
-select is(pg_temp.limpa('2027-01-14 12:00:00+00'), 'Zuleica Quirino Sintetica,Nome Novo Sintetico', 'L18: outro caso confirmou: o original fica pelo prazo dele');
+select is(pg_temp.limpa('2027-01-29 12:00:00+00'), 'Zuleica Quirino Sintetica,Nome Novo Sintetico', 'L18: outro caso confirmou: o original fica pelo prazo dele');
 select set_config('frila.agora', '2027-07-08 12:00:00+00', true);
 select privado.vigiar_contestacoes();
 select is(pg_temp.limpa('2027-07-16 12:00:00+00'), '-,-', 'L19: vencido o prazo dele, os dois saem');

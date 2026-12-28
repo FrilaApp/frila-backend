@@ -56,6 +56,7 @@
 #   ./scripts/moderar.sh <banco> foto-aprovar    <midia> <operador> [nota…]
 #   ./scripts/moderar.sh <banco> foto-recusar    <midia> <operador> <foto_inadequada|texto_ou_dado_pessoal|nao_e_pessoa_ou_servico> [nota…]
 #   ./scripts/moderar.sh <banco> denuncia-foto   <protocolo> <operador> <motivo…>
+#   ./scripts/moderar.sh <banco> original        <protocolo> <operador> <motivo…>   (o que foi mantido e não voltou à tela)
 #   ./scripts/moderar.sh <banco> contestacao            <protocolo> <operador> <motivo…>   (segura o apagamento por 30 dias)
 #   ./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> parecidas
@@ -178,7 +179,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto contestacao contestacao-respondida suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -323,7 +324,7 @@ protocolo_na() { # <posição em args>
   args[$1]=$achado
 }
 case "$1" in
-  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|contestacao|contestacao-respondida) protocolo_na 1 ;;
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
   retirar|manter|fora)
     if [ -n "${2:-}" ]; then
@@ -1059,6 +1060,12 @@ SQL
     psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
 set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_ver_foto_da_denuncia(:'oc'::uuid, :'motivo', :'operador'::uuid));
+SQL
+    ;;
+  original)
+    psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_ler_original(:'oc'::uuid, :'motivo', :'operador'::uuid));
 SQL
     ;;
   contestacao|contestacao-respondida)

@@ -154,10 +154,19 @@ A marca vale 30 dias e se renova pelo mesmo comando, com o motivo. Vencida, o co
 
 Se o comando recusar:
 
-- `sem_retirada_para_contestar`: esse protocolo não tem uma retirada em vigor. Confira em `pendentes` e `retiradas` se o número é o certo. Sem decisão ainda, decida primeiro e marque em seguida. Conteúdo mantido ou já devolvido não tem o que contestar.
+- `sem_retirada_para_contestar`: esse protocolo não tem retirada em vigor nem original guardado. Confira em `pendentes` e `retiradas` se o número é o certo. Sem decisão ainda, decida primeiro e marque em seguida. Conteúdo mantido que voltou à tela não tem o que marcar: ele está no ar.
 - `conteudo_apagado`: o original já não existe e não volta. Não marque; responda à pessoa e leve o caso ao Jurídico se ela insistir.
 - `caso_separado`: siga o roteiro próprio do caso.
 - `sem_contestacao_aberta` (em `contestacao-respondida`): não há contestação marcada nesse protocolo. Confira o número.
+
+**"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só com contestação ou outra denúncia sobre o mesmo conteúdo em análise, ou ordem de autoridade.
+
+- Se quem denunciou contestar, marque com `contestacao <protocolo>` dentro dos 15 dias. Depois que o prazo passa e a rotina roda, não se abre contestação nova; as abertas se renovam e se respondem.
+- Para reexaminar, leia o que está guardado (a foto se abre por `denuncia-foto`). Cada leitura fica anotada com quem, quando e por quê, e caso separado não se abre por aqui.
+
+```bash
+./scripts/moderar.sh <banco> original <protocolo> <operador> <motivo…>
+```
 
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.
 - **O motivo vai por e-mail aos dois lados.** Diga o que o conteúdo mostra ou diz, em uma frase ("A foto mostra nudez"). O servidor recusa motivo que fale da denúncia, do relato, de um contato ou do nome de alguém do caso.
@@ -646,8 +655,8 @@ Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a
 - **Passados os 6 meses**, o original já saiu: `nome-devolver` é recusado; grave o nome que a pessoa escolher com `nome-novo`.
 - Troca sem `nome-devolver` nem `nome-retirar` há mais de 24 horas avisa a equipe todo dia (`nome_sem_decisao_…`).
 - A contestação da retirada do nome não vale em caso separado ou com criança.
-- **Nome que não volta:** se a conta foi excluída ou já há um nome novo, `nome-devolver` não mexe na tela e responde `nome_nao_voltou`. O original sai na rotina diária seguinte, salvo se algo o segura (`segurado`): outro caso aberto sobre o nome, caso separado, ordem de autoridade, contestação em análise ou outro caso que confirmou a violação, pelo prazo dele. Quando o último acabar, sai na rotina seguinte. O próprio caso não segura, salvo se estiver separado: caso separado segura até o fim da marca, também antes de ela existir.
-- **Quem denunciou contestou o "não se confirmou":** rode `contestacao <protocolo> <uuid-do-operador> <motivo>` antes da próxima rotina diária, que pode ser em minutos, e `contestacao-respondida` depois de responder. Depois dessa passagem não se abre contestação nova, mesmo com o original ainda guardado; as já abertas se respondem.
+- **Nome que não volta:** se a conta foi excluída ou já há um nome novo, `nome-devolver` não mexe na tela e responde `nome_nao_voltou`. O original fica por 15 dias depois da decisão e sai na rotina diária seguinte, salvo se algo o segura (`segurado`): outro caso aberto sobre o nome, caso separado, ordem de autoridade, contestação em análise ou outro caso que confirmou a violação, pelo prazo dele. Quando o último acabar, sai na rotina seguinte. O próprio caso não segura, salvo se estiver separado: caso separado segura até o fim da marca, também antes de ela existir.
+- **Quem denunciou contestou o "não se confirmou":** rode `contestacao <protocolo> <uuid-do-operador> <motivo>` dentro dos 15 dias, e `contestacao-respondida` depois de responder. Passado o prazo, depois da primeira rotina diária não se abre contestação nova, mesmo com o original ainda guardado; as já abertas se respondem.
 - **Voltar as migrações do nome:** com original guardado depois de um `nome-devolver`, nem a volta desta regra (`voltar-nome-guarda-o-original.sql`) nem a anterior (`voltar-nome-em-analise.sql`) rodam, mesmo que a mensagem peça para devolver antes: já foi devolvido. A saída é esperar o que o segura acabar e a rotina diária passar, ou consertar com uma migração nova. Não rode comandos de nome durante a volta.
 - O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
 
@@ -678,7 +687,7 @@ O aviso **não sai sozinho**: mande pelo suporte, para o e-mail da conta (no cas
 > **Casa:** A equipe terminou a análise do nome anterior do seu estabelecimento no Frila. Ele está de acordo com as Regras da Comunidade. Como o nome foi trocado por outro durante a análise, continua valendo o nome novo, e o anterior não volta a aparecer. Você não precisa fazer nada.
 
 - **Quem denunciou:** mande a decisão no mesmo atendimento.
-- **Contestação que o comando recusa** (o original já saiu, ou a rotina diária já passou pela decisão): analise pelo relato e pelo motivo registrado, responda em até 24 horas e anote no caso.
+- **Contestação que o comando recusa** (passaram os 15 dias da decisão e a rotina diária já passou): analise pelo relato e pelo motivo registrado, responda em até 24 horas e anote no caso.
 - **Não escreva:** o nome trocado, o protocolo, quem denunciou nem o motivo que essa pessoa escolheu. O motivo da decisão também não repete o nome, porque fica registrado.
 
 **Quando não avisar na troca:**
