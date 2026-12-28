@@ -2651,6 +2651,8 @@ Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no t
   assertStringIncludes(alertaParaEquipe("ordem_sem_data_0123abcd", 1).texto, "revisão de 6 meses");
   assertStringIncludes(alertaParaEquipe("contestacao_vencida_0123abcd", 1).texto, "não se apaga");
   assertStringIncludes(alertaParaEquipe("apagamento_em_7_dias_0123abcd", 1).texto, "contestação sem resposta no e-mail");
+  assertStringIncludes(alertaParaEquipe("apagamento_em_7_dias_turno_0123abcd", 1).texto, "avise quem tem o turno");
+  assert(!alertaParaEquipe("apagamento_em_7_dias_0123abcd", 1).texto.includes("avise quem tem o turno"));
   const parecida = alertaParaEquipe("foto_parecida_sem_comparar_0123abcd", 1);
   assertStringIncludes(parecida.texto, "há mais de 24 horas sem comparação. Compare hoje (moderar.sh parecidas).");
   assert(!/crian|adolescente|menor/i.test(parecida.assunto + parecida.texto), parecida.texto);

@@ -718,6 +718,9 @@ export function alertaParaEquipe(
       ...(codigo.startsWith("ordem_sem_data_") ? ["Pedido de autoridade sem data: hora da revisão de 6 meses."] : []),
       ...(codigo.startsWith("contestacao_vencida_") ? ["Contestação vencida sem resposta: o conteúdo não se apaga. Renove, ou marque como respondida."] : []),
       ...(codigo.startsWith("apagamento_em_7_dias_") ? ["Um conteúdo retirado se apaga em até 7 dias. Há contestação sem resposta no e-mail? Se houver, marque a contestação."] : []),
+      ...(codigo.startsWith("apagamento_em_7_dias_turno_")
+        ? ["Há turno por terminar nesta vaga escondida: antes de apagar, avise quem tem o turno de quem recebe e do traje, se esse não for o trecho que violou as Regras."]
+        : []),
       ...(codigo.startsWith("caso_separado_prazo_menor_") ? ["Caso separado: o fim da guarda diminuiu com a correção da data. Confira."] : []),
       ...(/^aviso_um_perfil_[0-9a-f]{8}$/.test(codigo) ? [UM_PERFIL] : []),
       ...(/^aviso_segue_no_ar_[0-9a-f]{8}$/.test(codigo) ? [SEGUE_NO_AR] : []),
