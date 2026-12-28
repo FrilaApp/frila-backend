@@ -193,7 +193,7 @@ begin
           a - interval '5 years')
   returning id into v_id;
   insert into ids values ('oc_moderacao', v_id);
-  -- A escondida só sai no expurgo com a denúncia encerrada e o aviso de 7 dias já dado (20261225399000).
+  -- A escondida só sai no expurgo com a denúncia encerrada e o aviso de 7 dias já dado (20261225404000).
   insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em, aviso_de_apagamento_em)
   values ((select id from ids where chave = 'va'), v_id, a - interval '5 years' - interval '2 days', a - interval '8 days');
   insert into privado.texto_da_vaga_ocultado (vaga_id, ocorrencia_id, oculto_em, responsavel_local, traje, observacoes)
