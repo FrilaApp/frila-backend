@@ -304,23 +304,17 @@ export async function handler(
     return respostaJson(500, { code: "erro_leitura_corpo", message: "erro_leitura_corpo" });
   }
   const { bytes, excedeu } = leitura;
-  // Quando excede 64 KiB, `bytes` contém apenas os primeiros 64 KiB (stream já cancelado).
+  if (excedeu) {
+    // Fail-closed: não deduplica por prefixo truncado (dois eventos > 64 KiB distintos
+    // com mesmo prefixo não podem virar `200 duplicado`). Não grava nem confirma 200.
+    // Tradeoff documentado (docs.asaas.com/docs/sobre-os-webhooks): o Asaas só aceita
+    // HTTP 200 e pausa a fila após 15 falhas consecutivas; portanto 413 gera retry até pausa.
+    return respostaJson(413, { code: "corpo_grande_demais", message: "corpo_grande_demais" });
+  }
   const chaveFallback = await chaveSemIdDoCorpo(bytes);
 
   let aviso: AvisoAsaasNormalizado;
-  if (excedeu) {
-    aviso = {
-      provedor: "asaas",
-      provedorEventoId: chaveFallback,
-      tipoEvento: "desconhecido",
-      recursoId: null,
-      referenciaExterna: null,
-      statusRecurso: null,
-      valorCentavos: null,
-      eventoCriadoEm: null,
-      motivoRevisao: "corpo_grande_demais",
-    };
-  } else if (bytes.byteLength === 0) {
+  if (bytes.byteLength === 0) {
     aviso = {
       provedor: "asaas",
       provedorEventoId: chaveFallback,
