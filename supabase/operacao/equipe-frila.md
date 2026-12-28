@@ -646,7 +646,50 @@ Só para denúncia **sobre o nome**, de imagem íntima ou de violência contra a
 - **Passados os 6 meses**, o original já saiu: `nome-devolver` é recusado; grave o nome que a pessoa escolher com `nome-novo`.
 - Troca sem `nome-devolver` nem `nome-retirar` há mais de 24 horas avisa a equipe todo dia (`nome_sem_decisao_…`).
 - A contestação da retirada do nome não vale em caso separado ou com criança.
+- **Nome que não volta:** se a conta foi excluída ou já há um nome novo, `nome-devolver` não mexe na tela e responde `nome_nao_voltou`. O original sai na rotina diária seguinte, salvo se algo o segura (`segurado`): outro caso aberto sobre o nome, caso separado, ordem de autoridade, contestação em análise ou outro caso que confirmou a violação, pelo prazo dele. Quando o último acabar, sai na rotina seguinte. O próprio caso não segura, salvo se estiver separado: caso separado segura até o fim da marca, também antes de ela existir.
+- **Quem denunciou contestou o "não se confirmou":** rode `contestacao <protocolo> <uuid-do-operador> <motivo>` antes da próxima rotina diária, que pode ser em minutos, e `contestacao-respondida` depois de responder. Depois dessa passagem não se abre contestação nova, mesmo com o original ainda guardado; as já abertas se respondem.
+- **Voltar as migrações do nome:** com original guardado depois de um `nome-devolver`, nem a volta desta regra (`voltar-nome-guarda-o-original.sql`) nem a anterior (`voltar-nome-em-analise.sql`) rodam, mesmo que a mensagem peça para devolver antes: já foi devolvido. A saída é esperar o que o segura acabar e a rotina diária passar, ou consertar com uma migração nova. Não rode comandos de nome durante a volta.
 - O e-mail de decisão do nome não sai sozinho: responda a quem denunciou (`a-responder`).
+
+#### Avisar quem teve o nome trocado
+
+O aviso **não sai sozinho**: mande pelo suporte, para o e-mail da conta (no caso de casa, para quem a administra), **na troca**, no mesmo atendimento, e **de novo na decisão**.
+
+**Na troca.** Assunto: `Um conteúdo seu está em análise no Frila`
+
+> Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Os detalhes estão logo abaixo.
+>
+> Trocamos o seu nome no Frila por "Nome em análise", de forma provisória, enquanto a equipe analisa se ele está de acordo com as Regras da Comunidade, que [regra]. Ainda não há decisão. A sua conta, as suas candidaturas e os seus turnos não mudam: turno confirmado continua valendo, e a chegada se confere pelo código. Uma pessoa da equipe decide em até 24 horas, e você recebe o resultado por e-mail. Até lá, não dá para trocar o nome. Se você discorda, conteste respondendo a este e-mail. Respondemos em até 24 horas.
+
+- **Casa:** troque "o seu nome" por "o nome do seu estabelecimento", e "as suas candidaturas e os seus turnos" por "as suas vagas e os seus turnos".
+- **[regra], imagem íntima:** `proíbem publicar nudez, conteúdo sexual e imagem de outra pessoa sem autorização`.
+- **[regra], violência:** `proíbem ofender, ameaçar, assediar ou perseguir qualquer pessoa`.
+
+**Na decisão.** Assunto: `Decisão sobre um conteúdo seu no Frila`, com a mesma primeira frase ("Olá! Este e-mail é da equipe do Frila...").
+
+> **Voltou:** A equipe terminou a análise, e o seu nome voltou a aparecer no Frila. Motivo: está de acordo com as Regras da Comunidade. Você não precisa fazer nada.
+
+> **Retirado:** A equipe analisou e retirou o seu nome do Frila. Motivo: [motivo]. As Regras da Comunidade [regra]. Responda a este e-mail com o nome novo. Se você discorda, conteste em até 5 dias úteis respondendo a este e-mail. Respondemos em até 24 horas.
+
+- **Não se confirmou, mas já há outro nome** (`nome_nao_voltou`): não use "Voltou". Mesmo assunto e mesma primeira frase, e um destes textos. **Não prometa devolver o nome antigo:** depois de `nome-devolver`, o `nome-novo` é recusado. Conta excluída não recebe e-mail.
+
+> **Pessoa:** A equipe terminou a análise do seu nome anterior no Frila. Ele está de acordo com as Regras da Comunidade. Como o seu nome foi trocado por outro durante a análise, continua valendo o nome novo, e o anterior não volta a aparecer. Você não precisa fazer nada.
+
+> **Casa:** A equipe terminou a análise do nome anterior do seu estabelecimento no Frila. Ele está de acordo com as Regras da Comunidade. Como o nome foi trocado por outro durante a análise, continua valendo o nome novo, e o anterior não volta a aparecer. Você não precisa fazer nada.
+
+- **Quem denunciou:** mande a decisão no mesmo atendimento.
+- **Contestação que o comando recusa** (o original já saiu, ou a rotina diária já passou pela decisão): analise pelo relato e pelo motivo registrado, responda em até 24 horas e anote no caso.
+- **Não escreva:** o nome trocado, o protocolo, quem denunciou nem o motivo que essa pessoa escolheu. O motivo da decisão também não repete o nome, porque fica registrado.
+
+**Quando não avisar na troca:**
+
+- suspeita com criança ou adolescente, ou caso separado: espere a decisão registrada sobre o aviso, ou a orientação da autoridade;
+- sigilo imposto por lei ou ordem judicial;
+- conta excluída ou sem e-mail.
+
+Risco para quem denunciou **não** basta para deixar de avisar, porque a pessoa já vê o nome trocado. Em perigo concreto, segure por pouco tempo, anote o motivo no caso e peça orientação.
+
+**Contestação durante a análise:** vale. Entra na mesma análise, com resposta em até 24 horas.
 
 ### 5.4. Fechar Chamado Manual sem E-mail Recebido (D16, SU-RN10)
 Quando o prazo de 5 dias úteis do chamado de suporte expirar e nenhum e-mail tiver sido recebido na caixa postal:
