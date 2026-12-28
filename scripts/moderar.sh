@@ -75,6 +75,14 @@
 #   ./scripts/moderar.sh <banco> nome-retirar  <protocolo> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> nome-novo     <protocolo> <operador> "<nome que a pessoa escolheu>" <motivo…>
 #
+# O nome novo segue a regra do cadastro: sem telefone, e-mail, @ nem endereço de site. Para corrigir, rode `nome-novo` de novo.
+#
+# Ordem de autoridade (equipe-frila.md, 5.3.1). Sobre a `denuncia`, segura o conteúdo denunciado e as cópias dele; o que o ofício
+# pedir além disso leva marca própria, na conta, na casa, na vaga ou na chamada, com as peças.
+#   ./scripts/moderar.sh <banco> ordem-marcar   <conta|casa|vaga|chamada|denuncia> <id ou protocolo> <operador> <AAAA-MM-DD|sem-data> "<ofício ou processo>" [peça,peça…]
+#   ./scripts/moderar.sh <banco> ordens         <operador>
+#   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
+#
 # <banco> é `local` (o Supabase deste computador, `supabase start`) ou o nome de um serviço do psql que liga ao servidor
 # (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
 # comando e não são impressos. Como criar o serviço: supabase/operacao/equipe-frila.md, 1.1.
@@ -196,9 +204,9 @@ denuncias_abertas() {
   [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
 }
 
-SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -292,6 +300,39 @@ sql_do_alvo() {
   left join public.estabelecimento e on e.id = r.estabelecimento_id left join public.usuario u on u.id = r.usuario_id where r.id = :'id'::uuid;" ;;
   esac
 }
+# O que só uma ordem de autoridade segura, em número. Usa as variáveis :ordem e :operador.
+sql_do_resumo() {
+  cat <<'SQL'
+select privado.operacao_resumo_da_ordem(:'ordem'::uuid, :'operador'::uuid) as r \gset
+with n (tipo, chave, nome) as (values
+  ('texto_vaga', 'r', 'texto da vaga'), ('foto_perfil', 'r', 'foto de perfil'), ('texto_perfil', 'r', 'texto do perfil'), ('nome', 'r', 'nome'),
+  ('recado_chamada', 'r', 'recado da chamada'), ('motivo_cancelamento', 'r', 'motivo de cancelamento'),
+  ('vaga', 'c', 'vaga'), ('evento', 'c', 'evento'), ('chamada', 'c', 'chamada'), ('ocorrencia', 'c', 'ocorrência'), ('estabelecimento', 'c', 'casa'),
+  ('convite', 'c', 'convite'), ('nome', 'c', 'nome'), ('email', 'c', 'e-mail'), ('foto', 'c', 'foto')),
+t as (
+  select string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'r') as registros,
+         string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'c') as copias
+    from (select 'r' as chave, * from jsonb_each_text(:'r'::jsonb -> 'registros')
+          union all select 'c', * from jsonb_each_text(:'r'::jsonb -> 'copias')) x
+    join n on n.tipo = x.key and n.chave = x.chave)
+select '=> Sobre ' || case :'r'::jsonb ->> 'alvo' when 'ocorrencia' then 'a denúncia' when 'estabelecimento' then 'a casa' when 'conta' then 'a conta'
+            when 'vaga' then 'a vaga' else 'a chamada' end
+       || ', ' || (:'r'::jsonb ->> 'referencia') || ', peças ' || (select string_agg(p, ', ') from jsonb_array_elements_text(:'r'::jsonb -> 'pecas') p)
+       || coalesce(', vale até ' || to_char((:'r'::jsonb ->> 'vale_ate')::date, 'DD/MM/YYYY'), ', sem data para acabar') || '.'
+  from t
+union all
+select '=> Guardado só por esta ordem: ' || coalesce(nullif(concat_ws('; ', 'registros (' || registros || ')', 'cópias (' || copias || ')'), ''),
+       'nada do que já saiu do ar') || '.' from t
+union all
+select '=> ATENÇÃO: em ' || (:'r'::jsonb ->> 'originais_ja_apagados') || ' registro(s) o original já tinha sido apagado. A ordem não o traz de volta.'
+ where (:'r'::jsonb ->> 'originais_ja_apagados')::int > 0
+union all
+select '=> ATENÇÃO: denúncia sobre texto de perfil. Chame o Jurídico e o Maestro agora.'
+ where (:'r'::jsonb ->> 'texto_de_perfil')::boolean
+union all
+select '=> A ordem guarda: não esconde nem devolve ao ar.' where :'r'::jsonb ->> 'alvo' = 'ocorrencia';
+SQL
+}
 # Encerrar a denúncia faz voltar a contar a falta que ela suspendia: quem opera lê antes de confirmar. Sem a posição: ela é de quem denunciou.
 sql_da_falta() {
   cat <<'SQL'
@@ -344,6 +385,7 @@ protocolo_na() { # <posição em args>
 case "$1" in
   encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
+  ordem-marcar) [ "${2:-}" != denuncia ] || protocolo_na 2 ;;
   retirar|manter|fora)
     if [ -n "${2:-}" ]; then
       IFS=, read -ra partes <<<"$2"
@@ -426,6 +468,7 @@ recusa_do_banco() {
     denuncia_confirmada/*) porque='a equipe agiu por causa desta denúncia (retirou o conteúdo, ocultou ou anulou a falta): ela se confirmou.' ;;
     denuncia_aberta/*) porque='a denúncia ainda está aberta: isto só vale depois de encerrada.' ;;
     */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
+    marque_antes/*) porque='marque o caso antes (marca <protocolo> <operador> …).' ;;
     conteudo_em_denuncia/*) porque='há uma denúncia ainda sem decisão ligada a este conteúdo: ele não volta ao ar antes dela.' ;;
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
     casa_com_equipe/*) porque='o estabelecimento tem gente na equipe: não há o que conferir.' ;;
@@ -725,6 +768,12 @@ SQL
       sem-indicio) case "${5:?foto, dados ou trabalho}" in foto|dados|trabalho) aviso="$5"; inicio=6 ;; *) echo "Diga foto, dados ou trabalho." >&2; exit 2 ;; esac ;;
       *) echo "Diga nao-menor, sem-indicio ou indicio." >&2; exit 2 ;;
     esac
+    # A marca nao-menor pode desfazer a separação, agora ou quando o último caso do conteúdo for marcado: pede sempre CONFIRMO.
+    if [ "$4" = nao-menor ]; then
+      printf 'Marcar nao-menor pode DESFAZER A SEPARAÇÃO, agora ou quando o último caso do conteúdo for marcado: o aviso e o conteúdo que ela segurava seguem o caminho comum.\nNada mudou ainda. Para registrar, digite CONFIRMO: '
+      read -r resposta || resposta=""
+      [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    fi
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v marca="${4//-/_}" -v aviso="$aviso" -v motivo="${*:$inicio}" <<'SQL'
 select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid, nullif(:'aviso', '')) as r \gset
 select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
@@ -740,6 +789,7 @@ select '=> A separação acabou, e o conteúdo ainda espera a decisão. Rode: ma
  where esta.ocorrencia_id = :'denuncia'::uuid and not privado.denuncia_separada(esta.ocorrencia_id)
    and privado.denuncia_espera_decisao(o.id) and not privado.denuncia_separada(o.id)
 having count(*) > 0;
+select '=> O caso deixa de ser separado.' where not privado.denuncia_separada(:'denuncia'::uuid);
 SQL
     ;;
 
@@ -1235,6 +1285,52 @@ SQL
     if [ "$acao" = novo ]; then novo=${4:?nome que a pessoa escolheu}; motivo=${*:5}; else motivo=${*:4}; fi
     psql -tA -v denuncia="$denuncia" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" -v novo="$novo" <<'SQL'
 select jsonb_pretty(privado.operacao_trocar_nome(:'denuncia'::uuid, :'operador'::uuid, :'acao', :'motivo', nullif(:'novo', '')));
+SQL
+    ;;
+
+  ordem-marcar)
+    case "${2:?conta, casa, vaga, chamada ou denuncia}" in
+      conta|vaga|chamada) alvo=$2 ;;
+      casa) alvo=estabelecimento ;;
+      denuncia) alvo=ocorrencia ;;
+      *) echo "Diga conta, casa, vaga, chamada ou denuncia." >&2; exit 2 ;;
+    esac
+    ate="${5:?AAAA-MM-DD ou sem-data}"
+    [ "$ate" != sem-data ] || ate=""
+    pecas="${7:-}"
+    {
+      cat <<'SQL'
+begin;
+\if :sem_pecas
+select privado.operacao_marcar_ordem(:'alvo', :'id'::uuid, :'referencia', nullif(:'ate', '')::date, :'operador'::uuid) as ordem \gset
+\else
+select privado.operacao_marcar_ordem(:'alvo', :'id'::uuid, :'referencia', nullif(:'ate', '')::date, :'operador'::uuid, string_to_array(:'pecas', ',')) as ordem \gset
+\endif
+select '=> Ordem marcada: ' || :'ordem';
+SQL
+      sql_do_resumo
+      echo 'commit;'
+    } | rodar -v alvo="$alvo" -v id="${3:?id ou protocolo}" -v operador="${4:?operador}" -v ate="$ate" -v referencia="${6:?número do ofício ou do processo}" \
+          -v pecas="${pecas// /}" -v sem_pecas="$([ -z "$pecas" ] && echo true || echo false)"
+    ;;
+
+  ordens)
+    VAZIA="nenhuma ordem em vigor" lista -v operador="${2:?operador}" <<'SQL'
+select ordem_id as ordem, alvo, alvo_id as sobre, referencia, array_to_string(pecas, ',') as pecas,
+       coalesce(to_char(vale_ate, 'DD/MM/YYYY'), 'até ser encerrada') as vale, to_char(criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as desde
+  from privado.operacao_listar_ordens(:'operador'::uuid);
+SQL
+    ;;
+
+  ordem-encerrar)
+    ordem="${2:?ordem}" operador="${3:?operador}"
+    sql_do_resumo | rodar -v ordem="$ordem" -v operador="$operador" || exit 1
+    printf '\nEncerrada a ordem, o que só ela segura volta ao prazo de sempre e pode ser apagado na próxima limpeza, sem volta.\nFale com o Jurídico antes. Nada mudou ainda. Para encerrar, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    rodar -v ordem="$ordem" -v operador="$operador" <<'SQL'
+select privado.operacao_encerrar_ordem(:'ordem'::uuid, :'operador'::uuid) as ok \gset
+select '=> Ordem encerrada.';
 SQL
     ;;
 

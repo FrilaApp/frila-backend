@@ -280,7 +280,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
                          inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
 select pg_temp.id(80), pg_temp.id(71), (select id from public.funcao where nome = 'garçom'), '2029-03-12 21:00+00', '2029-03-13 02:00+00',
        'Rua Sintética 1022', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe Sintético', 'urgencia',
-       gen_random_uuid(), pg_temp.id(3), '2029-03-01 10:00+00', 'publicada';
+       gen_random_uuid(), pg_temp.id(26), '2029-03-01 10:00+00', 'publicada';
 select pg_temp.avisar(100, null);
 select pg_temp.avisar(101, null, '{"conteudo":"nao_sei"}');
 select pg_temp.avisar(102, null, '{"parece_menor":"sim"}');
