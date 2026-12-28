@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Quem apaga texto de vaga contra quem marca o que o segura, com duas conexões (20261225405000 e 20261225415000).
 #
-# Para cada rotina e cada comando:
+# Para cada rotina e cada comando do par (a tabela PARES):
 #   0. só a rotina: ela tem de apagar, senão o par não prova nada;
-#   1. o comando já confirmado e depois a rotina: se segura ou não está fixado em NAO_SEGURA e NAO_CABE;
-#   2. onde segura, o comando ainda sem confirmar e a rotina no meio: o resultado tem de ser o mesmo de 1.
+#   1. o comando já confirmado e depois a rotina: o que ele marca tem de continuar guardado;
+#   2. o comando ainda sem confirmar e a rotina no meio: o resultado tem de ser o mesmo de 1.
 # Depois, a rotina diária inteira (rotina_diaria), com a marca antes dela e com a marca entrando entre dois passos.
 #
 # Nenhuma ordem depende de pausa: cada lado só segue depois de visto, em pg_locks e pg_blocking_pids, esperando o outro ou
@@ -274,9 +274,16 @@ comando() {  # o SQL do comando do caso, ou vazio quando não há como fazê-lo 
   esac
 }
 
-# Os passos 1 e 2 dão o mesmo resultado em toda execução: o que não segura e o que não cabe estão aqui.
-NAO_SEGURA=" excluir:contestar_retirada guarda:contestar_texto guarda:contestar_retirada guarda:denuncia "
-NAO_CABE=" endereco:contestar_texto excluir:contestar_texto "
+# Os pares de cada rotina.
+TODOS="contestar_vaga contestar_texto contestar_retirada ordem_na_vaga ordem_na_conta ordem_direta denuncia"
+pares() {
+  case "$1" in
+    endereco) echo "contestar_vaga contestar_retirada ordem_na_vaga ordem_na_conta ordem_direta desmarcar_endereco denuncia" ;;
+    excluir) echo "contestar_vaga ordem_na_vaga ordem_na_conta ordem_direta denuncia" ;;
+    guarda) echo "contestar_vaga ordem_na_vaga ordem_na_conta ordem_direta" ;;
+    *) echo "$TODOS" ;;
+  esac
+}
 
 K=0
 um() { psql -c "$1" </dev/null; }
@@ -307,7 +314,6 @@ sobreposicao() {
 sinal() { um "insert into privado.corrida_sinal_$RUN values ($K)" >/dev/null; }
 erro_de() { cat "$@" 2>/dev/null | grep -m1 -o 'ERROR:.\{0,140\}'; }
 
-COMANDOS="contestar_vaga contestar_texto contestar_retirada ordem_na_vaga ordem_na_conta ordem_direta desmarcar_endereco denuncia"
 ROTINAS=${*:-retiradas copia vaga endereco texto cinco_anos conta casa excluir guarda rotina_diaria}
 
 for r in $ROTINAS; do
@@ -317,22 +323,13 @@ for r in $ROTINAS; do
   if ! um "$(rotina "$r")" >/dev/null 2>"$TMP/e" || [ "$(preservado "$r")" != f ]; then
     printf '  ✗ sem comando, a rotina deveria apagar %s\n' "$(head -c 300 "$TMP/e")" >&2; falha=1; continue
   fi
-  for c in $COMANDOS; do
-    [ "$c" != desmarcar_endereco ] || [ "$r" = endereco ] || continue
+  for c in $(pares "$r"); do
     montar "$r" || { falha=1; continue; }
     sql=$(comando "$c")
-    if [ -z "$sql" ]; then
-      case "$NAO_CABE" in *" $r:$c "*) ;; *) echo "  ✗ $c: deveria caber neste caso" >&2; falha=1 ;; esac
-      continue
-    fi
+    [ -n "$sql" ] || { echo "  ✗ $c: sem o que marcar neste caso" >&2; falha=1; continue; }
     um "$sql" >/dev/null 2>"$TMP/e" || { printf '  ✗ %s: o comando falhou: %s\n' "$c" "$(erro_de "$TMP/e")" >&2; falha=1; continue; }
     um "$(rotina "$r")" >/dev/null 2>"$TMP/e" || { printf '  ✗ %s: a rotina falhou depois do comando: %s\n' "$c" "$(head -c 300 "$TMP/e")" >&2; falha=1; continue; }
-    if [ "$(preservado "$r")" = f ]; then
-      case "$NAO_SEGURA" in *" $r:$c "*) printf '  - %s: não segura esta rotina, como esperado\n' "$c" ;;
-        *) printf '  ✗ %s: deveria segurar esta rotina\n' "$c" >&2; falha=1 ;; esac
-      continue
-    fi
-    case "$NAO_SEGURA" in *" $r:$c "*) printf '  ✗ %s: segurou, e o esperado é não segurar\n' "$c" >&2; falha=1; continue ;; esac
+    [ "$(preservado "$r")" = t ] || { printf '  ✗ %s: o que o comando marca não ficou guardado\n' "$c" >&2; falha=1; continue; }
 
     montar "$r" || { falha=1; continue; }
     sql=$(comando "$c"); K=$((K + 1))

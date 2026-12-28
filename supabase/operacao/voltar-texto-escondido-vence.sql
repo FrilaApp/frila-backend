@@ -1,5 +1,4 @@
--- Volta da 20261225405000. Recusa enquanto houver texto guardado já apagado (sem a migração, a reexibição o daria por
--- devolvido) ou contestação aberta (a marca se perderia).
+-- Volta da 20261225405000. Recusa enquanto houver texto guardado já apagado ou contestação aberta.
 begin;
 set local lock_timeout = '5s';
 -- As duas antes de conferir, na ordem de quem marca: a marca que está entrando termina e é vista.
