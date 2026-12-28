@@ -35,6 +35,11 @@
 #       publicação.
 # Data passada nunca falha. "Hoje" vem de `date -u`; injete com RELOGIO_HOJE=AAAA-MM-DD (autoteste).
 #
+# TERCEIRA REGRA (28/12/2026): teste que crava frila.agora numa data que já passou ou passa em até 60 dias e calcula um instante
+# PASSADO com o relógio real (`now() - interval '1 minute'`). O produto compara com o relógio cravado: passada a data, o
+# "vencido" fica no futuro dele (o 1014 em 28/12/2026). Use privado.agora(). Fora da regra: a linha com `between` ou com
+# `-- relogio: ok <motivo>`, e intervalo em meses ou anos.
+#
 # COBERTURA PARCIAL (assumida, B-111c): cobre literal direto em insert/publicar_vaga; NÃO cobre helper nem
 # expressão montada (format, concatenação, make_timestamptz) e nem data passada como parâmetro a função do
 # arquivo. Caso real que fica de fora e está fixado no autoteste: o 530 antigo (data na linha 143, passada
@@ -454,7 +459,27 @@ def scan_vencimentos(filepath):
         achados.append((linha + 1, texto, vence, (vence - HOJE).days))
     return False, achados
 
+relogio_cravado_re = re.compile(r"(?:frila\.agora[^;\n]*?|\bagora\(\s*)'(\d{4}-\d{2}-\d{2})", re.I)
+passado_real_re = re.compile(r"\b(?:now\(\)|current_timestamp|statement_timestamp\(\))\s*-\s*interval\s*'+\s*\d+\s*(?:s|secs?|seconds?|min|mins|minutes?|h|hours?|days?|weeks?)\b", re.I)
+
+def scan_passado_do_relogio_real(filepath):
+    with open(filepath, 'r', encoding='utf-8', errors='replace') as f:
+        brutas = f.read().split('\n')
+    limpas = [l.split('--')[0] for l in brutas]
+    cravadas = []
+    for l in limpas:
+        for d in relogio_cravado_re.findall(l):
+            try:
+                cravadas.append(dt.date.fromisoformat(d))
+            except ValueError:
+                pass
+    if not any(d <= HOJE + dt.timedelta(days=60) for d in cravadas):
+        return []
+    return [(n, l.strip()) for n, l in enumerate(limpas, 1)
+            if passado_real_re.search(l) and not re.search(r'\bbetween\b', l, re.I) and not excecao_re.search(brutas[n - 1])]
+
 violations = []
+passados = []
 vencem = []   # falham: vence <= hoje + 30 dias
 a_vencer = [] # só imprime
 n_pinados = 0
@@ -462,6 +487,7 @@ for f in files:
     ok, info = scan_file(f)
     if not ok:
         violations.append((f, info))
+    passados.extend((f, n, l) for n, l in scan_passado_do_relogio_real(f))
     pinado, achados = scan_vencimentos(f)
     n_pinados += 1 if pinado else 0
     for (linha, txt, vence, dias) in achados:
@@ -501,7 +527,13 @@ if violations:
         print("        ou use deslocamentos dinâmicos (privado.agora() + interval '...').", file=sys.stderr)
         print(file=sys.stderr)
 
-if violations or vencem:
+if passados:
+    print("Relógio cravado com instante passado tirado do relógio real (use privado.agora()):", file=sys.stderr)
+    for f, n, l in passados:
+        print(f"  {f}:{n}: {l[:120]}", file=sys.stderr)
+    print(file=sys.stderr)
+
+if violations or vencem or passados:
     sys.exit(1)
 
 print(f"Todos os {len(files)} testes pgTAP estão imunes a bombas-relógio de relógio.")

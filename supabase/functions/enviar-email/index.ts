@@ -67,6 +67,7 @@ const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
   conteudo_escondido: "escondido_id",
   decisao_conteudo: "escondido_id",
   decisao_reanalise: "escondido_id",
+  decisao_desfeita: "aviso_id",
   decisao_denuncia: "ocorrencia_id",
   ma_fe: "ocorrencia_id",
   pedido_de_dado: "ocorrencia_id",

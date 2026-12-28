@@ -72,7 +72,7 @@ select is(pg_temp.registrar(1, 'um-da-conta-a', 111), 'registrou', 'B3: a sessã
 select is(pg_temp.aparelhos(1) || ' ' || pg_temp.destinos(1), '1 1', 'B4: e o aviso volta a ter destino');
 select is(pg_temp.registrar(1, 'um-da-conta-a', null), 'nao_autenticado', 'B5: token sem sessão não registra');
 select is(pg_temp.registrar(1, 'um-da-conta-a', 102), 'nao_autenticado', 'B6: nem com a sessão de outra conta');
-update auth.sessions set not_after = now() - interval '1 minute' where id = pg_temp.id(111);
+update auth.sessions set not_after = privado.agora() - interval '1 minute' where id = pg_temp.id(111);
 select is(pg_temp.registrar(1, 'tres-da-conta-a', 111), 'nao_autenticado', 'B7: nem com a sessão vencida');
 select ok((select position('for key share' in p.prosrc) > 0
               and position('for key share' in p.prosrc) < position('insert into public.dispositivo' in p.prosrc)
