@@ -460,12 +460,14 @@ begin
      $b$v_total integer;
   v_livres uuid[];$b$),
     ('privado.limpar_guarda_da_apuracao()', 1,
-     $a$delete from privado.guarda_da_apuracao g
-   where g.nunca_antes_de <= privado.agora()$a$,
-     $b$v_livres := privado.travar_alcance(array(select distinct g.origem_id from privado.guarda_da_apuracao g
+     E'begin\n',
+     $b$begin
+  v_livres := privado.travar_alcance(array(select distinct g.origem_id from privado.guarda_da_apuracao g
                                              where g.origem = 'vaga' and g.nunca_antes_de <= privado.agora()), true, false);
-  delete from privado.guarda_da_apuracao g
-   where g.nunca_antes_de <= privado.agora()
+$b$),
+    ('privado.limpar_guarda_da_apuracao()', 1,
+     $a$where g.nunca_antes_de <= privado.agora()$a$,
+     $b$where g.nunca_antes_de <= privado.agora()
      and (g.origem <> 'vaga' or g.origem_id = any (v_livres))$b$),
     ('privado.excluir_conta(uuid)', 1,
      $a$perform 1 from public.vaga g

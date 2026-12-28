@@ -16,6 +16,9 @@ begin
   if exists (select 1 from privado.contestacao_do_texto_escondido c where c.respondida_em is null) then
     raise exception 'há contestação aberta de texto escondido: responda antes';
   end if;
+  if to_regprocedure('privado.ha_vaga_a_apagar()') is not null then
+    raise exception 'volte antes a 20261225415000: ela usa o que esta volta tira';
+  end if;
   -- Os trechos da ida, do último para o primeiro.
   for r in select * from (values
     ('privado.operacao_marcar_endereco_da_vaga(uuid,text,uuid,boolean)', 1,
@@ -58,12 +61,14 @@ begin
   perform 1 from public.vaga g
    where (g.estado in ('publicada', 'preenchida')$b$),
     ('privado.limpar_guarda_da_apuracao()', 1,
-     $a$delete from privado.guarda_da_apuracao g
-   where g.nunca_antes_de <= privado.agora()$a$,
-     $b$v_livres := privado.travar_alcance(array(select distinct g.origem_id from privado.guarda_da_apuracao g
+     E'begin\n',
+     $b$begin
+  v_livres := privado.travar_alcance(array(select distinct g.origem_id from privado.guarda_da_apuracao g
                                              where g.origem = 'vaga' and g.nunca_antes_de <= privado.agora()), true, false);
-  delete from privado.guarda_da_apuracao g
-   where g.nunca_antes_de <= privado.agora()
+$b$),
+    ('privado.limpar_guarda_da_apuracao()', 1,
+     $a$where g.nunca_antes_de <= privado.agora()$a$,
+     $b$where g.nunca_antes_de <= privado.agora()
      and (g.origem <> 'vaga' or g.origem_id = any (v_livres))$b$),
     ('privado.limpar_guarda_da_apuracao()', 1,
      $a$v_total integer;$a$,
