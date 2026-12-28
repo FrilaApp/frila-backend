@@ -105,14 +105,18 @@ insert into privado.denuncia_detalhe (ocorrencia_id, parece_menor) select id, 'n
 select is(pg_temp.espera(21), false, 'C13 quem não sabe se há menor de idade é atendido na hora');
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 values (pg_temp.id(700), pg_temp.id(13), 'profissional', 'foto_perfil', 'perfil/1056.jpg', 'image/jpeg', 1000, 'aprovada');
-select pg_temp.denuncia(22, 11) \g /dev/null
-update public.ocorrencia set midia_id = pg_temp.id(700) where id = (select id from den where n = 22);
+-- Já nasce com a foto: o registro não deixa trocar depois.
+with nova as (
+  insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato, chave_cliente, criada_em)
+  values ('denuncia', pg_temp.id(11), pg_temp.id(13), pg_temp.id(700), 'outro', 'Relato sintético', gen_random_uuid(), privado.agora() + interval '22 seconds')
+  returning id)
+insert into den select 22, id from nova;
 update privado.midia set denuncias_distintas = 2 where id = pg_temp.id(700);
 select is(pg_temp.espera(22), false, 'C14 a foto denunciada por mais de uma conta sai na hora');
 select pg_temp.denuncia(23, 11) \g /dev/null
-select set_config('frila.exclusao_de_conta', 'on', true) \g /dev/null
+select set_config('privado.retencao', 'on', true) \g /dev/null
 update public.ocorrencia set motivo = '[removido por exclusão de conta]' where id = (select id from den where n = 23);
-select set_config('frila.exclusao_de_conta', 'off', true) \g /dev/null
+select set_config('privado.retencao', 'off', true) \g /dev/null
 select is(pg_temp.espera(23), false, 'C15 com o motivo trocado pela exclusão da conta, sai na hora');
 select pg_temp.denuncia(9, 11, 'revisao_despacho', 'revisao_despacho') \g /dev/null
 select is(pg_temp.espera(9) or privado.deixar_para_o_junto(gen_random_uuid()), false, 'C8 o que não é denúncia, ou não se acha, não entra');
