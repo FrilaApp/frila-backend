@@ -41,3 +41,38 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: "integração Postgres: aparelhosDeSessaoEncerrada aponta só o aparelho cuja sessão acabou",
+  ignore: !URL,
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const adm = postgres(URL!, { max: 1, connect_timeout: 5 });
+    const conta = crypto.randomUUID(), aberta = crypto.randomUUID();
+    try {
+      await adm`insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+                values ('00000000-0000-0000-0000-000000000000', ${conta}, 'authenticated', 'authenticated',
+                        ${"push-" + conta + "@teste.invalid"}, now(), now(), false, false)`;
+      await adm`insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+                values (${conta}, 'profissional', 'Conta Sintética', ${"push-" + conta + "@teste.invalid"},
+                        ${"+5561" + String(900000000 + Math.floor(Math.random() * 99999999))}, '1990-01-01', '2026-11-13', now())`;
+      await adm`insert into auth.sessions (id, user_id, created_at, updated_at) values (${aberta}, ${conta}, now(), now())`;
+      const linhas = await adm`
+        insert into public.dispositivo (usuario_id, token_fcm, plataforma, sessao_id) values
+          (${conta}, ${"tok-integracao-aberta-" + conta}, 'ios', ${aberta}),
+          (${conta}, ${"tok-integracao-acabou-" + conta}, 'ios', ${crypto.randomUUID()}),
+          (${conta}, ${"tok-integracao-antigo-" + conta}, 'ios', null)
+        returning id, token_fcm`;
+      const acabou = linhas.find((l) => l.token_fcm.includes("acabou"))!.id;
+      const cliente = criarSqlClient({ dbUrl: URL });
+      assertEquals(await cliente.aparelhosDeSessaoEncerrada!(linhas.map((l) => String(l.id))), [String(acabou)]);
+    } finally {
+      await adm`delete from public.dispositivo where usuario_id = ${conta}`;
+      await adm`delete from auth.sessions where user_id = ${conta}`;
+      await adm`delete from public.usuario where id = ${conta}`;
+      await adm`delete from auth.users where id = ${conta}`;
+      await adm.end({ timeout: 2 });
+    }
+  },
+});

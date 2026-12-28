@@ -5385,3 +5385,76 @@ Deno.test("Push: renovação OAuth após 401 que trava no prazo marca como falha
   }
 });
 
+
+// Aparelho cuja sessão acabou não recebe; na dúvida (conferência que falha ou passa do prazo), o aviso sai.
+async function enviarParaDoisAparelhos(conferencia: SqlClient["aparelhosDeSessaoEncerrada"]) {
+  const sa = await gerarContaDeServicoTeste();
+  const chamadasFalha: GravarFalhaPushParams[] = [];
+  const enviados: string[] = [];
+  const sqlClient: SqlClient = {
+    ...criarMockSqlClient({ chamadasFalha }),
+    aparelhosDeSessaoEncerrada: conferencia,
+    reivindicarLotePendentes: () =>
+      Promise.resolve([{
+        id: "a2000000-0000-4000-8000-000000000001",
+        usuario_id: "u2000000-0000-4000-8000-000000000001",
+        tipo: "vaga",
+        referencia_id: "v2000000-0000-4000-8000-000000000001",
+        payload: {},
+        tentativas: 0,
+        estado_entrega: "pendente",
+        urgente: false,
+      }]),
+  };
+  const json = (corpo: unknown) =>
+    Promise.resolve(new Response(JSON.stringify(corpo), { status: 200, headers: { "Content-Type": "application/json" } }));
+  const mockFetch: typeof fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url === "http://mock-oauth/token") return json({ access_token: "token-oauth-ok", token_type: "Bearer", expires_in: 3600 });
+    if (url.includes("/rest/v1/dispositivo?usuario_id=eq.")) {
+      return json([
+        { id: "disp-atual", token_fcm: "fcm_token_atual", plataforma: "ios" },
+        { id: "disp-antigo", token_fcm: "fcm_token_antigo", plataforma: "android" },
+      ]);
+    }
+    if (url.includes("/messages:send")) {
+      enviados.push(JSON.parse(String(init?.body ?? "{}")).message.token);
+      return json({ name: "projects/frila-test-project/messages/msg" });
+    }
+    return Promise.reject(new Error(`URL não tratada: ${url}`));
+  };
+  const res = await processarEnvioPush(
+    new Request("http://localhost/functions/v1/enviar-push", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-agendador-secret": SEGREDO_TESTE },
+      body: JSON.stringify({ origem: "fila" }),
+    }),
+    { serviceAccount: sa, fetchFn: mockFetch, fcmApiUrl: "http://mock-fcm/messages:send", sqlClient, prazoLeituraMs: 100 },
+  );
+  assertEquals(res.status, 200);
+  await res.body?.cancel();
+  return { enviados: enviados.sort(), falhas: chamadasFalha };
+}
+
+Deno.test("Sessão encerrada: o aparelho apontado pelo banco não recebe, e o outro recebe", async () => {
+  const { enviados } = await enviarParaDoisAparelhos(() => Promise.resolve(["disp-antigo"]));
+  assertEquals(enviados, ["fcm_token_atual"]);
+});
+
+Deno.test("Sessão encerrada: conferência que falha manda para todos", async () => {
+  const { enviados } = await enviarParaDoisAparelhos(() => Promise.reject(new Error("banco fora")));
+  assertEquals(enviados, ["fcm_token_antigo", "fcm_token_atual"]);
+});
+
+Deno.test("Sessão encerrada: conferência que passa do prazo manda para todos", async () => {
+  let soltar: (ids: string[]) => void = () => {};
+  const { enviados } = await enviarParaDoisAparelhos(() => new Promise((resolver) => (soltar = resolver)));
+  soltar(["disp-antigo"]);
+  assertEquals(enviados, ["fcm_token_antigo", "fcm_token_atual"]);
+});
+
+Deno.test("Sessão encerrada: sem aparelho de sessão aberta, o aviso termina em sem_dispositivo", async () => {
+  const { enviados, falhas } = await enviarParaDoisAparelhos(() => Promise.resolve(["disp-antigo", "disp-atual"]));
+  assertEquals(enviados, []);
+  assertEquals(falhas.map((f) => [f.motivo, f.permanente]), [["sem_dispositivo", true]]);
+});
