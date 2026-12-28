@@ -257,6 +257,30 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   };
 }
 
+// Várias denúncias da mesma conta num e-mail só: de cada uma, o protocolo curto, o tipo e até quando responder. Nada do relato nem
+// de quem denunciou.
+export function denunciasJuntasParaEquipe(
+  itens: { ocorrencia_id: string; motivo: string; prazo_ate: string; separada?: boolean }[],
+): Mensagem {
+  // O prazo mais curto vai no assunto: numa lista longa ele não pode se perder.
+  const primeiro = itens.reduce((a, b) => (new Date(b.prazo_ate) < new Date(a.prazo_ate) ? b : a));
+  return {
+    assunto: `[Frila] ${itens.length} denúncias na fila · a primeira vence ${formatarInstante(primeiro.prazo_ate)}`,
+    texto: [
+      "Estas denúncias já estão na fila da equipe. Este e-mail junta os protocolos.",
+      "",
+      ...itens.flatMap((i) => [
+        `- ${protocoloCurto(i.ocorrencia_id)} · ${categoria(i.motivo)} · responder até ${formatarInstante(i.prazo_ate)}`,
+        ...(i.separada ? [`  ${ROTEIRO_PROPRIO}`] : []),
+      ]),
+      "",
+      "Abra cada uma pelo protocolo.",
+      "",
+      ASSINATURA,
+    ].join("\n"),
+  };
+}
+
 // O recibo de quem avisou sem conta. É o mesmo ache o servidor o que achar: depende do motivo escolhido e, se a pessoa disse que há
 // criança ou adolescente, é o recibo desse caso. Nada aqui pode vir do resultado. O texto aprovado mora só aqui.
 const PRAZO_DO_RECIBO: Record<string, string> = {
@@ -738,6 +762,7 @@ export function alertaParaEquipe(
       ...(codigo.startsWith("foto_parecida_sem_comparar_")
         ? ["Foto barrada só por ser parecida, há mais de 24 horas sem comparação. Compare hoje (moderar.sh parecidas). Nada se apaga sozinho: o aviso volta todo dia."]
         : []),
+      ...(codigo === "email_junto_parado" ? ["O e-mail que junta denúncias não está saindo. Elas estão na fila da equipe: olhe por lá."] : []),
       ...(codigo.startsWith("ordem_sem_juiz_") ? ["Pedido de autoridade sem ordem judicial há 60 dias. Confira."] : []),
       ...(codigo.startsWith("ordem_sem_data_") ? ["Pedido de autoridade sem data: hora da revisão de 6 meses."] : []),
       ...(codigo.startsWith("contestacao_vencida_") ? ["Contestação vencida sem resposta: o conteúdo não se apaga. Renove, ou marque como respondida."] : []),
