@@ -43,7 +43,8 @@ limpar() {
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
 begin;
 set local session_replication_role = 'replica';  -- sem as travas de registro, e sem as cascatas: cada filha sai à mão
-create temp table casos on commit drop as select id from public.ocorrencia where autor_id = '$QUEM' or usuario_id = '$ALVO';
+-- As da equipe são o registro do encerramento de cada caso.
+create temp table casos on commit drop as select id from public.ocorrencia where autor_id in ('$QUEM', '$EQUIPE') or usuario_id = '$ALVO';
 create temp table guardas on commit drop as select id from privado.conteudo_escondido where referencia = '$ALVO';
 -- Só as mensagens e os alertas dos casos criados aqui, pelo protocolo ou pelo código.
 create temp table codigos on commit drop as
@@ -58,11 +59,10 @@ delete from privado.conteudo_escondido where id in (select id from guardas);
 delete from privado.equipe_registro where ocorrencia_id in (select id from casos);
 delete from privado.denuncia_detalhe where ocorrencia_id in (select id from casos);
 delete from public.ocorrencia where id in (select id from casos);
-delete from public.ocorrencia where autor_id = '$EQUIPE';   -- o registro do encerramento de cada caso
 delete from privado.conta_equipe where usuario_id = '$EQUIPE';
 delete from public.profissional where usuario_id in ($PESSOAS);
 delete from privado.termos_aceite where usuario_id in ($PESSOAS);
-delete from privado.auditoria_ciclo where entidade_id in ($PESSOAS);
+delete from privado.auditoria_ciclo where entidade_id in (select id from casos);
 delete from public.usuario where id in ($PESSOAS);
 -- A chave só volta se ainda estiver como o roteiro a deixou.
 update privado.denuncia_urgente_chave set ligada = '${chave_antes:-f}' where ligada;

@@ -29,7 +29,7 @@ declare
                                     'Expurgado (LGPD)', 'Nome do evento não disponível'];
   e       privado.conteudo_escondido%rowtype;
   v_vagas jsonb;
-  v_fica  jsonb := '{}';
+  v_fica  jsonb := '{}'::jsonb;
 begin
   select * into e from privado.conteudo_escondido c where c.id = p_id;
   if e.conteudo = 'texto_vaga' then
