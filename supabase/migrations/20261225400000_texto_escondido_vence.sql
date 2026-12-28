@@ -1,19 +1,29 @@
 -- 20261225400000_texto_escondido_vence.sql
 --
--- O texto de vaga que a equipe esconde à mão (`ocultar-texto`) vence em 6 meses, pelas mesmas regras da vaga inteira
--- escondida: alerta 7 dias antes; sem denúncia sobre a vaga, espera o fim do turno; contestação, denúncia, pedido de
--- autoridade e outra retirada do mesmo texto seguram; e a conta excluída leva os 15 dias dela.
+-- O texto de vaga que a equipe esconde à mão (`ocultar-texto`) segue as regras da vaga inteira escondida: 6 meses do que vier
+-- por último, esconder ou a decisão que confirmou a violação; sem ela, nunca antes do fim do último turno; só se apaga 7 dias
+-- depois de o alerta sair; contestação por protocolo, denúncia, apuração, pedido de autoridade e outra retirada do mesmo texto
+-- seguram, inclusive contra o expurgo de 5 anos. A conta excluída leva os 15 dias dela.
 --
 -- Volta: supabase/operacao/voltar-texto-escondido-vence.sql.
 
 alter table privado.texto_da_vaga_ocultado
   add column aviso_de_apagamento_em    timestamptz,
-  add column apagado_em                timestamptz,
-  add column contestada_ate            timestamptz,
-  add column contestacao_respondida_em timestamptz;
+  add column apagado_em                timestamptz;
 
 comment on column privado.texto_da_vaga_ocultado.apagado_em is
   'Quando quem recebe, traje e observações guardados saíram. Depois disso o texto não se reexibe.';
+
+create table privado.contestacao_do_texto_escondido (
+  vaga_id       uuid not null references privado.texto_da_vaga_ocultado (vaga_id) on delete cascade,
+  protocolo     uuid not null references public.ocorrencia (id) on delete cascade,
+  ate           timestamptz not null,
+  respondida_em timestamptz,
+  primary key (vaga_id, protocolo)
+);
+alter table privado.contestacao_do_texto_escondido enable row level security;
+revoke all on table privado.contestacao_do_texto_escondido from public, anon, authenticated;
+grant  all on table privado.contestacao_do_texto_escondido to service_role;
 
 -- As que a equipe escondeu à mão. As do automático e as de decisão têm o prazo da retirada a que pertencem.
 create function privado.textos_escondidos_a_mao()
@@ -25,36 +35,59 @@ $$;
 
 create function privado.texto_escondido_vence_em(p_vaga uuid)
 returns timestamptz language sql stable security definer set search_path to '' as $$
-  select greatest(t.oculto_em + interval '6 months',
-                  (select max(p.fim_em) from public.posicao p
-                    where p.vaga_id = t.vaga_id and p.estado <> 'cancelada'
-                      and not exists (select 1 from privado.denuncia_detalhe d join public.ocorrencia c on c.id = d.ocorrencia_id
-                                       where d.vaga_id = t.vaga_id and c.tipo = 'denuncia' and c.criada_em <= t.oculto_em)))
-    from privado.texto_da_vaga_ocultado t where t.vaga_id = p_vaga
+  select case
+           when c.em is not null then greatest(t.oculto_em, c.em) + interval '6 months'
+           else greatest(t.oculto_em + interval '6 months',
+                         (select max(p.fim_em) from public.posicao p where p.vaga_id = t.vaga_id and p.estado <> 'cancelada'))
+         end
+    from privado.texto_da_vaga_ocultado t cross join lateral (select privado.vaga_confirmada_em(t.vaga_id) as em) c
+   where t.vaga_id = p_vaga
 $$;
 
-create function privado.texto_escondido_preso(p_vaga uuid)
-returns boolean language sql stable security definer set search_path to '' as $$
-  select exists (
-    select 1 from privado.texto_da_vaga_ocultado t
-     where t.vaga_id = p_vaga
-       and (t.contestada_ate is not null and t.contestacao_respondida_em is null
-            or privado.dado_segurado_por_outro(p_vaga, '00000000-0000-0000-0000-000000000000', true)
-            or exists (select 1 from unnest(privado.vagas_derivadas(array[p_vaga])) d (id)
-                        where cardinality(privado.ordens_que_prendem('vaga', d.id)) > 0)
-            or exists (select 1
-                         from public.ocorrencia c
-                         left join privado.denuncia_detalhe d on d.ocorrencia_id = c.id
-                         left join privado.guarda_menor g on g.ocorrencia_id = c.id
-                        where c.tipo = 'denuncia'
-                          and (c.resolvido_em is null
-                               or privado.contestacao_pendente(d.escondido_id)
-                               or d.separada_em is not null and case when g.marca is null then true
-                                                                     when g.marca = 'indicio' then g.validado_em is null
-                                                                     when g.marca = 'sem_indicio' then g.aviso_decisao is null
-                                                                     else false end)
-                          and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = p_vaga))))
+create function privado.contestacoes_abertas_do_texto(p_vaga uuid)
+returns uuid[] language sql stable security definer set search_path to '' as $$
+  select coalesce(array_agg(c.protocolo order by c.protocolo), '{}')
+    from privado.contestacao_do_texto_escondido c where c.vaga_id = p_vaga and c.respondida_em is null
 $$;
+
+-- Trava os pedidos de autoridade antes de olhar, como na vaga inteira.
+create function privado.texto_escondido_preso(p_vaga uuid)
+returns boolean language plpgsql volatile security definer set search_path to '' as $$
+begin
+  if not exists (select 1 from privado.texto_da_vaga_ocultado t where t.vaga_id = p_vaga) then
+    return false;
+  end if;
+  lock table privado.ordem_de_autoridade in share mode;
+  return cardinality(privado.contestacoes_abertas_do_texto(p_vaga)) > 0
+      or privado.dado_segurado_por_outro(p_vaga, '00000000-0000-0000-0000-000000000000', true)
+      or exists (select 1 from unnest(privado.vagas_derivadas(array[p_vaga])) d (id)
+                  where cardinality(privado.ordens_que_prendem('vaga', d.id)) > 0)
+      or exists (select 1
+                   from public.ocorrencia c
+                   left join privado.denuncia_detalhe d on d.ocorrencia_id = c.id
+                   left join privado.guarda_menor g on g.ocorrencia_id = c.id
+                  where c.tipo = 'denuncia'
+                    and (c.resolvido_em is null
+                         or privado.contestacao_pendente(d.escondido_id)
+                         or d.separada_em is not null and case when g.marca is null then true
+                                                               when g.marca = 'indicio' then g.validado_em is null
+                                                               when g.marca = 'sem_indicio' then g.aviso_decisao is null
+                                                               else false end)
+                    and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = p_vaga));
+end $$;
+
+create function privado.texto_escondido_segura_o_expurgo(p_vaga uuid)
+returns boolean language plpgsql volatile security definer set search_path to '' as $$
+declare
+  t privado.texto_da_vaga_ocultado%rowtype;
+begin
+  select * into t from privado.textos_escondidos_a_mao() x where x.vaga_id = p_vaga;
+  if not found then
+    return false;
+  end if;
+  return privado.texto_escondido_preso(p_vaga)
+      or t.apagado_em is null and not coalesce(t.aviso_de_apagamento_em <= privado.agora() - interval '7 days', false);
+end $$;
 
 -- Quem publicou saiu (conta excluída, ou a casa ficou sem ninguém) há 15 dias, e a vaga já não está em uso.
 create function privado.quem_publicou_a_vaga_saiu(p_vaga uuid)
@@ -76,33 +109,37 @@ $$;
 create function privado.apagar_texto_escondido_vencido()
 returns integer language plpgsql security definer set search_path to '' as $$
 declare
-  v_vaga  uuid;
-  v_total integer := 0;
-  v_linhas integer;
+  v_r      record;
+  t        privado.texto_da_vaga_ocultado%rowtype;
+  v_total  integer := 0;
 begin
-  for v_vaga in
-    select t.vaga_id from privado.textos_escondidos_a_mao() t
-     where t.apagado_em is null
-       and (privado.quem_publicou_a_vaga_saiu(t.vaga_id)
-            or t.aviso_de_apagamento_em <= privado.agora() - interval '7 days'
-               and privado.texto_escondido_vence_em(t.vaga_id) <= privado.agora())
-     order by t.vaga_id
+  for v_r in
+    select x.vaga_id, x.ocorrencia_id from privado.textos_escondidos_a_mao() x
+     where x.apagado_em is null
+       and (privado.quem_publicou_a_vaga_saiu(x.vaga_id)
+            or x.aviso_de_apagamento_em <= privado.agora() - interval '7 days'
+               and privado.texto_escondido_vence_em(x.vaga_id) <= privado.agora())
+     order by x.vaga_id
   loop
-    -- A vaga antes da retirada, na ordem da reexibição. Travadas as duas, as guardas são lidas de novo.
-    perform 1 from public.vaga v where v.id = v_vaga for no key update skip locked;
+    -- A vaga antes da retirada, na ordem da reexibição. Travadas as duas, confere-se de novo: é a mesma retirada, ainda
+    -- vencida e avisada (ou de quem saiu), e nada a segura.
+    perform 1 from public.vaga v where v.id = v_r.vaga_id for no key update skip locked;
     continue when not found;
-    perform 1 from privado.texto_da_vaga_ocultado t where t.vaga_id = v_vaga for update;
-    continue when not found or privado.texto_escondido_preso(v_vaga);
-    update privado.texto_da_vaga_ocultado t
+    select * into t from privado.texto_da_vaga_ocultado x where x.vaga_id = v_r.vaga_id for update;
+    continue when not found or t.ocorrencia_id <> v_r.ocorrencia_id or t.apagado_em is not null
+      or not (privado.quem_publicou_a_vaga_saiu(v_r.vaga_id)
+              or coalesce(t.aviso_de_apagamento_em <= privado.agora() - interval '7 days', false)
+                 and privado.texto_escondido_vence_em(v_r.vaga_id) <= privado.agora());
+    continue when privado.texto_escondido_preso(v_r.vaga_id);
+    update privado.texto_da_vaga_ocultado x
        set responsavel_local = 'Texto não disponível', traje = null, observacoes = null, apagado_em = privado.agora()
-     where t.vaga_id = v_vaga and t.apagado_em is null;
-    get diagnostics v_linhas = row_count;
-    v_total := v_total + v_linhas;
+     where x.vaga_id = v_r.vaga_id;
+    v_total := v_total + 1;
   end loop;
   return v_total;
 end $$;
 
--- A contestação vencida sem resposta e o aviso de 7 dias antes de apagar.
+-- A contestação vencida sem resposta e o aviso de 7 dias, pedido de novo até o envio se confirmar.
 create function privado.avisar_texto_escondido()
 returns integer language plpgsql security definer set search_path to '' as $$
 declare
@@ -111,9 +148,9 @@ declare
   v_c     record;
 begin
   for v_c in
-    select 'contestacao_vencida_' || left(replace(t.ocorrencia_id::text, '-', ''), 8) as codigo
-      from privado.textos_escondidos_a_mao() t
-     where t.contestacao_respondida_em is null and t.contestada_ate <= v_agora
+    select distinct 'contestacao_vencida_' || left(replace(c.protocolo::text, '-', ''), 8) as codigo
+      from privado.contestacao_do_texto_escondido c
+     where c.respondida_em is null and c.ate <= v_agora
   loop
     if not exists (select 1 from privado.alerta_emitido a where a.codigo = v_c.codigo and a.ultimo_em > v_agora - interval '24 hours') then
       v_total := v_total + privado.emitir_alerta(v_c.codigo, jsonb_build_object('valor', 1))::int;
@@ -121,7 +158,7 @@ begin
   end loop;
 
   for v_c in
-    select t.vaga_id, 'apagamento_em_7_dias_'
+    select 'apagamento_em_7_dias_'
              || case when exists (select 1 from public.posicao p join public.turno tu on tu.posicao_id = p.id
                                    where p.vaga_id = t.vaga_id and p.estado <> 'cancelada'
                                      and p.fim_em > greatest(privado.texto_escondido_vence_em(t.vaga_id), v_agora + interval '7 days'))
@@ -129,14 +166,27 @@ begin
              || left(replace(t.ocorrencia_id::text, '-', ''), 8) as codigo
       from privado.textos_escondidos_a_mao() t
      where t.aviso_de_apagamento_em is null and t.apagado_em is null
-       and privado.texto_escondido_vence_em(t.vaga_id) <= v_agora + interval '7 days'
+       and (privado.texto_escondido_vence_em(t.vaga_id) <= v_agora + interval '7 days'
+            or privado.vaga_expirada(t.vaga_id, v_agora + interval '7 days' - interval '5 years'))
   loop
-    if privado.emitir_alerta(v_c.codigo, jsonb_build_object('valor', 1)) then
-      update privado.texto_da_vaga_ocultado t set aviso_de_apagamento_em = v_agora where t.vaga_id = v_c.vaga_id;
-      v_total := v_total + 1;
+    if not exists (select 1 from privado.alerta_emitido a where a.codigo = v_c.codigo and a.ultimo_em > v_agora - interval '24 hours') then
+      v_total := v_total + privado.emitir_alerta(v_c.codigo, jsonb_build_object('valor', 1))::int;
     end if;
   end loop;
   return v_total;
+end $$;
+
+-- A confirmação do envio vale para a vaga inteira e para o texto escondido.
+create or replace function privado.confirmar_aviso_de_apagamento(p_codigo text)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  if p_codigo !~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{8}$' then
+    return;
+  end if;
+  update privado.vaga_ocultada o set aviso_de_apagamento_em = privado.agora()
+   where o.aviso_de_apagamento_em is null and left(replace(o.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8);
+  update privado.texto_da_vaga_ocultado t set aviso_de_apagamento_em = privado.agora()
+   where t.aviso_de_apagamento_em is null and left(replace(t.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8);
 end $$;
 
 -- A vaga do texto escondido a que um protocolo se refere: o da própria retirada ou o da denúncia sobre a vaga.
@@ -180,23 +230,26 @@ begin
       perform public.erro(409, 'conteudo_apagado');
     end if;
     v_ate := privado.agora() + interval '30 days';
-    update privado.texto_da_vaga_ocultado x set contestada_ate = v_ate, contestacao_respondida_em = null where x.vaga_id = t.vaga_id;
+    insert into privado.contestacao_do_texto_escondido (vaga_id, protocolo, ate) values (t.vaga_id, p_oc, v_ate)
+    on conflict (vaga_id, protocolo) do update set ate = excluded.ate, respondida_em = null;
     perform privado.equipe_registrar(p_oc, p_op, 'contestacao', p_motivo);
   else
-    if t.contestada_ate is null or t.contestacao_respondida_em is not null then
+    update privado.contestacao_do_texto_escondido c set respondida_em = privado.agora()
+     where c.vaga_id = t.vaga_id and c.protocolo = p_oc and c.respondida_em is null;
+    if not found then
       perform public.erro(409, 'sem_contestacao_aberta');
     end if;
-    update privado.texto_da_vaga_ocultado x set contestacao_respondida_em = privado.agora() where x.vaga_id = t.vaga_id;
     perform privado.equipe_registrar(p_oc, p_op, 'contestacao_respondida', p_motivo);
   end if;
 
   return jsonb_strip_nulls(jsonb_build_object('ocorrencia_id', p_oc, 'vaga_id', t.vaga_id, 'acao', p_acao, 'em_analise_ate', v_ate,
-           'apaga_a_partir_de', case when p_acao = 'respondida'
-                                     then greatest(privado.texto_escondido_vence_em(t.vaga_id), privado.agora(),
+           'apaga_a_partir_de', case when p_acao = 'respondida' and cardinality(privado.contestacoes_abertas_do_texto(t.vaga_id)) = 0
+                                     then greatest(privado.texto_escondido_vence_em(t.vaga_id),
                                                    coalesce(t.aviso_de_apagamento_em, privado.agora()) + interval '7 days') end));
 end $$;
 
 revoke all on function privado.textos_escondidos_a_mao(), privado.texto_escondido_vence_em(uuid), privado.texto_escondido_preso(uuid),
+  privado.contestacoes_abertas_do_texto(uuid), privado.texto_escondido_segura_o_expurgo(uuid),
   privado.quem_publicou_a_vaga_saiu(uuid), privado.apagar_texto_escondido_vencido(), privado.avisar_texto_escondido(),
   privado.texto_escondido_do_protocolo(uuid), privado.marcar_contestacao_do_texto(uuid, text, text, uuid) from public, anon, authenticated;
 
@@ -225,6 +278,9 @@ begin
     if exists (select 1 from privado.texto_da_vaga_ocultado t where t.vaga_id = v_vaga_id and t.apagado_em is not null) then
       perform public.erro(409, 'conteudo_apagado');
     end if;$b$),
+    ('privado.anonimizar_contexto_das_vagas(uuid[])',
+     'and not privado.vaga_escondida_segura_o_expurgo(v.id);',
+     'and not privado.vaga_escondida_segura_o_expurgo(v.id) and not privado.texto_escondido_segura_o_expurgo(v.id);'),
     ('privado.executar_retencao_diaria()',
      $a$['vaga_escondida_vencida',           'privado.apagar_vaga_escondida_vencida()'],$a$,
      $b$['vaga_escondida_vencida',           'privado.apagar_vaga_escondida_vencida()'],
