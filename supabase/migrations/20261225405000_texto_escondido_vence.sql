@@ -76,8 +76,9 @@ $$;
 -- ordens de autoridade, depois as vagas alcançadas, com as republicadas a partir delas, em ordem de id, depois o resto. Quem apaga trava e só então relê guarda,
 -- prazo e aviso. Devolve, das vagas pedidas, as que ficaram travadas por inteiro.
 --   p_para_apagar: a vaga fica contra qualquer gravação que aponte para ela, e as ordens contra quem está marcando uma.
---   p_esperar: sem ele, a vaga presa fica para a próxima vez. Com ele, quem já esperava as vagas (a exclusão da conta e as
---   limpezas dela) continua esperando, em ordem de id, e depois vê o que ficou preso por quem está criando algo na vaga.
+--   p_esperar: sem ele, a vaga presa fica para a próxima vez. Com ele, espera em ordem de id e depois vê o que ficou preso por
+--   quem está criando algo na vaga. Só espera quem ainda não tem vaga presa na transação: a exclusão da conta e a limpeza das
+--   contas, que é o primeiro passo da rotina diária a travar vaga. Os passos seguintes nunca esperam.
 create function privado.travar_alcance(p_vagas uuid[], p_para_apagar boolean, p_esperar boolean)
 returns uuid[] language plpgsql volatile security definer set search_path to '' as $$
 declare
@@ -449,7 +450,7 @@ begin
     select g.id from public.vaga g join public.estabelecimento e on e.id = g.estabelecimento_id
      where not exists (select 1 from public.membro_estabelecimento m where m.estabelecimento_id = e.id)
        and (to_jsonb(e) ->> 'sem_membros_em')::timestamptz <= v_agora - make_interval(days => p_dias)
-       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]', 'Expurgado (LGPD)'])), true, true);
+       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]', 'Expurgado (LGPD)'])), true, false);
 
   with casa as ($b$),
     ('privado.limpar_vagas_de_casa_sem_ninguem(integer)', 1,

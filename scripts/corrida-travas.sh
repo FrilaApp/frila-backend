@@ -38,6 +38,7 @@ limpar() {
   wait 2>/dev/null
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN (supabase db reset limpa)" >&2
 drop function if exists privado.corrida_travas_$RUN(text);
+drop function if exists privado.corrida_ligadas_$RUN(boolean, boolean, boolean);
 drop function if exists privado.corrida_rotina_$RUN(text);
 drop function if exists privado.corrida_espera_$RUN(integer);
 drop table if exists privado.corrida_sinal_$RUN;
@@ -175,6 +176,49 @@ begin
     values ('vaga', v_vaga, v_vaga, '{"responsavel_local": "Recebe sintético"}', now() - interval '1 day');
   end if;
   return concat_ws(' ', v_vaga, v_dono, v_inteira, coalesce(v_texto::text, '-'), v_retirada);
+end \$f\$;
+-- Duas vagas ligadas: A, de uma pessoa da casa, e B, que outra republicou a partir dela antes de o texto de A ser escondido.
+-- A casa fica sem ninguém. p_limpa: A já não tem o que limpar. p_saiu: a conta de quem publicou B foi excluída. p_decisao:
+-- há uma decisão de mais de 5 anos sobre o texto de A. A tem o id menor.
+create function privado.corrida_ligadas_$RUN(p_limpa boolean, p_saiu boolean, p_decisao boolean) returns text language plpgsql as \$f\$
+declare
+  v_um uuid := gen_random_uuid(); v_dois uuid := gen_random_uuid(); v_casa uuid := gen_random_uuid();
+  v_a  uuid := ('0' || substr(gen_random_uuid()::text, 2))::uuid;
+  v_b  uuid := ('f' || substr(gen_random_uuid()::text, 2))::uuid;
+  v_eq uuid := '$EQUIPE';
+  v_fim timestamptz := now() - interval '8 months';
+  u uuid;
+begin
+  foreach u in array array[v_um, v_dois] loop
+    insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+    values ('00000000-0000-0000-0000-000000000000', u, 'authenticated', 'authenticated', 'corrida-travas-$RUN-' || u || '@frila.test', now(), now(), false, false);
+    insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+    values (u, 'contratante', 'Pessoa Sintética', 'corrida-travas-$RUN-' || u || '@frila.test', '1990-01-01', '2026-11-13', now());
+  end loop;
+  insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+  values (v_casa, 'Casa da corrida $RUN', '99' || lpad(trunc(random() * 1e12)::bigint::text, 12, '0'), 'food_service', 'Rua Sintética', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+  insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (v_um, v_casa, 'administrador'), (v_dois, v_casa, 'administrador');
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+    inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em, vaga_origem_id)
+  select x.id, v_casa, (select id from public.funcao order by nome limit 1), v_fim - interval '4 hours', v_fim, 'Local sintético',
+    'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe sintético', 'Traje sintético', 'Observação sintética',
+    'urgencia', 'publicada', gen_random_uuid(), x.quem, now() - interval '9 months', x.origem
+    from (values (v_a, v_um, null::uuid), (v_b, v_dois, v_a)) x (id, quem, origem) order by x.origem nulls first;
+  perform privado.operacao_moderar_texto(v_a, 'ocultar', 'Motivo sintético da corrida', v_eq);
+  if p_limpa then
+    update public.vaga set responsavel_local = '[removido por exclusão de conta]', traje = null, observacoes = null,
+           local = '[removido por exclusão de conta]' where id = v_a;
+  end if;
+  if p_decisao then
+    insert into privado.conteudo_escondido (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, devolvido_em)
+    values ('texto_vaga', v_a, '{}', now() - interval '6 years', 'manter', 'Motivo sintético da decisão', now() - interval '6 years', v_eq, now() - interval '6 years');
+  end if;
+  delete from public.membro_estabelecimento where estabelecimento_id = v_casa;
+  update public.estabelecimento set sem_membros_em = now() - interval '20 days' where id = v_casa;
+  if p_saiu then
+    update public.usuario set estado = 'anonimizada', email = null, telefone = null, anonimizado_em = now() - interval '20 days' where id = v_dois;
+  end if;
+  return concat_ws(' ', v_a, v_b, (select ocorrencia_id from privado.texto_da_vaga_ocultado where vaga_id = v_a));
 end \$f\$;
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 values ('00000000-0000-0000-0000-000000000000', '$EQUIPE', 'authenticated', 'authenticated', 'corrida-travas-$RUN-equipe@frila.test', now(), now(), false, false);
@@ -322,8 +366,20 @@ montar_o_dia() {
   um "select privado.operacao_marcar_ordem('vaga', '$V_casa', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" >/dev/null || return 1
   ORDEM=$(um "select id from privado.ordem_de_autoridade where alvo_id = '$V_casa' order by criada_em desc limit 1")
 }
+# Os casos ligados: conta e casa limpam uma vaga cada; conta, ou casa, prende B e a decisão antiga pede A.
+montar_ligadas() {
+  local como
+  case "$1" in
+    ligadas) como="false, true, false" ;;
+    ligadas_conta) como="true, true, true" ;;
+    ligadas_casa) como="true, false, true" ;;
+  esac
+  read -r V_a V_b T_a <<<"$(um "select privado.corrida_ligadas_$RUN($como)")"
+  [ -n "${T_a:-}" ]
+}
 marca_do_dia() {
   case "$1" in
+    ligadas*) echo "select privado.operacao_marcar_contestacao('$T_a', 'em_analise', 'Contestação sintética da corrida', '$EQUIPE')" ;;
     ordem_conta) echo "select privado.operacao_marcar_ordem('vaga', '$V_conta', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" ;;
     ordem_texto) echo "select privado.operacao_marcar_ordem('vaga', '$V_texto', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" ;;
     ordem_cinco_anos) echo "select privado.operacao_marcar_ordem('vaga', '$V_cinco_anos', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" ;;
@@ -336,6 +392,7 @@ marca_do_dia() {
 # t: o que a marca trata continua guardado.
 guardado_do_dia() {
   case "$1" in
+    ligadas*) VAGA=$V_a; preservado texto ;;
     ordem_conta | contestar_conta) VAGA=$V_conta; preservado conta ;;
     ordem_texto | contestar_texto) VAGA=$V_texto; preservado texto ;;
     ordem_cinco_anos) VAGA=$V_cinco_anos; preservado cinco_anos ;;
@@ -365,12 +422,21 @@ expurgo_turnos_antigos|ordem_texto|esperou|entra|f
 expurgo_turnos_antigos|ordem_cinco_anos|esperou|entra|f
 expurgo_turnos_antigos|judicial|esperou|entra|t
 expurgo_turnos_antigos|contestar_vaga|esperou|recusa|f
+vagas_de_casa_sem_ninguem|ligadas|esperou|entra|t
+antes|ligadas|esperou|entra|t
+decisoes_escondidas_vencidas|ligadas_conta|esperou|entra|t
+antes|ligadas_conta|esperou|entra|t
+decisoes_escondidas_vencidas|ligadas_casa|esperou|entra|t
+antes|ligadas_casa|passou|entra|t
 "
 case " $ROTINAS " in *" rotina_diaria "*)
   echo "== rotina_diaria"
   while IFS='|' read -r portao marca como_esperado entrada guardado <&3; do
     [ -n "$portao" ] || continue
-    montar_o_dia || { echo "  ✗ não montei o dia" >&2; falha=1; continue; }
+    case "$marca" in
+      ligadas*) montar_ligadas "$marca" ;;
+      *) montar_o_dia ;;
+    esac || { echo "  ✗ não montei o dia" >&2; falha=1; continue; }
     sql=$(marca_do_dia "$marca"); K=$((K + 1)); : >"$TMP/c"; : >"$TMP/e"
     if [ "$portao" = antes ]; then
       sessao marca "begin;

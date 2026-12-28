@@ -83,7 +83,7 @@ $b$),
     select g.id from public.vaga g join public.estabelecimento e on e.id = g.estabelecimento_id
      where not exists (select 1 from public.membro_estabelecimento m where m.estabelecimento_id = e.id)
        and (to_jsonb(e) ->> 'sem_membros_em')::timestamptz <= v_agora - make_interval(days => p_dias)
-       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]', 'Expurgado (LGPD)'])), true, true);
+       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]', 'Expurgado (LGPD)'])), true, false);
 
   with casa as ($b$),
     ('privado.limpar_vagas_de_casa_sem_ninguem(integer)', 1,

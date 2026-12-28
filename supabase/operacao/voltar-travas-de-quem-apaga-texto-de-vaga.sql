@@ -28,5 +28,23 @@ $b$)
     execute replace(v_def, r.antes, r.depois);
   end loop;
 end $volta$;
+do $decisoes$
+declare
+  r     record;
+  v_def text := pg_get_functiondef('privado.apagar_decisoes_vencidas(integer)'::regprocedure);
+begin
+  for r in select * from (values
+    (E'v_c       record;\n  v_espera  text := current_setting(''lock_timeout'');', E'v_c       record;'),
+    (E'\n    begin\n    perform set_config(''lock_timeout'', ''1ms'', true);', ''),
+    (E'\n    exception when lock_not_available then\n      null;\n    end;\n  end loop;\n  perform set_config(''lock_timeout'', v_espera, true);',
+     E'\n  end loop;')
+  ) x (antes, depois) loop
+    if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
+      raise exception 'voltar travas_de_quem_apaga_texto_de_vaga: trecho esperado não encontrado em privado.apagar_decisoes_vencidas';
+    end if;
+    v_def := replace(v_def, r.antes, r.depois);
+  end loop;
+  execute v_def;
+end $decisoes$;
 drop function privado.ha_vaga_a_apagar();
 commit;

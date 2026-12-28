@@ -81,3 +81,27 @@ begin
     execute replace(v_def, r.antes, r.depois);
   end loop;
 end $ajustes$;
+
+-- Na rotina diária as decisões vêm depois de passos que prendem vaga: o item ocupado fica para a próxima vez, em vez de ser
+-- esperado. A espera curta vale só dentro do laço. As três trocas entram de uma vez, porque sozinha nenhuma compila.
+do $decisoes$
+declare
+  r     record;
+  v_def text := pg_get_functiondef('privado.apagar_decisoes_vencidas(integer)'::regprocedure);
+begin
+  for r in select * from (values
+    ($a$v_c       record;$a$,
+     $b$v_c       record;
+  v_espera  text := current_setting('lock_timeout');$b$),
+    (E'  loop\n    -- A mesma ordem dos comandos',
+     E'  loop\n    begin\n    perform set_config(''lock_timeout'', ''1ms'', true);\n    -- A mesma ordem dos comandos'),
+    (E'\n  end loop;\n  return v_n;',
+     E'\n    exception when lock_not_available then\n      null;\n    end;\n  end loop;\n  perform set_config(''lock_timeout'', v_espera, true);\n  return v_n;')
+  ) x (antes, depois) loop
+    if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
+      raise exception 'travas_de_quem_apaga_texto_de_vaga: trecho esperado não encontrado em privado.apagar_decisoes_vencidas';
+    end if;
+    v_def := replace(v_def, r.antes, r.depois);
+  end loop;
+  execute v_def;
+end $decisoes$;
