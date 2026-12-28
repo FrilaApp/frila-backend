@@ -34,6 +34,7 @@ import {
   avisoIdentidadeSocial,
   DadosDaDecisao,
   decisaoSobreConteudo,
+  denunciasJuntasParaEquipe,
   ProvedorSocial,
   rotuloDoAmbiente,
   DadosDaOcorrencia,
@@ -71,10 +72,20 @@ const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
   pedido_de_dado: "ocorrencia_id",
 };
 
+export interface ItemDoJunto {
+  ocorrencia_id: string;
+  motivo: string;
+  prazo_ate: string;
+  separada?: boolean;
+}
+
 export interface SqlClient {
   // O recibo de quem denuncia com a conta, do segundo do dia em diante, tem limite diário.
   reciboPodeSair: (ocorrenciaId: string) => Promise<boolean>;
   anotarReciboForaDoLimite: (ocorrenciaId: string) => Promise<void>;
+  deixarParaOJunto: (ocorrenciaId: string) => Promise<boolean>;
+  listaDoJunto: (contaId: string) => Promise<ItemDoJunto[]>;
+  juntoEnviado: (ocorrenciaIds: string[]) => Promise<void>;
   lerFilaEmail: (qtd: number, vt: number) => Promise<PedidoDaFila[]>;
   emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
   registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
@@ -269,6 +280,23 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         await sql`select privado.anotar_recibo_fora_do_limite(${ocorrenciaId}::uuid)`;
       }),
 
+    deixarParaOJunto: (ocorrenciaId) =>
+      com(async (sql) => {
+        const r = await sql`select privado.deixar_para_o_junto(${ocorrenciaId}::uuid) as espera`;
+        return r[0]?.espera === true;
+      }),
+
+    listaDoJunto: (contaId) =>
+      com(async (sql) => {
+        const r = await sql`select privado.lista_do_junto(${contaId}::uuid) as itens`;
+        return (r[0]?.itens ?? []) as ItemDoJunto[];
+      }),
+
+    juntoEnviado: (ocorrenciaIds) =>
+      com(async (sql) => {
+        await sql`select privado.junto_enviado(${ocorrenciaIds}::uuid[])`;
+      }),
+
     registrarFalha: (ocorrenciaId, codigo) =>
       com(async (sql) => {
         const r = await sql`
@@ -323,6 +351,55 @@ async function registrarRastroDaFalha(sql: SqlClient, codigo: string): Promise<v
 // pessoa. Um 550 para um endereço digitado errado não é incidente: acenderia a sonda por
 // causa de um usuário. Já a caixa da equipe e as falhas de autenticação e de conexão são.
 const CODIGOS_DE_INFRAESTRUTURA = new Set(["falha_de_autenticacao", "falha_de_conexao"]);
+
+// Se o e-mail desta denúncia à equipe vai no junto. Na dúvida, não: ele sai agora.
+async function esperaOJunto(sql: SqlClient, dados: DadosDoEmail, ocorrenciaId: string): Promise<boolean> {
+  if (dados.tipo !== "denuncia" || !dados.equipe_pendente) return false;
+  try {
+    return await sql.deixarParaOJunto(ocorrenciaId);
+  } catch {
+    console.error("enviar-email: não consultei o e-mail junto");
+    return false;
+  }
+}
+
+// O e-mail junto de uma conta. A lista é lida agora, e só o que foi nela é marcado, depois de o envio ser aceito. Sem isso, o que
+// está pendente continua pendente, e a rotina pede de novo.
+async function processarJunto(
+  pedido: PedidoDaFila,
+  enviar: Enviar,
+  casos: string,
+  sql: SqlClient,
+): Promise<LinhaDoRelatorio> {
+  const { msg_id, read_ct, mensagem } = pedido;
+  const conta = mensagem.conta_id;
+  const arquivar = async (status: "enviado" | "arquivado", detalhe?: string): Promise<LinhaDoRelatorio> => {
+    await sql.concluir(msg_id);
+    return { msg_id, status, detalhe };
+  };
+
+  try {
+    const itens = typeof conta === "string" && UUID.test(conta) ? await sql.listaDoJunto(conta) : [];
+    if (itens.length === 0) return await arquivar("arquivado", "nada_pendente");
+
+    const modelo = denunciasJuntasParaEquipe(itens);
+    const r = await enviar({ para: casos, assunto: modelo.assunto, texto: modelo.texto });
+
+    if (r.ok) {
+      await sql.juntoEnviado(itens.map((i) => i.ocorrencia_id));
+      return await arquivar("enviado");
+    }
+    if (r.transitorio && read_ct < TETO_DE_LEITURAS) return { msg_id, status: "pendente", detalhe: r.codigo };
+    await registrarRastroDaFalha(sql, r.codigo ?? "erro_nao_classificado");
+    return await arquivar("arquivado", r.codigo);
+  } catch {
+    // Um erro aqui não pode parar os outros pedidos do lote.
+    console.error("enviar-email: o e-mail junto não andou");
+    if (read_ct < TETO_DE_LEITURAS) return { msg_id, status: "pendente", detalhe: "erro_no_junto" };
+    await registrarRastroDaFalha(sql, "erro_no_junto");
+    return await arquivar("arquivado", "erro_no_junto");
+  }
+}
 
 // Um pedido de alerta do monitoramento (cartão 5bPJvMIo). Não tem ocorrência: nada é
 // registrado no banco além do arquivamento do pedido.
@@ -522,7 +599,8 @@ async function processarOcorrencia(
   }
 
   const destinos: Array<{ destino: Destino; para: string }> = [];
-  if (dados.equipe_pendente) destinos.push({ destino: "equipe", para: casos });
+  const noJunto = await esperaOJunto(sql, dados, ocorrenciaId);
+  if (dados.equipe_pendente && !noJunto) destinos.push({ destino: "equipe", para: casos });
   if (dados.autor_pendente && dados.autor_email) {
     destinos.push({ destino: "autor", para: dados.autor_email });
   }
@@ -532,7 +610,7 @@ async function processarOcorrencia(
 
   if (destinos.length === 0) {
     await sql.concluir(pedido.msg_id);
-    return { msg_id: pedido.msg_id, status: "arquivado", detalhe: "nada_pendente" };
+    return { msg_id: pedido.msg_id, status: "arquivado", detalhe: noJunto ? "no_junto" : "nada_pendente" };
   }
 
   let ultimoErro: ResultadoEnvio | null = null;
@@ -604,9 +682,9 @@ async function processarOcorrencia(
       }
     }
     await sql.concluir(pedido.msg_id);
-    return semRecibo && !saiu
-      ? { msg_id: pedido.msg_id, status: "arquivado", detalhe: "recibo_fora_do_limite" }
-      : { msg_id: pedido.msg_id, status: "enviado" };
+    if (saiu) return { msg_id: pedido.msg_id, status: "enviado" };
+    if (semRecibo) return { msg_id: pedido.msg_id, status: "arquivado", detalhe: "recibo_fora_do_limite" };
+    return noJunto ? { msg_id: pedido.msg_id, status: "arquivado", detalhe: "no_junto" } : { msg_id: pedido.msg_id, status: "enviado" };
   }
 
   const codigo = ultimoErro.codigo ?? "erro_nao_classificado";
@@ -696,6 +774,8 @@ export async function processarEnvioEmail(
     const tipo = typeof pedido.mensagem.tipo === "string" ? pedido.mensagem.tipo : "";
     if (tipo === "alerta") {
       relatorio.push(await processarAlerta(pedido, enviar, equipe, sql));
+    } else if (tipo === "denuncias_juntas") {
+      relatorio.push(await processarJunto(pedido, enviar, casos, sql));
     } else if (tipo === "identidade_social_vinculada") {
       relatorio.push(await processarAvisoSocial(pedido, enviar, sql));
     } else if (Object.hasOwn(ID_DO_PEDIDO_DE_DECISAO, tipo)) {
