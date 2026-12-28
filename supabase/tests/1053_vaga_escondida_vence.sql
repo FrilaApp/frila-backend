@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1053';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(65);
+select plan(69);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10530000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -92,7 +92,7 @@ create function pg_temp.endereco(v int) returns text language sql as
   $$ select local || case when ponto::text = privado.ponto_expurgado()::text then '|sem ponto' else '|com ponto' end from public.vaga where id = pg_temp.id(v) $$;
 -- O código do alerta da vaga v, e quantas vezes ele foi pedido.
 create function pg_temp.codigo(v int, turno boolean default false) returns text language sql as
-  $$ select 'apagamento_em_7_dias_' || case when turno then 'turno_' else '' end || left(replace(pg_temp.oc(v)::text, '-', ''), 8) $$;
+  $$ select 'apagamento_em_7_dias_' || case when turno then 'turno_' else '' end || replace(pg_temp.oc(v)::text, '-', '') $$;
 create function pg_temp.pedidos(codigo text) returns int language sql as
   $$ select count(*)::int from pgmq.q_email m where m.message ->> 'codigo' = pedidos.codigo $$;
 create function pg_temp.confirma(v int, turno boolean default false) returns void language sql as
@@ -139,19 +139,50 @@ select ok(not exists (select 1 from privado.guarda_da_apuracao g where g.origem_
 rollback to savepoint guarda;
 
 -- ── Expurgo de 5 anos ────────────────────────────────────────────────────────
+-- As vagas 47 e 48 são antigas e foram escondidas em 11/01/2027: o expurgo também espera os 6 meses.
+savepoint expurgo;
+-- Manda o alerta que houver para a vaga v, como a função de e-mail.
+create function pg_temp.envia(v int) returns void language sql as $$
+  select privado.confirmar_aviso_de_apagamento(m.message ->> 'codigo') from pgmq.q_email m
+   where m.message ->> 'codigo' like 'apagamento_em_7_dias_' || left(replace(pg_temp.oc(v)::text, '-', ''), 8) || '%'
+$$;
+-- Denúncia aberta até a decisão de retirar, já no quinto ano: os 6 meses passam a contar dela.
+savepoint decidida;
+select pg_temp.denuncia(47);
+select pg_temp.agora('2027-02-01 12:00:00');
+with r as (
+  insert into privado.conteudo_escondido (conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
+  values ('texto_vaga', pg_temp.id(47), '{}', privado.agora(), 'retirar', 'Motivo sintético da decisão', privado.agora(), pg_temp.id(3), 'ofensa') returning id)
+update privado.denuncia_detalhe d set conteudo = 'texto_vaga', escondido_id = r.id from r where d.ocorrencia_id = pg_temp.id(647);
+update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.id(647);
+select pg_temp.vigia('2027-02-02 12:00:00');
+select pg_temp.envia(47);
+select pg_temp.agora('2027-02-10 12:00:00');
+select privado.expurgar_vagas_antigas(5, 500);
+select is(pg_temp.texto(47), 'Recebe 47|Traje 47|Observação 47', 'D3: decidida agora, o expurgo espera os 6 meses dela');
+rollback to savepoint decidida;
 select pg_temp.vigia('2027-01-14 12:00:00');
-select is(pg_temp.pedidos(pg_temp.codigo(47)), 1, 'D1: a vaga antiga escondida agora é avisada antes do expurgo de 5 anos');
-select pg_temp.agora('2027-01-20 12:00:00');
-select privado.expurgar_vagas_antigas(5, 500);
-select is(pg_temp.texto(47), 'Recebe 47|Traje 47|Observação 47', 'D2: sem o aviso confirmado, o expurgo não a alcança');
-select pg_temp.confirma(47), pg_temp.confirma(48);
-select pg_temp.agora('2027-01-26 12:00:00');
-select privado.expurgar_vagas_antigas(5, 500);
-select is(pg_temp.texto(47), 'Recebe 47|Traje 47|Observação 47', 'D3: antes dos 7 dias, também não');
+select pg_temp.envia(47), pg_temp.envia(48);
 select pg_temp.agora('2027-01-28 12:00:00');
 select privado.expurgar_vagas_antigas(5, 500);
-select ok((select local = 'Expurgado (LGPD)' from public.vaga where id = pg_temp.id(47)), 'D4: 7 dias depois do aviso, o expurgo segue');
-select is(pg_temp.texto(48), 'Recebe 48|Traje 48|Observação 48', 'D5: com contestação em análise, o expurgo espera');
+select is(pg_temp.texto(47), 'Recebe 47|Traje 47|Observação 47', 'D1: antes dos 6 meses o expurgo não a alcança');
+select is(pg_temp.pedidos(pg_temp.codigo(47)), 0, 'D2: nem há alerta tão cedo');
+savepoint antecipado;
+update privado.vaga_ocultada set aviso_de_apagamento_em = privado.agora() - interval '14 days' where vaga_id = pg_temp.id(47);
+select privado.expurgar_vagas_antigas(5, 500);
+select is(pg_temp.texto(47), 'Recebe 47|Traje 47|Observação 47', 'D2b: com o aviso já dado, o expurgo ainda espera o vencimento');
+rollback to savepoint antecipado;
+select pg_temp.vigia('2027-07-04 12:00:00');
+select pg_temp.envia(47), pg_temp.envia(48);
+select pg_temp.agora('2027-07-11 11:00:00');
+select privado.expurgar_vagas_antigas(5, 500);
+select is(pg_temp.texto(47), 'Recebe 47|Traje 47|Observação 47', 'D4: avisada, ainda espera o vencimento');
+select pg_temp.marca(pg_temp.oc(48), 'em_analise');
+select pg_temp.agora('2027-07-11 12:00:00');
+select privado.expurgar_vagas_antigas(5, 500);
+select ok((select local = 'Expurgado (LGPD)' from public.vaga where id = pg_temp.id(47)), 'D5: vencida e avisada há 7 dias, o expurgo segue');
+select is(pg_temp.texto(48), 'Recebe 48|Traje 48|Observação 48', 'D6: com contestação em análise, o expurgo espera');
+rollback to savepoint expurgo;
 
 -- ── Conta excluída e casa sem ninguém ────────────────────────────────────────
 update public.usuario set estado = 'anonimizada', email = null, telefone = null, anonimizado_em = '2027-01-12 12:00:00+00' where id = pg_temp.id(5);
@@ -319,6 +350,23 @@ select pg_temp.confirma(50, true);
 select pg_temp.rotina('2027-08-15 12:00:00');
 select ok(pg_temp.apagada(50) and pg_temp.texto(50) = 'Texto não disponível|-|-', 'O3: avisada, sai no prazo');
 rollback to savepoint novas;
+
+-- ── Dois protocolos com o mesmo começo ───────────────────────────────────────
+savepoint gemeos;
+select pg_temp.agora('2027-07-05 12:00:00');
+insert into public.ocorrencia (id, tipo, usuario_id, estabelecimento_id, autor_id, motivo, criada_em, resolvido_em, resultado)
+select ('aaaaaaaa-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'suporte', pg_temp.id(1), pg_temp.id(21), pg_temp.id(3),
+       'Moderação Vaga ocultada: sintética', privado.agora(), privado.agora(), 'Sintético' from unnest(array[1, 2]) n;
+update privado.vaga_ocultada set ocorrencia_id = 'aaaaaaaa-0000-4000-8000-000000000001', oculta_em = '2027-01-11 12:00+00',
+       aviso_de_apagamento_em = null, apagado_em = null where vaga_id = pg_temp.id(31);
+update privado.vaga_ocultada set ocorrencia_id = 'aaaaaaaa-0000-4000-8000-000000000002', oculta_em = '2027-06-01 12:00+00',
+       aviso_de_apagamento_em = null, apagado_em = null where vaga_id = pg_temp.id(32);
+select privado.vigiar_contestacoes();
+select privado.confirmar_aviso_de_apagamento(m.message ->> 'codigo') from pgmq.q_email m
+ where m.message ->> 'codigo' like 'apagamento_em_7_dias_%aaaaaaaa%';
+select ok((select aviso_de_apagamento_em is not null from privado.vaga_ocultada where vaga_id = pg_temp.id(31)), 'Q1: o envio confirma o próprio protocolo');
+select is((select aviso_de_apagamento_em from privado.vaga_ocultada where vaga_id = pg_temp.id(32)), null, 'Q2: e não outro que começa igual');
+rollback to savepoint gemeos;
 
 -- ── Rotina diária e quem chama ───────────────────────────────────────────────
 savepoint diaria;

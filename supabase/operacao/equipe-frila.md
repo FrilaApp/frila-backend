@@ -603,7 +603,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
   ./scripts/moderar.sh <banco> endereco-no-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
   ./scripts/moderar.sh <banco> endereco-sem-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
   ```
-- **Segura:** denúncia aberta ou caso em apuração, contestação marcada, outra retirada do mesmo texto ainda no prazo e pedido de autoridade. Vale em toda rotina que apaga, inclusive a de 5 anos.
+- **Segura:** denúncia aberta ou caso em apuração, contestação marcada, outra retirada do mesmo texto ainda no prazo e pedido de autoridade. Vale em toda rotina que apaga, inclusive a de 5 anos, que também espera o prazo desta vaga.
 - **Quem publicou contestou:** `contestacao <protocolo>`, com a `ocorrencia_id` do `ocultar` ou o protocolo da denúncia sobre a vaga; ao responder, `contestacao-respondida` no mesmo protocolo. Cada protocolo é uma contestação, e a vaga só se solta com todas respondidas. Depois de apagado não há o que contestar.
 - Depois de apagado, `reexibir` recusa (`409 conteudo_apagado`).
 - Quem publicou excluiu a conta: o texto sai nos prazos da exclusão. Com contestação em análise, o que sai na hora vai para a guarda da apuração, ligado ao protocolo da contestação (`privado.operacao_ler_guarda`, com cada leitura anotada).

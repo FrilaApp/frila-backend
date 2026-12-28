@@ -2,7 +2,9 @@
 -- reexibida) ou contestação aberta (a marca se perderia).
 begin;
 set local lock_timeout = '5s';
-lock table privado.vaga_ocultada in share mode;
+-- As duas antes de conferir, na ordem de quem marca: a marca que está entrando termina e é vista.
+lock table privado.vaga_ocultada in exclusive mode;
+lock table privado.contestacao_da_vaga_escondida in exclusive mode;
 do $volta$
 declare
   r     record;

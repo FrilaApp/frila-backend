@@ -91,7 +91,7 @@ begin
                     and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = p_vaga));
 end $$;
 
--- O expurgo de 5 anos apaga a retirada junto: enquanto ela guarda o texto, vale o que segura e o aviso de 7 dias.
+-- O expurgo de 5 anos apaga a retirada junto: enquanto ela guarda o texto, vale o que segura, o prazo e o aviso de 7 dias.
 create function privado.vaga_escondida_segura_o_expurgo(p_vaga uuid)
 returns boolean language plpgsql volatile security definer set search_path to '' as $$
 declare
@@ -102,7 +102,8 @@ begin
     return false;
   end if;
   return privado.vaga_escondida_presa(p_vaga)
-      or o.apagado_em is null and not coalesce(privado.vaga_avisada_em(p_vaga) <= privado.agora() - interval '7 days', false);
+      or o.apagado_em is null and not coalesce(privado.vaga_avisada_em(p_vaga) <= privado.agora() - interval '7 days'
+                                              and privado.vaga_escondida_vence_em(p_vaga) <= privado.agora(), false);
 end $$;
 
 create function privado.apagar_vaga_escondida_vencida()
@@ -180,12 +181,10 @@ begin
                                    where p.vaga_id = o.vaga_id and p.estado <> 'cancelada'
                                      and p.fim_em > greatest(privado.vaga_escondida_vence_em(o.vaga_id), v_agora + interval '7 days'))
                      then 'turno_' else '' end
-             || left(replace(o.ocorrencia_id::text, '-', ''), 8) as codigo
+             || replace(o.ocorrencia_id::text, '-', '') as codigo
       from privado.vaga_ocultada o
      where privado.vaga_avisada_em(o.vaga_id) is null and o.apagado_em is null
-       and (privado.vaga_escondida_vence_em(o.vaga_id) <= v_agora + interval '7 days'
-            -- Ou o expurgo de 5 anos está para alcançá-la, e ele também espera o aviso.
-            or privado.vaga_expirada(o.vaga_id, v_agora + interval '7 days' - interval '5 years'))
+       and privado.vaga_escondida_vence_em(o.vaga_id) <= v_agora + interval '7 days'
   loop
     if not exists (select 1 from privado.alerta_emitido a where a.codigo = v_c.codigo and a.ultimo_em > v_agora - interval '24 hours') then
       v_total := v_total + privado.emitir_alerta(v_c.codigo, jsonb_build_object('valor', 1))::int;
@@ -194,12 +193,12 @@ begin
   return v_total;
 end $$;
 
--- A função de e-mail chama depois de o alerta sair. O começo do protocolo é o que o código do alerta traz.
+-- A função de e-mail chama depois de o alerta sair. O código na fila traz o protocolo inteiro; o e-mail mostra o começo.
 create function privado.confirmar_aviso_de_apagamento(p_codigo text)
 returns void language sql security definer set search_path to '' as $$
   update privado.vaga_ocultada o set aviso_de_apagamento_em = privado.agora()
-   where privado.vaga_avisada_em(o.vaga_id) is null and p_codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{8}$'
-     and left(replace(o.ocorrencia_id::text, '-', ''), 8) = right(p_codigo, 8)
+   where privado.vaga_avisada_em(o.vaga_id) is null and p_codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$'
+     and replace(o.ocorrencia_id::text, '-', '') = right(p_codigo, 32)
 $$;
 
 -- A vaga escondida a que um protocolo se refere: o da própria retirada ou o da denúncia sobre a vaga.

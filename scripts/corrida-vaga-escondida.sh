@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Corridas da vaga inteira escondida (20261225404000) e do texto escondido à mão (20261225405000). O pgTAP roda numa sessão só e não vê uma transação esperar pela outra.
 #
+# V. A volta da migração com uma contestação entrando: a volta espera a marca e recusa. Se ela passar, a migração saiu do banco
+#    local: `supabase db reset`.
 # A. Pedido de autoridade entrando na hora do apagamento, na própria vaga e numa vaga republicada a partir dela: a rotina espera
 #    o pedido e não apaga. Vale também para o texto escondido.
 # B. A rotina primeiro: o pedido de autoridade espera a rotina acabar.
@@ -24,8 +26,8 @@ exigir() {  # exigir <obtido> <esperado> <o quê>
 RUN=$(( (RANDOM % 90000) + 10000 ))   # marca desta execução
 id() { printf 'dc%06d-0000-4000-8000-%012d' "$RUN" "$1"; }
 DONO=$(id 1) EQUIPE=$(id 2) CASA=$(id 3)
-V1=$(id 11) V2=$(id 12) COPIA=$(id 13) V3=$(id 14) V4=$(id 15) V5=$(id 16) T1=$(id 17) T2=$(id 18) T3=$(id 19)
-VAGAS="'$V1', '$V2', '$COPIA', '$V3', '$V4', '$V5', '$T1', '$T2', '$T3'"
+V1=$(id 11) V2=$(id 12) COPIA=$(id 13) V3=$(id 14) V4=$(id 15) V5=$(id 16) T1=$(id 17) T2=$(id 18) T3=$(id 19) V6=$(id 20)
+VAGAS="'$V1', '$V2', '$COPIA', '$V3', '$V4', '$V5', '$T1', '$T2', '$T3', '$V6'"
 TRAVA=$RUN
 
 disparo() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -c 'show cron.launch_active_jobs'; }
@@ -48,7 +50,7 @@ begin;
 set local session_replication_role = 'replica';  -- sem as travas de registro, e sem as cascatas: cada filha sai à mão
 create temp table casos on commit drop as select id from public.ocorrencia where estabelecimento_id = '$CASA';
 delete from pgmq.q_email where message ->> 'codigo' in
-  (select 'apagamento_em_7_dias_' || left(replace(id::text, '-', ''), 8) from casos);
+  (select 'apagamento_em_7_dias_' || replace(id::text, '-', '') from casos);
 delete from privado.equipe_registro where ocorrencia_id in (select id from casos);
 do \$\$
 declare t record;
@@ -85,7 +87,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, republicada_de, inic
 select x.id::uuid, '$CASA', (select id from public.funcao order by nome limit 1), x.origem::uuid, now() - interval '8 months', now() - interval '8 months' + interval '4 hours',
        'Local sintético', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe sintético', 'urgencia', 'publicada',
        gen_random_uuid(), '$DONO', now() - interval '9 months'
-  from (values ('$V1', null), ('$V2', null), ('$COPIA', '$V2'), ('$V3', null), ('$V4', null), ('$V5', null), ('$T1', null), ('$T2', null), ('$T3', null)) x (id, origem);
+  from (values ('$V1', null), ('$V2', null), ('$COPIA', '$V2'), ('$V3', null), ('$V4', null), ('$V5', null), ('$T1', null), ('$T2', null), ('$T3', null), ('$V6', null)) x (id, origem);
 SQL
 esconder() {  # esconder <vaga>
   psql >/dev/null <<SQL
@@ -103,6 +105,30 @@ select pg_sleep(2);
 commit;
 SQL
 }
+
+volta() {  # volta <arquivo>: o que o psql disser
+  docker exec -i "$DB" psql -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 <"supabase/operacao/$1" 2>&1
+}
+marca_lenta() {  # marca_lenta <protocolo>: marca a contestação e só confirma 3 segundos depois
+  psql >/dev/null <<SQL
+begin;
+select privado.operacao_marcar_contestacao('$1', 'em_analise', 'Contestação sintética da corrida', '$EQUIPE');
+select pg_sleep(3);
+commit;
+SQL
+}
+
+echo "V. A volta com uma contestação entrando"
+esconder "$V6" || exit 1
+oc=$(psql -c "select ocorrencia_id from privado.vaga_ocultada where vaga_id = '$V6'" </dev/null)
+marca_lenta "$oc" & marcando=$!
+sleep 1
+saida=$(volta voltar-vaga-escondida-vence.sql)
+wait "$marcando"
+exigir "$(grep -c 'contestação aberta' <<<"$saida")" 1 "a volta recusa a contestação que estava entrando"
+exigir "$(psql -c "select count(*) from privado.contestacao_da_vaga_escondida where vaga_id = '$V6' and respondida_em is null" </dev/null 2>/dev/null)" 1 "e a marca continua lá"
+reexibe="select privado.operacao_moderar_conteudo('$V6', 'reexibir', 'Motivo sintético da corrida', '$EQUIPE')"
+psql -c "$reexibe" </dev/null >/dev/null 2>&1
 
 echo "A. Pedido de autoridade entrando na hora do apagamento"
 for par in "$V1 $V1 na própria vaga" "$V2 $COPIA numa vaga republicada"; do
