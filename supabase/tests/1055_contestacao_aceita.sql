@@ -109,7 +109,7 @@ select throws_like($$ select pg_temp.previa('aceita', 'crianca') $$, '%campo_inv
 -- O envio antigo está em curso: leu a decisão "manter" e ainda não confirmou.
 select ok(pg_temp.envio('aceita', 'decisao_conteudo') ->> 'modelo' = 'apagado', 'B1: o envio da decisão anterior está em curso');
 select pg_temp.agora('2027-01-15 12:00:00');
-select is(pg_temp.previa('aceita') -> 'emails' -> 0 ->> 'modelo', 'retirado', 'A3: a prévia mostra o e-mail que vai sair');
+select is(pg_temp.previa('aceita') -> 'emails' -> 0 ->> 'modelo', 'revisto', 'A3: a prévia mostra o e-mail que vai sair');
 select is(pg_temp.previa('aceita', 'ofensa', 'errado') ->> 'confirmada', 'false', 'A4: com código errado, não faz');
 select ok(pg_temp.decisao('aceita') like 'manter%' and pg_temp.fila('aceita', 'decisao_reanalise') = 0
           and privado.contestacao_pendente(pg_temp.esc('aceita'))
@@ -126,10 +126,10 @@ select is(pg_temp.le('aceita') ->> 'guardado_ate_pelo_menos', to_jsonb(timestamp
 -- ── A marca de envio é da decisão nova ───────────────────────────────────────
 select is(pg_temp.envio('aceita', 'decisao_conteudo'), null, 'B2: o pedido antigo ainda na fila não manda a decisão nova');
 select pg_temp.enviado('aceita', 'decisao_conteudo');
-select is(pg_temp.envio('aceita', 'decisao_reanalise') ->> 'modelo', 'retirado', 'B3: a confirmação atrasada do envio antigo não marca a decisão nova');
+select is(pg_temp.envio('aceita', 'decisao_reanalise') ->> 'modelo', 'revisto', 'B3: a confirmação atrasada do envio antigo não marca a decisão nova');
 select is(pg_temp.envio('aceita', 'decisao_reanalise'), '{"aguardar": true}'::jsonb, 'B4: uma segunda leitura, com a primeira mandando, espera');
 select pg_temp.agora('2027-01-15 12:01:00');
-select is(pg_temp.envio('aceita', 'decisao_reanalise') ->> 'modelo', 'retirado', 'B5: se o envio falhou, a tentativa seguinte encontra o pedido livre');
+select is(pg_temp.envio('aceita', 'decisao_reanalise') ->> 'modelo', 'revisto', 'B5: se o envio falhou, a tentativa seguinte encontra o pedido livre');
 select pg_temp.enviado('aceita', 'decisao_reanalise');
 select pg_temp.agora('2027-01-15 12:05:00');
 select is(pg_temp.envio('aceita', 'decisao_reanalise'), null, 'B6: confirmado o envio, não sai de novo');

@@ -1081,7 +1081,7 @@ SQL
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
     ! grep -q '"email_a_mao": true' <<<"$previa" || printf '\nÉ sobre nome: o e-mail a quem publicou vai à mão.\n'
-    printf '\nResponda à parte a quem contestou, em até 24 horas.\nNada mudou ainda, e não há comando para desfazer. Para decidir e enviar, digite CONFIRMO: '
+    printf '\nResponda à parte a quem contestou, em até 24 horas (texto em equipe-frila.md).\nNada mudou ainda, e não há comando para desfazer. Para decidir e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     aceitar "$2" "$3" "$4" "${*:5}" "$codigo"

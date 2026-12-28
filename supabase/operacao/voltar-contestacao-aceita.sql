@@ -1,5 +1,5 @@
--- Volta da 20261225401000. Recusa enquanto houver reanálise com o guardado no prazo (sem a migração, os 6 meses viram 15
--- dias) ou e-mail dela na fila.
+-- Volta da 20261225401000. Recusa enquanto houver original de reanálise guardado, de qualquer idade (sem a migração, o corte
+-- volta a ser de 15 dias e a rotina o apagaria sem o aviso de 7 dias à equipe), ou e-mail dela na fila.
 begin;
 set local lock_timeout = '5s';
 lock table privado.conteudo_escondido in share mode;
@@ -10,9 +10,8 @@ declare
 begin
   if exists (select 1 from privado.conteudo_escondido c
               where c.reanalise_em is not null
-                and (c.nao_voltou is not null or c.conteudo = 'nome' and c.original ? 'nome')
-                and privado.vence_o_original(c.decisao, c.decidido_em) > privado.agora()) then
-    raise exception 'há guardado de reanálise dentro dos 6 meses: a volta encurtaria o prazo';
+                and (c.nao_voltou is not null or c.conteudo = 'nome' and c.original ? 'nome')) then
+    raise exception 'há original de reanálise guardado: a volta o apagaria sem o aviso à equipe. Espere a rotina apagar';
   end if;
   if exists (select 1 from pgmq.q_email q where q.message ->> 'tipo' = 'decisao_reanalise') then
     raise exception 'há e-mail de reanálise na fila: espere sair';

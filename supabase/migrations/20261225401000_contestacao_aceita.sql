@@ -48,7 +48,7 @@ begin
   if v_email is null then
     return null;
   end if;
-  return jsonb_build_object('modelo', 'retirado', 'para', v_email, 'conteudo', v_e.conteudo, 'regra', v_e.regra_aplicada,
+  return jsonb_build_object('modelo', 'revisto', 'para', v_email, 'conteudo', v_e.conteudo, 'regra', v_e.regra_aplicada,
     'motivo', v_e.decisao_motivo,
     'inicio_em', (select v.inicio_em from public.vaga v where v_e.conteudo = 'texto_vaga' and v.id = v_e.referencia));
 end $$;
