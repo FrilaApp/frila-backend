@@ -594,6 +594,8 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 - Quem publicou excluiu a conta: valem os 15 dias da exclusão, com as mesmas guardas.
 - **Não copie o texto escondido no motivo** de comando nenhum: o motivo não se apaga junto.
 
+**Só o texto escondido (`ocultar-texto`).** Vale o mesmo prazo: 6 meses depois de esconder, a rotina apaga o que ficou guardado de quem recebe, do traje e das observações, com o mesmo alerta 7 dias antes (também o `_turno_`), a mesma espera pelo fim do turno quando não houve denúncia e as mesmas guardas. A `contestacao <protocolo>` aceita a `ocorrencia_id` do `ocultar-texto`. Depois de apagado, `reexibir-texto` recusa (`409 conteudo_apagado`). Quem publicou excluiu a conta, ou a casa ficou sem ninguém: o texto guardado sai aos 15 dias, se a vaga já não está em uso e nada o segura. **Não copie o texto escondido no motivo.**
+
 **Classifique toda retirada, na própria decisão.** Toda retirada nasce `pendente` e só entra no arquivo de quem publicou depois de classificada: com a regra aplicada, ou tirada do arquivo. A classificação é **de cada retirada**, e não da denúncia nem da foto: duas retiradas da mesma foto têm cada uma a sua. Retirada é o que estava no ar e saiu: foto recusada na conferência do envio não é. A decisão de `retirar` já grava a regra. Quem publicou lê a regra, e nunca o motivo marcado por quem denunciou:
 ```bash
 ./scripts/moderar.sh <banco> regra <ocorrencia devolvida pelo comando> <operador> <regra>
