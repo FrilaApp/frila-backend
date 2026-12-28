@@ -60,6 +60,7 @@
 #   ./scripts/moderar.sh <banco> contestacao            <protocolo> <operador> <motivo…>   (segura o apagamento por 30 dias)
 #   ./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> contestacao-aceita     <protocolo> <operador> <regra> <motivo…>   (houve violação: mostra o e-mail e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> reanalise-desfeita     <protocolo> <operador> <motivo…>   (quem publicou tinha razão: mostra o que muda e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> parecidas
 #   ./scripts/moderar.sh <banco> parecida-ver    <foto> <operador>
 #   ./scripts/moderar.sh <banco> parecida        <foto> <operador> <nao-e|do-caso> <o que viu…>
@@ -180,7 +181,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -325,7 +326,7 @@ protocolo_na() { # <posição em args>
   args[$1]=$achado
 }
 case "$1" in
-  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita) protocolo_na 1 ;;
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
   retirar|manter|fora)
     if [ -n "${2:-}" ]; then
@@ -1085,6 +1086,25 @@ SQL
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     aceitar "$2" "$3" "$4" "${*:5}" "$codigo"
+    ;;
+
+  reanalise-desfeita)
+    desfazer() {
+      psql -qtA -v oc="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_desfazer_reanalise(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', '')));
+SQL
+    }
+    previa=$(desfazer "${2:?protocolo}" "${3:?operador}" "${*:4}" "")
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    printf '%s\n' "$previa"
+    printf '\nO comando não manda e-mail: avise à mão quem publicou e quem contestou (equipe-frila.md).'
+    ! grep -q '"conta_suspensa": true' <<<"$previa" || printf '\nA conta de quem publicou está suspensa: se a suspensão veio deste caso, reveja à mão.'
+    printf '\nNada mudou ainda. Para desfazer, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    desfazer "$2" "$3" "${*:4}" "$codigo"
     ;;
 
   contestacao|contestacao-respondida)
