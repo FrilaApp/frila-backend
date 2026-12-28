@@ -87,15 +87,16 @@ select is((select (valores ->> 'emails_vitima') || ' ' || (valores ->> 'motivo')
 -- ── C. Quem para primeiro ─────────────────────────────────────────────────────
 select pg_temp.avisar(2, 12) \g /dev/null
 select pg_temp.avisar(3, 13) \g /dev/null
-select is(pg_temp.saiu(2, 3), 'proprio proprio', 'C1 o recibo para primeiro; o alerta comum ainda sai');
+-- O recibo não para no limite do dia (20261225395000): passando do dele, sai sem contar, e o lugar dos alertas é o mesmo.
+select is(pg_temp.saiu(2, 3), 'proprio+recibo proprio+recibo', 'C1 o recibo sai sem tomar o lugar: o alerta comum ainda sai');
 select is(pg_temp.gasto('2027-02-11'), 7, 'C2 gasto o que cabia aos dois');
 select pg_temp.avisar(4, 14) \g /dev/null
-select is(pg_temp.saiu(4), 'junto', 'C3 o alerta comum para depois, e o aviso entra');
+select is(pg_temp.saiu(4), 'junto+recibo', 'C3 o alerta comum para depois, e o aviso entra');
 select pg_temp.vitima(5, 15) \g /dev/null
 select pg_temp.vitima(6, 16) \g /dev/null
-select is(pg_temp.saiu(5, 6), 'proprio proprio', 'C4 o da vítima ainda tem lugar');
+select is(pg_temp.saiu(5, 6), 'proprio+recibo proprio+recibo', 'C4 o da vítima ainda tem lugar');
 select pg_temp.vitima(7, 17) \g /dev/null
-select is(pg_temp.saiu(7), 'junto', 'C5 sem lugar para os dois e-mails dela, vai no junto');
+select is(pg_temp.saiu(7), 'junto+recibo', 'C5 sem lugar para os dois e-mails dela, vai no junto');
 select is(array[pg_temp.emails('avisos_de_vitimas'), pg_temp.gasto('2027-02-11')], array[1, 12], 'C6 e o alerta das vítimas, que ainda cabia, sai na hora');
 select ok(pg_temp.ultimo('avisos_de_vitimas') -> 'protocolos' ? pg_temp.curto(7), 'C7 com o protocolo dela');
 select pg_temp.avisar(8, null, '{}', '189.7.7.7') \g /dev/null
@@ -103,13 +104,13 @@ select pg_temp.avisar(9, null, '{}', '189.7.7.7') \g /dev/null
 select pg_temp.avisar(10, null, '{}', '189.7.7.7') \g /dev/null
 select pg_temp.avisar(11, null, '{}', '189.7.7.7') \g /dev/null
 select is(array[pg_temp.emails('denuncias_urgentes_em_volume'), pg_temp.gasto('2027-02-11')], array[0, 12], 'C8 passado o limite, o alerta de volume também não sai');
-select is(pg_temp.destinatarios(), 12, 'C9 a conta é a mesma de quem manda: um por destinatário');
+select is(array[pg_temp.gasto('2027-02-11'), pg_temp.destinatarios()], array[12, 22], 'C9 a conta do dia é a mesma; os recibos além do limite saem a mais, sem contar');
 
 -- ── D. O e-mail junto ─────────────────────────────────────────────────────────
 select is(privado.vigiar_avisos_sem_conta(), 1, 'D1 o junto sai com o limite cheio');
 select ok(pg_temp.ultimo('avisos_sem_conta') -> 'protocolos' @> to_jsonb(array[pg_temp.curto(5), pg_temp.curto(6), pg_temp.curto(7)]), 'D2 com o protocolo de cada vítima no ar');
 select ok(not pg_temp.ultimo('avisos_sem_conta') -> 'protocolos' ? pg_temp.curto(4), 'D3 e sem o de quem não é vítima');
-select is(array[pg_temp.gasto('2027-02-11'), pg_temp.destinatarios()], array[13, 13], 'D4 ele entra na conta');
+select is(array[pg_temp.gasto('2027-02-11'), pg_temp.destinatarios()], array[13, 23], 'D4 ele entra na conta');
 select pg_temp.agora('2027-02-11 14:59:00') \g /dev/null
 select pg_temp.vitima(12, 18) \g /dev/null
 select is(privado.vigiar_avisos_sem_conta(), 0, 'D5 antes do intervalo não sai outro');
@@ -128,7 +129,7 @@ select pg_temp.agora('2027-02-11 18:10:00') \g /dev/null
 select pg_temp.vitima(100 + n, null) from generate_series(1, 30) n \g /dev/null
 select pg_temp.vitima(20, 19) \g /dev/null
 select pg_temp.vitima(200 + n, null) from generate_series(1, 30) n \g /dev/null
-select is(pg_temp.saiu(20), 'junto', 'E1 ela chega no meio de sessenta, com o dia cheio');
+select is(pg_temp.saiu(20), 'junto+recibo', 'E1 ela chega no meio de sessenta, com o dia cheio');
 select ok(exists (select 1 from privado.toque_casos() c where c.ocorrencia_id = pg_temp.oc(20) and c.cala_ate is null), 'E2 está no alerta que toca');
 update privado.toque set canal = null, tocado_em = null, pedido = null, falhas = 0;
 select privado.tocar() \g /dev/null
@@ -136,20 +137,20 @@ select ok(pg_temp.ultimo('toque_falhou') -> 'protocolos' ? pg_temp.curto(20), 'E
 select pg_temp.agora('2027-02-11 21:00:00') \g /dev/null
 select privado.vigiar_avisos_sem_conta() \g /dev/null
 select ok(pg_temp.ultimo('avisos_sem_conta') -> 'protocolos' ? pg_temp.curto(20), 'E4 e o e-mail junto também');
-select is(pg_temp.gasto('2027-02-11'), pg_temp.destinatarios(), 'E5 a conta segue certa');
+select is(array[pg_temp.gasto('2027-02-11'), pg_temp.destinatarios()], array[17, 90], 'E5 a conta segue certa, e os recibos saem a mais');
 -- Doze do limite, quatro juntos e um do alerta parado: a enxurrada não gastou nada.
 select is(pg_temp.gasto('2027-02-11'), 17, 'E6 e a enxurrada não gastou nenhum a mais');
 
 -- ── F. A virada do dia ────────────────────────────────────────────────────────
 select pg_temp.agora('2027-02-11 23:49:59') \g /dev/null
 select pg_temp.vitima(30, 21) \g /dev/null
-select is(pg_temp.saiu(30), 'junto', 'F1 até o fim do dia UTC, vale o mesmo limite');
+select is(pg_temp.saiu(30), 'junto+recibo', 'F1 até o fim do dia UTC, vale o mesmo limite');
 select pg_temp.agora('2027-02-12 00:00:00') \g /dev/null
 select pg_temp.avisar(31, 22) \g /dev/null
 select is(array[pg_temp.saiu(31), pg_temp.gasto('2027-02-12')::text], array['proprio+recibo', '3'], 'F2 à meia-noite UTC começa outro');
 select pg_temp.agora('2027-02-12 03:00:00') \g /dev/null
 select pg_temp.avisar(32, 23) \g /dev/null
-select is(array[pg_temp.saiu(32), pg_temp.gasto('2027-02-12')::text], array['proprio', '5'], 'F3 e a meia-noite de Brasília não muda nada');
+select is(array[pg_temp.saiu(32), pg_temp.gasto('2027-02-12')::text], array['proprio+recibo', '5'], 'F3 e a meia-noite de Brasília não muda nada');
 select pg_temp.agora('2027-02-12 23:50:00') \g /dev/null
 select pg_temp.avisar(33, 24) \g /dev/null
 select is(array[pg_temp.gasto('2027-02-12'), pg_temp.gasto('2027-02-13')], array[7, 2], 'F4 perto da virada o e-mail conta nos dois dias, porque pode sair no seguinte');
@@ -165,7 +166,7 @@ select privado.mudar_limite_do_aviso(1000, 1000, 1000, 1000, 1000, 1000, 1000, p
 select pg_temp.avisar(52, 29) \g /dev/null
 select pg_temp.avisar(53, null) \g /dev/null
 select pg_temp.avisar(54, null, '{"parece_menor":"sim"}') \g /dev/null
-select is(array[pg_temp.saiu(52, 53, 54), pg_temp.gasto('2027-02-13')::text], array['proprio junto proprio', '8'],
+select is(array[pg_temp.saiu(52, 53, 54), pg_temp.gasto('2027-02-13')::text], array['proprio+recibo junto+recibo proprio+recibo', '8'],
           'F6 sem lugar para o alerta comum, o caso de criança avisado por outra pessoa ainda tem o seu');
 
 -- ── G. O e-mail a quem publicou ───────────────────────────────────────────────
