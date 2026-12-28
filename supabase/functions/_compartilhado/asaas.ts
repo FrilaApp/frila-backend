@@ -113,6 +113,7 @@ export interface Cobranca {
   id: string;
   referencia: string | null;
   clienteId: string;
+  billingType: string;
   venceEm: string;
   /** Vencimento na criação. Igual a `venceEm` quando o Asaas não o devolve à parte. */
   venciaEm: string;
@@ -219,6 +220,7 @@ function lerCobranca(v: unknown): Cobranca {
     id: texto(o.id),
     referencia: textoOuNulo(o.externalReference),
     clienteId: texto(o.customer),
+    billingType: texto(o.billingType),
     venceEm: texto(o.dueDate),
     venciaEm: textoOuNulo(o.originalDueDate) ?? texto(o.dueDate),
     fatura: textoOuNulo(typeof o.invoiceNumber === "number" ? String(o.invoiceNumber) : o.invoiceNumber),
@@ -509,7 +511,8 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     };
     exigirSplits(n.splits, n.splits.map((s) => s.carteiraId), n.valorCentavos);
     const bate = (c: Cobranca) =>
-      c.referencia === referencia && !c.removida && c.valorCentavos === n.valorCentavos &&
+      c.referencia === referencia && !c.removida && c.billingType === "PIX" &&
+      c.valorCentavos === n.valorCentavos &&
       c.clienteId === n.clienteId && c.venciaEm === n.vencimento &&
       c.splits.length === n.splits.length &&
       n.splits.every((s) => c.splits.some((x) => x.carteiraId === s.carteiraId && x.valorCentavos === s.valorCentavos));
@@ -560,9 +563,13 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
         : {}),
     };
     exigirSplits(n.splits, n.splits.map((s) => s.splitId), n.valorCentavos);
+    const estornoBate = (e: Estorno) =>
+      e.valorCentavos === n.valorCentavos &&
+      e.splits.length === n.splits.length &&
+      n.splits.every((s) => e.splits.some((x) => x.splitId === s.splitId && x.valorCentavos === s.valorCentavos));
     let iguaisAntes = 0;
-    const iguais = (c: Cobranca) => c.estornos.filter((e) => e.valorCentavos === n.valorCentavos).length;
-    // O Asaas não dá identificador ao estorno: a prova é haver exatamente um a mais, com este valor.
+    const iguais = (c: Cobranca) => c.estornos.filter(estornoBate).length;
+    // O Asaas não dá identificador ao estorno: a prova é haver exatamente um a mais, com este valor e estes splits.
     const julgar = (c: Cobranca): Escrita<Cobranca> | null => {
       if (c.id !== id) return { tipo: "conferencia", motivo: "divergente" };
       if (c.estornos.length === n.estornosConhecidos) return null;
