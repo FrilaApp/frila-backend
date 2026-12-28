@@ -79,6 +79,21 @@ returns boolean language sql stable security definer set search_path to '' as $$
             or e.conteudo = 'foto_perfil' and privado.foto_denunciada(o.id) = e.referencia))
 $$;
 
+-- Ordem única de travas, por transação: primeiro privado.ordem_de_autoridade, depois as vagas, por id, depois o resto. Quem apaga
+-- pede SHARE antes da primeira linha presa, e só com o que tratar; quem marca pede ROW EXCLUSIVE antes de tudo.
+create function privado.travar_ordens_para_apagar()
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  if exists (select 1 from privado.conteudo_escondido c
+              where c.decisao = 'retirar' and c.devolvido_em is null
+                and (c.decidido_em <= privado.agora() - interval '6 months' or privado.conteudo_validado(c.id)))
+     or exists (select 1 from privado.conteudo_escondido c where c.conteudo = 'nome' and c.devolvido_em is not null and c.original ? 'nome')
+     or exists (select 1 from privado.conteudo_escondido c where c.nao_voltou is not null)
+     or exists (select 1 from privado.guarda_da_apuracao g where g.nunca_antes_de <= privado.agora()) then
+    lock table privado.ordem_de_autoridade in share mode;
+  end if;
+end $$;
+
 -- ── 2. As guardas perguntam pela ordem na denúncia ───────────────────────────
 
 do $ajustes$
@@ -105,19 +120,21 @@ begin
     ('privado.nome_devolvido_segurado(uuid)',
      E'\n    from privado.conteudo_escondido e where e.id = p_escondido',
      E'\n      or privado.ordem_na_denuncia_do_registro(e.id)\n    from privado.conteudo_escondido e where e.id = p_escondido'),
-    -- Quem apaga trava as ordens antes de perguntar, como a limpeza de 5 anos: a ordem que está entrando é vista.
+    -- Quem apaga trava as ordens antes da primeira linha presa (ordem de travas abaixo).
     ('privado.apagar_conteudo_retirado_vencido()',
-     'continue when privado.retirada_ainda_presa(e.id)',
-     E'lock table privado.ordem_de_autoridade in share mode;\n    continue when privado.retirada_ainda_presa(e.id)'),
-    ('privado.apagar_conteudo_retirado_vencido()',
-     'if privado.nome_devolvido_segurado(e.id) then',
-     E'lock table privado.ordem_de_autoridade in share mode;\n    if privado.nome_devolvido_segurado(e.id) then'),
-    ('privado.apagar_conteudo_retirado_vencido()',
-     'v_n := v_n + privado.apagar_nao_voltou(e.id)::integer;',
-     E'lock table privado.ordem_de_autoridade in share mode;\n    v_n := v_n + privado.apagar_nao_voltou(e.id)::integer;'),
+     E'begin\n  for e in select * from privado.conteudo_escondido c',
+     E'begin\n  perform privado.travar_ordens_para_apagar();\n  for e in select * from privado.conteudo_escondido c'),
     ('privado.limpar_guarda_da_apuracao()',
      'delete from privado.guarda_da_apuracao g',
-     E'lock table privado.ordem_de_autoridade in share mode;\n  delete from privado.guarda_da_apuracao g')
+     E'perform privado.travar_ordens_para_apagar();\n  delete from privado.guarda_da_apuracao g'),
+    -- A rotina diária é uma transação só: trava no começo, antes de qualquer passo prender linha.
+    ('privado.executar_retencao_diaria()',
+     E'v_valor     jsonb;\nbegin\n',
+     E'v_valor     jsonb;\nbegin\n  perform privado.travar_ordens_para_apagar();\n'),
+    -- Quem marca trava as ordens antes de prender qualquer linha.
+    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
+     'perform privado.operacao_exigir_operador(p_operador, null);',
+     E'lock table privado.ordem_de_autoridade in row exclusive mode;\n  perform privado.operacao_exigir_operador(p_operador, null);')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
@@ -208,7 +225,7 @@ begin
      E'perform privado.exigir_equipe_sem_relacao(p_operador, x.id)\n     from (select d.ocorrencia_id as id from privado.denuncia_detalhe d where d.escondido_id = p_retirada\n           union select l.ocorrencia_id from privado.retirada_ligada_a_denuncia l where l.retirada = p_retirada) x;\n  if privado.retirada_separada(p_retirada) then'),
     ('privado.operacao_tirar_do_arquivo(uuid,uuid)',
      'perform privado.operacao_exigir_operador(operacao_tirar_do_arquivo.operador_id, v_o.usuario_id);',
-     E'perform privado.operacao_exigir_operador(operacao_tirar_do_arquivo.operador_id, v_o.usuario_id);\n  perform privado.exigir_equipe_sem_relacao(operacao_tirar_do_arquivo.operador_id, v_o.id);'),
+     E'perform privado.operacao_exigir_operador(operacao_tirar_do_arquivo.operador_id, v_o.usuario_id);\n  -- A relação é com a denúncia: a própria, ou as ligadas à ocultação.\n  perform privado.exigir_equipe_sem_relacao(operacao_tirar_do_arquivo.operador_id, x.id)\n     from (select v_o.id where v_o.tipo = \'denuncia\'\n           union select l.ocorrencia_id from privado.retirada_ligada_a_denuncia l where l.retirada = v_o.id) x (id);'),
     -- Quem tem relação não marca nem encerra a ordem (equipe-frila.md, 6.1).
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
      'return v_id;',
@@ -300,5 +317,6 @@ end $$;
 
 revoke all on function privado.foto_denunciada(uuid), privado.ordens_na_denuncia(text, uuid), privado.ordem_na_denuncia_do_registro(uuid),
   privado.guardar_perfil_denunciado(), privado.equipe_impedida(uuid, uuid), privado.relacao_com_a_ordem(uuid, uuid),
-  privado.guardado_por_ordem(), privado.operacao_resumo_da_ordem(uuid, uuid), privado.operacao_listar_ordens(uuid)
+  privado.guardado_por_ordem(), privado.operacao_resumo_da_ordem(uuid, uuid), privado.operacao_listar_ordens(uuid),
+  privado.travar_ordens_para_apagar()
   from public, anon, authenticated;
