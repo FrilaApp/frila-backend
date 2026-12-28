@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Quem apaga texto de vaga contra quem marca o que o segura, com duas conexões, um par de cada vez (20261225405000).
+# Quem apaga texto de vaga contra quem marca o que o segura, com duas conexões (20261225405000 e 20261225415000).
 #
 # Para cada rotina e cada comando:
 #   0. só a rotina: ela tem de apagar, senão o par não prova nada;
-#   1. o comando já confirmado e depois a rotina: diz se o comando segura aquela rotina;
+#   1. o comando já confirmado e depois a rotina: se segura ou não está fixado em NAO_SEGURA e NAO_CABE;
 #   2. onde segura, o comando ainda sem confirmar e a rotina no meio: o resultado tem de ser o mesmo de 1.
+# Depois, a rotina diária inteira (rotina_diaria), com a marca antes dela e com a marca entrando entre dois passos.
+#
+# Nenhuma ordem depende de pausa: cada lado só segue depois de visto, em pg_locks e pg_blocking_pids, esperando o outro ou
+# terminado sem esperar.
 #
 # Só no banco LOCAL. Para os agendamentos, e apaga no fim o que criou.
 #
@@ -34,6 +38,9 @@ limpar() {
   wait 2>/dev/null
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN (supabase db reset limpa)" >&2
 drop function if exists privado.corrida_travas_$RUN(text);
+drop function if exists privado.corrida_rotina_$RUN(text);
+drop function if exists privado.corrida_espera_$RUN(integer);
+drop table if exists privado.corrida_sinal_$RUN;
 begin;
 set local session_replication_role = 'replica';  -- sem as travas de registro, e sem as cascatas: cada filha sai à mão
 create temp table contas on commit drop as select id from auth.users where email like 'corrida-travas-$RUN-%';
@@ -69,6 +76,28 @@ trap 'limpar; religar; rm -rf "$TMP"' EXIT
 # O preparo de um caso: conta, casa e vaga próprias, escondidas e vencidas conforme a rotina. Devolve, separados por espaço:
 # vaga, dono, protocolo da vaga inteira, do texto escondido e da retirada (ou "-").
 psql >/dev/null <<SQL || { echo "não montei o preparo" >&2; exit 1; }
+-- A espera pelo sinal de quem comanda a corrida. O aviso de que chegou aqui é a trava consultiva.
+create table privado.corrida_sinal_$RUN (k integer primary key);
+create function privado.corrida_espera_$RUN(p integer) returns void language plpgsql as \$f\$
+begin
+  perform pg_advisory_xact_lock($RUN, p);
+  while not exists (select 1 from privado.corrida_sinal_$RUN where k = p) loop
+    perform pg_sleep(0.05);
+  end loop;
+end \$f\$;
+-- A rotina diária inteira, a mesma, com uma parada antes do passo p_portao.
+do \$faz\$
+declare
+  v_def text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+  c_laco constant text := E'for i in 1 .. array_length(c_passos, 1) loop\\n';
+begin
+  if position(c_laco in v_def) = 0 then
+    raise exception 'o laço da rotina diária mudou';
+  end if;
+  v_def := replace(v_def, 'FUNCTION privado.executar_retencao_diaria()', 'FUNCTION privado.corrida_rotina_$RUN(p_portao text)');
+  v_def := replace(v_def, c_laco, c_laco || E'    if c_passos[i][1] = p_portao then perform privado.corrida_espera_$RUN(current_setting(''corrida.k'')::integer); end if;\\n');
+  execute v_def;
+end \$faz\$;
 create function privado.corrida_travas_$RUN(p_caso text) returns text language plpgsql as \$f\$
 declare
   v_dono uuid := gen_random_uuid(); v_casa uuid := gen_random_uuid(); v_vaga uuid := gen_random_uuid();
@@ -201,34 +230,182 @@ comando() {  # o SQL do comando do caso, ou vazio quando não há como fazê-lo 
   esac
 }
 
+# Os passos 1 e 2 dão o mesmo resultado em toda execução: o que não segura e o que não cabe estão aqui.
+NAO_SEGURA=" excluir:contestar_retirada guarda:contestar_texto guarda:contestar_retirada guarda:denuncia "
+NAO_CABE=" endereco:contestar_texto excluir:contestar_texto "
+
+K=0
+um() { psql -c "$1" </dev/null; }
+# Sessão com nome, em segundo plano: $1 nome, $2 o que roda, $3 onde escreve.
+sessao() { printf "set application_name = '%s_%s';\nset statement_timeout = '600s';\n%s\n" "$1" "$RUN" "$2" | psql >"$3" 2>&1; }
+# Espera até a sessão $1 estar parada no sinal $K (trava consultiva concedida) ou já ter terminado ($2 é o processo).
+parada() {
+  local fim=$((SECONDS + 300))
+  while [ "$SECONDS" -lt "$fim" ]; do
+    [ "$(um "select exists (select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
+                 where l.locktype = 'advisory' and l.classid = $RUN and l.objid = $K and l.granted and a.application_name = '${1}_$RUN')")" = t ] && return 0
+    kill -0 "$2" 2>/dev/null || return 1
+    sleep 0.05
+  done
+  return 1
+}
+# Diz como a sessão $1 (processo $3) atravessou a que está parada ($2): 'esperou' por ela ou 'passou' sem esperar.
+sobreposicao() {
+  local fim=$((SECONDS + 300))
+  while [ "$SECONDS" -lt "$fim" ]; do
+    [ "$(um "select exists (select 1 from pg_stat_activity a join pg_stat_activity b on b.pid = any (pg_blocking_pids(a.pid))
+                 where a.application_name = '${1}_$RUN' and b.application_name = '${2}_$RUN')")" = t ] && { echo esperou; return; }
+    kill -0 "$3" 2>/dev/null || { echo passou; return; }
+    sleep 0.05
+  done
+  echo travado
+}
+sinal() { um "insert into privado.corrida_sinal_$RUN values ($K)" >/dev/null; }
+erro_de() { cat "$@" 2>/dev/null | grep -m1 -o 'ERROR:.\{0,140\}'; }
+
 COMANDOS="contestar_vaga contestar_texto contestar_retirada ordem_na_vaga ordem_na_conta ordem_direta desmarcar_endereco denuncia"
-ROTINAS=${*:-retiradas copia vaga endereco texto cinco_anos conta casa excluir guarda}
+ROTINAS=${*:-retiradas copia vaga endereco texto cinco_anos conta casa excluir guarda rotina_diaria}
 
 for r in $ROTINAS; do
+  [ "$r" != rotina_diaria ] || continue
   echo "== $r"
   montar "$r" || { echo "  ✗ não montei" >&2; falha=1; continue; }
-  if ! psql -c "$(rotina "$r")" </dev/null >/dev/null 2>"$TMP/e" || [ "$(preservado "$r")" != f ]; then
+  if ! um "$(rotina "$r")" >/dev/null 2>"$TMP/e" || [ "$(preservado "$r")" != f ]; then
     printf '  ✗ sem comando, a rotina deveria apagar %s\n' "$(head -c 300 "$TMP/e")" >&2; falha=1; continue
   fi
   for c in $COMANDOS; do
     [ "$c" != desmarcar_endereco ] || [ "$r" = endereco ] || continue
     montar "$r" || { falha=1; continue; }
-    sql=$(comando "$c"); [ -n "$sql" ] || continue
-    if ! psql -c "$sql" </dev/null >/dev/null 2>"$TMP/e"; then printf '  - %s: não cabe neste caso (%s)\n' "$c" "$(grep -m1 -o 'ERROR:.\{0,90\}' "$TMP/e")"; continue; fi
-    psql -c "$(rotina "$r")" </dev/null >/dev/null 2>"$TMP/e" || { printf '  ✗ %s: a rotina falhou depois do comando: %s\n' "$c" "$(head -c 300 "$TMP/e")" >&2; falha=1; continue; }
-    if [ "$(preservado "$r")" = f ]; then printf '  - %s: não segura esta rotina\n' "$c"; continue; fi
+    sql=$(comando "$c")
+    if [ -z "$sql" ]; then
+      case "$NAO_CABE" in *" $r:$c "*) ;; *) echo "  ✗ $c: deveria caber neste caso" >&2; falha=1 ;; esac
+      continue
+    fi
+    um "$sql" >/dev/null 2>"$TMP/e" || { printf '  ✗ %s: o comando falhou: %s\n' "$c" "$(erro_de "$TMP/e")" >&2; falha=1; continue; }
+    um "$(rotina "$r")" >/dev/null 2>"$TMP/e" || { printf '  ✗ %s: a rotina falhou depois do comando: %s\n' "$c" "$(head -c 300 "$TMP/e")" >&2; falha=1; continue; }
+    if [ "$(preservado "$r")" = f ]; then
+      case "$NAO_SEGURA" in *" $r:$c "*) printf '  - %s: não segura esta rotina, como esperado\n' "$c" ;;
+        *) printf '  ✗ %s: deveria segurar esta rotina\n' "$c" >&2; falha=1 ;; esac
+      continue
+    fi
+    case "$NAO_SEGURA" in *" $r:$c "*) printf '  ✗ %s: segurou, e o esperado é não segurar\n' "$c" >&2; falha=1; continue ;; esac
 
     montar "$r" || { falha=1; continue; }
-    sql=$(comando "$c")
-    printf 'begin;\n%s;\nselect pg_sleep(1.5);\ncommit;\n' "$sql" | psql >/dev/null 2>"$TMP/c" & marcando=$!
-    sleep 0.5
-    psql -c "$(rotina "$r")" </dev/null >/dev/null 2>"$TMP/e"; saiu_rotina=$?
+    sql=$(comando "$c"); K=$((K + 1))
+    sessao marca "begin;
+$sql;
+select privado.corrida_espera_$RUN($K);
+commit;" "$TMP/c" & marcando=$!
+    parada marca "$marcando" || { printf '  ✗ %s: a marca não chegou a ficar em aberto: %s\n' "$c" "$(erro_de "$TMP/c")" >&2; falha=1; sinal; wait "$marcando"; continue; }
+    sessao rotina "$(rotina "$r");" "$TMP/e" & rodando=$!
+    como=$(sobreposicao rotina marca "$rodando")
+    sinal
+    wait "$rodando"; saiu_rotina=$?
     wait "$marcando"; saiu_comando=$?
-    if [ "$saiu_comando" != 0 ] || [ "$saiu_rotina" != 0 ]; then
-      printf '  ✗ %s ao mesmo tempo: %s\n' "$c" "$(cat "$TMP/c" "$TMP/e" | grep -m1 -o 'ERROR:.\{0,120\}')" >&2; falha=1
-    elif [ "$(preservado "$r")" = t ]; then printf '  ✓ %s: segura, também ao mesmo tempo\n' "$c"
+    if [ "$como" = travado ] || [ "$saiu_comando" != 0 ] || [ "$saiu_rotina" != 0 ]; then
+      printf '  ✗ %s ao mesmo tempo (%s): %s\n' "$c" "$como" "$(erro_de "$TMP/c" "$TMP/e")" >&2; falha=1
+    elif [ "$(preservado "$r")" = t ]; then printf '  ✓ %s: segura, também ao mesmo tempo (a rotina %s)\n' "$c" "$como"
     else printf '  ✗ %s: apagou o que o comando estava segurando\n' "$c" >&2; falha=1; fi
   done
 done
+
+# ── A rotina diária inteira ──────────────────────────────────────────────────
+# Cada caso tem a sua vaga; a rotina passa por todas numa transação só. Sem retirada por denúncia vencida e sem guarda
+# vencida: são elas que já fariam as ordens serem travadas no começo, e o que se prova aqui são as condições das vagas.
+montar_o_dia() {
+  local caso
+  for caso in conta casa vaga texto cinco_anos; do
+    montar "$caso" || return 1
+    printf -v "V_$caso" '%s' "$VAGA"; printf -v "I_$caso" '%s' "$INTEIRA"; printf -v "T_$caso" '%s' "$TEXTO"
+  done
+  # A ordem que já existe, para a marcação judicial: segura a vaga da casa.
+  um "select privado.operacao_marcar_ordem('vaga', '$V_casa', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" >/dev/null || return 1
+  ORDEM=$(um "select id from privado.ordem_de_autoridade where alvo_id = '$V_casa' order by criada_em desc limit 1")
+}
+marca_do_dia() {
+  case "$1" in
+    ordem_conta) echo "select privado.operacao_marcar_ordem('vaga', '$V_conta', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" ;;
+    ordem_texto) echo "select privado.operacao_marcar_ordem('vaga', '$V_texto', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" ;;
+    ordem_cinco_anos) echo "select privado.operacao_marcar_ordem('vaga', '$V_cinco_anos', 'oficio sintetico $RUN', null, '$EQUIPE', array['vaga'])" ;;
+    judicial) echo "select privado.operacao_marcar_ordem_judicial('$ORDEM', '$EQUIPE')" ;;
+    contestar_vaga) echo "select privado.operacao_marcar_contestacao('$I_vaga', 'em_analise', 'Contestação sintética da corrida', '$EQUIPE')" ;;
+    contestar_texto) echo "select privado.operacao_marcar_contestacao('$T_texto', 'em_analise', 'Contestação sintética da corrida', '$EQUIPE')" ;;
+    contestar_conta) echo "select privado.operacao_marcar_contestacao('$I_conta', 'em_analise', 'Contestação sintética da corrida', '$EQUIPE')" ;;
+  esac
+}
+# t: o que a marca trata continua guardado.
+guardado_do_dia() {
+  case "$1" in
+    ordem_conta | contestar_conta) VAGA=$V_conta; preservado conta ;;
+    ordem_texto | contestar_texto) VAGA=$V_texto; preservado texto ;;
+    ordem_cinco_anos) VAGA=$V_cinco_anos; preservado cinco_anos ;;
+    judicial) VAGA=$V_casa; preservado casa ;;
+    contestar_vaga) VAGA=$V_vaga; preservado vaga ;;
+  esac
+}
+# portão | marca | o que se vê | a marca entrou? | o que ela trata ficou guardado?
+# 'antes': a marca está em aberto quando a rotina começa. Os outros nomes são o passo diante do qual a rotina parou quando a
+# marca entrou.
+DIA="
+antes|ordem_conta|esperou|entra|t
+antes|ordem_texto|esperou|entra|t
+antes|ordem_cinco_anos|esperou|entra|t
+antes|judicial|esperou|entra|t
+antes|contestar_vaga|passou|entra|t
+antes|contestar_texto|passou|entra|t
+antes|contestar_conta|esperou|entra|t
+contas_anonimizadas_limpas|ordem_conta|esperou|entra|f
+vagas_de_casa_sem_ninguem|judicial|esperou|entra|t
+foto_e_perfil_rico_de_contas_excluidas|ordem_conta|esperou|entra|f
+foto_e_perfil_rico_de_contas_excluidas|ordem_texto|esperou|entra|f
+foto_e_perfil_rico_de_contas_excluidas|judicial|esperou|entra|t
+foto_e_perfil_rico_de_contas_excluidas|contestar_vaga|passou|entra|t
+foto_e_perfil_rico_de_contas_excluidas|contestar_texto|passou|entra|t
+expurgo_turnos_antigos|ordem_texto|esperou|entra|f
+expurgo_turnos_antigos|ordem_cinco_anos|esperou|entra|f
+expurgo_turnos_antigos|judicial|esperou|entra|t
+expurgo_turnos_antigos|contestar_vaga|esperou|recusa|f
+"
+case " $ROTINAS " in *" rotina_diaria "*)
+  echo "== rotina_diaria"
+  while IFS='|' read -r portao marca como_esperado entrada guardado <&3; do
+    [ -n "$portao" ] || continue
+    montar_o_dia || { echo "  ✗ não montei o dia" >&2; falha=1; continue; }
+    sql=$(marca_do_dia "$marca"); K=$((K + 1)); : >"$TMP/c"; : >"$TMP/e"
+    if [ "$portao" = antes ]; then
+      sessao marca "begin;
+$sql;
+select privado.corrida_espera_$RUN($K);
+commit;" "$TMP/c" & marcando=$!
+      parada marca "$marcando" || { echo "  ✗ antes $marca: a marca não ficou em aberto: $(erro_de "$TMP/c")" >&2; falha=1; sinal; wait "$marcando"; continue; }
+      sessao rotina "select privado.executar_retencao_diaria() -> 'falhas';" "$TMP/e" & rodando=$!
+      como=$(sobreposicao rotina marca "$rodando")
+    else
+      sessao rotina "begin;
+set local corrida.k = '$K';
+select privado.corrida_rotina_$RUN('$portao') -> 'falhas';
+commit;" "$TMP/e" & rodando=$!
+      parada rotina "$rodando" || { echo "  ✗ $portao $marca: a rotina não parou no portão: $(erro_de "$TMP/e")" >&2; falha=1; sinal; wait "$rodando"; continue; }
+      sessao marca "$sql;" "$TMP/c" & marcando=$!
+      como=$(sobreposicao marca rotina "$marcando")
+    fi
+    sinal
+    wait "$rodando"; saiu_rotina=$?
+    wait "$marcando"; saiu_marca=$?
+    falhas=$(grep -E '^\[' "$TMP/e" | tail -1)
+    entrou=entra
+    if [ "$saiu_marca" != 0 ]; then
+      if grep -q 'conteudo_apagado' "$TMP/c"; then entrou=recusa; else entrou="erro: $(erro_de "$TMP/c")"; fi
+    fi
+    ficou=$(guardado_do_dia "$marca")
+    if [ "$saiu_rotina" = 0 ] && [ "$falhas" = '[]' ] && [ "$como" = "$como_esperado" ] && [ "$entrou" = "$entrada" ] && [ "$ficou" = "$guardado" ]; then
+      printf '  ✓ %s, %s: %s, a marca %s, guardado=%s, rotina sem falha\n' "$portao" "$marca" "$como" "$entrou" "$ficou"
+    else
+      printf '  ✗ %s, %s: %s (esperado %s), %s (esperado %s), guardado=%s (esperado %s), falhas=%s %s\n' "$portao" "$marca" \
+        "$como" "$como_esperado" "$entrou" "$entrada" "$ficou" "$guardado" "${falhas:-?}" "$(erro_de "$TMP/e")" >&2
+      falha=1
+    fi
+  done 3<<<"$DIA"
+;; esac
 
 exit "$falha"

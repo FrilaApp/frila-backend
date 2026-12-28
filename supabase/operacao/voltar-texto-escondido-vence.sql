@@ -25,13 +25,15 @@ begin
     ('privado.operacao_marcar_ordem_judicial(uuid,uuid)', 1,
      $a$update privado.ordem_de_autoridade
      set judicial = true$a$,
-     $b$perform privado.travar_alcance(privado.vagas_do_alvo(m.alvo, m.alvo_id), false, true)
+     $b$lock table privado.ordem_de_autoridade in row exclusive mode;
+  perform privado.travar_alcance(privado.vagas_do_alvo(m.alvo, m.alvo_id), false, true)
      from privado.ordem_de_autoridade m where m.id = p_ordem;
   update privado.ordem_de_autoridade
      set judicial = true$b$),
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])', 1,
      $a$insert into privado.ordem_de_autoridade ($a$,
-     $b$perform privado.travar_alcance(privado.vagas_do_alvo(p_alvo, p_alvo_id), false, true);
+     $b$lock table privado.ordem_de_autoridade in row exclusive mode;
+  perform privado.travar_alcance(privado.vagas_do_alvo(p_alvo, p_alvo_id), false, true);
   insert into privado.ordem_de_autoridade ($b$),
     ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)', 1,
      $a$select * into v_vaga from public.vaga v where v.id = privado.vaga_escondida_do_protocolo(p_oc) for no key update;$a$,
@@ -39,7 +41,7 @@ begin
   select * into v_vaga from public.vaga v where v.id = privado.vaga_escondida_do_protocolo(p_oc) for no key update;$b$),
     ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)', 1,
      $a$if v_acao = 'em_analise' then$a$,
-     $b$perform privado.travar_retirada(v_e.id, false);
+     $b$perform privado.travar_alcance_da_retirada(v_e.id, false);
 
   if v_acao = 'em_analise' then$b$),
     ('privado.excluir_conta(uuid)', 1,
@@ -75,7 +77,8 @@ begin
      $b$v_livres := privado.travar_alcance(array(
     select g.id from public.vaga g join public.estabelecimento e on e.id = g.estabelecimento_id
      where not exists (select 1 from public.membro_estabelecimento m where m.estabelecimento_id = e.id)
-       and (to_jsonb(e) ->> 'sem_membros_em')::timestamptz <= v_agora - make_interval(days => p_dias)), true, true);
+       and (to_jsonb(e) ->> 'sem_membros_em')::timestamptz <= v_agora - make_interval(days => p_dias)
+       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]', 'Expurgado (LGPD)'])), true, true);
 
   with casa as ($b$),
     ('privado.limpar_vagas_de_casa_sem_ninguem(integer)', 1,
@@ -92,8 +95,7 @@ begin
      $b$v_livres := privado.travar_alcance(array(
     select g.id from public.vaga g join public.usuario u on u.id = g.publicado_por
      where u.estado = 'anonimizada' and u.anonimizado_em <= privado.agora() - (p_dias || ' days')::interval
-       and (g.responsavel_local <> '[removido por exclusão de conta]' or g.traje is not null or g.observacoes is not null
-            or g.local <> '[removido por exclusão de conta]')), true, true);
+       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]'])), true, true);
 
   for v_candidato in$b$),
     ('privado.limpar_contas_anonimizadas(integer)', 1,
@@ -114,11 +116,11 @@ begin
      $b$continue when cardinality(privado.travar_alcance(array[v_r.vaga_id], true, false)) = 0;$b$),
     ('privado.apagar_conteudo_retirado_vencido()', 1,
      $a$v_n := v_n + privado.apagar_nao_voltou(e.id)::integer;$a$,
-     $b$continue when not privado.travar_retirada(e.id, true);
+     $b$continue when not privado.travar_alcance_da_retirada(e.id, true);
     v_n := v_n + privado.apagar_nao_voltou(e.id)::integer;$b$),
     ('privado.apagar_conteudo_retirado_vencido()', 1,
      $a$continue when privado.retirada_ainda_presa(e.id)$a$,
-     $b$continue when not privado.travar_retirada(e.id, true);
+     $b$continue when not privado.travar_alcance_da_retirada(e.id, true);
     continue when privado.retirada_ainda_presa(e.id)$b$),
     ('privado.executar_retencao_diaria()', 1,
      $a$['vaga_escondida_vencida',           'privado.apagar_vaga_escondida_vencida()'],$a$,
@@ -185,8 +187,9 @@ drop function privado.quem_publicou_a_vaga_saiu(uuid);
 drop function privado.texto_escondido_segura_o_expurgo(uuid);
 drop function privado.texto_escondido_preso(uuid);
 drop function privado.retirada_com_vaga_contestada(uuid);
-drop function privado.travar_retirada(uuid, boolean);
+drop function privado.travar_alcance_da_retirada(uuid, boolean);
 drop function privado.travar_alcance(uuid[], boolean, boolean);
+drop function privado.vaga_com_texto_a_limpar(public.vaga, text[]);
 drop function privado.vagas_do_alvo(text, uuid);
 drop function privado.contestacoes_abertas_do_texto(uuid);
 drop function privado.texto_avisado_em(uuid);

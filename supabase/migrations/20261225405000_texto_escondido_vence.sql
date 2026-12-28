@@ -58,8 +58,22 @@ returns uuid[] language sql stable security definer set search_path to '' as $$
     from privado.contestacao_do_texto_escondido c where c.vaga_id = p_vaga and c.respondida_em is null
 $$;
 
--- A trava de quem apaga texto de vaga e de quem marca o que o segura, sempre nesta ordem: as vagas alcançadas, com as
--- republicadas a partir delas, em ordem de id, e depois as ordens de autoridade. Quem apaga trava e só então relê guarda,
+-- A vaga de quem saiu que ainda tem texto ou endereço a limpar: fora de uso, e o endereço só se não houve turno verificado.
+create function privado.vaga_com_texto_a_limpar(g public.vaga, p_marcas text[])
+returns boolean language sql stable security definer set search_path to '' as $$
+  select not (g.estado = 'publicada' and g.inicio_em > privado.agora()
+              or exists (select 1 from public.posicao po join public.turno tu on tu.posicao_id = po.id
+                          where po.vaga_id = g.id and po.estado <> 'cancelada' and tu.checkout_em is null
+                            and po.fim_em + interval '7 days' >= privado.agora()))
+     and (not g.responsavel_local = any (p_marcas) or g.traje is not null or g.observacoes is not null
+          or not g.local = any (p_marcas)
+             and not exists (select 1 from public.posicao po join public.turno tu on tu.posicao_id = po.id
+                              where po.vaga_id = g.id and tu.verificacao = 'verificado'
+                                and not privado.turno_cancelado_antes_do_inicio(po.id)))
+$$;
+
+-- A trava de quem apaga texto de vaga e de quem marca o que o segura, na ordem única de travas, por transação: primeiro as
+-- ordens de autoridade, depois as vagas alcançadas, com as republicadas a partir delas, em ordem de id, depois o resto. Quem apaga trava e só então relê guarda,
 -- prazo e aviso. Devolve, das vagas pedidas, as que ficaram travadas por inteiro.
 --   p_para_apagar: a vaga fica contra qualquer gravação que aponte para ela, e as ordens contra quem está marcando uma.
 --   p_esperar: sem ele, a vaga presa fica para a próxima vez. Com ele, quem já esperava as vagas (a exclusão da conta e as
@@ -71,6 +85,10 @@ declare
   v_travadas uuid[];
   v_livres   uuid[] := coalesce(p_vagas, '{}');
 begin
+  -- Antes da primeira vaga presa. Sem vaga a tratar, as ordens não se travam.
+  if p_para_apagar and cardinality(v_todas) > 0 then
+    lock table privado.ordem_de_autoridade in share mode;
+  end if;
   if not p_para_apagar then
     perform 1 from public.vaga g where g.id = any (v_todas) order by g.id for no key update;
   else
@@ -83,14 +101,11 @@ begin
                                            join public.vaga g on g.id = d.id
                                           where g.id <> all (v_travadas)));
   end if;
-  if p_para_apagar then
-    lock table privado.ordem_de_autoridade in share mode;
-  end if;
   return v_livres;
 end $$;
 
 -- A mesma trava para o que uma retirada alcança: o texto, o endereço e a cópia do que não voltou. Falso: algo está preso.
-create function privado.travar_retirada(p_escondido uuid, p_para_apagar boolean)
+create function privado.travar_alcance_da_retirada(p_escondido uuid, p_para_apagar boolean)
 returns boolean language plpgsql volatile security definer set search_path to '' as $$
 declare
   v_vagas uuid[] := array(
@@ -129,14 +144,13 @@ returns boolean language sql stable security definer set search_path to '' as $$
         or cardinality(privado.contestacoes_abertas_da_vaga(v.id)) > 0)
 $$;
 
--- Trava os pedidos de autoridade antes de olhar, como na vaga inteira.
+-- Quem chama já travou as ordens (travar_alcance).
 create function privado.texto_escondido_preso(p_vaga uuid)
 returns boolean language plpgsql volatile security definer set search_path to '' as $$
 begin
   if not exists (select 1 from privado.texto_da_vaga_ocultado t where t.vaga_id = p_vaga) then
     return false;
   end if;
-  lock table privado.ordem_de_autoridade in share mode;
   return cardinality(privado.contestacoes_abertas_do_texto(p_vaga) || privado.contestacoes_abertas_da_vaga(p_vaga)) > 0
       or privado.dado_segurado_por_outro(p_vaga, '00000000-0000-0000-0000-000000000000', true)
       or exists (select 1 from unnest(privado.vagas_derivadas(array[p_vaga])) d (id)
@@ -334,7 +348,8 @@ revoke all on function privado.textos_escondidos_a_mao(), privado.texto_escondid
   privado.quem_publicou_a_vaga_saiu(uuid), privado.apagar_texto_escondido_vencido(), privado.avisar_texto_escondido(),
   privado.texto_escondido_do_protocolo(uuid), privado.marcar_contestacao_do_texto(uuid, text, text, uuid),
   privado.retirada_com_vaga_contestada(uuid),
-  privado.travar_alcance(uuid[], boolean, boolean), privado.travar_retirada(uuid, boolean), privado.vagas_do_alvo(text, uuid)
+  privado.vaga_com_texto_a_limpar(public.vaga, text[]), privado.travar_alcance(uuid[], boolean, boolean),
+  privado.travar_alcance_da_retirada(uuid, boolean), privado.vagas_do_alvo(text, uuid)
   from public, anon, authenticated;
 
 do $ajustes$
@@ -389,11 +404,11 @@ begin
     ['texto_escondido_vencido',          'privado.apagar_texto_escondido_vencido()'],$b$),
     ('privado.apagar_conteudo_retirado_vencido()', 1,
      $a$continue when privado.retirada_ainda_presa(e.id)$a$,
-     $b$continue when not privado.travar_retirada(e.id, true);
+     $b$continue when not privado.travar_alcance_da_retirada(e.id, true);
     continue when privado.retirada_ainda_presa(e.id)$b$),
     ('privado.apagar_conteudo_retirado_vencido()', 1,
      $a$v_n := v_n + privado.apagar_nao_voltou(e.id)::integer;$a$,
-     $b$continue when not privado.travar_retirada(e.id, true);
+     $b$continue when not privado.travar_alcance_da_retirada(e.id, true);
     v_n := v_n + privado.apagar_nao_voltou(e.id)::integer;$b$),
     ('privado.apagar_vaga_escondida_vencida()', 1,
      $a$perform 1 from public.vaga v where v.id = v_r.vaga_id for no key update skip locked;
@@ -416,8 +431,7 @@ begin
      $b$v_livres := privado.travar_alcance(array(
     select g.id from public.vaga g join public.usuario u on u.id = g.publicado_por
      where u.estado = 'anonimizada' and u.anonimizado_em <= privado.agora() - (p_dias || ' days')::interval
-       and (g.responsavel_local <> '[removido por exclusão de conta]' or g.traje is not null or g.observacoes is not null
-            or g.local <> '[removido por exclusão de conta]')), true, true);
+       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]'])), true, true);
 
   for v_candidato in$b$),
     ('privado.limpar_contas_anonimizadas(integer)', 2,
@@ -434,7 +448,8 @@ begin
      $b$v_livres := privado.travar_alcance(array(
     select g.id from public.vaga g join public.estabelecimento e on e.id = g.estabelecimento_id
      where not exists (select 1 from public.membro_estabelecimento m where m.estabelecimento_id = e.id)
-       and (to_jsonb(e) ->> 'sem_membros_em')::timestamptz <= v_agora - make_interval(days => p_dias)), true, true);
+       and (to_jsonb(e) ->> 'sem_membros_em')::timestamptz <= v_agora - make_interval(days => p_dias)
+       and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]', 'Expurgado (LGPD)'])), true, true);
 
   with casa as ($b$),
     ('privado.limpar_vagas_de_casa_sem_ninguem(integer)', 1,
@@ -467,7 +482,7 @@ begin
    where (g.estado in ('publicada', 'preenchida')$b$),
     ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)', 1,
      $a$if v_acao = 'em_analise' then$a$,
-     $b$perform privado.travar_retirada(v_e.id, false);
+     $b$perform privado.travar_alcance_da_retirada(v_e.id, false);
 
   if v_acao = 'em_analise' then$b$),
     ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)', 1,
@@ -476,12 +491,14 @@ begin
   select * into v_vaga from public.vaga v where v.id = privado.vaga_escondida_do_protocolo(p_oc) for no key update;$b$),
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])', 1,
      $a$insert into privado.ordem_de_autoridade ($a$,
-     $b$perform privado.travar_alcance(privado.vagas_do_alvo(p_alvo, p_alvo_id), false, true);
+     $b$lock table privado.ordem_de_autoridade in row exclusive mode;
+  perform privado.travar_alcance(privado.vagas_do_alvo(p_alvo, p_alvo_id), false, true);
   insert into privado.ordem_de_autoridade ($b$),
     ('privado.operacao_marcar_ordem_judicial(uuid,uuid)', 1,
      $a$update privado.ordem_de_autoridade
      set judicial = true$a$,
-     $b$perform privado.travar_alcance(privado.vagas_do_alvo(m.alvo, m.alvo_id), false, true)
+     $b$lock table privado.ordem_de_autoridade in row exclusive mode;
+  perform privado.travar_alcance(privado.vagas_do_alvo(m.alvo, m.alvo_id), false, true)
      from privado.ordem_de_autoridade m where m.id = p_ordem;
   update privado.ordem_de_autoridade
      set judicial = true$b$),
