@@ -100,7 +100,9 @@ select is(pg_temp.chamar(13), '422 profissional_indisponivel nao_aceita_chamadas
 select is(pg_temp.chamar(16), '422 profissional_indisponivel nao_aceita_chamadas', 'B6 navegador de quem saiu: a mesma');
 
 -- ── Quem volta a entrar volta a contar ────────────────────────────────────────
-update public.dispositivo set sessao_id = pg_temp.id(71) where token_fcm = 'token-sintetico-1050-12a';
+-- Ele entra de novo, com a sessão dele.
+insert into auth.sessions (id, user_id, created_at, updated_at) values (pg_temp.id(72), pg_temp.id(12), now(), now());
+update public.dispositivo set sessao_id = pg_temp.id(72) where token_fcm = 'token-sintetico-1050-12a';
 -- 11, 14 e 15 já têm chamada aberta desta casa, das verificações B, e saem pela regra de sempre.
 select is(pg_temp.na_busca(), '12', 'C1 o aparelho registrado de novo volta à busca');
 select is(array(select privado.recebe_chamada(pg_temp.id(n)) from generate_series(11, 17) n order by n),
