@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1065';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(17);
+select plan(18);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10650000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -97,7 +97,24 @@ select is(pg_temp.pede(pg_temp.vencido('operacao_moderar_texto', 'texto_da_vaga_
 select is(pg_temp.pede(pg_temp.vencido('operacao_moderar_texto', 'texto_da_vaga_ocultado', 32, 6)), false, 'E2: antes dos 7 dias, não');
 
 -- ── 5 anos ───────────────────────────────────────────────────────────────────
-select is(pg_temp.pede($$select set_config('frila.agora', '2032-03-01 12:00:00+00', true)$$), true, 'F1: vaga com mais de 5 anos');
+-- A data muda na vaga, e não no relógio: os turnos da carga local ficariam com mais de 5 anos também.
+select is(pg_temp.pede(format($$
+  update public.vaga set inicio_em = '2021-01-12 22:00+00', fim_em = '2021-01-13 02:00+00' where id = %1$L;
+  update public.posicao set inicio_em = '2021-01-12 22:00+00', fim_em = '2021-01-13 02:00+00' where vaga_id = %1$L$$, pg_temp.id(31))),
+  true, 'F1: vaga com mais de 5 anos');
+
+-- O turno de mais de 5 anos conta mesmo numa vaga que ainda não tem.
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+values ('00000000-0000-0000-0000-000000000000', pg_temp.id(11), 'authenticated', 'authenticated', 'p11@t1065.invalid', now(), now(), false, false);
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(11), 'profissional', 'Conta Sintética', 'p11@t1065.invalid', '+5561999006511', '1990-01-01', '2026-11-13', now());
+insert into public.profissional (id, usuario_id, ponto_base) values (pg_temp.id(111), pg_temp.id(11), 'POINT(-47.8822 -15.7852)');
+select is(pg_temp.pede(format($$
+  delete from public.posicao where vaga_id = %1$L;
+  insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+  values (%2$L, %1$L, '2021-01-12 22:00+00', '2021-01-13 02:00+00', 'confirmada', %3$L, '2021-01-10 13:00+00');
+  insert into public.turno (id, posicao_id, valor_acordado_centavos, verificacao) values (%4$L, %2$L, 15000, 'pendente')$$,
+  pg_temp.id(31), pg_temp.id(331), pg_temp.id(111), pg_temp.id(431))), true, 'F2: turno com mais de 5 anos');
 
 -- ── Quem prende vaga ─────────────────────────────────────────────────────────
 select is(pg_temp.pede('select 1', $$select privado.travar_alcance('{}', true, false)$$), false, 'G1: a lista vazia não trava as ordens');
