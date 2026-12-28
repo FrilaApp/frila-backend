@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(72);
+select plan(60);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10520000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -291,43 +291,6 @@ select pg_temp.manter('feira_b');
 select privado.operacao_marcar_ordem('vaga', pg_temp.id(39), 'oficio sintetico 1052 b', null, pg_temp.id(3), array['vaga']);
 select pg_temp.rotina('2027-01-26 12:00:00');
 select is(pg_temp.guardado('feira_a') -> 'eventos' -> 0 ->> 'nome', 'Feira Sintética', 'K6: ordem de autoridade em outra vaga do evento também segura');
-
--- ── A reanálise conclui que houve violação: 6 meses da nova decisão ──────────
-select pg_temp.agora('2027-01-11 12:00:00');
-update public.profissional set apresentacao = 'Texto que violava sintético' where id = pg_temp.id(134);
-insert into caso values ('aceita', pg_temp.denuncia(35, 'profissional', 134, 'texto_perfil'));
-update public.profissional set apresentacao = 'Texto trocado sintético' where id = pg_temp.id(134);
-select pg_temp.manter('aceita');
-create function pg_temp.aceita(k text, regra text default 'ofensa') returns text language sql as $$
-  select format('select privado.operacao_aceitar_contestacao(%L, %L, %L, %L)', pg_temp.oc(k), regra, 'O texto ofende, na reanálise', pg_temp.id(3)) $$;
-select throws_like(pg_temp.aceita('aceita'), '%sem_contestacao_aberta%', 'L1: sem contestação marcada não há o que aceitar');
-select pg_temp.marca('aceita', 'em_analise');
-select throws_like(pg_temp.aceita('aceita', 'crianca'), '%campo_invalido%', 'L2: a regra de crianças tem caminho próprio');
-select pg_temp.agora('2027-01-15 12:00:00');
-create temp table avisos as select count(*) as n from pgmq.q_email
- where message ->> 'tipo' = 'decisao_conteudo' and message ->> 'escondido_id' = pg_temp.esc('aceita')::text;
-select lives_ok(pg_temp.aceita('aceita'), 'L3: a equipe aceita a contestação');
-create function pg_temp.decisao(k text) returns text language sql as $$
-  select concat_ws('|', decisao, regra_aplicada, to_char(decidido_em at time zone 'UTC', 'YYYY-MM-DD')) from privado.conteudo_escondido where id = pg_temp.esc(k) $$;
-select is(pg_temp.decisao('aceita'), 'retirar|ofensa|2027-01-15', 'L4: a decisão passa a ser retirar, com a regra e o dia novo');
-select is((select count(*) from pgmq.q_email where message ->> 'tipo' = 'decisao_conteudo' and message ->> 'escondido_id' = pg_temp.esc('aceita')::text),
-  (select n + 1 from avisos), 'L5: quem publicou recebe a nova decisão');
-select ok(not privado.contestacao_pendente(pg_temp.esc('aceita')), 'L6: a contestação de quem denunciou fica respondida');
-select lives_ok($$ select pg_temp.marca('aceita', 'em_analise') $$, 'L7: quem publicou pode contestar a nova decisão');
-select pg_temp.marca('aceita', 'respondida');
-select pg_temp.rotina('2027-02-15 12:00:00');
-select is(pg_temp.guardado('aceita') ->> 'apresentacao', 'Texto que violava sintético', 'L8: passados os 15 dias, continua guardado');
-select pg_temp.agora('2027-03-01 12:00:00');
-select privado.vigiar_contestacoes();
-select ok((select aviso_de_apagamento_em is null from privado.conteudo_escondido where id = pg_temp.esc('aceita')),
-  'L9: meses antes do fim não há alerta: o prazo é de 6 meses, não de 15 dias');
-select pg_temp.agora('2027-07-09 12:00:00');
-select privado.vigiar_contestacoes();
-select ok((select aviso_de_apagamento_em is not null from privado.conteudo_escondido where id = pg_temp.esc('aceita')), 'L10: a equipe é avisada 7 dias antes');
-select pg_temp.rotina('2027-07-15 11:00:00');
-select ok(pg_temp.guardado('aceita') is not null, 'L11: antes dos 6 meses da nova decisão fica');
-select pg_temp.rotina('2027-07-16 12:00:00');
-select is(pg_temp.guardado('aceita'), null, 'L12: vencidos os 6 meses, sai');
 
 -- ── Validado como crime: a cópia não espera o prazo ──────────────────────────
 select pg_temp.agora('2027-01-11 12:00:00');

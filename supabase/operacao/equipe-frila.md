@@ -162,12 +162,11 @@ Se o comando recusar:
 **"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só enquanto houver contestação em análise, outra denúncia em análise sobre o mesmo conteúdo ou sobre a vaga, o turno, a chamada ou o perfil a que ele pertence, apuração de suspeita de que o conteúdo mostra ou cita alguém com menos de 18 anos, ou pedido de autoridade. Se outro caso confirmar a violação do mesmo conteúdo, vale o prazo dele.
 
 - Se quem denunciou contestar, marque com `contestacao <protocolo>` dentro dos 15 dias. Depois que o prazo passa e a rotina roda, não se abre contestação nova; as abertas se renovam e se respondem.
-- **A reanálise concluiu que houve violação:** com a contestação marcada, rode `contestacao-aceita`, com a regra (as de `regra`, menos a de crianças e adolescentes, que tem caminho próprio). A decisão passa a ser retirar, o guardado fica 6 meses contados dela, e quem publicou recebe o e-mail da decisão, com o motivo e o direito de contestar em 5 dias úteis, se ainda houver contato. Nome: o e-mail vai à mão (5.3.1, "Retirado"). O motivo vai por e-mail: não cite denúncia nem pessoa. Responda a quem contestou em até 24 horas. O que já voltou à tela não entra aqui: retire como qualquer conteúdo no ar.
+- **A reanálise concluiu que houve violação:** responda a quem contestou em até 24 horas; registre a nova decisão no caso; **não** marque a contestação como respondida no sistema, porque a marca aberta segura o original; renove a marca a cada 30 dias. O prazo de guarda é de 6 meses, contados da nova decisão. Quem publicou recebe a nova decisão, com o motivo e o direito de contestar em 5 dias úteis, se ainda houver contato (o e-mail vai à mão). O que voltou à tela sai como qualquer conteúdo no ar.
 - Para reexaminar, leia o que está guardado (a foto se abre por `denuncia-foto`). Cada leitura fica anotada com quem, quando e por quê, e caso separado não se abre por aqui.
 
 ```bash
 ./scripts/moderar.sh <banco> original <protocolo> <operador> <motivo…>
-./scripts/moderar.sh <banco> contestacao-aceita <protocolo> <operador> <regra> <motivo…>
 ```
 
 - **Leia antes de confirmar.** O comando mostra os e-mails dos dois lados como vão sair e só decide depois que você digita `CONFIRMO`.

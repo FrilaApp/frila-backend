@@ -14,7 +14,7 @@ comment on column privado.conteudo_escondido.nao_voltou is 'Conteúdo mantido pe
 
 alter table privado.equipe_registro drop constraint equipe_registro_acao;
 alter table privado.equipe_registro add constraint equipe_registro_acao
-  check (acao in ('abrir', 'assumir', 'mostrar_quem_denunciou', 'ver_foto', 'contestacao', 'contestacao_respondida', 'ver_original', 'contestacao_aceita'));
+  check (acao in ('abrir', 'assumir', 'mostrar_quem_denunciou', 'ver_foto', 'contestacao', 'contestacao_respondida', 'ver_original'));
 
 create function privado.prazo_do_original()
 returns interval language sql immutable set search_path to '' as $$
@@ -169,7 +169,7 @@ begin
   end if;
   perform privado.equipe_registrar(v_id, v_op, 'ver_original', v_motivo);
   return jsonb_build_object('ocorrencia_id', v_id, 'conteudo', v_e.conteudo, 'decidida_em', v_e.decidido_em,
-           'guardado_ate_pelo_menos', privado.vence_o_original(v_e.decisao, v_e.decidido_em),
+           'guardado_ate_pelo_menos', v_e.decidido_em + privado.prazo_do_original(),
            'original', case when v_e.conteudo = 'nome' then jsonb_build_object('nome', v_e.original -> 'nome')
                             else v_e.nao_voltou - 'passou_em' end)
     || case when v_e.conteudo = 'foto_perfil' then jsonb_build_object('aviso', 'Para ver a foto, use denuncia-foto.') else '{}'::jsonb end;
@@ -177,12 +177,6 @@ end $$;
 
 revoke execute on function privado.prazo_do_original(), privado.devolver_e_guardar(uuid), privado.nao_voltou_segurado(uuid),
   privado.operacao_ler_original(uuid, text, uuid) from public, anon, authenticated;
-
--- A violação confirmada depois leva o prazo das retiradas.
-create function privado.vence_o_original(p_decisao text, p_decidido_em timestamptz)
-returns timestamptz language sql stable set search_path to '' as $$
-  select p_decidido_em + case when p_decisao = 'retirar' then interval '6 months' else privado.prazo_do_original() end
-$$;
 
 -- A autoridade validou a comunicação de crime sobre este conteúdo, neste caso ou em outro sobre a mesma peça.
 create function privado.original_validado(p_escondido uuid)
@@ -226,59 +220,7 @@ begin
   return true;
 end $$;
 
--- A reanálise da contestação concluiu que houve violação: o guardado passa à guarda de 6 meses, contados desta decisão, e quem
--- publicou recebe a decisão nova, que pode contestar.
-create function privado.operacao_aceitar_contestacao(ocorrencia_id uuid, regra text, motivo text, operador_id uuid)
-returns jsonb language plpgsql security definer set search_path to '' as $$
-declare
-  v_id     uuid := ocorrencia_id;
-  v_regra  text := btrim(regra);
-  v_op     uuid := operador_id;
-  v_motivo text;
-  v_e      privado.conteudo_escondido%rowtype;
-begin
-  perform privado.exigir_equipe_sem_relacao(v_op, v_id);
-  if v_regra is null or v_regra not in ('ofensa', 'discriminacao', 'conteudo_intimo', 'violencia', 'contato', 'golpe', 'dado_de_terceiro') then
-    perform public.erro(422, 'campo_invalido', 'regra');
-  end if;
-  v_motivo := privado.conferir_motivo_da_decisao(operacao_aceitar_contestacao.motivo, array[v_id]);
-  select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id
-   where d.ocorrencia_id = v_id for no key update of e;
-  if not found then
-    select e.* into v_e from privado.conteudo_escondido e
-     where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = v_id::text
-     order by e.escondido_em desc limit 1 for no key update;
-  end if;
-  if v_e.id is null or v_e.decisao is distinct from 'manter'
-     or v_e.nao_voltou is null and not (v_e.conteudo = 'nome' and v_e.devolvido_em is not null and v_e.original ? 'nome') then
-    perform public.erro(409, 'sem_retirada_para_contestar');
-  end if;
-  if privado.conteudo_separado(v_e.id)
-     or exists (select 1 from privado.denuncia_detalhe d join privado.guarda_menor g on g.ocorrencia_id = d.ocorrencia_id
-                 where d.escondido_id = v_e.id and g.marca in ('indicio', 'sem_indicio')) then
-    perform public.erro(409, 'caso_separado');
-  end if;
-  if not privado.contestacao_pendente(v_e.id) then
-    perform public.erro(409, 'sem_contestacao_aberta');
-  end if;
-  update privado.conteudo_escondido c
-     set decisao = 'retirar', regra_aplicada = v_regra, decisao_motivo = v_motivo, decidido_em = privado.agora(), decidido_por = v_op,
-         motivo_publico = false, email_decisao_em = null, aviso_de_apagamento_em = null,
-         nao_voltou = c.nao_voltou - 'passou_em', original = c.original - 'passou_em'
-   where c.id = v_e.id;
-  update privado.contestacao_da_retirada c set respondida_em = privado.agora(), respondida_por = v_op
-   where c.escondido_id = v_e.id and c.respondida_em is null;
-  -- O e-mail do nome é mandado à mão, como em toda decisão sobre ele.
-  if v_e.conteudo <> 'nome' then
-    perform pgmq.send('email', jsonb_build_object('tipo', 'decisao_conteudo', 'escondido_id', v_e.id));
-  end if;
-  perform privado.equipe_registrar(v_id, v_op, 'contestacao_aceita', v_motivo);
-  return jsonb_build_object('ocorrencia_id', v_id, 'decisao', 'retirar', 'regra', v_regra,
-           'guardado_ate_pelo_menos', privado.agora() + interval '6 months', 'email_a_mao', v_e.conteudo = 'nome');
-end $$;
-
-revoke execute on function privado.vence_o_original(text, timestamptz), privado.original_validado(uuid),
-  privado.apagar_nao_voltou(uuid), privado.operacao_aceitar_contestacao(uuid, text, text, uuid) from public, anon, authenticated;
+revoke execute on function privado.original_validado(uuid), privado.apagar_nao_voltou(uuid) from public, anon, authenticated;
 
 do $ajustes$
 declare
@@ -298,18 +240,14 @@ begin
     -- O nome não se apaga nem se anota antes do prazo.
     ('privado.apagar_conteudo_retirado_vencido()',
      'if privado.nome_devolvido_segurado(e.id) then',
-     $b$-- O validado como crime não espera o prazo; a violação confirmada depois leva os 6 meses, com aviso.
-    continue when not privado.original_validado(e.id)
-      and not (privado.vence_o_original(e.decisao, e.decidido_em) <= privado.agora()
-               and (e.decisao = 'manter' or coalesce(e.aviso_de_apagamento_em <= privado.agora() - interval '7 days', false)));
+     $b$-- O validado como crime não espera o prazo.
+    continue when not privado.original_validado(e.id) and e.decidido_em > privado.agora() - privado.prazo_do_original();
     if privado.nome_devolvido_segurado(e.id) then$b$),
     ('privado.apagar_conteudo_retirado_vencido()',
      'return v_n;',
      $b$for e in select * from privado.conteudo_escondido c
             where c.nao_voltou is not null
-              and (privado.original_validado(c.id)
-                   or privado.vence_o_original(c.decisao, c.decidido_em) <= privado.agora()
-                      and (c.decisao = 'manter' or c.aviso_de_apagamento_em <= privado.agora() - interval '7 days'))
+              and (privado.original_validado(c.id) or c.decidido_em <= privado.agora() - privado.prazo_do_original())
             order by c.id for no key update skip locked loop
     v_n := v_n + privado.apagar_nao_voltou(e.id)::integer;
   end loop;
@@ -339,26 +277,7 @@ begin
     end if;
     perform privado.apagar_conteudo_retirado_vencido();
     perform privado.soltar_fotos_guardadas_pelo_caso();
-    return jsonb_build_object('apaga', true, 'o_que', case when v_e.conteudo = 'foto_perfil' then 'foto' else 'texto' end);$b$),
-    -- O aviso de 7 dias antes, para o que passou a ser violação.
-    ('privado.vigiar_contestacoes()',
-     'return v_total;',
-     $b$for v_c in
-    select e.id, 'apagamento_em_7_dias_' || left(replace(coalesce(p.id, e.id)::text, '-', ''), 8) as codigo
-      from privado.conteudo_escondido e
-      left join lateral (select d.ocorrencia_id as id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
-                          where d.escondido_id = e.id order by o.criada_em, o.id limit 1) p on true
-     where e.decisao = 'retirar' and e.devolvido_em is not null and e.aviso_de_apagamento_em is null
-       and (e.nao_voltou is not null or e.conteudo = 'nome' and e.original ? 'nome')
-       and privado.vence_o_original(e.decisao, e.decidido_em) <= v_agora + interval '7 days'
-     for no key update of e skip locked
-  loop
-    if privado.emitir_alerta(v_c.codigo, jsonb_build_object('valor', 1)) then
-      update privado.conteudo_escondido e set aviso_de_apagamento_em = v_agora where e.id = v_c.id;
-      v_total := v_total + 1;
-    end if;
-  end loop;
-  return v_total;$b$)
+    return jsonb_build_object('apaga', true, 'o_que', case when v_e.conteudo = 'foto_perfil' then 'foto' else 'texto' end);$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
