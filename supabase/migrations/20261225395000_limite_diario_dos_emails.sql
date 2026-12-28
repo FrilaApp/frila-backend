@@ -2,10 +2,9 @@
 --
 --   * Só o segundo recibo em diante, no mesmo dia (UTC), de quem denuncia com a conta, tem limite. Passou do limite do dia, ele não
 --     sai: o pedido se conclui, e a ocorrência fica anotada com `recibo_fora_do_limite`, sem dado pessoal.
---   * Saem sempre a primeira confirmação do dia de cada conta, o recibo de caso urgente, o de quem não tem conta, a decisão, a resposta
---     pronta, o pedido de dado, o aviso de segurança da conta, os alertas e os e-mails à equipe.
+--   * A primeira confirmação do dia de cada conta, o recibo de caso urgente, a decisão, a resposta pronta e o pedido de dado saem como
+--     antes. O recibo de quem não tem conta segue o limite do aviso, que não muda aqui.
 --   * O valor é gravado na operação (privado.mudar_limite_de_recibo_com_conta), com histórico. Sem ele, tudo sai como antes.
---   * O recibo de quem não tem conta não para no limite diário do aviso: valem os limites por endereço, por origem e por hora.
 --
 -- Volta: supabase/operacao/voltar-limite-diario-dos-emails.sql.
 
@@ -65,7 +64,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
     select o.id, o.email_autor_em,
            not privado.motivo_urgente(o.motivo) and d.automatico is null and not privado.denuncia_separada(o.id) as comum,
            exists (select 1 from public.ocorrencia x
-                    where x.autor_id = o.autor_id and x.criada_em >= (date_trunc('day', o.criada_em at time zone 'UTC') at time zone 'UTC')
+                    where x.tipo = 'denuncia' and x.autor_id = o.autor_id and x.criada_em >= (date_trunc('day', o.criada_em at time zone 'UTC') at time zone 'UTC')
                       and (x.criada_em, x.id) < (o.criada_em, o.id)) as tem_anterior
       from public.ocorrencia o left join privado.denuncia_detalhe d on d.ocorrencia_id = o.id, hoje h
      where o.tipo = 'denuncia' and o.autor_id is not null and (o.id = p_ocorrencia or o.email_autor_em >= h.inicio)
@@ -77,33 +76,17 @@ returns boolean language sql stable security definer set search_path to '' as $$
      where a.id = p_ocorrencia), true)
 $$;
 
-revoke all on function privado.mudar_limite_de_recibo_com_conta(integer, uuid, text), privado.recibo_pode_sair(uuid)
-  from public, anon, authenticated, service_role;
-grant execute on function privado.mudar_limite_de_recibo_com_conta(integer, uuid, text), privado.recibo_pode_sair(uuid) to service_role;
+-- A anotação do recibo que não saiu: só o código, sem contar como recusa do provedor.
+create function privado.anotar_recibo_fora_do_limite(p_ocorrencia uuid)
+returns void language sql security definer set search_path to '' as $$
+  update public.ocorrencia set email_ultimo_erro = 'recibo_fora_do_limite' where id = p_ocorrencia
+$$;
+revoke all on function privado.mudar_limite_de_recibo_com_conta(integer, uuid, text), privado.recibo_pode_sair(uuid),
+  privado.anotar_recibo_fora_do_limite(uuid) from public, anon, authenticated, service_role;
+grant execute on function privado.mudar_limite_de_recibo_com_conta(integer, uuid, text), privado.recibo_pode_sair(uuid),
+  privado.anotar_recibo_fora_do_limite(uuid) to service_role;
 
--- ── 3. O recibo de quem não tem conta ─────────────────────────────────────────
--- Deixa de parar no limite diário do aviso. É contado como antes, enquanto cabe no limite dele; passando disso sai do mesmo jeito,
--- sem contar, para o lugar dos alertas à equipe não mudar. A troca é conferida: texto diferente para a migração.
-
-comment on column privado.aviso_sem_conta_limite.emails_recibo is 'Até onde o recibo entra na conta do dia. Passando disso, ele sai sem contar.';
-
-do $troca$
-declare
-  c_funcao constant regprocedure := 'privado.notificar_conteudo(jsonb,text)';
-  c_antes constant text := E'      update privado.aviso_sem_conta s\n'
-    || E'         set recibo = privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l))\n'
-    || E'       where s.ocorrencia_id = v_id;';
-  c_depois constant text := E'      perform privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l));\n'
-    || E'      update privado.aviso_sem_conta s set recibo = true where s.ocorrencia_id = v_id;';
-  v_def text := pg_get_functiondef(c_funcao);
-begin
-  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
-    raise exception '% não está como se esperava', c_funcao;
-  end if;
-  execute replace(v_def, c_antes, c_depois);
-end $troca$;
-
--- ── 4. O aviso sem conta conta todo e-mail ────────────────────────────────────
+-- ── 3. O aviso sem conta conta todo e-mail ────────────────────────────────────
 -- O e-mail que sai de qualquer jeito sempre entra na conta: com a linha do dia presa em outra gravação, vai numa conta à parte,
 -- só de inserção, que a conferência soma.
 

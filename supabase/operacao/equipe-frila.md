@@ -779,7 +779,9 @@ A confirmação de recebimento é o protocolo na tela; o recibo por e-mail pode 
 
 **Quem perdeu o protocolo do aviso sem conta:** Se a pessoa não tiver o protocolo, procure o caso pelo e-mail que ela informou no aviso. Responda só para esse e-mail.
 
-O limite diário vale só para o segundo recibo em diante, no mesmo dia, de quem denuncia com a conta. A primeira confirmação do dia de cada conta, o recibo urgente, o de quem não tem conta, a decisão, a resposta pronta, o pedido de dado, o aviso de segurança da conta, os alertas e os e-mails à equipe saem sempre. Sem valor gravado, tudo sai como antes. O valor é gravado por quem é da operação e não fica no repositório:
+O limite diário daqui vale só para o segundo recibo em diante, no mesmo dia, de quem denuncia com a conta. A primeira confirmação do
+dia, o recibo de caso urgente, a decisão, a resposta pronta e o pedido de dado dessa conta saem como antes. O recibo de quem não tem
+conta segue o limite do aviso. Sem valor gravado, nada muda. O valor é gravado por quem é da operação e não fica no repositório:
 
 ```sql
 select privado.mudar_limite_de_recibo_com_conta(<recibos a mais por dia>, '<id de quem é da equipe>', '<por quê>');

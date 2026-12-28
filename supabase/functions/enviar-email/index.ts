@@ -73,6 +73,7 @@ const ID_DO_PEDIDO_DE_DECISAO: Record<string, string> = {
 export interface SqlClient {
   // O recibo de quem denuncia com a conta, do segundo do dia em diante, tem limite diário.
   reciboPodeSair: (ocorrenciaId: string) => Promise<boolean>;
+  anotarReciboForaDoLimite: (ocorrenciaId: string) => Promise<void>;
   lerFilaEmail: (qtd: number, vt: number) => Promise<PedidoDaFila[]>;
   emailDoAvisoSocial: (usuarioId: string, provedor: ProvedorSocial) => Promise<string | null>;
   registrarAvisoSocialEnviado: (usuarioId: string, provedor: ProvedorSocial) => Promise<void>;
@@ -258,6 +259,11 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${ocorrenciaId}::uuid, ${destino}::text, ${prazo}::date
           )
         `;
+      }),
+
+    anotarReciboForaDoLimite: (ocorrenciaId) =>
+      com(async (sql) => {
+        await sql`select privado.anotar_recibo_fora_do_limite(${ocorrenciaId}::uuid)`;
       }),
 
     registrarFalha: (ocorrenciaId, codigo) =>
@@ -559,12 +565,6 @@ async function processarOcorrencia(
 
     if (await reciboForaDoLimite(sql, tipo, destino, dados, ocorrenciaId)) {
       semRecibo = true;
-      // A anotação é só o código: sem destinatário nem texto. Falhar nela não segura o pedido.
-      try {
-        await sql.registrarFalha(ocorrenciaId, "recibo_fora_do_limite");
-      } catch {
-        console.error("enviar-email: não anotei o recibo fora do limite");
-      }
       continue;
     }
 
@@ -585,6 +585,15 @@ async function processarOcorrencia(
   }
 
   if (!ultimoErro) {
+    // Só com o resto resolvido: com a equipe por mandar, o pedido volta e o recibo é olhado de novo. A anotação é só o código, sem
+    // destinatário nem texto, e falhar nela não segura o pedido.
+    if (semRecibo) {
+      try {
+        await sql.anotarReciboForaDoLimite(ocorrenciaId);
+      } catch {
+        console.error("enviar-email: não anotei o recibo fora do limite");
+      }
+    }
     await sql.concluir(pedido.msg_id);
     return semRecibo && !saiu
       ? { msg_id: pedido.msg_id, status: "arquivado", detalhe: "recibo_fora_do_limite" }

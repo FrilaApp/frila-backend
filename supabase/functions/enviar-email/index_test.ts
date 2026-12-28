@@ -111,6 +111,7 @@ function espiao(
 
   const sql: SqlClient = {
     reciboPodeSair: () => Promise.resolve(true),
+    anotarReciboForaDoLimite: () => Promise.resolve(),
     lerFilaEmail: () => Promise.resolve(pedidos),
     emailDoAvisoSocial: () => Promise.resolve(null),
     registrarAvisoSocialEnviado: () => Promise.resolve(),
@@ -907,6 +908,7 @@ Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou
 
   const mockSql: SqlClient = {
     reciboPodeSair: () => Promise.resolve(true),
+    anotarReciboForaDoLimite: () => Promise.resolve(),
     lerFilaEmail: (limite, vt) => {
       limiteCapturado = limite;
       vtCapturado = vt;

@@ -16,6 +16,7 @@ interface Cenario {
   dados?: Partial<DadosDoEmail>;
   podeSair?: boolean | "falha";
   registro?: "falha";
+  equipe?: "falha";
 }
 
 async function rodar(c: Cenario) {
@@ -49,7 +50,11 @@ async function rodar(c: Cenario) {
     },
     registrarFalha: (_o, codigo) => {
       passos.push(`anotar:${codigo}`);
-      return c.registro === "falha" ? falhar() : Promise.resolve(1);
+      return Promise.resolve(1);
+    },
+    anotarReciboForaDoLimite: () => {
+      passos.push("corte");
+      return c.registro === "falha" ? falhar() : Promise.resolve();
     },
     registrarFalhaOperacional: (codigo) => {
       passos.push(`rastro:${codigo}`);
@@ -76,7 +81,8 @@ async function rodar(c: Cenario) {
       sqlClient: sql,
       enviar: (email) => {
         passos.push(email.para === CASOS ? "enviar:equipe" : "enviar:autor");
-        return Promise.resolve({ ok: true });
+        const recusa = email.para === CASOS && c.equipe === "falha";
+        return Promise.resolve(recusa ? { ok: false, codigo: "recusa_temporaria", transitorio: true } : { ok: true });
       },
     },
   );
@@ -90,10 +96,16 @@ Deno.test("recibo: com lugar, sai como antes", async () => {
 
 Deno.test("recibo: passou do limite, não sai; o pedido se conclui e fica a anotação sem dado pessoal", async () => {
   const r = await rodar({ podeSair: false });
-  assertEquals(r.passos, ["enviar:equipe", "registrar:equipe", "perguntar", "anotar:recibo_fora_do_limite", "concluir"]);
+  assertEquals(r.passos, ["enviar:equipe", "registrar:equipe", "perguntar", "corte", "concluir"]);
   assertEquals(r.relatorio[0].status, "enviado");
   const s = await rodar({ podeSair: false, dados: { equipe_pendente: false } });
   assertEquals(s.relatorio[0], { msg_id: 1, status: "arquivado", detalhe: "recibo_fora_do_limite" });
+});
+
+Deno.test("recibo: com a equipe por mandar, só a recusa de verdade é anotada; o corte, quando o resto se resolve", async () => {
+  const r = await rodar({ podeSair: false, equipe: "falha" });
+  assertEquals(r.passos, ["enviar:equipe", "perguntar", "anotar:recusa_temporaria"]);
+  assertEquals(r.relatorio[0].status, "pendente");
 });
 
 Deno.test("recibo: a anotação que falha não segura o pedido", async () => {

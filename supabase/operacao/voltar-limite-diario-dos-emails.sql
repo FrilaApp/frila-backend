@@ -3,33 +3,20 @@
 --   psql -X -1 -v ON_ERROR_STOP=1 -f supabase/operacao/voltar-limite-diario-dos-emails.sql
 --
 -- Para só afrouxar, sem voltar nada: privado.mudar_limite_de_recibo_com_conta com um valor maior.
--- Perdem-se o valor e o histórico dele. O recibo de quem não tem conta volta a parar no limite diário do aviso. A enviar-email nova
--- serve ao banco de antes: não precisa voltar.
+-- Perdem-se o valor e o histórico dele. A enviar-email nova serve ao banco de antes: não precisa voltar. Se a fila da conta do dia
+-- estiver ocupada, a volta para sem mudar nada: rodar de novo.
 -- Sem BEGIN nem COMMIT aqui: quem roda abre a transação (-1).
 
 set local lock_timeout = '2s';
 
--- Os mesmos trechos da migração, ao contrário.
-do $volta$
-declare
-  c_funcao constant regprocedure := 'privado.notificar_conteudo(jsonb,text)';
-  c_depois constant text := E'      update privado.aviso_sem_conta s\n'
-    || E'         set recibo = privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l))\n'
-    || E'       where s.ocorrencia_id = v_id;';
-  c_antes constant text := E'      perform privado.gastar_email_do_aviso(1, (select l.emails_recibo from privado.aviso_sem_conta_limite l));\n'
-    || E'      update privado.aviso_sem_conta s set recibo = true where s.ocorrencia_id = v_id;';
-  v_def text := pg_get_functiondef(c_funcao);
-begin
-  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
-    raise exception '% não está como se esperava', c_funcao;
-  end if;
-  execute replace(v_def, c_antes, c_depois);
-end $volta$;
-
-comment on column privado.aviso_sem_conta_limite.emails_recibo is 'O recibo sai enquanto o gasto do dia, com ele, não passar daqui.';
+-- Quem grava a conta do dia passa primeiro por esta fila. A volta entra nela e só depois fecha a conta à parte para escrita, na mesma
+-- ordem, e segura as duas até o fim: nada é gravado à parte entre a soma e a remoção.
+select pg_advisory_xact_lock(hashtextextended('aviso sem conta: recibo', 0));
+lock table privado.aviso_sem_conta_gasto_a_parte in exclusive mode;
 
 drop function privado.mudar_limite_de_recibo_com_conta(integer, uuid, text);
 drop function privado.recibo_pode_sair(uuid);
+drop function privado.anotar_recibo_fora_do_limite(uuid);
 drop table privado.recibo_limite_historico, privado.recibo_limite;
 
 -- O que foi contado à parte volta para a conta do dia.

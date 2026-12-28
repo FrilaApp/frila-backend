@@ -1,11 +1,11 @@
 -- 1049_limite_diario_dos_emails.sql
 --
 -- O limite diário do recibo (20261225395000): só o segundo em diante, no mesmo dia, de quem denuncia com a conta. A primeira
--- confirmação do dia de cada conta, o recibo urgente e o de quem não tem conta saem sempre. Os valores são de mentira.
+-- confirmação do dia de cada conta e o recibo urgente saem como antes; o de quem não tem conta não passa por aqui. Valores de mentira.
 -- Contas: 3 é da operação, 11 a 13 denunciam. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(24);
+select plan(26);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10490000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -101,6 +101,13 @@ delete from den;
 select pg_temp.agora('2032-03-22 12:00:00') \g /dev/null
 select pg_temp.denuncia(1, 11), pg_temp.denuncia(2, 11) \g /dev/null
 select is(pg_temp.pode(1)::text || ' ' || pg_temp.pode(2)::text, 'true false', 'C13 com zero, só a primeira sai');
+delete from den;
+select pg_temp.agora('2032-03-23 12:00:00') \g /dev/null
+select pg_temp.denuncia(1, 11, 'revisao_despacho', 'revisao_despacho'), pg_temp.denuncia(2, 11) \g /dev/null
+select is(pg_temp.pode(2), true, 'C14 um pedido de revisão antes não tira da primeira denúncia do dia o recibo');
+select privado.anotar_recibo_fora_do_limite(id) from den where n = 2 \g /dev/null
+select is((select email_ultimo_erro || ' ' || email_tentativas from public.ocorrencia where id = (select id from den where n = 2)),
+  'recibo_fora_do_limite 0', 'C15 o recibo que não saiu fica anotado, sem contar como recusa');
 
 -- ── D. A conta à parte do aviso sem conta tem prazo ───────────────────────────
 insert into privado.aviso_sem_conta_gasto_a_parte (dia, emails) values ((privado.agora() at time zone 'UTC')::date - 36, 1);
@@ -110,7 +117,7 @@ select is((select count(*)::int from privado.aviso_sem_conta_gasto_a_parte), 0, 
 -- ── E. Quem alcança ───────────────────────────────────────────────────────────
 select is((select coalesce(string_agg(p.proname || ':' || r, ',' order by p.proname, r), '') from pg_proc p, unnest(array['anon', 'authenticated']) r
             where p.pronamespace = 'privado'::regnamespace and has_function_privilege(r, p.oid, 'execute')
-              and p.proname in ('mudar_limite_de_recibo_com_conta', 'recibo_pode_sair')), '', 'E1 conta de app não chama nenhuma das funções');
+              and p.proname in ('mudar_limite_de_recibo_com_conta', 'recibo_pode_sair', 'anotar_recibo_fora_do_limite')), '', 'E1 conta de app não chama nenhuma das funções');
 select is((select coalesce(string_agg(t || ':' || r, ','), '') from unnest(array['recibo_limite', 'recibo_limite_historico', 'aviso_sem_conta_gasto_a_parte']) t,
              unnest(array['anon', 'authenticated', 'service_role']) r where has_table_privilege(r, 'privado.' || t, 'select, insert, update, delete')),
   '', 'E2 as tabelas não se alcançam por fora');
