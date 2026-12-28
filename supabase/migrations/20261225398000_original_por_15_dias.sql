@@ -178,16 +178,26 @@ end $$;
 revoke execute on function privado.prazo_do_original(), privado.devolver_e_guardar(uuid), privado.nao_voltou_segurado(uuid),
   privado.operacao_ler_original(uuid, text, uuid) from public, anon, authenticated;
 
--- A autoridade validou a comunicação de crime sobre este conteúdo, neste caso ou em outro sobre a mesma peça.
+-- A autoridade validou a comunicação de crime sobre este conteúdo. No texto e no nome, a validação vale só para a versão
+-- validada (a mesma retirada): outra versão do mesmo perfil, vaga ou conta é outro conteúdo. Na foto, o arquivo é o mesmo.
 create function privado.original_validado(p_escondido uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select exists (
     select 1 from privado.conteudo_escondido e
-      join privado.conteudo_escondido r on r.conteudo = e.conteudo and r.referencia = e.referencia
+      join privado.conteudo_escondido r
+        on r.id = e.id or e.conteudo = 'foto_perfil' and r.conteudo = e.conteudo and r.referencia = e.referencia
       join privado.denuncia_detalhe d on d.escondido_id = r.id
       join privado.guarda_menor g on g.ocorrencia_id = d.ocorrencia_id
      where e.id = p_escondido and g.marca = 'indicio' and g.comunicado_em is not null and g.validado_em is not null
        and not privado.falta_fim_no_conteudo(d.ocorrencia_id))
+$$;
+
+-- Mantido pela decisão, devolvido e depois validado como crime: o próprio caso separado não segura mais o arquivo.
+create function privado.mantido_validado(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select privado.original_validado(p_escondido) and not privado.pendencia_no_registro(p_escondido)
+     and exists (select 1 from privado.conteudo_escondido e
+                  where e.id = p_escondido and e.decisao = 'manter' and e.devolvido_em is not null)
 $$;
 
 -- Passado o prazo de um guardado: apaga, a não ser que algo segure. Diz se apagou alguma coisa.
@@ -220,7 +230,8 @@ begin
   return true;
 end $$;
 
-revoke execute on function privado.original_validado(uuid), privado.apagar_nao_voltou(uuid) from public, anon, authenticated;
+revoke execute on function privado.original_validado(uuid), privado.mantido_validado(uuid), privado.apagar_nao_voltou(uuid)
+  from public, anon, authenticated;
 
 do $ajustes$
 declare
@@ -237,6 +248,10 @@ begin
      $b$and not privado.conteudo_validado(e.id))
       or exists (select 1 from privado.conteudo_escondido g
                   where g.conteudo = 'foto_perfil' and g.referencia = p_midia and g.nao_voltou is not null and not privado.original_validado(g.id))$b$),
+    -- A foto mantida e depois validada como crime não fica presa ao próprio caso separado.
+    ('privado.foto_presa_a_denuncia(uuid)',
+     'privado.conteudo_validado(v.escondido_id)',
+     '(privado.conteudo_validado(v.escondido_id) or privado.mantido_validado(v.escondido_id))'),
     -- O nome não se apaga nem se anota antes do prazo.
     ('privado.apagar_conteudo_retirado_vencido()',
      'if privado.nome_devolvido_segurado(e.id) then',
@@ -272,6 +287,8 @@ begin
     end if;
     -- A validação dispensa o prazo, não quem segura: outro caso ou pedido de autoridade continuam valendo.
     if v_e.conteudo = 'nome' and privado.nome_devolvido_segurado(v_e.id)
+       or v_e.conteudo = 'foto_perfil' and (privado.foto_presa_a_caso(v_e.referencia)
+                                            or cardinality(privado.ordens_que_prendem('foto', v_e.referencia)) > 0)
        or v_e.conteudo not in ('nome', 'foto_perfil') and privado.nao_voltou_segurado(v_e.id) then
       return jsonb_build_object('apaga', false, 'porque', 'outro_caso_ou_ordem');
     end if;

@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(60);
+select plan(67);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10520000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -318,6 +318,43 @@ update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrenc
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
 values (pg_temp.oc('intacto'), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date, 'canal sintético', privado.agora()::date);
 select is(pg_temp.valida('intacto'), '{"apaga": false, "porque": "nao_retirado"}', 'M6: sem cópia guardada, nada a apagar');
+
+-- A validação vale para a versão validada: outra versão do texto do mesmo perfil segue o próprio prazo.
+select pg_temp.agora('2027-01-11 12:00:00');
+update public.profissional set apresentacao = 'Versão A sintética' where id = pg_temp.id(142);
+insert into caso values ('versao_a', pg_temp.denuncia(38, 'profissional', 142, 'texto_perfil'));
+select privado.aplicar_decisao(pg_temp.oc('versao_a'), 'retirar', 'O conteúdo não segue as regras', pg_temp.id(3), '{}', false, 'ofensa');
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
+values (pg_temp.oc('versao_a'), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date, 'canal sintético', privado.agora()::date);
+update public.profissional set apresentacao = 'Versão B sintética' where id = pg_temp.id(142);
+insert into caso values ('versao_b', pg_temp.denuncia(39, 'profissional', 142, 'texto_perfil'));
+update public.profissional set apresentacao = 'Versão C sintética' where id = pg_temp.id(142);
+select pg_temp.manter('versao_b');
+select isnt(pg_temp.esc('versao_a'), pg_temp.esc('versao_b'), 'M7: são duas retiradas diferentes');
+select pg_temp.rotina('2027-01-12 12:00:00');
+select is(pg_temp.guardado('versao_b') ->> 'apresentacao', 'Versão B sintética', 'M8: validada a versão A, a B não sai antes dos 15 dias');
+select is(pg_temp.valida('versao_b'), '{"apaga": false, "porque": "nao_retirado"}', 'M9: nem o comando da validação a apaga');
+
+-- Foto mantida e depois validada: só responde que apaga quando o arquivo é pedido.
+select pg_temp.agora('2027-01-11 12:00:00');
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values (pg_temp.id(76), pg_temp.id(40), 'profissional', 'foto_perfil', 'perfil/1052-val.jpg', 'image/jpeg', 1000, 'aprovada');
+insert into storage.objects (bucket_id, name) values ('midia-perfil', 'perfil/1052-val.jpg');
+insert into caso values ('foto_val', pg_temp.denuncia(41, 'profissional', 140, 'foto_perfil'));
+select pg_temp.como(40);
+select public.remover_midia(pg_temp.id(76));
+select pg_temp.como(null);
+select pg_temp.manter('foto_val');
+update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('foto_val');
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
+values (pg_temp.oc('foto_val'), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date, 'canal sintético', privado.agora()::date);
+savepoint ordem_foto;
+select privado.operacao_marcar_ordem('conta', pg_temp.id(40), 'oficio sintetico 1052 f', null, pg_temp.id(3), array['foto']);
+select is(pg_temp.valida('foto_val'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'M10: foto com pedido de autoridade: não responde que apaga');
+select ok(not privado.validar_expurgo_midia_perfil(pg_temp.id(76), 'midia-perfil'), 'M11: e o arquivo não se apaga');
+rollback to savepoint ordem_foto;
+select is(pg_temp.valida('foto_val'), '{"apaga": true}', 'M12: sem quem segure, responde que apaga');
+select ok(privado.validar_expurgo_midia_perfil(pg_temp.id(76), 'midia-perfil'), 'M13: e o expurgo do arquivo é autorizado');
 
 -- ── A guarda fica fora do app ────────────────────────────────────────────────
 select ok(not has_column_privilege('authenticated', 'privado.conteudo_escondido', 'nao_voltou', 'select')

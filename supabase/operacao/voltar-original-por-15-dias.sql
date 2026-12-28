@@ -18,7 +18,7 @@ begin
     raise exception 'há original guardado dentro do prazo de contestar: a volta o perderia';
   end if;
   -- Todos os trechos de uma função saem juntos, e ela é gravada uma vez só.
-  for v_fn in select unnest(array['privado.aplicar_decisao(uuid,text,text,uuid,uuid[],boolean,text)', 'privado.foto_guardada_por_decisao(uuid)',
+  for v_fn in select unnest(array['privado.aplicar_decisao(uuid,text,text,uuid,uuid[],boolean,text)', 'privado.foto_presa_a_denuncia(uuid)', 'privado.foto_guardada_por_decisao(uuid)',
                                   'privado.apagar_conteudo_retirado_vencido()', 'privado.operacao_marcar_contestacao(uuid,text,text,uuid)',
                                   'privado.conteudo_ja_apagado(uuid)', 'privado.apagar_original_validado(uuid)']) loop
     v_def := pg_get_functiondef(v_fn::regprocedure);
@@ -32,6 +32,10 @@ begin
        $b$and not privado.conteudo_validado(e.id))
       or exists (select 1 from privado.conteudo_escondido g
                   where g.conteudo = 'foto_perfil' and g.referencia = p_midia and g.nao_voltou is not null and not privado.original_validado(g.id))$b$),
+    -- A foto mantida e depois validada como crime não fica presa ao próprio caso separado.
+    ('privado.foto_presa_a_denuncia(uuid)',
+     'privado.conteudo_validado(v.escondido_id)',
+     '(privado.conteudo_validado(v.escondido_id) or privado.mantido_validado(v.escondido_id))'),
       ('privado.apagar_conteudo_retirado_vencido()',
        'if privado.nome_devolvido_segurado(e.id) then',
        $b$-- O validado como crime não espera o prazo.
@@ -66,6 +70,8 @@ begin
     end if;
     -- A validação dispensa o prazo, não quem segura: outro caso ou pedido de autoridade continuam valendo.
     if v_e.conteudo = 'nome' and privado.nome_devolvido_segurado(v_e.id)
+       or v_e.conteudo = 'foto_perfil' and (privado.foto_presa_a_caso(v_e.referencia)
+                                            or cardinality(privado.ordens_que_prendem('foto', v_e.referencia)) > 0)
        or v_e.conteudo not in ('nome', 'foto_perfil') and privado.nao_voltou_segurado(v_e.id) then
       return jsonb_build_object('apaga', false, 'porque', 'outro_caso_ou_ordem');
     end if;
@@ -86,6 +92,7 @@ begin
 end $volta$;
 drop function privado.operacao_ler_original(uuid, text, uuid);
 drop function privado.apagar_nao_voltou(uuid);
+drop function privado.mantido_validado(uuid);
 drop function privado.original_validado(uuid);
 drop function privado.devolver_e_guardar(uuid);
 drop function privado.nao_voltou_segurado(uuid);
