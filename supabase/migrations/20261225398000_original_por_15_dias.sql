@@ -233,6 +233,73 @@ end $$;
 revoke execute on function privado.original_validado(uuid), privado.mantido_validado(uuid), privado.apagar_nao_voltou(uuid)
   from public, anon, authenticated;
 
+-- O que ainda está guardado do conteúdo validado, lido depois da rotina. É daí, e não de uma conferência feita antes, que
+-- sai a resposta do comando.
+create function privado.sobrou_do_validado(p_escondido uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+declare
+  e privado.conteudo_escondido%rowtype;
+begin
+  select * into e from privado.conteudo_escondido c where c.id = p_escondido;
+  if e.conteudo = 'foto_perfil' then
+    -- O arquivo sai depois, pela fila: sobra se o expurgo não vai autorizar (outro caso, pedido de autoridade, foto na tela).
+    return e.nao_voltou is not null or exists (
+      select 1 from privado.midia m where m.id = e.referencia and m.estado <> 'expurgada'
+         and (m.estado not in ('recusada', 'nao_publicada', 'removida') or privado.foto_presa_a_caso(m.id) or privado.guardar_foto_da_ordem(m.id)));
+  end if;
+  if e.decisao = 'retirar' and e.devolvido_em is null then
+    -- O endereço que fica pelo turno não é o conteúdo validado; com o problema nele, é.
+    return privado.original_existe(e.id)
+        or exists (select 1 from jsonb_array_elements(coalesce(e.original -> 'eventos', '[]') || coalesce(e.original -> 'eventos_retidos', '[]')) x
+                    where x ? 'nome' or e.endereco_no_problema is distinct from false and x ? 'local')
+        or e.conteudo = 'texto_vaga' and e.endereco_no_problema is distinct from false
+           and (exists (select 1 from privado.texto_da_vaga_ocultado t
+                         where t.local is not null and t.vaga_id in (select privado.vagas_do_registro(e.id)))
+                or exists (select 1 from privado.endereco_da_vaga_ocultado a
+                            where a.local is not null and a.vaga_id in (select privado.vagas_do_registro(e.id))));
+  end if;
+  return e.nao_voltou is not null or e.conteudo = 'nome' and e.devolvido_em is not null and e.original ? 'nome';
+end $$;
+
+-- A autoridade validou: a rotina passa agora, respeitando quem segura, e a resposta diz o que aconteceu.
+create or replace function privado.apagar_original_validado(p_escondido uuid)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  v_e          privado.conteudo_escondido%rowtype;
+  v_id         uuid;
+  v_retirada   boolean;
+begin
+  select * into v_e from privado.conteudo_escondido e where e.id = p_escondido;
+  if not found then
+    return jsonb_build_object('apaga', false);
+  end if;
+  v_retirada := v_e.decisao is not distinct from 'retirar' and v_e.devolvido_em is null;
+  if v_retirada then
+    if not privado.conteudo_validado(p_escondido) then
+      return jsonb_build_object('apaga', false);
+    end if;
+  elsif not privado.original_validado(p_escondido)
+     or v_e.nao_voltou is null and not (v_e.conteudo = 'nome' and v_e.devolvido_em is not null and v_e.original ? 'nome') then
+    return jsonb_build_object('apaga', false, 'porque', 'nao_retirado');
+  end if;
+  perform privado.apagar_conteudo_retirado_vencido();
+  perform privado.soltar_fotos_guardadas_pelo_caso();
+  if privado.sobrou_do_validado(p_escondido) then
+    return jsonb_build_object('apaga', false, 'porque', 'outro_caso_ou_ordem');
+  end if;
+  if not v_retirada then
+    return jsonb_build_object('apaga', true, 'o_que', case when v_e.conteudo = 'foto_perfil' then 'foto' else 'texto' end);
+  end if;
+  for v_id in select b.midia_id from privado.foto_barrada b join privado.codigo_do_caso k on k.codigo_id = b.codigo_id
+               where k.escondido_id = p_escondido and b.identica and not privado.foto_presa_a_caso(b.midia_id) loop
+    perform privado.pedir_expurgo_da_foto(v_id);
+  end loop;
+  return jsonb_build_object('apaga', true, 'o_que', case when v_e.conteudo = 'foto_perfil' then 'foto' else 'texto' end,
+    'copias_depois', exists (select 1 from privado.copias_identicas(p_escondido) c where c.esperando));
+end $$;
+
+revoke execute on function privado.sobrou_do_validado(uuid) from public, anon, authenticated;
+
 do $ajustes$
 declare
   r     record;
@@ -277,24 +344,7 @@ begin
     ('privado.conteudo_ja_apagado(uuid)',
      'select not privado.original_existe(p_escondido)',
      $b$select not exists (select 1 from privado.conteudo_escondido g where g.id = p_escondido and g.nao_voltou is not null)
-     and not privado.original_existe(p_escondido)$b$),
-    -- Validado como crime, o que está guardado de um conteúdo mantido sai na hora.
-    ('privado.apagar_original_validado(uuid)',
-     $a$return jsonb_build_object('apaga', false, 'porque', 'nao_retirado');$a$,
-     $b$if not privado.original_validado(p_escondido)
-       or v_e.nao_voltou is null and not (v_e.conteudo = 'nome' and v_e.devolvido_em is not null and v_e.original ? 'nome') then
-      return jsonb_build_object('apaga', false, 'porque', 'nao_retirado');
-    end if;
-    -- A validação dispensa o prazo, não quem segura: outro caso ou pedido de autoridade continuam valendo.
-    if v_e.conteudo = 'nome' and privado.nome_devolvido_segurado(v_e.id)
-       or v_e.conteudo = 'foto_perfil' and (privado.foto_presa_a_caso(v_e.referencia)
-                                            or cardinality(privado.ordens_que_prendem('foto', v_e.referencia)) > 0)
-       or v_e.conteudo not in ('nome', 'foto_perfil') and privado.nao_voltou_segurado(v_e.id) then
-      return jsonb_build_object('apaga', false, 'porque', 'outro_caso_ou_ordem');
-    end if;
-    perform privado.apagar_conteudo_retirado_vencido();
-    perform privado.soltar_fotos_guardadas_pelo_caso();
-    return jsonb_build_object('apaga', true, 'o_que', case when v_e.conteudo = 'foto_perfil' then 'foto' else 'texto' end);$b$)
+     and not privado.original_existe(p_escondido)$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then

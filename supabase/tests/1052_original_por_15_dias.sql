@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(67);
+select plan(85);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10520000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -19,15 +19,15 @@ select pg_temp.agora('2027-01-11 12:00:00');
 -- 1 é da casa; 3 é da equipe; 11 a 15 são denunciados; 21 a 29 denunciam, um por caso.
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1052.invalid', now(), now(), false, false
-  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]) n;
+  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]) n;
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta,
        case n when 15 then 'Zuleica Quirino Sintetica' else 'Conta Sintética' end,
        'p' || n || '@t1052.invalid', '+55619990052' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now()
-  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]) n;
+  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]) n;
 update public.profissional set apresentacao = 'Apresentação original sintética', onde_trabalhei = 'Lugares originais sintéticos', cursos = array['Curso sintético']
  where id = pg_temp.id(111);
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
@@ -75,6 +75,20 @@ create function pg_temp.rotina(em text) returns void language plpgsql as $$
 begin
   perform pg_temp.agora(em);
   perform privado.apagar_conteudo_retirado_vencido();
+end $$;
+
+create function pg_temp.valida(k text) returns text language sql as
+  $$ select (privado.apagar_original_validado(pg_temp.esc(k)) - 'o_que')::text $$;
+-- O caso é separado e a autoridade valida a comunicação de crime.
+create function pg_temp.crime(k text) returns void language plpgsql as $$
+begin
+  update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc(k);
+  insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
+  values (pg_temp.oc(k), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date, 'canal sintético', privado.agora()::date);
+end $$;
+create function pg_temp.ordem(alvo text, id uuid, peca text) returns void language plpgsql as $$
+begin
+  perform privado.operacao_marcar_ordem(alvo, id, 'oficio sintetico 1052 ' || peca, null, pg_temp.id(3), array[peca]);
 end $$;
 
 -- ── Textos: apagados e trocados antes da decisão ──────────────────────────────
@@ -246,6 +260,30 @@ select is(pg_temp.guardado('recado'), '{"recado": "Recado original sintético"}'
 select is(pg_temp.guardado('motivo'), '{"motivo": "Motivo original sintético"}'::jsonb, 'I2: o motivo apagado fica');
 select is(pg_temp.guardado('evento') -> 'eventos' -> 0 ->> 'nome', 'Festa Sintética 1052', 'I3: o nome de evento trocado fica');
 select is(pg_temp.guardado('copia'), null, 'I4: o texto que a equipe ocultou à mão continua onde está, sem cópia');
+savepoint recado;
+select pg_temp.crime('recado');
+savepoint seguro;
+select pg_temp.ordem('chamada', pg_temp.id(91), 'chamada');
+select is(pg_temp.valida('recado'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'R1: recado com pedido de autoridade: não responde que apaga');
+rollback to savepoint seguro;
+select ok(pg_temp.valida('recado') = '{"apaga": true}' and pg_temp.guardado('recado') is null, 'R2: recado sem quem segure: apaga, e responde que apaga');
+rollback to savepoint recado;
+savepoint motivo;
+select pg_temp.crime('motivo');
+savepoint seguro;
+select pg_temp.ordem('conta', pg_temp.id(16), 'ocorrencia');
+select is(pg_temp.valida('motivo'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'R3: motivo com pedido de autoridade: não responde que apaga');
+rollback to savepoint seguro;
+select ok(pg_temp.valida('motivo') = '{"apaga": true}' and pg_temp.guardado('motivo') is null, 'R4: motivo sem quem segure: apaga, e responde que apaga');
+rollback to savepoint motivo;
+savepoint evento;
+select pg_temp.crime('evento');
+savepoint seguro;
+select pg_temp.ordem('vaga', pg_temp.id(35), 'vaga');
+select is(pg_temp.valida('evento'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'R5: evento com pedido de autoridade: não responde que apaga');
+rollback to savepoint seguro;
+select ok(pg_temp.valida('evento') = '{"apaga": true}' and pg_temp.guardado('evento') is null, 'R6: evento sem quem segure: apaga, e responde que apaga');
+rollback to savepoint evento;
 select pg_temp.rotina('2027-01-26 12:00:00');
 select ok(pg_temp.guardado('recado') is null and pg_temp.guardado('motivo') is null and pg_temp.guardado('evento') is null,
   'I5: os três saem vencido o prazo');
@@ -291,6 +329,12 @@ select pg_temp.manter('feira_b');
 select privado.operacao_marcar_ordem('vaga', pg_temp.id(39), 'oficio sintetico 1052 b', null, pg_temp.id(3), array['vaga']);
 select pg_temp.rotina('2027-01-26 12:00:00');
 select is(pg_temp.guardado('feira_a') -> 'eventos' -> 0 ->> 'nome', 'Feira Sintética', 'K6: ordem de autoridade em outra vaga do evento também segura');
+savepoint k6;
+select pg_temp.crime('feira_a');
+select is(pg_temp.valida('feira_a'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}',
+  'K7: validado com ordem em outra vaga do evento, o comando não responde que apaga');
+select is(pg_temp.guardado('feira_a') -> 'eventos' -> 0 ->> 'nome', 'Feira Sintética', 'K8: porque o nome do evento sobrou');
+rollback to savepoint k6;
 
 -- ── Validado como crime: a cópia não espera o prazo ──────────────────────────
 select pg_temp.agora('2027-01-11 12:00:00');
@@ -302,8 +346,6 @@ select ok(pg_temp.guardado('validado') is not null, 'M1: guardado pelo prazo de 
 update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('validado');
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
 values (pg_temp.oc('validado'), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date, 'canal sintético', privado.agora()::date);
-create function pg_temp.valida(k text) returns text language sql as
-  $$ select (privado.apagar_original_validado(pg_temp.esc(k)) - 'o_que')::text $$;
 savepoint ordem;
 select privado.operacao_marcar_ordem('conta', (select usuario_id from public.profissional where id = pg_temp.id(136)),
   'oficio sintetico 1052 m', null, pg_temp.id(3), array['vaga']);
@@ -353,8 +395,72 @@ select privado.operacao_marcar_ordem('conta', pg_temp.id(40), 'oficio sintetico 
 select is(pg_temp.valida('foto_val'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'M10: foto com pedido de autoridade: não responde que apaga');
 select ok(not privado.validar_expurgo_midia_perfil(pg_temp.id(76), 'midia-perfil'), 'M11: e o arquivo não se apaga');
 rollback to savepoint ordem_foto;
+savepoint denuncia_foto;
+insert into public.ocorrencia (tipo, autor_id, usuario_id, motivo, criada_em, midia_id)
+values ('denuncia', pg_temp.id(29), pg_temp.id(40), 'assedio', privado.agora(), pg_temp.id(76));
+select is(pg_temp.valida('foto_val'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'M11b: outra denúncia sobre a foto: não responde que apaga');
+rollback to savepoint denuncia_foto;
 select is(pg_temp.valida('foto_val'), '{"apaga": true}', 'M12: sem quem segure, responde que apaga');
 select ok(privado.validar_expurgo_midia_perfil(pg_temp.id(76), 'midia-perfil'), 'M13: e o expurgo do arquivo é autorizado');
+
+-- Nome mantido e validado.
+select pg_temp.agora('2027-01-11 12:00:00');
+insert into caso values ('nome_val', pg_temp.denuncia(44, 'profissional', 143, 'nome'));
+select privado.operacao_trocar_nome(pg_temp.oc('nome_val'), pg_temp.id(3), 'trocar', 'motivo sintético');
+update public.usuario set nome = 'Outro Nome Sintetico' where id = pg_temp.id(43);
+select privado.operacao_trocar_nome(pg_temp.oc('nome_val'), pg_temp.id(3), 'devolver', 'motivo sintético');
+update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.oc('nome_val');
+update privado.denuncia_detalhe set escondido_id = pg_temp.esc('nome_val') where ocorrencia_id = pg_temp.oc('nome_val');
+select pg_temp.crime('nome_val');
+savepoint seguro;
+select pg_temp.ordem('conta', pg_temp.id(43), 'nome');
+select is(pg_temp.valida('nome_val'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'R7: nome com pedido de autoridade: não responde que apaga');
+rollback to savepoint seguro;
+select is(pg_temp.valida('nome_val'), '{"apaga": true}', 'R8: nome sem quem segure: responde que apaga');
+select ok(not (select original ? 'nome' from privado.conteudo_escondido where id = pg_temp.esc('nome_val')), 'R8b: e apaga');
+
+-- O caminho da retirada validada responde do mesmo jeito: o nome do evento segurado por outra vaga não é "apaga".
+select pg_temp.agora('2027-01-11 12:00:00');
+insert into public.evento (id, estabelecimento_id, nome, data, local)
+values (pg_temp.id(83), pg_temp.id(21), 'Mostra Sintética', '2027-01-12', 'Rua Sintética 1052, pátio');
+insert into public.vaga (id, estabelecimento_id, funcao_id, evento_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(v.id), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), pg_temp.id(83), '2027-01-12 21:00+00', '2027-01-13 02:00+00',
+       'Rua Sintética 1052, ' || v.sala, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false, 'Recebe ' || v.sala, 'Observação ' || v.sala,
+       'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
+  from (values (45, 'porta um'), (46, 'porta dois')) v (id, sala);
+insert into caso values ('mostra', pg_temp.denuncia(30, 'estabelecimento', 21, 'texto_vaga', 45));
+select privado.aplicar_decisao(pg_temp.oc('mostra'), 'retirar', 'O conteúdo não segue as regras', pg_temp.id(3), '{}', false, 'ofensa');
+select pg_temp.crime('mostra');
+savepoint seguro;
+select pg_temp.ordem('vaga', pg_temp.id(46), 'vaga');
+select is(pg_temp.valida('mostra'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}',
+  'R9: retirada validada com ordem em outra vaga do evento: não responde que apaga');
+rollback to savepoint seguro;
+savepoint liberada;
+select is(pg_temp.valida('mostra')::jsonb - 'copias_depois', '{"apaga": true}', 'R10: sem quem segure, responde que apaga');
+rollback to savepoint liberada;
+-- Só o nome do evento sobra, segurado pela retirada de outra vaga dele.
+savepoint outra_retirada;
+insert into caso values ('mostra_b', pg_temp.denuncia(28, 'estabelecimento', 21, 'texto_vaga', 46));
+select privado.aplicar_decisao(pg_temp.oc('mostra_b'), 'retirar', 'O conteúdo não segue as regras', pg_temp.id(3), '{}', false, 'ofensa');
+-- A retirada de várias vagas guarda os nomes numa lista de eventos, e não numa chave só.
+update privado.conteudo_escondido set original = (original - 'evento_nome')
+  || jsonb_build_object('eventos', jsonb_build_array(jsonb_build_object('id', pg_temp.id(83), 'nome', 'Mostra Sintética')))
+ where id = pg_temp.esc('mostra');
+select is(pg_temp.valida('mostra'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'R10b: só o nome do evento sobrou: não responde que apaga');
+select ok((select responsavel_local = 'Texto não disponível' from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(45)),
+  'R10c: o resto da retirada validada saiu');
+rollback to savepoint outra_retirada;
+update public.profissional set apresentacao = 'Texto retirado sintético' where id = pg_temp.id(112);
+insert into caso values ('retirado_txt', pg_temp.denuncia(29, 'profissional', 112, 'texto_perfil'));
+select privado.aplicar_decisao(pg_temp.oc('retirado_txt'), 'retirar', 'O conteúdo não segue as regras', pg_temp.id(3), '{}', false, 'ofensa');
+select pg_temp.crime('retirado_txt');
+savepoint seguro;
+select pg_temp.ordem('conta', pg_temp.id(12), 'vaga');
+select is(pg_temp.valida('retirado_txt'), '{"apaga": false, "porque": "outro_caso_ou_ordem"}', 'R11: texto retirado com pedido de autoridade: não responde que apaga');
+rollback to savepoint seguro;
+select is(pg_temp.valida('retirado_txt')::jsonb - 'copias_depois', '{"apaga": true}', 'R12: sem quem segure, responde que apaga');
 
 -- ── A guarda fica fora do app ────────────────────────────────────────────────
 select ok(not has_column_privilege('authenticated', 'privado.conteudo_escondido', 'nao_voltou', 'select')
