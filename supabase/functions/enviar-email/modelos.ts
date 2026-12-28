@@ -257,6 +257,23 @@ export function denunciaParaEquipe(d: DadosDaOcorrencia): Mensagem {
   };
 }
 
+// Várias denúncias da mesma conta num e-mail só: de cada uma, o protocolo curto, o tipo e até quando responder. Nada do relato nem
+// de quem denunciou.
+export function denunciasJuntasParaEquipe(itens: { ocorrencia_id: string; motivo: string; prazo_ate: string }[]): Mensagem {
+  return {
+    assunto: `[Frila] ${itens.length} denúncias na fila`,
+    texto: [
+      "Estas denúncias já estão na fila da equipe. Este e-mail junta os protocolos.",
+      "",
+      ...itens.map((i) => `- ${protocoloCurto(i.ocorrencia_id)} · ${categoria(i.motivo)} · responder até ${formatarInstante(i.prazo_ate)}`),
+      "",
+      "Abra cada uma pelo protocolo.",
+      "",
+      ASSINATURA,
+    ].join("\n"),
+  };
+}
+
 // O recibo de quem avisou sem conta. É o mesmo ache o servidor o que achar: depende do motivo escolhido e, se a pessoa disse que há
 // criança ou adolescente, é o recibo desse caso. Nada aqui pode vir do resultado. O texto aprovado mora só aqui.
 const PRAZO_DO_RECIBO: Record<string, string> = {

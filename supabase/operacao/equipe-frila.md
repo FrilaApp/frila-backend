@@ -795,6 +795,26 @@ select count(*) from public.ocorrencia where email_ultimo_erro = 'recibo_fora_do
 
 Volta: `supabase/operacao/voltar-limite-diario-dos-emails.sql`.
 
+### 5.9. Várias denúncias da mesma conta: o e-mail junto
+
+Quando a mesma conta faz várias denúncias no dia, as primeiras chegam uma a uma e as seguintes vão num e-mail só, com o protocolo
+curto, o tipo e o prazo de cada uma. Caso urgente chega na hora, sempre. Todas entram na fila da equipe na hora, com ou sem e-mail, e
+o prazo conta da denúncia. Sem valor gravado, tudo sai uma a uma. O valor é gravado por quem é da operação e não fica no repositório:
+
+```sql
+select privado.mudar_email_junto_da_equipe(<quantas na hora>, <de quantos em quantos minutos>, '<id de quem é da equipe>', '<por quê>');
+```
+
+O que ainda espera o e-mail junto:
+
+```sql
+select count(*), min(incluida_em) from privado.denuncia_no_junto where enviado_em is null;
+```
+
+Volta: `supabase/operacao/voltar-emails-a-equipe-juntos.sql`.
+
+---
+
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
 O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art. 6º, III; art. 18; RN15, RF25, D9, SU-RN11):
