@@ -419,6 +419,23 @@ function conteudoPublicado(d: DadosDaDecisao): string | null {
   }
 }
 
+// A reanálise fala de um conteúdo que já tinha saído: "a sua foto" faria pensar na que está no ar hoje.
+function conteudoRevisto(d: DadosDaDecisao): string | null {
+  switch (d.conteudo) {
+    case "foto_perfil":
+      return "uma foto de perfil sua";
+    case "texto_perfil":
+      return "um texto do seu perfil";
+    case "texto_vaga":
+      return d.inicio_em ? `um texto da sua vaga de ${formatarInstante(d.inicio_em).slice(0, 10)}` : "um texto da sua vaga";
+    case "recado_chamada":
+    case "motivo_cancelamento":
+      return "um texto seu no Frila";
+    default:
+      return null;
+  }
+}
+
 const CONTESTE = "conteste em até 5 dias úteis, respondendo a este e-mail.";
 
 // O que fazer quando o conteúdo está em outro site ou aplicativo.
@@ -540,6 +557,13 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
             : "") +
           `Se você discorda, ${CONTESTE}`,
       );
+    case "revisto": {
+      const sobre = conteudoRevisto(d);
+      if (!sobre || !regra || !d.motivo) return null;
+      return decisao(
+        `Revimos a decisão sobre ${sobre} e concluímos que houve violação das Regras da Comunidade. Motivo: ${d.motivo}. Pelas Regras da Comunidade, é proibido ${regra.replace(/^proíbem /, "")}. Esse conteúdo já tinha sido apagado ou trocado antes desta decisão. Ele não volta a aparecer e não pode ser publicado de novo. O que está no ar agora não muda com esta decisão. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.`,
+      );
+    }
     case "voltou":
       return decisao(`A equipe terminou a análise e ${conteudo} voltou a aparecer${noFrila}. ${nadaAFazer}`);
     // O primeiro aviso não saiu: conta agora que o conteúdo ficou escondido.
