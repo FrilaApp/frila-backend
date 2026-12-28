@@ -7,7 +7,7 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1054';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(60);
+select plan(63);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10540000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -83,6 +83,33 @@ begin
   perform pg_temp.agora(em);
   return privado.apagar_texto_escondido_vencido();
 end $$;
+
+-- ── Do alerta ao vencimento ──────────────────────────────────────────────────
+-- O código sai da fila como a rotina o pôs, com o protocolo inteiro, e é ele que a função de e-mail confirma.
+savepoint caminho;
+select privado.operacao_moderar_conteudo(pg_temp.id(38), 'ocultar', 'Motivo sintético do teste', pg_temp.id(3));
+select pg_temp.agora('2027-07-05 12:00:00');
+select privado.vigiar_contestacoes();
+create temp table enfileirados as
+  select m.message ->> 'codigo' as codigo from pgmq.q_email m
+   where m.message ->> 'codigo' like 'apagamento\_em\_7\_dias\_%'
+     and right(m.message ->> 'codigo', 32) in (
+       select replace(o.ocorrencia_id::text, '-', '') from privado.vaga_ocultada o where o.vaga_id = pg_temp.id(38)
+       union all
+       select replace(x.ocorrencia_id::text, '-', '') from privado.texto_da_vaga_ocultado x where x.vaga_id = pg_temp.id(31));
+select is((select count(*)::int from enfileirados where codigo ~ '^apagamento_em_7_dias_[0-9a-f]{32}$'), 2,
+  'V1: a rotina enfileira o alerta da vaga e o do texto com o protocolo inteiro');
+select privado.confirmar_aviso_de_apagamento(codigo) from enfileirados;
+select ok((select aviso_de_apagamento_em is not null from privado.vaga_ocultada where vaga_id = pg_temp.id(38))
+          and (select aviso_de_apagamento_em is not null from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(31)),
+  'V2: a confirmação do código da fila grava o envio nos dois');
+select pg_temp.agora('2027-07-12 13:00:00');
+select privado.apagar_vaga_escondida_vencida();
+select privado.apagar_texto_escondido_vencido();
+select ok((select apagado_em is not null from privado.vaga_ocultada where vaga_id = pg_temp.id(38)) and pg_temp.apagado(31),
+  'V3: e, 7 dias depois do envio, os dois vencem');
+drop table enfileirados;
+rollback to savepoint caminho;
 
 -- ── Contestação e reexibição ─────────────────────────────────────────────────
 select pg_temp.agora('2027-01-12 12:00:00');
