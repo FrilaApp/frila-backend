@@ -7,7 +7,7 @@
 --     urgente de um conteúdo sai sozinho e na hora.
 --   * Os valores são gravados na operação (privado.mudar_limite_de_email), com histórico. Sem eles, os e-mails saem como antes.
 --
--- Isto limita o lado dos avisos. Os pedidos de código ao Auth não passam pelo banco.
+-- Isto limita o lado dos avisos. O limite dos pedidos de código é outro trabalho.
 -- Volta: supabase/operacao/voltar-limite-diario-dos-emails.sql.
 
 select set_config('lock_timeout', '2s', true);
@@ -290,9 +290,9 @@ end $$;
 
 select cron.schedule('andar_emails_adiados', '* * * * *', 'select privado.andar_emails_adiados()');
 
--- ── 6. O aviso sem conta conta também quando a fila dele demora ───────────────
--- O e-mail que sai de qualquer jeito (o junto, o de quem publicou) não pode ficar de fora da conta porque outra gravação segurou a
--- linha do dia: vai numa conta à parte, só de inserção, que a conferência soma.
+-- ── 6. O aviso sem conta conta todo e-mail ────────────────────────────────────
+-- O e-mail que sai de qualquer jeito (o junto, o de quem publicou) sempre entra na conta: com a linha do dia presa em outra gravação,
+-- vai numa conta à parte, só de inserção, que a conferência soma.
 
 create table privado.aviso_sem_conta_gasto_a_parte (
   id     bigint generated always as identity primary key,

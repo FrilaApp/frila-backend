@@ -775,7 +775,7 @@ ele não pode existir, para um alerta de verdade nunca sair marcado como teste.
 
 ### 5.8. O limite diário dos e-mails de aviso
 
-O provedor tem um teto de e-mails por dia, e o mesmo teto serve o código de entrada. O limite daqui é o dos avisos: os pedidos de código ao Auth não passam pelo banco.
+O provedor tem um teto de e-mails por dia, e o mesmo teto serve o código de entrada. O limite daqui é o dos avisos; o dos pedidos de código é outro trabalho.
 
 Sem valor gravado, os e-mails saem como sempre saíram. Os valores são gravados por quem é da operação (não ficam no repositório):
 
