@@ -4,7 +4,8 @@
 -- da volta da 20261225413000.
 set local lock_timeout = '5s';
 
--- Há vaga que algum passo vá tratar: conta excluída, casa sem ninguém, vaga ou texto escondido vencido e os 5 anos.
+-- Há vaga que algum passo vá tratar: conta excluída, casa sem ninguém, texto escondido vencido e os 5 anos. A vaga
+-- ocultada vencida já está em privado.travar_ordens_para_apagar (20261225413000).
 create function privado.ha_vaga_a_apagar()
 returns boolean language sql stable security definer set search_path to '' as $$
   select exists (select 1 from public.vaga g join public.usuario u on u.id = g.publicado_por
@@ -17,13 +18,6 @@ returns boolean language sql stable security definer set search_path to '' as $$
                     and not exists (select 1 from public.membro_estabelecimento m where m.estabelecimento_id = e.id)
                     and (to_jsonb(e) ->> 'sem_membros_em')::timestamptz <= privado.agora() - interval '15 days'
                     and privado.vaga_com_texto_a_limpar(g, array['[removido por exclusão de conta]', 'Expurgado (LGPD)']))
-      or exists (select 1 from privado.vaga_ocultada x
-                  where (x.apagado_em is null
-                         or x.endereco_apagado_em is null
-                            and (x.endereco_no_problema or not privado.fica_pelo_turno(x.vaga_id, true))
-                            and not privado.dado_segurado_por_outro(x.vaga_id, '00000000-0000-0000-0000-000000000000', false))
-                    and privado.vaga_avisada_em(x.vaga_id) <= privado.agora() - interval '7 days'
-                    and privado.vaga_escondida_vence_em(x.vaga_id) <= privado.agora())
       or exists (select 1 from privado.textos_escondidos_a_mao() x
                   where x.apagado_em is null
                     and (privado.quem_publicou_a_vaga_saiu(x.vaga_id) and x.oculto_em <= privado.agora() - interval '15 days'
