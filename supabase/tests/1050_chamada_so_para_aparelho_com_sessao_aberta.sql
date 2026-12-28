@@ -1,6 +1,6 @@
 -- 1050_chamada_so_para_aparelho_com_sessao_aberta.sql
 --
--- Quem a busca mostra e a chamada direta aceita tem aparelho que recebe o aviso (20261225400000): na versão mínima e com a sessão
+-- Quem a busca mostra e a chamada direta aceita tem aparelho que recebe o aviso (20261225402000): na versão mínima e com a sessão
 -- aberta, pela mesma regra do envio (20261225390000). Registro sem sessão anotada conta. 1 é a casa; 11 a 17, profissionais:
 -- 11 sessão aberta, 12 saiu, 13 sessão vencida, 14 registro sem sessão, 15 um aparelho fechado e um aberto, 16 navegador de quem
 -- saiu, 17 versão antiga aberta e versão nova fechada. Só dados sintéticos.

@@ -1,4 +1,4 @@
--- Volta de 20261225400000 (a busca e a chamada contam só aparelho com a sessão aberta).
+-- Volta de 20261225402000 (a busca e a chamada contam só aparelho com a sessão aberta).
 --
 --   psql -X -1 -v ON_ERROR_STOP=1 -f supabase/operacao/voltar-chamada-so-para-aparelho-com-sessao-aberta.sql
 --
