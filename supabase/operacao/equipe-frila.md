@@ -798,8 +798,11 @@ Volta: `supabase/operacao/voltar-limite-diario-dos-emails.sql`.
 ### 5.9. Várias denúncias da mesma conta: o e-mail junto
 
 Quando a mesma conta faz várias denúncias no dia, as primeiras chegam uma a uma e as seguintes vão num e-mail só, com o protocolo
-curto, o tipo e o prazo de cada uma. Caso urgente chega na hora, sempre. Todas entram na fila da equipe na hora, com ou sem e-mail, e
-o prazo conta da denúncia. Sem valor gravado, tudo sai uma a uma. O valor é gravado por quem é da operação e não fica no repositório:
+curto, o tipo e o prazo de cada uma. Todas entram na fila da equipe na hora, com ou sem e-mail, e o prazo conta da denúncia.
+
+Chegam na hora, sempre: imagem ou texto íntimo sem autorização, violência contra a mulher, risco à segurança, o que o servidor já
+tratou sozinho e o caso separado. Assédio, discriminação e os outros podem ir no e-mail junto. Sem valor gravado, tudo sai uma a uma. O
+valor é gravado por quem é da operação e não fica no repositório:
 
 ```sql
 select privado.mudar_email_junto_da_equipe(<quantas na hora>, <de quantos em quantos minutos>, '<id de quem é da equipe>', '<por quê>');

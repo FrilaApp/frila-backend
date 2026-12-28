@@ -5,7 +5,7 @@
 -- Contas: 3 é da operação, 11 a 13 denunciam. Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(37);
+select plan(39);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10560000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -81,6 +81,8 @@ select is(array[pg_temp.espera(3), pg_temp.espera(4)], array[true, true], 'C2 as
 select pg_temp.denuncia(5, 11, 'conteudo_intimo'), pg_temp.denuncia(6, 11, 'violencia_mulher'), pg_temp.denuncia(7, 11),
        pg_temp.denuncia(8, 11) \g /dev/null
 select is(array[pg_temp.espera(5), pg_temp.espera(6)], array[false, false], 'C3 caso urgente no meio delas sai na hora');
+select pg_temp.denuncia(16, 11, 'risco_seguranca') \g /dev/null
+select is(pg_temp.espera(16), false, 'C11 risco à segurança no meio delas sai na hora');
 insert into privado.denuncia_detalhe (ocorrencia_id, automatico) select id, 'escondeu' from den where n = 7
   on conflict (ocorrencia_id) do update set automatico = excluded.automatico;
 select is(pg_temp.espera(7), false, 'C4 o que o servidor já tratou sozinho sai na hora');
@@ -103,6 +105,8 @@ select pg_temp.valor(50, 60) \g /dev/null
 select is(pg_temp.espera(3), true, 'C9 a já anotada continua no junto, mesmo que o valor mude');
 select pg_temp.valor(2, 60) \g /dev/null
 select is(pg_temp.pendentes(11) || ' | ' || pg_temp.pendentes(12), '3,4 | 13', 'C10 cada conta com as suas, uma linha por denúncia');
+select pg_temp.denuncia(17, 12, 'assedio'), pg_temp.denuncia(18, 12, 'discriminacao') \g /dev/null
+select is(array[pg_temp.espera(17), pg_temp.espera(18)], array[true, true], 'C12 assédio e discriminação esperam o junto');
 
 -- ── D. A rotina pede o e-mail junto ───────────────────────────────────────────
 select is(privado.pedir_emails_juntos(), 0, 'D1 antes do intervalo, nada');

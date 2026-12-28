@@ -1,7 +1,7 @@
 -- E-mails à equipe juntados por conta.
 --
---   * Saem na hora, um a um, como antes: as primeiras denúncias do dia (UTC) de cada conta, todo caso urgente (motivo urgente, o que o
---     servidor já tratou sozinho e o separado) e o aviso de quem não tem conta.
+--   * Saem na hora, um a um, como antes: as primeiras denúncias do dia (UTC) de cada conta, todo caso urgente (motivo urgente, risco à
+--     segurança, o que o servidor já tratou sozinho e o separado) e o aviso de quem não tem conta.
 --   * As seguintes da mesma conta vão num e-mail só, de tempos em tempos, com o protocolo curto, o tipo e o prazo de cada uma. Elas
 --     entram na fila da equipe na hora, com ou sem e-mail, e o prazo conta da denúncia.
 --   * Na dúvida o e-mail sai na hora. O e-mail junto que falha é pedido de novo: a denúncia só deixa de estar pendente depois de o
@@ -96,6 +96,7 @@ begin
    where o.id = p_ocorrencia and o.tipo = 'denuncia' and o.autor_id is not null and o.email_equipe_em is null;
   if not found
      or privado.motivo_urgente(v_o.motivo)
+     or v_o.motivo = 'risco_seguranca'
      or privado.denuncia_separada(v_o.id)
      or exists (select 1 from privado.denuncia_detalhe d where d.ocorrencia_id = v_o.id and d.automatico is not null) then
     return false;
