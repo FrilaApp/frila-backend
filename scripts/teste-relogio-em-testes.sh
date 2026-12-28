@@ -405,6 +405,19 @@ RELOGIO_HOJE=ontem caso "RELOGIO_HOJE inválido sai 2, não mediu" 2 \
   "RELOGIO_HOJE inválido ('ontem')" \
   "$TMP/selecao_data_fixa.sql"
 
+# ── Terceira regra: relógio cravado com instante passado tirado do relógio real (1014 em 28/12/2026) ──
+cat > "$TMP/passado_real.sql" <<'SQL'
+select set_config('frila.agora', '2026-12-28 12:00:00+00', true);
+update auth.sessions set not_after = now() - interval '1 minute' where id = '00000000-0000-0000-0000-000000000001';
+SQL
+FRASE_RELOGIO="instante passado tirado do relógio real"
+RELOGIO_HOJE=2026-12-28 caso "reprova relógio cravado com now() - interval (o 1014)" 1 "$FRASE_RELOGIO" "$TMP/passado_real.sql"
+RELOGIO_HOJE=2026-10-01 caso "data cravada a mais de 60 dias ainda não reprova" 0 "imunes a bombas-relógio" "$TMP/passado_real.sql"
+sed 's/= now() - /= privado.agora() - /' "$TMP/passado_real.sql" > "$TMP/passado_produto.sql"
+RELOGIO_HOJE=2026-12-28 caso "com privado.agora() passa" 0 "imunes a bombas-relógio" "$TMP/passado_produto.sql"
+sed "s/000000000001';/000000000001'; -- relogio: ok só grava a data/" "$TMP/passado_real.sql" > "$TMP/passado_marcado.sql"
+RELOGIO_HOJE=2026-12-28 caso "a linha marcada com relogio: ok passa" 0 "imunes a bombas-relógio" "$TMP/passado_marcado.sql"
+
 # ── 4. Casos limite: pasta vazia ou inexistente (regra de portão: sai 2) ───────
 mkdir -p "$TMP/pasta_vazia"
 caso "rejeita pasta sem nenhum teste sql (sai 2, não mediu)" 2 \

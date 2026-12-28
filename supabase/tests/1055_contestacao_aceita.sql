@@ -9,7 +9,7 @@ set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/le
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(30);
+select plan(41);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10550000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -19,12 +19,12 @@ select pg_temp.agora('2027-01-11 12:00:00');
 -- 1 é da casa; 3 é da equipe; 11 a 15 são denunciados; 21 a 29 denunciam, um por caso.
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1055.invalid', now(), now(), false, false
-  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]) n;
+  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]) n;
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta,
-       case n when 15 then 'Zuleica Quirino Sintetica' else 'Conta Sintética' end,
+       case n when 15 then 'Zuleica Quirino Sintetica' when 44 then 'Yolanda Prazeres Sintetica' else 'Conta Sintética' end,
        'p' || n || '@t1055.invalid', '+55619990052' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now()
-  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]) n;
+  from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
 select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnest(array[11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]) n;
@@ -116,6 +116,60 @@ select ok(pg_temp.decisao('aceita') like 'manter%' and pg_temp.fila('aceita', 'd
           and not exists (select 1 from privado.equipe_registro where acao = 'contestacao_aceita' and ocorrencia_id = pg_temp.oc('aceita')),
   'A5: a prévia não muda nada nem enfileira');
 
+-- ── O endereço, as outras denúncias e o outro registro ───────────────────────
+-- Prepara uma condição, roda a prévia, devolve a recusa (ou "aceitou") e desfaz a condição.
+create function pg_temp.com(prep text, op int default 3, motivo text default 'O texto ofende, na reanálise') returns text
+language plpgsql as $$
+declare r text;
+begin
+  begin
+    if prep <> '' then execute prep; end if;
+    begin
+      perform privado.operacao_aceitar_contestacao(pg_temp.oc('aceita'), 'ofensa', motivo, pg_temp.id(op));
+      r := 'aceitou';
+    exception when sqlstate 'PGRST' then
+      r := concat_ws(' ', sqlerrm::jsonb ->> 'code', sqlerrm::jsonb ->> 'details');
+    end;
+    raise exception 'desfaz' using errcode = 'FR003';
+  exception when sqlstate 'FR003' then
+    return r;
+  end;
+end $$;
+select ok(pg_temp.previa('aceita')::text !~ '@', 'G1: a prévia não mostra o endereço de ninguém');
+-- Duas outras denúncias do mesmo registro: uma de quem é da equipe.
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(43)), (pg_temp.id(42));
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, relato, resolvido_em, resultado)
+select pg_temp.id(n), 'denuncia', pg_temp.id(quem), pg_temp.id(34), 'violencia_mulher', relato, privado.agora(), 'Encerrada no teste'
+  from (values (811, 43, 'Relato sintético'), (812, 44, 'Essa pessoa escreveu no perfil uma ofensa pesada contra mim ontem')) x (n, quem, relato);
+insert into privado.denuncia_detalhe (ocorrencia_id, escondido_id) values (pg_temp.id(811), pg_temp.esc('aceita')), (pg_temp.id(812), pg_temp.esc('aceita'));
+select is(pg_temp.com('', 43), 'sem_permissao operador_id', 'G2: quem denunciou o mesmo conteúdo não julga pelo protocolo de outra pessoa');
+select is(pg_temp.com('', 42, 'O texto de Yolanda ofende'), 'motivo_revela nome', 'G3: o motivo não cita o nome de outra pessoa que denunciou');
+select is(pg_temp.com('', 42, 'Onde se lê escreveu no perfil uma ofensa pesada contra, ofende'), 'motivo_revela relato',
+  'G4: nem um trecho do relato de outra denúncia');
+-- Outro registro do mesmo conteúdo.
+insert into privado.conteudo_escondido
+select (jsonb_populate_record(c, jsonb_build_object('id', pg_temp.id(920), 'decisao', null, 'regra_aplicada', null, 'decisao_motivo', null,
+          'decidido_em', null, 'decidido_por', null))).*
+  from privado.conteudo_escondido c where c.id = pg_temp.esc('aceita');
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, relato)
+values (pg_temp.id(821), 'denuncia', pg_temp.id(33), pg_temp.id(34), 'violencia_mulher', 'Relato sintético');
+insert into privado.denuncia_detalhe (ocorrencia_id, escondido_id) values (pg_temp.id(821), pg_temp.id(920));
+select is(pg_temp.com(''), 'aceitou', 'G5: denúncia comum aberta sobre o mesmo conteúdo não recusa');
+select is(pg_temp.previa('aceita') -> 'denuncias_abertas', jsonb_build_array(pg_temp.id(821)), 'G6: e aparece na prévia');
+select is(pg_temp.com($$ update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.id(821) $$),
+  'caso_separado', 'G7: outro registro separado recusa');
+select is(pg_temp.com($$ select set_config('frila.troca_de_classificacao', 'correcao', true);
+                         update privado.conteudo_escondido set classificacao = 'crianca' where id = pg_temp.id(920) $$),
+  'caso_separado', 'G8: de criança também');
+select is(pg_temp.com($$ insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
+                         values (pg_temp.id(821), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date,
+                                 'canal sintético', privado.agora()::date) $$),
+  'caso_separado', 'G9: validado pela autoridade');
+select is(pg_temp.com($$ select privado.operacao_marcar_ordem('conta', pg_temp.id(34), 'oficio sintetico 1055', null, pg_temp.id(3), array['vaga']) $$),
+  'aceitou', 'G10: ordem de autoridade não recusa: aceitar guarda por mais tempo e barra o reenvio');
+delete from privado.denuncia_detalhe where ocorrencia_id in (pg_temp.id(811), pg_temp.id(812), pg_temp.id(821));
+delete from privado.conteudo_escondido where id = pg_temp.id(920);
+
 -- ── Aceita ───────────────────────────────────────────────────────────────────
 select is(pg_temp.aceita('aceita') ->> 'confirmada', 'true', 'A6: com o código da prévia, a equipe aceita');
 select is(pg_temp.decisao('aceita'), 'retirar|ofensa|2027-01-15', 'A7: a decisão passa a ser retirar, com a regra e o dia novo');
@@ -180,6 +234,8 @@ update public.usuario set nome = 'Nome Novo Sintetico' where id = pg_temp.id(15)
 select privado.operacao_trocar_nome(pg_temp.oc('nome'), pg_temp.id(3), 'devolver', 'motivo sintético');
 update public.ocorrencia set resolvido_em = privado.agora() where id = pg_temp.oc('nome');
 select pg_temp.marca('nome', 'em_analise');
+select is(privado.operacao_aceitar_contestacao(pg_temp.oc('nome'), 'ofensa', 'Outro motivo, visto por ninguém', pg_temp.id(3),
+            pg_temp.previa('nome') ->> 'confirmacao') ->> 'confirmada', 'false', 'F3: sem e-mail, o código vale só para o motivo da prévia');
 select is(pg_temp.aceita('nome') ->> 'email_a_mao', 'true', 'F1: decisão sobre nome: aceita, e o e-mail vai à mão');
 select is(pg_temp.fila('nome', 'decisao_reanalise'), 0, 'F2: sem pedido de e-mail na fila');
 

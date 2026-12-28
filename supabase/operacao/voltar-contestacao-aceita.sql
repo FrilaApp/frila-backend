@@ -8,6 +8,9 @@ declare
   r     record;
   v_def text;
 begin
+  if to_regprocedure('privado.desfazer_reanalise(uuid,text,uuid,text)') is not null then
+    raise exception 'rode antes voltar-reanalise-desfeita.sql';
+  end if;
   if exists (select 1 from privado.conteudo_escondido c
               where c.reanalise_em is not null
                 and (c.nao_voltou is not null or c.conteudo = 'nome' and c.original ? 'nome')) then

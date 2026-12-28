@@ -29,8 +29,8 @@ trap 'exit 130' INT TERM HUP
 if ! DB_CONTAINER="$DB" ./scripts/agendador-local.sh parar >/dev/null || [ "$(disparo)" != off ]; then echo "não parei os agendamentos" >&2; exit 1; fi
 
 valor_antes=$(psql -c "select coalesce(to_jsonb(e)::text, '') from privado.equipe_junto e" </dev/null) || exit 1
-historico_antes=$(psql -c "select coalesce(max(id), 0) from privado.equipe_junto_historico" </dev/null)
-fila_antes=$(psql -c "select coalesce(max(msg_id), 0) from pgmq.q_email" </dev/null)
+historico_antes=$(psql -c "select coalesce(max(id), 0) from privado.equipe_junto_historico" </dev/null) || exit 1
+fila_antes=$(psql -c "select coalesce(max(msg_id), 0) from pgmq.q_email" </dev/null) || exit 1
 
 limpar() {
   # A volta apaga as tabelas: se o roteiro parou entre ela e a reaplicação, a migração volta antes da limpeza.
