@@ -5,7 +5,7 @@
 -- Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(43);
+select plan(44);
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -109,6 +109,13 @@ select is(pg_temp.lugar((select m from um)) || ' ' || pg_temp.gasto(), 'envia 1'
 select pg_temp.hoje('3 days 6 minutes') \g /dev/null
 select is(pg_temp.lugar((select m from um)) || ' ' || pg_temp.gasto(), 'envia 1', 'D3 quem parou no meio libera o mesmo lugar depois');
 select is(pg_temp.lugar((select m from um), destino => 'titular') || ' ' || pg_temp.gasto(), 'envia 2', 'D4 outro destinatário é outro lugar');
+
+insert into privado.email_gasto (dia, classe) values ((privado.agora() at time zone 'UTC')::date - 36, 'prazo');
+insert into privado.aviso_sem_conta_gasto_a_parte (dia, emails) values ((privado.agora() at time zone 'UTC')::date - 36, 1);
+select pg_temp.lugar(pg_temp.pede()) \g /dev/null
+select is((select count(*)::int from privado.email_gasto where dia < (privado.agora() at time zone 'UTC')::date - 35)
+          + (select count(*)::int from privado.aviso_sem_conta_gasto_a_parte where dia < (privado.agora() at time zone 'UTC')::date - 35), 0,
+  'D5 a conta de mais de 35 dias sai');
 
 -- ── E. A virada do dia ────────────────────────────────────────────────────────
 select pg_temp.hoje('5 days 11 hours 57 minutes') \g /dev/null

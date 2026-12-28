@@ -139,6 +139,7 @@ begin
   select d, p_classe, p_msg_id, p_destino, privado.agora() + interval '5 minutes' from unnest(v_dias) d
   on conflict (msg_id, destino, dia) where msg_id is not null do update set em_curso_ate = excluded.em_curso_ate;
   delete from privado.email_gasto g where g.dia < v_dias[1] - 35;
+  delete from privado.aviso_sem_conta_gasto_a_parte p where p.dia < v_dias[1] - 35;
   return 'envia';
 end $$;
 
