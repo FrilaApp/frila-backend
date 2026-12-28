@@ -1,4 +1,4 @@
--- Volta da 20261225395000. Recusa enquanto houver original guardado depois de "não violou as regras": sem a migração, o prazo
+-- Volta da 20261225398000. Recusa enquanto houver original guardado depois de "não violou as regras": sem a migração, o prazo
 -- de contestar se perde. Espere o prazo, o que ainda o segura e a rotina diária passar.
 begin;
 set local lock_timeout = '5s';

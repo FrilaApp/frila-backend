@@ -1,10 +1,10 @@
--- 1049_original_por_15_dias.sql
+-- 1052_original_por_15_dias.sql
 --
--- "Não violou as regras" com o conteúdo já apagado ou trocado: o original fica 15 dias depois da decisão (20261225395000).
--- Nome, foto e textos. Ids `10490000`, só dados sintéticos.
+-- "Não violou as regras" com o conteúdo já apagado ou trocado: o original fica 15 dias depois da decisão (20261225398000).
+-- Nome, foto e textos. Ids `10520000`, só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-set local frila.agendador_secret = 'segredo-de-teste-1049';
+set local frila.agendador_secret = 'segredo-de-teste-1052';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 set local frila.problema_no_endereco = 'nao';
 update privado.denuncia_urgente_chave set ligada = true where unica;
@@ -12,18 +12,18 @@ alter table public.ocorrencia alter column criada_em set default privado.agora()
 select plan(46);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
-  $$ select ('10490000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+  $$ select ('10520000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
 select pg_temp.agora('2027-01-11 12:00:00');
 
 -- 1 é da casa; 3 é da equipe; 11 a 15 são denunciados; 21 a 29 denunciam, um por caso.
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
-select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1049.invalid', now(), now(), false, false
+select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1052.invalid', now(), now(), false, false
   from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29]) n;
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), case when n < 10 then 'contratante' else 'profissional' end::public.perfil_conta,
        case n when 15 then 'Zuleica Quirino Sintetica' else 'Conta Sintética' end,
-       'p' || n || '@t1049.invalid', '+55619990049' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now()
+       'p' || n || '@t1052.invalid', '+55619990052' || lpad(n::text, 2, '0'), '1990-01-01', '2026-11-13', now()
   from unnest(array[1, 3, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29]) n;
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(3));
 insert into public.profissional (id, usuario_id, ponto_base)
@@ -31,18 +31,18 @@ select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)' from unnes
 update public.profissional set apresentacao = 'Apresentação original sintética', onde_trabalhei = 'Lugares originais sintéticos', cursos = array['Curso sintético']
  where id = pg_temp.id(111);
 insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
-values (pg_temp.id(21), 'Casa Sintética 1049', '99999999999900', 'food_service', 'Rua Sintética 1049', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+values (pg_temp.id(21), 'Casa Sintética 1052', '99999999999900', 'food_service', 'Rua Sintética 1052', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
 insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(1), pg_temp.id(21), 'administrador');
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
   inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
 select pg_temp.id(v), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), '2027-01-12 21:00+00', '2027-01-13 02:00+00',
-       'Rua Sintética 1049, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false, 'Recebe Sintético ' || v,
+       'Rua Sintética 1052, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false, 'Recebe Sintético ' || v,
        'Observação sintética ' || v, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
   from unnest(array[31, 32]) v;
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-select pg_temp.id(50 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'perfil/1049-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
+select pg_temp.id(50 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'perfil/1052-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada'
   from unnest(array[12, 13, 14]) n;
-insert into storage.objects (bucket_id, name) select 'midia-perfil', 'perfil/1049-' || n || '.jpg' from unnest(array[12, 13, 14]) n;
+insert into storage.objects (bucket_id, name) select 'midia-perfil', 'perfil/1052-' || n || '.jpg' from unnest(array[12, 13, 14]) n;
 
 create function pg_temp.como(n int) returns void language sql as
   $$ select set_config('request.jwt.claims', case when n is null then '{}' else jsonb_build_object('sub', pg_temp.id(n), 'role', 'authenticated')::text end, true) $$;
@@ -118,7 +118,7 @@ select pg_temp.como(12);
 select public.remover_midia(pg_temp.id(62));
 select pg_temp.como(null);
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-values (pg_temp.id(73), pg_temp.id(13), 'profissional', 'foto_perfil', 'perfil/1049-nova.jpg', 'image/jpeg', 1000, 'aprovada');
+values (pg_temp.id(73), pg_temp.id(13), 'profissional', 'foto_perfil', 'perfil/1052-nova.jpg', 'image/jpeg', 1000, 'aprovada');
 select pg_temp.manter('foto');
 select pg_temp.manter('trocada');
 select is(array[pg_temp.guardado('foto') ->> 'foto', pg_temp.guardado('trocada') ->> 'foto'], array[pg_temp.id(62)::text, pg_temp.id(63)::text],
@@ -186,7 +186,7 @@ insert into caso values ('outra', pg_temp.denuncia(29, 'profissional', 111, 'tex
 select pg_temp.rotina('2027-01-28 12:00:00');
 select ok(pg_temp.guardado('contestado') is not null, 'E6: outra denúncia sobre o mesmo conteúdo em análise segura');
 rollback to savepoint respondida;
-select privado.operacao_marcar_ordem('conta', pg_temp.id(11), 'oficio sintetico 1049', null, pg_temp.id(3), array['vaga']);
+select privado.operacao_marcar_ordem('conta', pg_temp.id(11), 'oficio sintetico 1052', null, pg_temp.id(3), array['vaga']);
 select pg_temp.rotina('2027-01-28 12:00:00');
 select ok(pg_temp.guardado('contestado') is not null, 'E7: ordem de autoridade segura');
 rollback to savepoint respondida;
@@ -206,11 +206,11 @@ select ok((select nao_voltou is null from privado.conteudo_escondido where id = 
 -- ── Recado, motivo de cancelamento, nome do evento e a cópia ocultada à mão ───
 select pg_temp.agora('2027-01-11 12:00:00');
 insert into public.evento (id, estabelecimento_id, nome, data, local)
-values (pg_temp.id(81), pg_temp.id(21), 'Festa Sintética 1049', '2027-01-12', 'Rua Sintética 1049, salão');
+values (pg_temp.id(81), pg_temp.id(21), 'Festa Sintética 1052', '2027-01-12', 'Rua Sintética 1052, salão');
 insert into public.vaga (id, estabelecimento_id, funcao_id, evento_id, vaga_origem_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
   inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
 select pg_temp.id(v.id), pg_temp.id(21), (select id from public.funcao where nome = 'garçom'), v.evento, v.origem, '2027-01-12 21:00+00', '2027-01-13 02:00+00',
-       'Rua Sintética 1049, ' || v.sala, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false, 'Recebe ' || v.sala, 'Observação ' || v.sala,
+       'Rua Sintética 1052, ' || v.sala, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false, 'Recebe ' || v.sala, 'Observação ' || v.sala,
        'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
   from (values (34, null::uuid, null::uuid, 'turno'), (35, pg_temp.id(81), null, 'evento'), (36, null, null, 'cópia')) v (id, evento, origem, sala);
 insert into public.vaga (id, estabelecimento_id, funcao_id, vaga_origem_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
@@ -244,7 +244,7 @@ select pg_temp.manter('evento');
 select pg_temp.manter('copia');
 select is(pg_temp.guardado('recado'), '{"recado": "Recado original sintético"}'::jsonb, 'I1: o recado trocado fica');
 select is(pg_temp.guardado('motivo'), '{"motivo": "Motivo original sintético"}'::jsonb, 'I2: o motivo apagado fica');
-select is(pg_temp.guardado('evento') -> 'eventos' -> 0 ->> 'nome', 'Festa Sintética 1049', 'I3: o nome de evento trocado fica');
+select is(pg_temp.guardado('evento') -> 'eventos' -> 0 ->> 'nome', 'Festa Sintética 1052', 'I3: o nome de evento trocado fica');
 select is(pg_temp.guardado('copia'), null, 'I4: o texto que a equipe ocultou à mão continua onde está, sem cópia');
 select pg_temp.rotina('2027-01-26 12:00:00');
 select ok(pg_temp.guardado('recado') is null and pg_temp.guardado('motivo') is null and pg_temp.guardado('evento') is null,
