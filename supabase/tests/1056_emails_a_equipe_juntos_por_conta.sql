@@ -110,7 +110,9 @@ update public.ocorrencia set midia_id = pg_temp.id(700) where id = (select id fr
 update privado.midia set denuncias_distintas = 2 where id = pg_temp.id(700);
 select is(pg_temp.espera(22), false, 'C14 a foto denunciada por mais de uma conta sai na hora');
 select pg_temp.denuncia(23, 11) \g /dev/null
+select set_config('frila.exclusao_de_conta', 'on', true) \g /dev/null
 update public.ocorrencia set motivo = '[removido por exclusão de conta]' where id = (select id from den where n = 23);
+select set_config('frila.exclusao_de_conta', 'off', true) \g /dev/null
 select is(pg_temp.espera(23), false, 'C15 com o motivo trocado pela exclusão da conta, sai na hora');
 select pg_temp.denuncia(9, 11, 'revisao_despacho', 'revisao_despacho') \g /dev/null
 select is(pg_temp.espera(9) or privado.deixar_para_o_junto(gen_random_uuid()), false, 'C8 o que não é denúncia, ou não se acha, não entra');
