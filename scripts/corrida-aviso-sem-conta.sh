@@ -13,6 +13,7 @@
 # 7. Aviso de criança que perde a fila dos alertas: vai no junto, contado como de criança.
 # 8. O limite diário dos e-mails (20261225388600): duas rodadas no último lugar do dia, dois avisos no último lugar, e dois e-mails juntos ao
 #    mesmo tempo. Passa um só, e a conta não anda a mais. E a rotina que ainda não tem o que mandar não tira o lugar do aviso que chega.
+# 9. O e-mail que sai de qualquer jeito, com a conta do dia presa em outra gravação (20261225395000): é contado à parte, e a conferência soma.
 #
 # Para o disparo dos agendamentos enquanto roda: o vigia de saúde, a cada 5 minutos, também manda alerta e gasta do mesmo dia.
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
@@ -35,6 +36,7 @@ MARCA="af$(printf %06d "$RUN")"
 
 chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB/$BANCO" >&2; exit 1; }
 gasto_antes=$(psql -c "select coalesce(jsonb_agg(g), '[]') from privado.aviso_sem_conta_gasto g" </dev/null)
+parte_antes=$(psql -c "select coalesce(max(id), 0) from privado.aviso_sem_conta_gasto_a_parte" </dev/null)
 disparo() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -c 'show cron.launch_active_jobs'; }
 agendador_antes=$(disparo)
 case "$agendador_antes" in on | off) ;; *) echo "não sei se os agendamentos disparam ('$agendador_antes')" >&2; exit 1 ;; esac
@@ -86,6 +88,7 @@ insert into privado.aviso_sem_conta_limite
 select (jsonb_populate_record(null::privado.aviso_sem_conta_limite, nullif('$limite_antes', '')::jsonb)).* where '$limite_antes' <> '';
 delete from privado.conta_equipe where usuario_id::text like '$MARCA-%';
 delete from privado.aviso_sem_conta_gasto;
+delete from privado.aviso_sem_conta_gasto_a_parte where id > ${parte_antes:-0};
 insert into privado.aviso_sem_conta_gasto select * from jsonb_populate_recordset(null::privado.aviso_sem_conta_gasto, '${gasto_antes:-[]}');
 delete from pgmq.q_email where msg_id > ${fila_antes:-0} and message ->> 'codigo' in $COMUNS;
 delete from privado.alerta_emitido where codigo in $COMUNS;
@@ -373,6 +376,17 @@ wait "$rotina"
 [ "$(cat "$SAIDA")" = f ] || falhou "rotina aberta: o e-mail junto não era para sair"
 saiu=$(psql -c "select proprio || ' ' || recibo from privado.aviso_sem_conta where email = 'corrida-$RUN-dia-na-rotina@aviso.invalid'" </dev/null)
 [ "$saiu,$(gasto)" = "true true,$((antes + 3))" ] || falhou "rotina aberta: esperava alerta próprio e recibo, veio '$saiu', de $antes para $(gasto)"
+
+# A conta do dia presa em outra gravação: o e-mail que sai de qualquer jeito vai à conta à parte, e o último lugar já o enxerga.
+parte() { psql -c "select coalesce(sum(emails), 0) from privado.aviso_sem_conta_gasto_a_parte where dia = (now() at time zone 'UTC')::date" </dev/null; }
+antes=$(gasto); fora=$(parte)
+numa_transacao "pg_advisory_xact_lock(hashtextextended('aviso sem conta: recibo', 0))" 3 >/dev/null & dona=$!
+sleep 0.4
+psql -c "select privado.gastar_email_do_aviso(1, null)" >/dev/null </dev/null || falhou "conta presa: a gravação deu erro"
+wait "$dona"
+[ "$(gasto),$(parte)" = "$antes,$((fora + 1))" ] || falhou "conta presa: esperava $antes e $((fora + 1)) à parte, veio $(gasto) e $(parte)"
+cabe=$(psql -c "select privado.gastar_email_do_aviso(1, $((antes + fora + 1)))" </dev/null)
+[ "$cabe" = f ] || falhou "conta presa: o que foi contado à parte não entrou na conferência"
 
 if [ "$falha" -eq 0 ]; then
   echo "✓ $RODADAS rodadas: no último lugar de um limite só um passa; trava demorada não perde aviso, não segura os outros nem fura teto; conteúdo trocado não sai; o recibo não passa dos tetos, nem os e-mails do limite do dia; a rotina aberta não tira o lugar de quem avisa"
