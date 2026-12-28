@@ -433,7 +433,7 @@ select is(pg_temp.com($$ insert into privado.guarda_menor (ocorrencia_id, marca,
 select is(pg_temp.com($$ insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
                          values (pg_temp.id(821), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date,
                                  'canal sintético', privado.agora()::date) $$, 'r'),
-  'caso_separado', 'K5 com indício');
+  'caso_separado', 'K5 validado pela autoridade');
 select is(pg_temp.com($$ select privado.operacao_marcar_ordem('conta', pg_temp.id(36), 'oficio sintetico 1057', null, pg_temp.id(3), array['vaga']) $$, 'r'),
   'ordem_de_autoridade', 'K6 ou com ordem de autoridade');
 select is(pg_temp.com($$ update public.ocorrencia set resolvido_em = null, resultado = null where id = pg_temp.id(821) $$, 'r'),

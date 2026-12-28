@@ -6,7 +6,7 @@
 --
 --   * Julga uma pessoa da equipe sem relação com nenhuma denúncia do mesmo conteúdo nem com quem o publicou. Se ela já decidiu
 --     antes no caso, ou se o original já não existe, o comando pede uma justificativa.
---   * Outro registro do mesmo conteúdo separado, de criança, com apuração de menor, validado ou com ordem de autoridade: recusa.
+--   * Outro registro do mesmo conteúdo separado, de criança, com apuração de menor (validada ou não) ou com ordem de autoridade: recusa.
 --   * Recebem e-mail quem publicou e quem ouviu o resultado "houve violação" desta vez. Conta excluída não recebe. Nome vai à mão.
 --   * A prévia não devolve endereço de ninguém.
 --
@@ -138,7 +138,8 @@ begin
   end if;
 end $$;
 
--- O que outro registro, ou outra denúncia do mesmo conteúdo, impede.
+-- O que outro registro, ou outra denúncia do mesmo conteúdo, impede. O validado pela autoridade tem a apuração de menor, e
+-- cai na primeira recusa.
 create function privado.recusar_pelo_mesmo_conteudo(p_escondido uuid)
 returns void language plpgsql security definer set search_path to '' as $$
 declare
@@ -146,15 +147,11 @@ declare
                              join privado.conteudo_escondido r on r.conteudo = e.conteudo and r.referencia = e.referencia and r.id <> e.id
                             where e.id = p_escondido);
 begin
-  if exists (select 1 from privado.conteudo_escondido r
-              where r.id = any (v_outros) and (privado.conteudo_separado(r.id) or r.classificacao = 'crianca'))
+  if exists (select 1 from privado.conteudo_escondido r where r.id = any (v_outros) and r.classificacao = 'crianca')
      or exists (select 1 from privado.denuncias_do_mesmo_conteudo(p_escondido) x (id)
                  where privado.denuncia_separada(x.id)
                     or exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = x.id and g.marca in ('indicio', 'sem_indicio'))) then
     perform public.erro(409, 'caso_separado');
-  end if;
-  if exists (select 1 from unnest(v_outros) r (id) where privado.conteudo_validado(r.id) or privado.original_validado(r.id)) then
-    perform public.erro(409, 'conteudo_validado');
   end if;
   if exists (select 1 from unnest(v_outros) r (id) where privado.ordem_sobre_o_registro(r.id)) then
     perform public.erro(409, 'ordem_de_autoridade');

@@ -164,7 +164,7 @@ select is(pg_temp.com($$ select set_config('frila.troca_de_classificacao', 'corr
 select is(pg_temp.com($$ insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
                          values (pg_temp.id(821), 'indicio', pg_temp.id(3), privado.agora(), 'Caso sintético do teste', privado.agora()::date,
                                  'canal sintético', privado.agora()::date) $$),
-  'caso_separado', 'G9: com indício');
+  'caso_separado', 'G9: validado pela autoridade');
 select is(pg_temp.com($$ select privado.operacao_marcar_ordem('conta', pg_temp.id(34), 'oficio sintetico 1055', null, pg_temp.id(3), array['vaga']) $$),
   'ordem_de_autoridade', 'G10: ou com ordem de autoridade');
 delete from privado.denuncia_detalhe where ocorrencia_id in (pg_temp.id(811), pg_temp.id(812), pg_temp.id(821));
