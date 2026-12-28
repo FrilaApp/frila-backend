@@ -12,8 +12,14 @@ const DA_GUARDA_NV = { ...DA_GUARDA, hint: "ligacao_nao_verificada" };
 type Global = { EdgeRuntime?: { waitUntil(t: Promise<unknown>): void } };
 
 /** Pede a exclusão com o banco falhando com `erro`. `enviar` faz o papel do SMTP. */
-async function pedir(erro: unknown, enviar?: (email: Email) => Promise<ResultadoEnvio>, segundoPlano = false) {
+async function pedir(
+  erro: unknown,
+  enviar?: (email: Email) => Promise<ResultadoEnvio>,
+  segundoPlano = false,
+  contar: () => Promise<void> = () => Promise.resolve(),
+) {
   const emails: Email[] = [];
+  const contados: string[] = [];
   const log: string[] = [];
   const tarefas: Promise<unknown>[] = [];
   const original = console.error;
@@ -34,6 +40,10 @@ async function pedir(erro: unknown, enviar?: (email: Email) => Promise<Resultado
           registrarPedido: () => Promise.resolve(),
           query: () => Promise.reject(erro),
           registrarFalhaDaApple: () => Promise.resolve(),
+          contarEmail: (classe: string) => {
+            contados.push(classe);
+            return contar();
+          },
         },
         enviar: (email) => {
           emails.push(email);
@@ -42,7 +52,7 @@ async function pedir(erro: unknown, enviar?: (email: Email) => Promise<Resultado
       },
     );
     const resposta = { status: res.status, corpo: await res.text(), cabecalhos: [...res.headers] };
-    return { resposta, emails, log, tarefas };
+    return { resposta, emails, contados, log, tarefas };
   } finally {
     console.error = original;
     delete (globalThis as Global).EdgeRuntime;
@@ -117,4 +127,17 @@ Deno.test("guarda: só o ZG001 é da guarda, e um tipo de peça fora do formato 
   assertEquals(pecaSemGuarda(DA_GUARDA_NV), { peca: "vaga", verificada: false });
   assertEquals(pecaSemGuarda({ code: "ZG001", detail: "Rua Sintética 38" }), { peca: "desconhecida", verificada: true });
   assertEquals([{ code: "PGRST" }, { code: "40P01", detail: "vaga" }, null, new Error("x")].map(pecaSemGuarda), [null, null, null, null]);
+});
+
+Deno.test("guarda: o aviso à equipe conta no dia depois de sair; o que não saiu não conta", async () => {
+  assertEquals((await pedir(DA_GUARDA)).contados, ["critico"]);
+  const recusa = () => Promise.resolve<ResultadoEnvio>({ ok: false, codigo: "smtp_550", transitorio: false });
+  assertEquals((await pedir(DA_GUARDA, recusa)).contados, []);
+});
+
+Deno.test("guarda: a falha da contagem não muda o aviso, e o registro não leva dado", async () => {
+  const r = await pedir(DA_GUARDA, undefined, false, () => Promise.reject(new Error("Rua Sintética 38")));
+  assertEquals(r.emails.length, 1);
+  assertEquals(r.log.filter((l) => l.includes("Sintética")), []);
+  assert(r.log.includes("excluir-conta: o aviso à equipe saiu e não foi contado"));
 });

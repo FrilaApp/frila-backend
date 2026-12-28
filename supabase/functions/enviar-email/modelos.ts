@@ -151,6 +151,17 @@ function linhaDosProtocolos(rotulo: string, protocolos: unknown): string[] {
   return curtos.length ? [`${rotulo}: ${curtos.join(", ")}.`] : [];
 }
 
+// As denúncias que passaram do limite de e-mails do dia: quantas, o primeiro prazo e os protocolos. Nada do que foi denunciado.
+function linhasDasJuntas(detalhes: Record<string, unknown>): string[] {
+  const total = numero(detalhes.quantas);
+  return [
+    ...(total === null ? [] : [`Denúncias que passaram do limite de e-mails do dia: ${total}.`]),
+    ...(typeof detalhes.prazo === "string" && /^\d\d\/\d\d \d\d:\d\d$/.test(detalhes.prazo) ? [`Primeiro prazo: ${detalhes.prazo}.`] : []),
+    ...linhaDosProtocolos("Protocolos", detalhes.protocolos).map((l) => l.replace(/[0-9a-f]{8}/g, (p) => p.toUpperCase())),
+    "Cada uma continua com protocolo, prazo e resposta. Olhe a fila.",
+  ];
+}
+
 // O alerta de casos urgentes no Slack parou: o que falta, quando se sabe, e quem está à espera.
 const FALTA_NO_TOQUE: Record<string, string> = {
   canal: "Falta o canal.",
@@ -725,6 +736,7 @@ export function alertaParaEquipe(
       ...(codigo === "aviso_possivel_defeito_na_pagina" ? [DEFEITO_NA_PAGINA] : []),
       ...(codigo === "aviso_recibos_no_teto" ? [RECIBOS_NO_TETO] : []),
       ...(codigo === "toque_falhou" ? linhasDoToqueParado(detalhes) : []),
+      ...(codigo === "denuncias_juntas" ? linhasDasJuntas(detalhes) : []),
       ...(codigo === "avisos_sem_conta" ? linhasDoJunto(detalhes) : []),
       ...(codigo === "avisos_de_vitimas" ? linhasDasVitimas(detalhes) : []),
       ...(codigo === "avisos_sem_conta" || codigo === "avisos_de_vitimas" ? linhasDasCriancas(detalhes) : []),

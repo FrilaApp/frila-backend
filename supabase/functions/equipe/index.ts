@@ -42,6 +42,8 @@ export interface Resultado {
 export interface SqlClient {
   chamar: (funcao: Funcao, conta: string, sessao: string, corpo: string) => Promise<Resultado>;
   codigoNaoSaiu: (conta: string) => Promise<void>;
+  // O código sai sempre, e entra na conta do dia depois de sair.
+  contarEmail: (classe: "codigo") => Promise<void>;
 }
 
 export interface HandlerDeps {
@@ -147,6 +149,14 @@ function criarSqlClient(dbUrl: string, timeoutMs: number): SqlClient {
         await sql.end({ timeout: 1 });
       }
     },
+    async contarEmail(classe) {
+      const sql = abrir();
+      try {
+        await sql`select privado.contar_email(${classe}::text)`;
+      } finally {
+        await sql.end({ timeout: 1 });
+      }
+    },
     async codigoNaoSaiu(conta) {
       const sql = abrir();
       try {
@@ -217,6 +227,12 @@ export async function handler(req: Request, deps: HandlerDeps = {}): Promise<Res
         console.error("equipe: o código que não saiu ficou valendo");
       }
       return recusa(503, "indisponivel");
+    }
+    try {
+      await sql.contarEmail("codigo");
+    } catch (erro) {
+      // Sem a função no banco (publicada antes da migração), não há o que registrar.
+      if ((erro as { code?: string })?.code !== "42883") console.error("equipe: o e-mail do código saiu e não foi contado");
     }
   }
   return resposta(200, r.corpo);

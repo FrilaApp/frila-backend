@@ -32,6 +32,7 @@ export async function avisarExclusaoParada(
   peca: string,
   verificada: boolean,
   injetado?: Enviar,
+  contar?: (classe: "critico") => Promise<void>,
 ): Promise<void> {
   let codigo: string | undefined;
   try {
@@ -59,6 +60,14 @@ export async function avisarExclusaoParada(
       let r = await enviar(email);
       if (!r.ok && r.transitorio) r = await enviar(email);
       if (!r.ok) codigo = r.codigo ?? "erro_nao_classificado";
+      // O aviso à equipe sai sempre, e a contagem vem depois: um defeito nela não o cala.
+      else {
+        try {
+          await contar?.("critico");
+        } catch (erro) {
+          if ((erro as { code?: string })?.code !== "42883") console.error("excluir-conta: o aviso à equipe saiu e não foi contado");
+        }
+      }
     }
   } catch {
     codigo = "erro_inesperado";

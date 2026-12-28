@@ -34,6 +34,8 @@ export interface SqlClient {
   // Revogação que falhou por culpa nossa ou da Apple (ver `pedeAlerta`) vai para `privado.falha_execucao`,
   // que o `verificar_saude` transforma em alerta à equipe. O registro não leva conta nem credencial.
   registrarFalhaDaApple: (detalhes: RegistroApple) => Promise<void>;
+  // O aviso à equipe entra na conta de e-mails do dia depois de sair.
+  contarEmail?: (classe: "critico") => Promise<void>;
 }
 
 /**
@@ -205,6 +207,14 @@ function criarSqlClient(deps?: HandlerDeps): SqlClient {
         `;
         return { dados: (res[0]?.dados ?? {}) as Record<string, unknown> };
       }),
+    async contarEmail(classe) {
+      const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
+      try {
+        await sql`select privado.contar_email(${classe}::text)`;
+      } finally {
+        await sql.end({ timeout: 2 });
+      }
+    },
     async registrarFalhaDaApple(detalhes: RegistroApple) {
       const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
       try {
@@ -335,7 +345,7 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     // A resposta é a mesma de qualquer outra falha, e não espera o aviso: nem o corpo nem a demora dizem o motivo.
     const avisar = async (falha: unknown) => {
       const g = pecaSemGuarda(falha);
-      if (g) await avisarExclusaoParada(userId, g.peca, g.verificada, deps?.enviar);
+      if (g) await avisarExclusaoParada(userId, g.peca, g.verificada, deps?.enviar, sqlClient.contarEmail);
     };
     if (err instanceof SemRespostaDoBanco) {
       // Passou do teto, mas ainda pode se concluir: se a conta sair, a ligação com a Apple sai também.

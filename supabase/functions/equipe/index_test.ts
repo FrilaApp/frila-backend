@@ -20,7 +20,12 @@ function ambiente(resultado: Resultado | ((c: Chamada) => Resultado), opcoes: { 
   const chamadas: Chamada[] = [];
   const naoSairam: string[] = [];
   const enviados: { para: string; assunto: string; texto: string }[] = [];
+  const contados: string[] = [];
   const sqlClient: SqlClient = {
+    contarEmail: (classe) => {
+      contados.push(classe);
+      return Promise.resolve();
+    },
     chamar: (funcao, conta, sessao, corpo) => {
       const c = { funcao, conta, sessao, corpo };
       chamadas.push(c);
@@ -39,7 +44,7 @@ function ambiente(resultado: Resultado | ((c: Chamada) => Resultado), opcoes: { 
     enviados.push(email);
     return Promise.resolve({ ok: opcoes.envio ?? true });
   };
-  return { chamadas, naoSairam, enviados, deps: { sqlClient, fetchFn, enviar, supabaseUrl: "http://local", anonKey: "anon" } };
+  return { chamadas, naoSairam, enviados, contados, deps: { sqlClient, fetchFn, enviar, supabaseUrl: "http://local", anonKey: "anon" } };
 }
 
 function pedido(rota: string, corpo = "{}", opcoes: { metodo?: string; token?: string | null } = {}): Request {
@@ -154,6 +159,7 @@ Deno.test("equipe: o código vai por e-mail e não aparece na resposta", async (
   assert(a.enviados[0].texto.includes("123456"));
   assert(!a.enviados[0].assunto.includes("123456"), "o código não vai no assunto");
   assertEquals(a.naoSairam, []);
+  assertEquals(a.contados, ["codigo"], "o código conta no dia, depois de sair");
 });
 
 Deno.test("equipe: e-mail que não sai responde 503 e anula o código", async () => {
@@ -165,6 +171,23 @@ Deno.test("equipe: e-mail que não sai responde 503 e anula o código", async ()
   assertEquals(r.status, 503);
   assertEquals((await r.json()).code, "indisponivel");
   assertEquals(a.naoSairam, [CONTA]);
+  assertEquals(a.contados, [], "o que não saiu não conta");
+});
+
+Deno.test("equipe: a falha da contagem não segura o código, e o registro não leva quem o recebeu", async () => {
+  const a = ambiente({ status: 200, corpo: { reenviar_em_segundos: 60 }, codigo: "123456", para: "alguem@exemplo.invalid" });
+  a.deps.sqlClient.contarEmail = () => Promise.reject(new Error("banco fora: alguem@exemplo.invalid"));
+  const log: string[] = [];
+  const original = console.error;
+  console.error = (...x: unknown[]) => void log.push(x.join(" "));
+  try {
+    assertEquals((await handler(pedido("codigo"), a.deps)).status, 200);
+  } finally {
+    console.error = original;
+  }
+  assertEquals(a.enviados.length, 1);
+  assertEquals(a.naoSairam, []);
+  assertEquals(log, ["equipe: o e-mail do código saiu e não foi contado"]);
 });
 
 Deno.test("equipe: erro do banco vira 503, e o registro da função não leva o que foi digitado", async () => {

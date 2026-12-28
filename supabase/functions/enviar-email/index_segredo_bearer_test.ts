@@ -10,6 +10,11 @@ const SEGREDO = "segredo-do-agendador-sintetico";
 
 function sqlRegistrando(chamadas: string[]): SqlClient {
   return {
+    limiteDaDenuncia: () => Promise.resolve({ urgente: false, repetida: false, acima: false, ja_respondida: false }),
+    reservarEmail: () => Promise.resolve("envia"),
+    contarEmail: () => Promise.resolve(),
+    adiarEmail: () => Promise.resolve(),
+    juntarDenuncia: () => Promise.resolve(),
     lerFilaEmail: () => {
       chamadas.push("lerFilaEmail");
       return Promise.resolve([]);
