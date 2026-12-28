@@ -37,8 +37,14 @@ exception when sqlstate 'PGRST' then
 when others then
   return sqlstate;
 end $$;
-create function pg_temp.pede(tipo text default 'contestacao', oc uuid default null) returns bigint language sql as
-  $$ select pgmq.send('email', jsonb_build_object('tipo', tipo, 'ocorrencia_id', oc)) $$;
+-- A mensagem entra na fila na hora do relógio do teste.
+create function pg_temp.pede(tipo text default 'contestacao', oc uuid default null) returns bigint language plpgsql as $$
+declare v bigint;
+begin
+  select pgmq.send('email', jsonb_build_object('tipo', tipo, 'ocorrencia_id', oc)) into v;
+  update pgmq.q_email set enqueued_at = privado.agora() where msg_id = v;
+  return v;
+end $$;
 create function pg_temp.lugar(m bigint, classe text default 'recibo', destino text default 'autor') returns text language sql as
   $$ select privado.reservar_email(m, destino, classe) $$;
 -- Um pedido novo de cada vez.
@@ -112,9 +118,11 @@ insert into privado.email_gasto (dia, classe) select (privado.agora() at time zo
 select is(pg_temp.lugar(pg_temp.pede()), 'sem_lugar', 'E2 e não sai se o dia seguinte já está cheio');
 
 -- ── F. O que vence ────────────────────────────────────────────────────────────
-select pg_temp.agora(now() + interval '49 hours') \g /dev/null
-select is(pg_temp.lugar(pg_temp.pede()), 'vencido', 'F1 recibo de mais de 48 horas não sai');
-select is(pg_temp.lugar(pg_temp.pede('identidade_social_vinculada'), 'comum', 'titular'), 'envia', 'F2 o aviso de segurança da conta não vence');
+select pg_temp.hoje('10 days') \g /dev/null
+create temp table velhos as select pg_temp.pede() as recibo, pg_temp.pede('identidade_social_vinculada') as aviso;
+select pg_temp.hoje('12 days 1 hour') \g /dev/null
+select is(pg_temp.lugar((select recibo from velhos)), 'vencido', 'F1 recibo de mais de 48 horas não sai');
+select is(pg_temp.lugar((select aviso from velhos), 'comum', 'titular'), 'envia', 'F2 o aviso de segurança da conta não vence');
 
 -- ── G. O que espera fica na fila ──────────────────────────────────────────────
 select pg_temp.hoje() \g /dev/null
@@ -136,7 +144,7 @@ select is((select string_agg(to_char((e.volta_em - pg_temp.base()) , 'HH24:MI'),
 delete from pgmq.q_email;
 delete from pgmq.q_despacho;
 delete from privado.email_espera;
-create temp table w as select pg_temp.pede() as m;
+create temp table w as select pgmq.send('email', '{"tipo":"contestacao"}') as m;
 select privado.adiar_email((select m from w)) \g /dev/null
 -- Se a rotina de saúde acusa a fila parada, agora. A fila fica só com o pedido em teste.
 create function pg_temp.acusa() returns text language plpgsql as $$
