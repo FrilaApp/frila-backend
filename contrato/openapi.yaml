@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.156
+  version: 0.2.158
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -127,6 +127,14 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.158, de 27/12/2026.** Só acréscimo: nada do que existe muda de sentido, e nenhum app antigo precisa mudar.
+    - **`cancelar_convite_membro`:** quem administra a casa cancela um convite ainda pendente. O convite sai, com o e-mail de
+      quem foi convidado, e o código dele passa a responder `422 convite_invalido`, como o de um convite que venceu. Códigos
+      novos: `409 convite_ja_aceito` e `409 convite_expirado`.
+    - **`convites_do_estabelecimento`:** os convites pendentes da casa, para quem administra. Sem a lista, a tela só
+      conseguiria cancelar o convite que acabou de criar.
+    - **`MeusDados.ocorrencias[].desfecho`:** na suspensão que a equipe desfez, a frase "Suspensão desfeita em DD/MM/AAAA.".
 
     **Versão 0.2.156, de 27/12/2026.** Aceite da regra do bloqueio na tela de bloquear. Um parâmetro opcional, um recurso novo e
     uma coleção na exportação; nenhum app antigo precisa mudar, e nenhum código de erro novo.
@@ -4126,6 +4134,122 @@ paths:
                 message: convite_de_outro_email
                 details: null
                 hint: null
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/convites_do_estabelecimento:
+    get:
+      tags: [Estabelecimento]
+      operationId: convitesDoEstabelecimento
+      summary: Convites pendentes da casa, para o administrador
+      description: |
+        0.2.158. Os convites que ainda podem ser aceitos: nem usados, nem vencidos, nem cancelados, do mais novo para o mais
+        antigo. **Sem o token**: ele só sai na resposta de `convidar_membro`, e o banco não o guarda.
+
+        Recusas: `401 nao_autenticado` sem sessão; `422 perfil_incompativel` em conta de profissional; `403 sem_permissao`
+        para quem não administra a casa, e também quando a casa não existe.
+      x-requisitos: [RF21, US24]
+      parameters:
+        - name: estabelecimento_id
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Convites pendentes, ou lista vazia.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [convite_id, email, papel, criado_em, expira_em]
+                  properties:
+                    convite_id:
+                      $ref: '#/components/schemas/Uuid'
+                    email:
+                      type: string
+                      format: email
+                    papel:
+                      $ref: '#/components/schemas/PapelMembro'
+                    criado_em:
+                      $ref: '#/components/schemas/Instante'
+                    expira_em:
+                      $ref: '#/components/schemas/Instante'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '422':
+          $ref: '#/components/responses/RegraRecusou'
+
+  /rpc/cancelar_convite_membro:
+    post:
+      tags: [Estabelecimento]
+      operationId: cancelarConviteMembro
+      summary: Cancelar um convite pendente
+      description: |
+        0.2.158. Só quem pode convidar cancela: o administrador da casa. O convite é apagado, com o e-mail de quem foi
+        convidado, e quem tiver o código recebe `422 convite_invalido` ao tentar aceitar.
+
+        Recusas, nesta ordem: `401 nao_autenticado`; `422 perfil_incompativel` em conta de profissional; `404 nao_encontrado`
+        para convite que não existe (inclusive o já cancelado) ou de casa de que o chamador não faz parte; `403 sem_permissao`
+        para membro da casa que não a administra; `409 convite_ja_aceito`; `409 convite_expirado`.
+
+        **Repetir o cancelamento responde `404`.** Depois de uma resposta perdida, a tela relê a lista.
+      x-requisitos: [RF21, US24]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [convite_id]
+              properties:
+                convite_id:
+                  $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Convite cancelado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [convite_id, cancelado]
+                properties:
+                  convite_id:
+                    $ref: '#/components/schemas/Uuid'
+                  cancelado:
+                    type: boolean
+                    enum: [true]
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/SemPermissao'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          description: |
+            `convite_ja_aceito`: a pessoa já entrou na equipe (para tirá-la, `remover_membro`). `convite_expirado`: o prazo de
+            7 dias passou e o convite já não vale.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                convite_ja_aceito:
+                  value:
+                    code: convite_ja_aceito
+                    message: convite_ja_aceito
+                    details: null
+                    hint: null
+                convite_expirado:
+                  value:
+                    code: convite_expirado
+                    message: convite_expirado
+                    details: null
+                    hint: null
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
@@ -13192,6 +13316,12 @@ components:
                 oneOf:
                   - $ref: '#/components/schemas/Instante'
                   - type: 'null'
+              desfecho:
+                type: string
+                description: |
+                  0.2.158. Só na `suspensao` com `papel: alvo` que a equipe desfez: a frase "Suspensão desfeita em
+                  DD/MM/AAAA.", com o dia no fuso de Brasília. Ausente enquanto a suspensão vale.
+                example: Suspensão desfeita em 27/12/2026.
               respondida_em:
                 $ref: '#/components/schemas/Instante'
                 description: |
