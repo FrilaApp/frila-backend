@@ -121,6 +121,10 @@ function espiao(
     dadosDaDecisao: () => Promise.resolve(null),
     registrarDecisaoEnviada: () => Promise.resolve(),
     confirmarDecisoes: () => Promise.resolve(),
+    confirmarAvisoDeApagamento: (codigo) => {
+      ordem.push(`confirmar:${codigo}`);
+      return Promise.resolve();
+    },
     dadosDoEmail: () => Promise.resolve(d),
     registrarEnviado: (ocorrencia, destino, prazo) => {
       registrados.push({ ocorrencia, destino, prazo });
@@ -925,6 +929,7 @@ Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou
     dadosDaDecisao: () => Promise.resolve(null),
     registrarDecisaoEnviada: () => Promise.resolve(),
     confirmarDecisoes: () => Promise.resolve(),
+    confirmarAvisoDeApagamento: () => Promise.resolve(),
     dadosDoEmail: () => Promise.resolve(null),
     registrarEnviado: () => Promise.resolve(),
     registrarFalha: () => Promise.resolve(0),
@@ -2663,6 +2668,8 @@ Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no t
   assertStringIncludes(alertaParaEquipe("ordem_sem_data_0123abcd", 1).texto, "revisão de 6 meses");
   assertStringIncludes(alertaParaEquipe("contestacao_vencida_0123abcd", 1).texto, "não se apaga");
   assertStringIncludes(alertaParaEquipe("apagamento_em_7_dias_0123abcd", 1).texto, "contestação sem resposta no e-mail");
+  assertStringIncludes(alertaParaEquipe("apagamento_em_7_dias_turno_0123abcd", 1).texto, "avise quem tem o turno");
+  assert(!alertaParaEquipe("apagamento_em_7_dias_0123abcd", 1).texto.includes("avise quem tem o turno"));
   const parecida = alertaParaEquipe("foto_parecida_sem_comparar_0123abcd", 1);
   assertStringIncludes(parecida.texto, "há mais de 24 horas sem comparação. Compare hoje (moderar.sh parecidas).");
   assert(!/crian|adolescente|menor/i.test(parecida.assunto + parecida.texto), parecida.texto);
@@ -2811,6 +2818,35 @@ Deno.test("decisão já avisada ao mesmo endereço: registra e arquiva, sem segu
   };
   assertEquals((await (await chamar(e, sucesso)).json()).relatorio[0].detalhe, "ja_avisado");
   assertEquals([e.enviados.length, e.ordem], [0, [`registrar:decisao_denuncia:${OCORRENCIA}`, "concluir:1"]]);
+});
+
+Deno.test("alerta de apagamento: o e-mail mostra o começo do protocolo, e não o inteiro", () => {
+  for (const turno of ["", "turno_"]) {
+    const m = alertaParaEquipe(`apagamento_em_7_dias_${turno}0123abcd4567ef890123abcd4567ef89`, 1);
+    assertEquals(m.assunto, `[Frila] Alerta: apagamento_em_7_dias_${turno}0123abcd`);
+    assertStringIncludes(m.texto, `Código: apagamento_em_7_dias_${turno}0123abcd\n`);
+    assert(!m.texto.includes("4567ef89"));
+  }
+});
+
+Deno.test("alerta de apagamento: o banco só ouve a confirmação quando o e-mail saiu", async () => {
+  const codigo = "apagamento_em_7_dias_turno_0123abcd";
+  const pedidoDoAlerta = () => pedido({ mensagem: { tipo: "alerta", codigo, valor: 1 } });
+  const extras = { caixaDaEquipe: EQUIPE, caixaDosCasos: CASOS, caixaResponderPara: RESPONDER };
+
+  const saiu = espiao([pedidoDoAlerta()]);
+  await chamar(saiu, sucesso, extras);
+  assertEquals(saiu.ordem, [`confirmar:${codigo}`, "concluir:1"]);
+
+  for (const transitorio of [true, false]) {
+    const falhou = espiao([pedidoDoAlerta()]);
+    await chamar(falhou, () => Promise.resolve<ResultadoEnvio>({ ok: false, transitorio, codigo: "smtp_550" }), extras);
+    assert(!falhou.ordem.some((o) => o.startsWith("confirmar:")), String(transitorio));
+  }
+
+  const outro = espiao([pedido({ mensagem: { tipo: "alerta", codigo: "fila_despacho_parada", valor: 7 } })]);
+  await chamar(outro, sucesso, extras);
+  assertEquals(outro.ordem, ["concluir:1"]);
 });
 
 Deno.test("decisão revista na reanálise: diz que o conteúdo já tinha saído, sem dizer quem apagou nem quem pediu", () => {

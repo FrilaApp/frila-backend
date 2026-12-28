@@ -40,6 +40,10 @@ function sqlRegistrando(chamadas: string[]): SqlClient {
       chamadas.push("registrarFalhaOperacional");
       return Promise.resolve();
     },
+    confirmarAvisoDeApagamento: () => {
+      chamadas.push("confirmarAvisoDeApagamento");
+      return Promise.resolve();
+    },
     concluir: () => {
       chamadas.push("concluir");
       return Promise.resolve();

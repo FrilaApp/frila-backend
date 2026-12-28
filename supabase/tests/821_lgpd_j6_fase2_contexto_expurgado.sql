@@ -188,12 +188,14 @@ begin
   values ((select id from ids where chave = 'va'), v_p1, v_fim - interval '4 days'),
          ((select id from ids where chave = 'va'), v_p2, v_fim - interval '4 days');
 
-  insert into public.ocorrencia (tipo, autor_id, estabelecimento_id, motivo, relato, criada_em)
-  values ('denuncia', v_p2u, v_e1, 'outro', 'O portão é o azul, da Ana', a - interval '5 years' - interval '2 days')
+  insert into public.ocorrencia (tipo, autor_id, estabelecimento_id, motivo, relato, criada_em, resolvido_em)
+  values ('denuncia', v_p2u, v_e1, 'outro', 'O portão é o azul, da Ana', a - interval '5 years' - interval '2 days',
+          a - interval '5 years')
   returning id into v_id;
   insert into ids values ('oc_moderacao', v_id);
-  insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em)
-  values ((select id from ids where chave = 'va'), v_id, a - interval '5 years' - interval '2 days');
+  -- A escondida só sai no expurgo com a denúncia encerrada e o aviso de 7 dias já dado (20261225404000).
+  insert into privado.vaga_ocultada (vaga_id, ocorrencia_id, oculta_em, aviso_de_apagamento_em)
+  values ((select id from ids where chave = 'va'), v_id, a - interval '5 years' - interval '2 days', a - interval '8 days');
   insert into privado.texto_da_vaga_ocultado (vaga_id, ocorrencia_id, oculto_em, responsavel_local, traje, observacoes)
   values ((select id from ids where chave = 'va'), v_id, a - interval '5 years' - interval '2 days',
           'Ana Original', 'Preto', 'Casa 12, portão azul');

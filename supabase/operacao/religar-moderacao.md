@@ -19,7 +19,7 @@ select parada, parada_motivo, parada_em, falhas_seguidas, testes_falhos, espera_
    select jobid, active from cron.job where jobname = 'processar_fila_moderacao_midia';
    ```
 
-   No Prod ele estava inativo em 20/12. Para reativar, só com o **OK do JP na hora**: `select cron.alter_job(<jobid>, active := true);`. Com a moderação parada, ele roda e não chama ninguém.
+   No Prod ele estava inativo em 20/12. Para reativar, só com o **ok de um sócio; os agentes do JP continuam precisando do sim do JP**: `select cron.alter_job(<jobid>, active := true);`. Com a moderação parada, ele roda e não chama ninguém.
 4. Peça o teste: `select privado.testar_moderacao();`. Ele manda uma imagem sintética ao provedor configurado e gasta uma chamada da cota do mês. Espere alguns segundos e confira `teste_ok_em` e `teste_provedor`. `teste_ok_em` vazio quer dizer que o teste falhou: veja o log da função.
 5. Reconfira a lista das fotos presas (abaixo).
 6. Confira a qualidade delas, só leitura (abaixo).
@@ -33,11 +33,11 @@ Fora do Prod, bastam os passos 2, 3, 4 e 9.
 
 Até esta versão, cada falha regravava o JPEG, e cada regravação perde um pouco de qualidade. Compare dimensões, tamanho em bytes e aparência. O original anterior às regravações pode não existir mais: nesse caso, registre a perda como **não mensurável**, sem inventar comparação.
 
-São fotos de pessoas. Olhar no Prod só com o **OK do JP na hora**, sem copiar foto, link ou ID para relatório, ficha ou PR.
+São fotos de pessoas. Olhar no Prod só com o **ok de um sócio; os agentes do JP continuam precisando do sim do JP**, sem copiar foto, link ou ID para relatório, ficha ou PR.
 
 **Fotos presas: encerrar**
 
-No Prod, só com o **OK do JP na hora**. Faça no dia de religar, e não antes: o prazo de 24 h para o arquivo ser apagado começa aqui, e é nele que a pessoa pode pedir nova análise.
+No Prod, só com o **ok de um sócio; os agentes do JP continuam precisando do sim do JP**. Faça no dia de religar, e não antes: o prazo de 24 h para o arquivo ser apagado começa aqui, e é nele que a pessoa pode pedir nova análise.
 
 1. Veja as candidatas de agora, sem mudar nada. As leituras antigas divergem (oito em 19/12, seis em 20/12); não confie nelas.
 

@@ -106,6 +106,8 @@ export interface SqlClient {
   // `/saude` lê. Só o código, sem destinatário nem texto de erro (RN15). Cartão bB0tV5R8.
   registrarFalhaOperacional: (codigo: string) => Promise<void>;
   concluir: (msgId: number) => Promise<void>;
+  // O alerta de apagamento saiu para a equipe: os 7 dias contam daqui.
+  confirmarAvisoDeApagamento: (codigo: string) => Promise<void>;
 }
 
 export interface Dependencias {
@@ -315,6 +317,11 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         `;
       }),
 
+    confirmarAvisoDeApagamento: (codigo) =>
+      com(async (sql) => {
+        await sql`select privado.confirmar_aviso_de_apagamento(${codigo}::text)`;
+      }),
+
     concluir: (msgId) =>
       com(async (sql) => {
         await sql`select privado.concluir_email(${msgId}::bigint)`;
@@ -430,6 +437,7 @@ async function processarAlerta(
   const r = await enviar({ para: equipe, assunto: modelo.assunto, texto: modelo.texto });
 
   if (r.ok) {
+    if (codigo.startsWith("apagamento_em_7_dias_")) await sql.confirmarAvisoDeApagamento(codigo);
     await sql.concluir(pedido.msg_id);
     return { msg_id: pedido.msg_id, status: "enviado" };
   }
