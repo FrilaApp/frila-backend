@@ -343,6 +343,14 @@ if ! rodar_etapa 'linha de base' "$limite_suite" '' supabase test db; then
   if [ -n "$vermelhos" ]; then
     echo "Vermelho em:"
     printf '%s\n' "$vermelhos" | sed 's/^/    /'
+    # O nome do arquivo não basta: um vermelho intermitente não se repete quando alguém o procura.
+    # A verificação, o obtido, o esperado e o erro saem da mesma rodada.
+    detalhe=$(printf '%s\n' "$base" | grep -E '^(not ok|#[[:space:]]|psql:.*(ERROR|FATAL):|ERROR:)' | head -n 60)
+    if [ -n "$detalhe" ]; then
+      echo
+      echo "O que caiu (até 60 linhas):"
+      printf '%s\n' "$detalhe" | sed 's/^/    /'
+    fi
   else
     # Sem nome extraído, a suíte provavelmente morreu antes de rodar teste algum — banco
     # fora do ar, migração que não aplica. A cauda crua diz isso; "SUÍTE JÁ VERMELHA"

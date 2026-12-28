@@ -23,9 +23,12 @@ sql() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postg
 sql -c "alter system set cron.launch_active_jobs = $valor" -c "select pg_reload_conf()" >/dev/null
 
 # A chave vale quando o servidor relê a configuração. Ao parar, espera também o que já tinha disparado.
+# Entre `starting` e `running` o pg_cron ainda grava `connecting` e `sending`: os quatro são execução em andamento.
+# Os 2 s dão tempo de o agendador assimilar a chave antes de contar o que está em andamento.
+[ "$valor" = on ] || sleep 2
 for _ in $(seq 1 60); do
   if [ "$(sql -c 'show cron.launch_active_jobs')" = "$valor" ] &&
-     { [ "$valor" = on ] || [ "$(sql -c "select count(*) from cron.job_run_details where status in ('starting', 'running')")" = 0 ]; }; then
+     { [ "$valor" = on ] || [ "$(sql -c "select count(*) from cron.job_run_details where status in ('starting', 'connecting', 'sending', 'running')")" = 0 ]; }; then
     echo "Agendador local: disparo $valor"
     exit 0
   fi
