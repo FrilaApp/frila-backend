@@ -5,6 +5,7 @@
 -- Para só afrouxar, sem voltar nada: privado.mudar_limite_de_recibo_com_conta com um valor maior.
 -- Perdem-se o valor e o histórico dele. A enviar-email nova serve ao banco de antes: não precisa voltar. Se a fila da conta do dia
 -- estiver ocupada, a volta para sem mudar nada: rodar de novo.
+-- Rodar num momento calmo: o aviso que chegar no mesmo instante da volta pode receber erro e ter de ser enviado de novo.
 -- Sem BEGIN nem COMMIT aqui: quem roda abre a transação (-1).
 
 set local lock_timeout = '2s';
