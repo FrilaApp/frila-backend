@@ -13,6 +13,7 @@
 #   ./scripts/moderar.sh <banco> ocultar        <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> reexibir       <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> endereco-no-problema <vaga> <operador> <motivo…>   (vaga escondida: o endereço sai com os textos)
+#   ./scripts/moderar.sh <banco> endereco-sem-problema <vaga> <operador> <motivo…>   (desfaz a marca)
 #   ./scripts/moderar.sh <banco> ocultar-texto  <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> reexibir-texto <vaga> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> regra          <ocorrencia> <operador> <regra>
@@ -179,7 +180,7 @@ EOF
 ajuda() { sed -n '2,/^set -euo/{/^#/p;}' "scripts/moderar.sh" >&2; exit 2; }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto contestacao contestacao-respondida suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto contestacao contestacao-respondida suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -353,7 +354,7 @@ case "$1" in
   retirar|manter|fora)
     IFS=, read -ra protocolos <<<"${2:?protocolo}"
     for protocolo in "${protocolos[@]}"; do avisar_falta "${protocolo// /}"; done ;;
-  ocultar|reexibir|endereco-no-problema|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
+  ocultar|reexibir|endereco-no-problema|endereco-sem-problema|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
   suspender|reativar|equipe-por|equipe-tirar) mostrar conta "${2:?usuario_id}" ;;
   foto-ver|foto-aprovar|foto-recusar|parecida-ver|parecida) mostrar foto "${2:?midia}" ;;
   foto-pedido) mostrar conta "${2:?usuario_id}"; [ -z "${5:-}" ] || mostrar casa "$5" ;;
@@ -1062,10 +1063,11 @@ set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_ver_foto_da_denuncia(:'oc'::uuid, :'motivo', :'operador'::uuid));
 SQL
     ;;
-  endereco-no-problema)
-    psql -qtA -v vaga="${2:?vaga}" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
+  endereco-no-problema|endereco-sem-problema)
+    sim=true; [ "$1" != endereco-sem-problema ] || sim=false
+    psql -qtA -v vaga="${2:?vaga}" -v operador="${3:?operador}" -v motivo="${*:4}" -v sim="$sim" <<'SQL'
 set time zone 'America/Sao_Paulo';
-select jsonb_pretty(privado.operacao_marcar_endereco_da_vaga(:'vaga'::uuid, :'motivo', :'operador'::uuid));
+select jsonb_pretty(privado.operacao_marcar_endereco_da_vaga(:'vaga'::uuid, :'motivo', :'operador'::uuid, :'sim'::boolean));
 SQL
     ;;
   contestacao|contestacao-respondida)

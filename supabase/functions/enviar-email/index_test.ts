@@ -116,6 +116,10 @@ function espiao(
     dadosDaDecisao: () => Promise.resolve(null),
     registrarDecisaoEnviada: () => Promise.resolve(),
     confirmarDecisoes: () => Promise.resolve(),
+    confirmarAvisoDeApagamento: (codigo) => {
+      ordem.push(`confirmar:${codigo}`);
+      return Promise.resolve();
+    },
     dadosDoEmail: () => Promise.resolve(d),
     registrarEnviado: (ocorrencia, destino, prazo) => {
       registrados.push({ ocorrencia, destino, prazo });
@@ -915,6 +919,7 @@ Deno.test("enviar-email: clamp de limite e vt protege contra valores abusivos ou
     dadosDaDecisao: () => Promise.resolve(null),
     registrarDecisaoEnviada: () => Promise.resolve(),
     confirmarDecisoes: () => Promise.resolve(),
+    confirmarAvisoDeApagamento: () => Promise.resolve(),
     dadosDoEmail: () => Promise.resolve(null),
     registrarEnviado: () => Promise.resolve(),
     registrarFalha: () => Promise.resolve(0),
@@ -2801,4 +2806,24 @@ Deno.test("decisão já avisada ao mesmo endereço: registra e arquiva, sem segu
   };
   assertEquals((await (await chamar(e, sucesso)).json()).relatorio[0].detalhe, "ja_avisado");
   assertEquals([e.enviados.length, e.ordem], [0, [`registrar:decisao_denuncia:${OCORRENCIA}`, "concluir:1"]]);
+});
+
+Deno.test("alerta de apagamento: o banco só ouve a confirmação quando o e-mail saiu", async () => {
+  const codigo = "apagamento_em_7_dias_turno_0123abcd";
+  const pedidoDoAlerta = () => pedido({ mensagem: { tipo: "alerta", codigo, valor: 1 } });
+  const extras = { caixaDaEquipe: EQUIPE, caixaDosCasos: CASOS, caixaResponderPara: RESPONDER };
+
+  const saiu = espiao([pedidoDoAlerta()]);
+  await chamar(saiu, sucesso, extras);
+  assertEquals(saiu.ordem, [`confirmar:${codigo}`, "concluir:1"]);
+
+  for (const transitorio of [true, false]) {
+    const falhou = espiao([pedidoDoAlerta()]);
+    await chamar(falhou, () => Promise.resolve<ResultadoEnvio>({ ok: false, transitorio, codigo: "smtp_550" }), extras);
+    assert(!falhou.ordem.some((o) => o.startsWith("confirmar:")), String(transitorio));
+  }
+
+  const outro = espiao([pedido({ mensagem: { tipo: "alerta", codigo: "fila_despacho_parada", valor: 7 } })]);
+  await chamar(outro, sucesso, extras);
+  assertEquals(outro.ordem, ["concluir:1"]);
 });
