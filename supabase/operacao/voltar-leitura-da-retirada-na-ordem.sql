@@ -4,7 +4,10 @@
 
 set local lock_timeout = '2s';
 
+drop function privado.operacao_marcar_ordem(text, uuid, text, date, uuid);
+
 -- A restrição das peças continua aceitando perfil: há ordens com ela.
+
 do $ajustes$
 declare
   r     record;
@@ -18,13 +21,8 @@ begin
      $a$(p_alvo <> 'conta' and p_pecas && array['nome', 'email', 'perfil'])$a$,
      $b$(p_alvo <> 'conta' and p_pecas && array['nome', 'email'])$b$),
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
-     $a$if p_pecas is null and p_alvo <> 'conta' then
-    p_pecas := array['vaga', 'chamada', 'ocorrencia', 'estabelecimento'];
-  end if;
-  $a$, ''),
-    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
-     $a$DEFAULT NULL::text[]$a$,
-     $b$DEFAULT ARRAY['vaga'::text, 'chamada'::text, 'ocorrencia'::text, 'estabelecimento'::text]$b$)
+     $a$p_pecas text[])$a$,
+     $b$p_pecas text[] DEFAULT ARRAY['vaga'::text, 'chamada'::text, 'ocorrencia'::text, 'estabelecimento'::text])$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then

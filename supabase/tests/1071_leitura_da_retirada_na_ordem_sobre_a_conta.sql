@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1071';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(45);
+select plan(46);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10710000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -242,6 +242,9 @@ select is(pg_temp.recusa(format('select privado.operacao_marcar_ordem(''conta'',
           'campo_invalido pecas', 'S3: a ordem sobre a conta exige as peças');
 select is(pg_temp.recusa(format('select privado.operacao_marcar_ordem(''estabelecimento'', %L, ''oficio sem pecas'', null, %L)', pg_temp.id(500), pg_temp.id(3))),
           'ok', 'S4: os outros alvos seguem com as quatro');
+select is(array(select pg_temp.recusa(format('select privado.operacao_marcar_ordem(''estabelecimento'', %L, ''oficio vazio'', null, %L, %L::text[])', pg_temp.id(500), pg_temp.id(3), v))
+                  from unnest(array[null, '{}']) with ordinality x (v, n) order by n),
+          array['campo_invalido pecas', 'campo_invalido pecas'], 'S5: peças ditas em branco são recusadas em qualquer alvo');
 
 -- ── C. Quem não pode ─────────────────────────────────────────────────────────
 select is(pg_temp.recusa(pg_temp.sql_ler('a', 6)), 'sem_permissao operador_id', 'C1: fora da equipe não lê');

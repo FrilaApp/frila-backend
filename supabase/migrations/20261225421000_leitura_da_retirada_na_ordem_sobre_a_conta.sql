@@ -35,17 +35,7 @@ begin
      $b$'nome', 'email', 'foto', 'perfil']$b$),
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
      $a$(p_alvo <> 'conta' and p_pecas && array['nome', 'email'])$a$,
-     $b$(p_alvo <> 'conta' and p_pecas && array['nome', 'email', 'perfil'])$b$),
-    -- A ordem sobre a conta não tem peças de fábrica: quem marca diz o que o ofício pede. Nos outros alvos nada muda.
-    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
-     $a$DEFAULT ARRAY['vaga'::text, 'chamada'::text, 'ocorrencia'::text, 'estabelecimento'::text]$a$,
-     $b$DEFAULT NULL::text[]$b$),
-    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
-     $a$if p_pecas is null or cardinality(p_pecas) = 0$a$,
-     $b$if p_pecas is null and p_alvo <> 'conta' then
-    p_pecas := array['vaga', 'chamada', 'ocorrencia', 'estabelecimento'];
-  end if;
-  if p_pecas is null or cardinality(p_pecas) = 0$b$)
+     $b$(p_alvo <> 'conta' and p_pecas && array['nome', 'email', 'perfil'])$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
@@ -54,6 +44,30 @@ begin
     execute replace(v_def, r.antes, r.depois);
   end loop;
 end $ajustes$;
+
+-- A função de seis argumentos passa a exigir as peças ditas, em qualquer alvo. Tirar o valor de fábrica pede criar de novo.
+do $sem_fabrica$
+declare
+  v_funcao constant text := 'privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])';
+  v_antes  constant text := $a$ DEFAULT ARRAY['vaga'::text, 'chamada'::text, 'ocorrencia'::text, 'estabelecimento'::text]$a$;
+  v_def    text := pg_get_functiondef(v_funcao::regprocedure);
+begin
+  if (length(v_def) - length(replace(v_def, v_antes, ''))) <> length(v_antes) then
+    raise exception '%: o trecho esperado não está uma vez só', v_funcao;
+  end if;
+  execute 'drop function ' || v_funcao;
+  execute replace(v_def, v_antes, '');
+end $sem_fabrica$;
+
+-- Sem peças ditas: nos outros alvos valem as quatro de sempre; na conta, a de seis argumentos recusa.
+create function privado.operacao_marcar_ordem(p_alvo text, p_alvo_id uuid, p_referencia text, p_vale_ate date, p_operador uuid)
+returns uuid language sql security definer set search_path to '' as $$
+  select privado.operacao_marcar_ordem(p_alvo, p_alvo_id, p_referencia, p_vale_ate, p_operador,
+    case when p_alvo <> 'conta' then array['vaga', 'chamada', 'ocorrencia', 'estabelecimento'] end)
+$$;
+
+revoke all on function privado.operacao_marcar_ordem(text, uuid, text, date, uuid, text[]),
+  privado.operacao_marcar_ordem(text, uuid, text, date, uuid) from public, anon, authenticated, service_role;
 
 -- A tentativa sem nada a mostrar não tem protocolo, e esta leitura não tem chave.
 alter table privado.leitura_do_escondido alter column denuncia_id drop not null;
