@@ -252,7 +252,7 @@ select is((select pg_temp.tenta(format('select privado.operacao_encerrar_ordem(%
           'nao_encontrado ordem_id', 'F11: alguém da casa, chamando direto, recebe a resposta de ordem inexistente');
 rollback to savepoint da_casa;
 savepoint vencida;
-select privado.operacao_marcar_ordem('conta', pg_temp.id(12), 'oficio sintetico vencido', (privado.agora() at time zone 'America/Sao_Paulo')::date - 1, pg_temp.id(3)) \g /dev/null
+select privado.operacao_marcar_ordem('conta', pg_temp.id(12), 'oficio sintetico vencido', (privado.agora() at time zone 'America/Sao_Paulo')::date - 1, pg_temp.id(3), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) \g /dev/null
 select ok(not exists (select 1 from privado.operacao_listar_ordens(pg_temp.id(3)) l where l.referencia = 'oficio sintetico vencido'),
           'F9: a ordem vencida não está na lista');
 rollback to savepoint vencida;

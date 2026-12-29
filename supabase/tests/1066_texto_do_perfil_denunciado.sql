@@ -290,7 +290,7 @@ begin
 exception when sqlstate 'PGRST' then
   return concat_ws(' ', sqlerrm::jsonb ->> 'code', sqlerrm::jsonb ->> 'details');
 end $$;
-create temp table mo as select privado.operacao_marcar_ordem('conta', pg_temp.id(29), 'oficio sintetico 1066 conta', null, pg_temp.id(3)) as id;
+create temp table mo as select privado.operacao_marcar_ordem('conta', pg_temp.id(29), 'oficio sintetico 1066 conta', null, pg_temp.id(3), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as id;
 create function pg_temp.mo() returns uuid language sql as $$ select id from mo $$;
 create function pg_temp.na_guarda() returns int language sql as
   $$ select count(*)::int from privado.guarda_da_apuracao g where g.origem = 'perfil' and pg_temp.mo() = any (g.ordens) $$;
@@ -331,7 +331,7 @@ select privado.limpar_guarda_da_apuracao() \g /dev/null
 select is(pg_temp.na_guarda(), 0, 'M13: e sai quando a ordem termina');
 select is(pg_temp.recusa(format('select pg_temp.mao(%L)', pg_temp.mo())), 'nao_encontrado ordem_id', 'M14: com a ordem encerrada, a cópia à mão é recusada');
 create temp table vencida as
-  select privado.operacao_marcar_ordem('conta', pg_temp.id(28), 'oficio sintetico 1066 prazo', '2027-11-05', pg_temp.id(3)) as id;
+  select privado.operacao_marcar_ordem('conta', pg_temp.id(28), 'oficio sintetico 1066 prazo', '2027-11-05', pg_temp.id(3), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as id;
 select pg_temp.agora('2027-11-06 12:00:00');
 select is(pg_temp.recusa(format('select pg_temp.mao(%L)', (select id from vencida))), 'nao_encontrado ordem_id', 'M15: e com a ordem vencida também');
 

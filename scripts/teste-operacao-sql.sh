@@ -1182,7 +1182,8 @@ SQL
   # A cópia à mão do texto do perfil: mostra o tamanho, e só copia com CONFIRMO.
   antes_do_texto=$(psql_cmd -tAc "select coalesce(apresentacao, '') from public.profissional where usuario_id = '$ALVO_ID'")
   psql_cmd -c "update public.profissional set apresentacao = 'texto de hoje' where usuario_id = '$ALVO_ID'" >/dev/null
-  saida=$(moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico" 2>&1) || falhou "moderar.sh ordem-marcar conta" "$saida"
+  saida=$(moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico" perfil 2>&1) || falhou "moderar.sh ordem-marcar conta" "$saida"
+  recusa "ordem-marcar conta sem peças" "diga as peças" moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico"
   ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo = 'conta' and alvo_id = '$ALVO_ID' and encerrada_em is null")
   copiados() { psql_cmd -tAc "select count(*) from privado.copia_manual_do_perfil where ordem_id = '$ordem'"; }
   if saida=$(echo "O oficio pede o perfil de hoje" | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje 2>&1); then falhou "ordem-copiar-perfil sem CONFIRMO: saiu como sucesso" "$saida"; fi
@@ -1197,6 +1198,24 @@ SQL
     delete from privado.guarda_da_apuracao where '$ordem' = any (ordens); delete from privado.ordem_de_autoridade where id = '$ordem';
     update public.profissional set apresentacao = nullif('$antes_do_texto', '') where usuario_id = '$ALVO_ID'; commit" >/dev/null
   echo "  ✓ moderar.sh: copia o texto do perfil à mão só com CONFIRMO, sem mostrar o texto"
+
+  # Ordem sobre a conta: a leitura do que foi retirado, só num terminal, e a ordem judicial.
+  esc_r=$(uuid_gen)
+  psql_cmd -c "insert into privado.conteudo_escondido (id, conteudo, referencia, original, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
+    values ('$esc_r', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto retirado sintetico\"}', 'retirar', 'Motivo sintetico', now(), '$OPERADOR_ID', 'ofensa')" >/dev/null
+  saida=$(moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico" perfil 2>&1) || falhou "moderar.sh ordem-marcar conta perfil" "$saida"
+  ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo = 'conta' and alvo_id = '$ALVO_ID' and encerrada_em is null")
+  recusa "ordem-ler-retiradas fora de um terminal" "rode num terminal" moderar_local ordem-ler-retiradas "$ordem" "$OPERADOR_ID"
+  saida=$(no_terminal "ensaio_local,O oficio pede o texto retirado" ensaio_local ordem-ler-retiradas "$ordem" "$OPERADOR_ID") || falhou "moderar.sh ordem-ler-retiradas" "$saida"
+  grep -qF "texto retirado sintetico" <<<"$saida" && grep -qF "Esta lista pode não mostrar tudo." <<<"$saida" || falhou "moderar.sh ordem-ler-retiradas: resposta" "$saida"
+  recusa "ordem-judicial sem CONFIRMO" "só se há ordem de juiz" moderar_local ordem-judicial "$ordem" "$OPERADOR_ID"
+  [ "$(psql_cmd -tAc "select judicial from privado.ordem_de_autoridade where id = '$ordem'")" = f ] || falhou "ordem-judicial sem CONFIRMO: anotou" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-judicial "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-judicial" "$saida"
+  [ "$(psql_cmd -tAc "select judicial from privado.ordem_de_autoridade where id = '$ordem'")" = t ] || falhou "moderar.sh ordem-judicial: não anotou" "$saida"
+  psql_cmd -c "begin; set local session_replication_role = 'replica'; delete from privado.leitura_do_escondido where ordem_id = '$ordem';
+    delete from privado.guarda_da_apuracao where '$ordem' = any (ordens); delete from privado.ordem_de_autoridade where id = '$ordem';
+    delete from privado.conteudo_escondido where id = '$esc_r'; commit" >/dev/null
+  echo "  ✓ moderar.sh: lê o texto retirado só num terminal, e anota a ordem judicial"
 
   # O texto escondido por outra denúncia: só num terminal, e o resumo diz a data.
   oc_a=$(uuid_gen) oc_b=$(uuid_gen) esc_b=$(uuid_gen)

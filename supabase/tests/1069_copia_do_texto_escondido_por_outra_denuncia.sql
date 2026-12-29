@@ -151,7 +151,7 @@ insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values 
 select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b', 4)), 'nao_encontrado ordem_id', 'B7: com a denúncia da ordem, a leitura também é recusada');
 select is(pg_temp.recusa(format('select count(*)::text from privado.operacao_ler_guarda(%L, %L, %L)', pg_temp.ordem('a'), 'Oficio sintetico', pg_temp.id(4))),
           'sem_permissao operador_id', 'B8: quem disse que conhece uma das partes não lê a cópia da ordem');
-create temp table conta as select privado.operacao_marcar_ordem('conta', pg_temp.id(12), 'oficio sintetico 1069 conta', null, pg_temp.id(3)) as id;
+create temp table conta as select privado.operacao_marcar_ordem('conta', pg_temp.id(12), 'oficio sintetico 1069 conta', null, pg_temp.id(3), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as id;
 select is(pg_temp.recusa(format('select count(*)::text from privado.operacao_ler_guarda(%L, %L, %L)', (select id from conta), 'Oficio sintetico', pg_temp.id(4))),
           'sem_permissao operador_id', 'B9: nem a da ordem sobre a conta');
 rollback to savepoint antes;
@@ -226,7 +226,7 @@ select is((pg_temp.outra('e') -> 0 ->> 'vence_em')::timestamptz, privado.agora()
 rollback to savepoint reanalise;
 
 -- ── A hipótese de cada ordem ─────────────────────────────────────────────────
-create temp table h as select privado.operacao_marcar_ordem('conta', pg_temp.id(17), 'oficio sintetico 1069 hipotese', null, pg_temp.id(3)) as id;
+create temp table h as select privado.operacao_marcar_ordem('conta', pg_temp.id(17), 'oficio sintetico 1069 hipotese', null, pg_temp.id(3), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as id;
 create function pg_temp.perfil(ordem uuid, hipotese text) returns text language sql as $$
   select format('select privado.operacao_copiar_perfil_na_ordem(%L, %L, %L, null, %L)', ordem, 'O oficio cita este trecho', pg_temp.id(3), hipotese) $$;
 select is(pg_temp.recusa(pg_temp.perfil((select id from h), 'perfil_de_hoje')), 'ok', 'H1: a ordem sobre a conta aceita o perfil de hoje');
