@@ -10,10 +10,11 @@
 set local lock_timeout = '5s';
 
 alter table privado.conteudo_escondido add column copia_sob_ordem jsonb;
-alter table privado.aviso_da_reanalise_desfeita add column devolvido boolean not null default false;
-alter table privado.contestacao_da_retirada add column chegou_em timestamptz;
-alter table privado.contestacao_da_vaga_escondida add column chegou_em timestamptz;
-alter table privado.contestacao_do_texto_escondido add column chegou_em timestamptz;
+-- Vazio: nada voltou, ou é a reanálise desfeita.
+alter table privado.aviso_da_reanalise_desfeita add column devolvido text constraint aviso_desfeito_devolvido check (devolvido in ('tudo', 'parte'));
+alter table privado.contestacao_da_retirada add column if not exists chegou_em timestamptz;
+alter table privado.contestacao_da_vaga_escondida add column if not exists chegou_em timestamptz;
+alter table privado.contestacao_do_texto_escondido add column if not exists chegou_em timestamptz;
 
 alter table privado.equipe_registro drop constraint equipe_registro_acao;
 alter table privado.equipe_registro add constraint equipe_registro_acao
@@ -55,7 +56,7 @@ begin
     if v_email is null then
       return null;
     end if;
-    return jsonb_build_object('modelo', case when v_a.devolvido then 'devolvida_publicou' else 'desfeita_publicou' end,
+    return jsonb_build_object('modelo', case v_a.devolvido when 'tudo' then 'devolvida_publicou' when 'parte' then 'devolvida_parte_publicou' else 'desfeita_publicou' end,
       'para', v_email, 'conteudo', v_e.conteudo, 'motivo', v_e.decisao_motivo,
       'outro_bloqueio', v_a.outro_bloqueio,
       'turnos_cancelados', coalesce(v_e.turnos_cancelados, 0) > 0,
@@ -72,14 +73,14 @@ begin
   if v_email is null then
     return null;
   end if;
-  return jsonb_build_object('modelo', case when v_a.devolvido then 'devolvida_denunciou' else 'desfeita_denunciou' end,
+  return jsonb_build_object('modelo', case v_a.devolvido when 'tudo' then 'devolvida_denunciou' when 'parte' then 'devolvida_parte_denunciou' else 'desfeita_denunciou' end,
     'para', v_email, 'protocolo', v_a.ocorrencia_id, 'motivo', v_e.decisao_motivo,
     'outro_bloqueio', v_a.outro_bloqueio,
     'violencia_mulher', privado.motivo_do_caso(v_a.ocorrencia_id) = 'violencia_mulher');
 end $$;
 
 -- A quem publicou, e a quem denunciou e já tinha ouvido que houve violação. Sobre nome, o protocolo está no registro.
-create function privado.avisar_devolucao(p_escondido uuid, p_protocolo uuid, p_desde timestamptz, p_devolvido boolean, p_outro_bloqueio boolean)
+create function privado.avisar_devolucao(p_escondido uuid, p_protocolo uuid, p_desde timestamptz, p_devolvido text, p_outro_bloqueio boolean)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_e     privado.conteudo_escondido%rowtype;
@@ -113,7 +114,84 @@ begin
   return v_r;
 end $$;
 
--- ── 2. A devolução ───────────────────────────────────────────────────────────
+-- ── 2. O que voltou, pedaço por pedaço ───────────────────────────────────────
+
+-- Os pedaços originais do registro, lidos antes da devolução. O que já tinha sido apagado conta como pedaço que não volta.
+create function privado.pecas_do_registro(p_escondido uuid)
+returns jsonb language sql stable security definer set search_path to '' as $$
+  with e as (select * from privado.conteudo_escondido c where c.id = p_escondido),
+  pecas (de, id, funcao, campo, valor) as (
+    select 'perfil', e.referencia, null::text, k.campo, k.valor
+      from e cross join lateral (values ('apresentacao', e.original ->> 'apresentacao'), ('onde_trabalhei', e.original ->> 'onde_trabalhei'),
+                                        ('cursos', e.original ->> 'cursos')) k (campo, valor)
+     where e.conteudo = 'texto_perfil'
+    union all
+    select 'servico', e.referencia, s.key, k.campo, s.value ->> k.campo
+      from e cross join lateral jsonb_each(coalesce(e.original -> 'servicos', '{}')) s cross join (values ('descricao_pacote'), ('inclui')) k (campo)
+     where e.conteudo = 'texto_perfil'
+    union all
+    select 'vaga', x.id, null, k.campo, k.valor
+      from e
+     cross join lateral (select e.referencia as id where e.original ? 'texto' union select unnest(privado.vagas_listadas(e.original))) x
+      left join privado.texto_da_vaga_ocultado t on t.vaga_id = x.id
+      left join privado.endereco_da_vaga_ocultado a on a.vaga_id = x.id
+     cross join lateral (values ('responsavel_local', t.responsavel_local), ('traje', t.traje), ('observacoes', t.observacoes),
+                                ('local', coalesce(t.local, a.local))) k (campo, valor)
+     where e.conteudo = 'texto_vaga'
+    union all
+    select 'evento', (y ->> 'id')::uuid, null, k.campo, k.valor
+      from e
+     cross join lateral jsonb_array_elements(coalesce(e.original -> 'eventos',
+             case when e.original ? 'evento_nome' then jsonb_build_array(jsonb_build_object('id', e.original -> 'evento_id', 'nome', e.original -> 'evento_nome')) end,
+             '[]')) y
+     cross join lateral (values ('nome', y ->> 'nome'), ('local', y ->> 'local')) k (campo, valor)
+     where e.conteudo = 'texto_vaga'
+    union all select 'recado', e.referencia, null, 'recado', e.original ->> 'recado' from e where e.conteudo = 'recado_chamada'
+    union all select 'motivo', e.referencia, null, 'motivo', e.original ->> 'motivo' from e where e.conteudo = 'motivo_cancelamento'
+    union all select 'foto', e.referencia, null, 'foto', 'aprovada' from e where e.conteudo = 'foto_perfil'
+    union all select 'nome', e.referencia, null, 'nome', e.original ->> 'nome' from e where e.conteudo = 'nome'
+    union all select 'apagado', e.referencia, null, 'apagado', 'apagado' from e
+              where cardinality(e.apagado) > 0 or e.apagado_em is not null or e.endereco_apagado_em is not null
+  )
+  select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(p))), '[]') from pecas p
+   where p.valor is not null and p.valor not in ('Texto não disponível', '[removido por exclusão de conta]', '[removido pela moderação]',
+                                                 'Expurgado (LGPD)', 'Nome do evento não disponível')
+$$;
+
+-- O pedaço está à vista de quem usa o app: o texto é o original, a conta está ativa e, na vaga, ela ainda é oferecida.
+create function privado.peca_no_ar(p jsonb)
+returns boolean language sql stable security definer set search_path to '' as $$
+  with vaga_a_vista as (
+    select v.* from public.vaga v join public.usuario u on u.id = v.publicado_por and u.estado = 'ativa'
+     where v.estado in ('publicada', 'preenchida') and v.fim_em > privado.agora() and not privado.vaga_oculta(v.id)
+  ), dono as (
+    select f.* from public.profissional f join public.usuario u on u.id = f.usuario_id and u.estado = 'ativa' where f.id = (p ->> 'id')::uuid
+  )
+  select coalesce(case p ->> 'de'
+    when 'perfil' then exists (select 1 from dono f
+                                where case p ->> 'campo' when 'apresentacao' then f.apresentacao when 'onde_trabalhei' then f.onde_trabalhei
+                                                         else to_jsonb(f.cursos)::text end = p ->> 'valor')
+    when 'servico' then exists (select 1 from dono f join public.profissional_servico s on s.profissional_id = f.id
+                                 where s.funcao_id::text = p ->> 'funcao'
+                                   and case p ->> 'campo' when 'inclui' then s.inclui else s.descricao_pacote end = p ->> 'valor')
+    when 'vaga' then exists (select 1 from vaga_a_vista v
+                              where v.id = (p ->> 'id')::uuid
+                                and case p ->> 'campo' when 'responsavel_local' then v.responsavel_local when 'traje' then v.traje
+                                                       when 'observacoes' then v.observacoes else v.local end = p ->> 'valor')
+    when 'evento' then exists (select 1 from public.evento e
+                                where e.id = (p ->> 'id')::uuid and case p ->> 'campo' when 'nome' then e.nome else e.local end = p ->> 'valor'
+                                  and exists (select 1 from vaga_a_vista v where v.id = any (e.vagas)))
+    when 'recado' then exists (select 1 from public.chamada c join public.usuario u on u.id = c.criada_por and u.estado = 'ativa'
+                                where c.id = (p ->> 'id')::uuid and c.recado = p ->> 'valor')
+    when 'motivo' then exists (select 1 from public.ocorrencia o where o.id = (p ->> 'id')::uuid and o.motivo = p ->> 'valor')
+    when 'foto' then exists (select 1 from privado.midia m join public.usuario u on u.id = m.dono_usuario_id and u.estado = 'ativa'
+                              where m.id = (p ->> 'id')::uuid and m.estado = 'aprovada')
+    when 'nome' then exists (select 1 from public.usuario u where u.id = (p ->> 'id')::uuid and u.estado = 'ativa' and u.nome = p ->> 'valor')
+                     or exists (select 1 from public.estabelecimento c where c.id = (p ->> 'id')::uuid and c.nome = p ->> 'valor')
+  end, false)
+$$;
+
+-- ── 3. A devolução ───────────────────────────────────────────────────────────
 
 create function privado.devolver_retirado(p_ocorrencia uuid, p_motivo text, p_operador uuid, p_justificativa text)
 returns jsonb language plpgsql security definer set search_path to '' as $$
@@ -126,9 +204,8 @@ declare
   v_mesma   boolean;
   v_tem     boolean;
   v_ordem   boolean;
-  v_voltou  boolean;
-  v_inteiro boolean;
-  v_nome    jsonb;
+  v_pecas   jsonb;
+  v_voltou  text;
   v_codigos text[];
   v_exato   text;
   v_marca   bit(64);
@@ -200,8 +277,9 @@ begin
   end if;
 
   v_antes := v_e;
-  v_ordem := v_tem and privado.ordem_sobre_o_registro(v_e.id);
-  if v_ordem then
+  v_pecas := privado.pecas_do_registro(v_e.id);
+  v_ordem := false;
+  if v_tem then
     update privado.conteudo_escondido c
        set copia_sob_ordem = jsonb_strip_nulls(jsonb_build_object('original', c.original, 'copiada_em', v_agora,
              'vagas', (select jsonb_agg(to_jsonb(t)) from privado.texto_da_vaga_ocultado t
@@ -209,6 +287,11 @@ begin
              'enderecos', (select jsonb_agg(to_jsonb(a)) from privado.endereco_da_vaga_ocultado a
                             where c.conteudo = 'texto_vaga' and a.vaga_id in (select privado.vagas_do_registro(c.id)))))
      where c.id = v_e.id;
+    -- Só fica se alguma ordem pede o registro ou o que a cópia guarda.
+    v_ordem := privado.ordem_sobre_a_copia(v_e.id);
+    if not v_ordem then
+      update privado.conteudo_escondido c set copia_sob_ordem = null where c.id = v_e.id;
+    end if;
   end if;
   v_codigos := array(select t.codigo from privado.codigo_de_texto t where t.escondido_id = v_e.id);
   select c.exato, c.marca into v_exato, v_marca
@@ -229,7 +312,7 @@ begin
    where c.id = v_e.id;
 
   if v_e.conteudo = 'nome' and v_tem and v_antes.original ? 'nome' then
-    v_nome := privado.operacao_trocar_nome((v_antes.original ->> 'ocorrencia_id')::uuid, p_operador, 'devolver', v_motivo);
+    perform privado.operacao_trocar_nome((v_antes.original ->> 'ocorrencia_id')::uuid, p_operador, 'devolver', v_motivo);
   else
     update privado.conteudo_escondido c
        set decisao = 'manter', regra_aplicada = null, decisao_motivo = v_motivo, decidido_em = v_agora, decidido_por = p_operador,
@@ -241,15 +324,13 @@ begin
   end if;
   perform set_config('frila.troca_de_classificacao', '', true);
 
-  -- Confere que voltou: só o que voltou inteiro é avisado como devolvido.
+  -- Confere que voltou: "tudo" só sem nenhum pedaço de fora, "parte" só com algum pedaço original à vista.
+  select case when v_tem and count(*) > 0 and count(*) = count(*) filter (where privado.peca_no_ar(x)) then 'tudo'
+              when v_tem and count(*) filter (where privado.peca_no_ar(x)) > 0 then 'parte' else 'nada' end
+    into v_voltou from jsonb_array_elements(v_pecas) x;
   select e.* into v_e from privado.conteudo_escondido e where e.id = v_e.id;
-  if v_e.conteudo = 'nome' then
-    v_voltou := coalesce((v_nome ->> 'nome_mudou')::boolean, false);
-    v_inteiro := v_voltou;
-  else
-    v_voltou := v_tem and coalesce(privado.conteudo_no_ar(v_antes), false);
-    v_inteiro := v_voltou and v_e.nao_voltou is null;
-    update privado.conteudo_escondido c set voltou = v_voltou where c.id = v_e.id;
+  if v_e.conteudo <> 'nome' then
+    update privado.conteudo_escondido c set voltou = v_voltou <> 'nada' where c.id = v_e.id;
   end if;
 
   -- A contestação só se fecha depois da volta.
@@ -261,14 +342,14 @@ begin
     or v_exato is not null and privado.codigo_que_casa(array[v_exato], v_marca) is not null
     or exists (select 1 from privado.conteudo_escondido x where x.conteudo = v_e.conteudo and x.referencia = v_e.referencia
                   and x.id <> v_e.id and x.devolvido_em is null and x.decisao is distinct from 'manter');
-  v_emails := privado.avisar_devolucao(v_e.id, p_ocorrencia, v_antes.decidido_em, v_inteiro, v_barrado);
+  v_emails := privado.avisar_devolucao(v_e.id, p_ocorrencia, v_antes.decidido_em, nullif(v_voltou, 'nada'), v_barrado);
 
   return jsonb_build_object(
     'ocorrencia_id', p_ocorrencia, 'escondido_id', v_e.id, 'conteudo', v_e.conteudo, 'decisao', 'manter',
     'antes', jsonb_build_object('decisao', 'retirar', 'regra', v_antes.regra_aplicada, 'motivo', v_antes.decisao_motivo,
                                 'decidido_em', v_antes.decidido_em),
     'original_guardado', v_tem,
-    'voltou', case when v_inteiro then 'tudo' when v_voltou then 'parte' else 'nada' end,
+    'voltou', v_voltou,
     'turnos_cancelados', coalesce(v_antes.turnos_cancelados, 0),
     'copia_guardada_por_ordem', v_ordem,
     -- Sobre nome não há peça publicada: vale a conta do nome, ou quem administra a casa.
@@ -310,13 +391,36 @@ begin
   return (v_r - 'emails') || jsonb_build_object('confirmada', true);
 end $$;
 
--- ── 3. O prazo da contestação ────────────────────────────────────────────────
+-- ── 4. O prazo da contestação ────────────────────────────────────────────────
 
--- 24 horas em imagem íntima e violência contra a mulher; no resto, até o fim do 5º dia útil.
-create function privado.prazo_da_contestacao(p_protocolo uuid, p_chegou timestamptz)
+-- As denúncias da contestação: a do protocolo, as do mesmo conteúdo e, na vaga escondida, as que apontam para ela.
+create function privado.denuncias_da_contestacao(p_protocolo uuid, p_escondido uuid, p_vaga uuid)
+returns setof uuid language sql stable security definer set search_path to '' as $$
+  select o.id from public.ocorrencia o where o.id = p_protocolo and o.tipo = 'denuncia'
+  union
+  select x.id from privado.denuncias_do_mesmo_conteudo(p_escondido) x (id)
+  union
+  select o.id from public.ocorrencia o
+   where p_vaga is not null and o.tipo = 'denuncia'
+     and exists (select 1 from privado.vagas_da_denuncia(o.id) y (id) where y.id = p_vaga)
+$$;
+
+-- 24 horas se alguma delas é de imagem íntima ou violência contra a mulher; no resto, até o fim do 5º dia útil.
+create function privado.prazo_da_contestacao(p_denuncias uuid[], p_chegou timestamptz)
 returns timestamptz language sql stable security definer set search_path to '' as $$
-  select case when privado.motivo_do_caso(p_protocolo) in ('conteudo_intimo', 'violencia_mulher') then privado.prazo_de_moderacao(p_chegou)
+  select case when exists (select 1 from unnest(p_denuncias) x (id) where privado.motivo_do_caso(x.id) in ('conteudo_intimo', 'violencia_mulher'))
+              then privado.prazo_de_moderacao(p_chegou)
               else (privado.prazo_de_resposta(p_chegou) + 1)::timestamp at time zone 'America/Sao_Paulo' end
+$$;
+
+-- Quem tem relação com qualquer das denúncias, com quem publicou ou com a vaga.
+create function privado.impedido_na_contestacao(p_protocolo uuid, p_escondido uuid, p_vaga uuid, p_usuario uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.denuncias_da_contestacao(p_protocolo, p_escondido, p_vaga) x (id)
+                  where privado.equipe_impedida(x.id, p_usuario))
+      or p_escondido is not null and privado.e_de_quem_publicou(p_escondido, p_usuario)
+      or p_vaga is not null and (privado.relacao_com_a_vaga(p_vaga, p_usuario)
+           or exists (select 1 from public.vaga v where v.id = p_vaga and v.publicado_por = p_usuario))
 $$;
 
 create function privado.contestacoes_abertas()
@@ -338,20 +442,18 @@ language sql stable security definer set search_path to '' as $$
    where c.respondida_em is null
 $$;
 
--- As abertas, com o prazo, sem as de caso com que o operador tem relação.
+-- As abertas, com o prazo, sem as de caso com que o operador tem relação. Só a equipe lista.
 create function privado.operacao_listar_contestacoes(operador_id uuid)
 returns table (protocolo uuid, conteudo text, chegou_em timestamptz, vence_em timestamptz, atrasada boolean)
 language plpgsql security definer set search_path to '' as $$
 begin
   perform privado.operacao_exigir_operador(operacao_listar_contestacoes.operador_id, null);
   return query
-    select x.protocolo, x.conteudo, x.chegou_em, privado.prazo_da_contestacao(x.protocolo, x.chegou_em),
-           privado.prazo_da_contestacao(x.protocolo, x.chegou_em) <= privado.agora()
+    select x.protocolo, x.conteudo, x.chegou_em, p.vence, p.vence <= privado.agora()
       from privado.contestacoes_abertas() x
-     where not privado.equipe_impedida(x.protocolo, operacao_listar_contestacoes.operador_id)
-       and (x.escondido_id is null or not privado.e_de_quem_publicou(x.escondido_id, operacao_listar_contestacoes.operador_id))
-       and (x.vaga_id is null or not privado.relacao_com_a_vaga(x.vaga_id, operacao_listar_contestacoes.operador_id)
-              and not exists (select 1 from public.vaga v where v.id = x.vaga_id and v.publicado_por = operacao_listar_contestacoes.operador_id))
+     cross join lateral (select privado.prazo_da_contestacao(
+             array(select privado.denuncias_da_contestacao(x.protocolo, x.escondido_id, x.vaga_id)), x.chegou_em) as vence) p
+     where not privado.impedido_na_contestacao(x.protocolo, x.escondido_id, x.vaga_id, operacao_listar_contestacoes.operador_id)
      order by 4, 1;
 end $$;
 
@@ -361,17 +463,18 @@ returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_id     uuid := operacao_registrar_chegada_da_contestacao.ocorrencia_id;
   v_chegou timestamptz := operacao_registrar_chegada_da_contestacao.chegou_em;
+  v_op     uuid := operacao_registrar_chegada_da_contestacao.operador_id;
   v_vaga   uuid;
   v_e      uuid;
   v_total  integer;
   v_linhas integer;
 begin
-  perform privado.exigir_equipe_sem_relacao(operacao_registrar_chegada_da_contestacao.operador_id, v_id);
+  perform privado.operacao_exigir_operador(v_op, null);
   select x.escondido_id, x.vaga_id into v_e, v_vaga from privado.contestacoes_abertas() x where x.protocolo = v_id limit 1;
   if not found then
     perform public.erro(409, 'sem_contestacao_aberta');
   end if;
-  if v_vaga is not null and privado.relacao_com_a_vaga(v_vaga, operacao_registrar_chegada_da_contestacao.operador_id) then
+  if privado.impedido_na_contestacao(v_id, v_e, v_vaga, v_op) then
     perform public.erro(403, 'sem_permissao', 'operador_id');
   end if;
   if v_chegou is null or v_chegou > privado.agora() then
@@ -390,10 +493,11 @@ begin
   if v_total + v_linhas = 0 then
     perform public.erro(422, 'campo_invalido', 'chegou_em');
   end if;
-  return jsonb_build_object('ocorrencia_id', v_id, 'chegou_em', v_chegou, 'vence_em', privado.prazo_da_contestacao(v_id, v_chegou));
+  return jsonb_build_object('ocorrencia_id', v_id, 'chegou_em', v_chegou,
+           'vence_em', privado.prazo_da_contestacao(array(select privado.denuncias_da_contestacao(v_id, v_e, v_vaga)), v_chegou));
 end $$;
 
--- ── 4. Quem tem relação ──────────────────────────────────────────────────────
+-- ── 5. Quem tem relação ──────────────────────────────────────────────────────
 
 create function privado.relacao_com_a_vaga(p_vaga uuid, p_usuario uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
@@ -416,6 +520,9 @@ returns boolean language sql stable security definer set search_path to '' as $$
                                from jsonb_array_elements(coalesce(e.copia_sob_ordem -> 'vagas', '[]')
                                                          || coalesce(e.copia_sob_ordem -> 'enderecos', '[]')) x))) v (id)
             where cardinality(privado.ordens_que_prendem('vaga', v.id)) > 0)
+      or e.conteudo = 'texto_vaga' and exists (
+           select 1 from jsonb_array_elements(coalesce(e.copia_sob_ordem -> 'original' -> 'eventos', '[]')) y
+            where cardinality(privado.ordens_que_prendem('evento', (y ->> 'id')::uuid)) > 0)
     from privado.conteudo_escondido e where e.id = p_escondido
 $$;
 
@@ -483,8 +590,9 @@ begin
   end loop;
 end $ajustes$;
 
-revoke all on function privado.avisar_devolucao(uuid, uuid, timestamptz, boolean, boolean), privado.devolver_retirado(uuid, text, uuid, text),
-  privado.operacao_devolver_conteudo(uuid, text, uuid, text, text), privado.prazo_da_contestacao(uuid, timestamptz), privado.contestacoes_abertas(),
+revoke all on function privado.avisar_devolucao(uuid, uuid, timestamptz, text, boolean), privado.devolver_retirado(uuid, text, uuid, text),
+  privado.operacao_devolver_conteudo(uuid, text, uuid, text, text), privado.prazo_da_contestacao(uuid[], timestamptz), privado.contestacoes_abertas(),
   privado.operacao_listar_contestacoes(uuid), privado.operacao_registrar_chegada_da_contestacao(uuid, timestamptz, uuid),
-  privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid)
+  privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid), privado.pecas_do_registro(uuid), privado.peca_no_ar(jsonb),
+  privado.denuncias_da_contestacao(uuid, uuid, uuid), privado.impedido_na_contestacao(uuid, uuid, uuid, uuid)
   from public, anon, authenticated;

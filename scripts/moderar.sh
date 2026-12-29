@@ -1209,13 +1209,24 @@ set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_devolver_conteudo(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), nullif(:'justificativa', '')));
 SQL
     }
-    previa=$(devolver "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "")
+    # Conteúdo que não volta por aqui tem uma resposta só, seja qual for a causa (Jurídico).
+    erro=$(mktemp)
+    recusa_da_devolucao() {
+      if grep -qE '"code" : "(caso_separado|conteudo_validado)"' "$erro"; then
+        echo "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje." >&2
+      else
+        recusa_do_banco "$(cat "$erro")"
+      fi
+      rm -f "$erro"
+      exit 1
+    }
+    previa=$(devolver "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "" 2>"$erro") || recusa_da_devolucao
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     printf '%s\n\n' "$previa"
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
-    ! grep -q '"voltou": "parte"' <<<"$previa" || printf '\nSÓ PARTE VOLTA: o resto já foi trocado ou apagado. Os e-mails não dizem que voltou.\n'
-    ! grep -q '"voltou": "nada"' <<<"$previa" || printf '\nNADA VOLTA: o conteúdo já foi trocado ou apagado. Os e-mails não dizem que voltou.\n'
+    ! grep -q '"voltou": "parte"' <<<"$previa" || printf '\nSÓ PARTE VOLTA A APARECER. Os e-mails dizem que foi uma parte.\n'
+    ! grep -q '"voltou": "nada"' <<<"$previa" || printf '\nNADA VOLTA A APARECER. Os e-mails não dizem que voltou.\n'
     ! grep -q '"motivo_cita_contestacao": true' <<<"$previa" || printf '\nATENÇÃO: o motivo parece citar contestação ou reanálise. O motivo vai aos dois lados: não cite.\n'
     ! grep -q '"copia_guardada_por_ordem": true' <<<"$previa" || printf '\nHÁ ORDEM DE AUTORIDADE sobre este registro: antes de devolver, uma cópia do original é guardada.\n'
     if grep -q '"conta_suspensa": true' <<<"$previa"; then
@@ -1232,7 +1243,8 @@ SQL
     printf '\nNada mudou ainda. Para devolver e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    resultado=$(devolver "$2" "$3" "${*:4}" "$codigo" "$justificativa")
+    resultado=$(devolver "$2" "$3" "${*:4}" "$codigo" "$justificativa" 2>"$erro") || recusa_da_devolucao
+    rm -f "$erro"
     conferir_gravacao "$resultado"
     ;;
 

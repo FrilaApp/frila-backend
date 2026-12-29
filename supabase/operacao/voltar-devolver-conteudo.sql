@@ -5,13 +5,16 @@
 
 set local lock_timeout = '5s';
 
+-- A trava que a devolução não divide vem antes das conferências e vale até o fim: uma devolução em curso termina primeiro, e
+-- nenhuma começa enquanto a volta roda.
+lock table privado.ordem_de_autoridade in exclusive mode;
+
 do $confere$
 begin
-  lock table privado.ordem_de_autoridade in share mode;
   if exists (select 1 from privado.conteudo_escondido c where c.copia_sob_ordem is not null) then
     raise exception 'há cópia guardada por ordem de autoridade: a volta a apagaria';
   end if;
-  if exists (select 1 from privado.aviso_da_reanalise_desfeita a where a.devolvido and a.enviado_em is null) then
+  if exists (select 1 from privado.aviso_da_reanalise_desfeita a where a.devolvido is not null and a.enviado_em is null) then
     raise exception 'há aviso de devolução por enviar: espere a fila';
   end if;
 end $confere$;
@@ -107,13 +110,13 @@ begin
 end $$;
 
 drop function privado.operacao_devolver_conteudo(uuid, text, uuid, text, text), privado.devolver_retirado(uuid, text, uuid, text),
-  privado.avisar_devolucao(uuid, uuid, timestamptz, boolean, boolean), privado.operacao_listar_contestacoes(uuid),
+  privado.avisar_devolucao(uuid, uuid, timestamptz, text, boolean), privado.operacao_listar_contestacoes(uuid),
   privado.operacao_registrar_chegada_da_contestacao(uuid, timestamptz, uuid), privado.contestacoes_abertas(),
-  privado.prazo_da_contestacao(uuid, timestamptz), privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid);
+  privado.prazo_da_contestacao(uuid[], timestamptz), privado.impedido_na_contestacao(uuid, uuid, uuid, uuid),
+  privado.denuncias_da_contestacao(uuid, uuid, uuid), privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid),
+  privado.pecas_do_registro(uuid), privado.peca_no_ar(jsonb);
 
 alter table privado.conteudo_escondido drop column copia_sob_ordem;
 alter table privado.aviso_da_reanalise_desfeita drop column devolvido;
-alter table privado.contestacao_da_retirada drop column chegou_em;
-alter table privado.contestacao_da_vaga_escondida drop column chegou_em;
-alter table privado.contestacao_do_texto_escondido drop column chegou_em;
+-- A coluna `chegou_em` das contestações fica: a chegada já corrigida não se perde, e a migração a reaproveita.
 -- A lista de ações da equipe fica com a nova: o registro do que já foi devolvido não se apaga.
