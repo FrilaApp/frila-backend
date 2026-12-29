@@ -82,6 +82,8 @@
 #   ./scripts/moderar.sh <banco> ordem-marcar   <conta|casa|vaga|chamada|denuncia> <id ou protocolo> <operador> <AAAA-MM-DD|sem-data> "<ofício ou processo>" [peça,peça…]
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>
+#   ./scripts/moderar.sh <banco> confirmar-aviso <protocolo> <operador> <motivo…>   (pede CONFIRMO)
 #
 # <banco> é `local` (o Supabase deste computador, `supabase start`) ou o nome de um serviço do psql que liga ao servidor
 # (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
@@ -204,9 +206,9 @@ denuncias_abertas() {
   [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
 }
 
-SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens avisos-sem-confirmacao '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar confirmar-aviso '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -620,6 +622,15 @@ select p.ocorrencia_id          as protocolo,
   left join public.estabelecimento e on e.id = o.estabelecimento_id
   left join public.usuario u on u.id = o.usuario_id
  order by h.inicio nulls last, p.criada_em;
+SQL
+    VAZIA="nenhum aviso de apagamento sem confirmação" lista <<'SQL'
+\pset border 2
+\pset title 'Avisos de apagamento sem confirmação há mais de um dia (moderar.sh avisos-sem-confirmacao <operador>)'
+select a.protocolo, to_char(min(a.pedido_desde) at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as pedido_desde,
+       to_char(min(a.vence_em) at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as vence_em
+  from privado.avisos_sem_confirmacao() a
+ group by a.protocolo having min(a.pedido_desde) <= privado.agora() - interval '24 hours'
+ order by 3, 1;
 SQL
     ;;
 
@@ -1331,6 +1342,29 @@ SQL
     rodar -v ordem="$ordem" -v operador="$operador" <<'SQL'
 select privado.operacao_encerrar_ordem(:'ordem'::uuid, :'operador'::uuid) as ok \gset
 select '=> Ordem encerrada.';
+SQL
+    ;;
+
+  avisos-sem-confirmacao)
+    VAZIA="nenhum aviso esperando confirmação" lista -v operador="${2:?operador}" <<'SQL'
+\pset border 2
+\pset title 'Avisos de apagamento sem confirmação'
+select protocolo, to_char(pedido_desde at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as pedido_desde,
+       to_char(vence_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as vence_em,
+       to_char(confirmar_a_partir_de at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as confirmar_a_partir_de
+  from privado.operacao_listar_avisos_sem_confirmacao(:'operador'::uuid);
+SQL
+    ;;
+
+  confirmar-aviso)
+    protocolo="${2:?protocolo}" operador="${3:?operador}" motivo="${*:4}"
+    [ -n "$motivo" ] || { echo "Diga o motivo." >&2; exit 2; }
+    printf 'Confirmar vale como o envio do aviso: passado o prazo, o conteúdo se apaga, sem volta.\nNada mudou ainda. Para confirmar, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    rodar -v protocolo="$protocolo" -v operador="$operador" -v motivo="$motivo" <<'SQL'
+select privado.operacao_confirmar_aviso_a_mao(:'protocolo', :'motivo', :'operador'::uuid) ->> 'protocolo' as feito \gset
+select '=> Aviso ' || :'feito' || ' confirmado à mão.';
 SQL
     ;;
 

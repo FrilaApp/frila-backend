@@ -864,6 +864,14 @@ antiga não manda o e-mail junto.
 
 ---
 
+### 5.10. Aviso de apagamento sem confirmação
+
+O conteúdo só se apaga depois de o aviso à equipe ter o envio confirmado. Quando a confirmação não vem, o Slack avisa (`aviso de apagamento sem confirmação`, com o prazo e o começo do protocolo) e o caso aparece no `pendentes`. Nada se apaga sozinho.
+
+1. Veja por que o e-mail não saiu (função `enviar-email`, caixa da equipe) e conserte: o pedido se repete e a confirmação vem sozinha.
+2. `./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>` mostra o protocolo e as datas, sem o texto e sem o autor. Quem tem relação com o caso não o vê.
+3. A partir da data indicada na lista, se o envio não tiver como ser consertado, uma pessoa sem relação com o caso confere e confirma: `./scripts/moderar.sh <banco> confirmar-aviso <protocolo> <operador> <motivo…>`. Vale como o envio confirmado, fica registrado, e o apagamento segue o prazo de sempre depois disso, sem volta.
+
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
 O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art. 6º, III; art. 18; RN15, RF25, D9, SU-RN11):

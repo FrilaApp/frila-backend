@@ -5,6 +5,9 @@
 // pedido: este caminho não serve para mandar outro recado. A resposta diz só "enviado", "falhou" (com um código curto) ou
 // "bloqueado": nunca o corpo do Slack nem a chave. Não repete sozinha.
 //
+// O pedido com "tipo": "aviso_sem_confirmacao" não é caso urgente: vai sem menção, só com o prazo em que o conteúdo vence e
+// o protocolo curto de cada um.
+//
 // Com {"conferir": true} não posta nada: pergunta ao Slack se a chave vale e, se valer, registra no banco. É o que a denúncia
 // urgente exige antes de ligar.
 //
@@ -20,6 +23,7 @@ export interface Configuracao {
 }
 
 export interface Pedido {
+  tipo?: typeof AVISO_SEM_CONFIRMACAO;
   quantos: number;
   casos: { prazo: string | null; protocolo: string }[];
 }
@@ -41,6 +45,7 @@ const PRAZO = /^\d{2}\/\d{2} \d{2}:\d{2}$/;
 const PROTOCOLO = /^[0-9a-f]{8}$/;
 const MAXIMO = 15;
 const LINHA_DE_TESTE = "TESTE, pode ignorar";
+const AVISO_SEM_CONFIRMACAO = "aviso_sem_confirmacao";
 
 function variavel(nome: string, injetada?: string): string {
   return (injetada ?? Deno.env.get(nome) ?? "").trim();
@@ -53,8 +58,10 @@ function soChaves(o: unknown, chaves: string[]): o is Record<string, unknown> {
 
 /** O pedido com exatamente estes campos; qualquer outro, ou fora do formato, é recusado. */
 export function lerPedido(corpo: unknown): Pedido | null {
-  if (!soChaves(corpo, ["quantos", "casos"])) return null;
-  const { quantos, casos } = corpo;
+  const comTipo = soChaves(corpo, ["tipo", "quantos", "casos"]);
+  if (!comTipo && !soChaves(corpo, ["quantos", "casos"])) return null;
+  const { quantos, casos, tipo } = corpo as Record<string, unknown>;
+  if (comTipo && tipo !== AVISO_SEM_CONFIRMACAO) return null;
   if (!Number.isInteger(quantos) || (quantos as number) < 1 || (quantos as number) > 100000) {
     return null;
   }
@@ -65,21 +72,30 @@ export function lerPedido(corpo: unknown): Pedido | null {
     if (c.prazo !== null && !(typeof c.prazo === "string" && PRAZO.test(c.prazo))) return null;
     if (!(typeof c.protocolo === "string" && PROTOCOLO.test(c.protocolo))) return null;
   }
-  return { quantos: quantos as number, casos: casos as Pedido["casos"] };
+  const pedido = { quantos: quantos as number, casos: casos as Pedido["casos"] };
+  return comTipo ? { tipo: AVISO_SEM_CONFIRMACAO, ...pedido } : pedido;
 }
 
 /** Uma linha igual para todo caso: o tipo só aparece ao abrir o caso. */
 export function montarTexto(pedido: Pedido, membros: string[], deTeste = false): string {
+  const sobra = pedido.quantos - pedido.casos.length;
+  if (pedido.tipo === AVISO_SEM_CONFIRMACAO) {
+    return [
+      ...(deTeste ? [LINHA_DE_TESTE] : []),
+      `aviso de apagamento sem confirmação (${pedido.quantos})`,
+      ...pedido.casos.map((c) => `• vence em ${c.prazo ?? "sem prazo"} · protocolo ${c.protocolo}`),
+      ...(sobra > 0 ? [`e mais ${sobra}`] : []),
+    ].join("\n");
+  }
   const linhas = pedido.casos.map((c) =>
     `caso urgente · decidir até ${c.prazo ?? "sem prazo"} · protocolo ${c.protocolo}`
   );
-  const resto = pedido.quantos - pedido.casos.length;
   return [
     ...(deTeste ? [LINHA_DE_TESTE] : []),
     membros.map((m) => `<@${m}>`).join(" "),
     `URGENTE sem dono (${pedido.quantos})`,
     ...linhas,
-    ...(resto > 0 ? [`e mais ${resto}`] : []),
+    ...(sobra > 0 ? [`e mais ${sobra}`] : []),
   ].join("\n");
 }
 
