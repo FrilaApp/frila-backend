@@ -458,6 +458,24 @@ rodar() {
   resposta=$(grep '^=> ' <<<"$saida") || { echo "O banco não respondeu o que era esperado. Confira antes de repetir." >&2; return 1; }
   sed 's/^=> //' <<<"$resposta"
 }
+# Conteúdo que não volta tem uma resposta só, seja qual for o comando e a causa (Jurídico).
+recusa_de_volta() {
+  if grep -qE '"code" : "(caso_separado|conteudo_validado)"' <<<"$1"; then
+    echo "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje." >&2
+  else
+    recusa_do_banco "$1"
+  fi
+  exit 1
+}
+# O erro e os avisos do banco vão a um arquivo à parte, que sai em qualquer saída do comando.
+erro_a_parte() {
+  erro=$(mktemp)
+  trap 'rm -f "$erro"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
 recusa_do_banco() {
   local codigo detalhe porque
   codigo=$(sed -n 's/.*ERROR: .*"code" : "\([a-z_]*\)".*/\1/p' <<<"$1" | head -1)
@@ -1180,7 +1198,9 @@ set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_desfazer_reanalise(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), nullif(:'justificativa', '')));
 SQL
     }
-    previa=$(desfazer "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "")
+    erro_a_parte
+    previa=$(desfazer "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "" 2>"$erro") || recusa_de_volta "$(cat "$erro")"
+    cat "$erro" >&2
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     printf '%s\n\n' "$previa"
@@ -1205,7 +1225,8 @@ SQL
     printf '\nNada mudou ainda. Para desfazer e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    resultado=$(desfazer "$2" "$3" "${*:4}" "$codigo" "$justificativa")
+    resultado=$(desfazer "$2" "$3" "${*:4}" "$codigo" "$justificativa" 2>"$erro") || recusa_de_volta "$(cat "$erro")"
+    cat "$erro" >&2
     conferir_gravacao "$resultado"
     ;;
 
@@ -1216,23 +1237,9 @@ set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_devolver_conteudo(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), nullif(:'justificativa', '')));
 SQL
     }
-    # Conteúdo que não volta por aqui tem uma resposta só, seja qual for a causa (Jurídico).
-    erro=$(mktemp)
-    # O arquivo sai em qualquer saída: conclusão, desistência, falha da prévia ou interrupção.
-    trap 'rm -f "$erro"' EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    recusa_da_devolucao() {
-      if grep -qE '"code" : "(caso_separado|conteudo_validado)"' "$erro"; then
-        echo "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje." >&2
-      else
-        recusa_do_banco "$(cat "$erro")"
-      fi
-      exit 1
-    }
+    erro_a_parte
     # O que o banco avisa sai na tela também quando dá certo, e não só na recusa.
-    previa=$(devolver "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "" 2>"$erro") || recusa_da_devolucao
+    previa=$(devolver "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "" 2>"$erro") || recusa_de_volta "$(cat "$erro")"
     cat "$erro" >&2
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
@@ -1256,7 +1263,7 @@ SQL
     printf '\nNada mudou ainda. Para devolver e enviar, digite CONFIRMO: '
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    resultado=$(devolver "$2" "$3" "${*:4}" "$codigo" "$justificativa" 2>"$erro") || recusa_da_devolucao
+    resultado=$(devolver "$2" "$3" "${*:4}" "$codigo" "$justificativa" 2>"$erro") || recusa_de_volta "$(cat "$erro")"
     cat "$erro" >&2
     conferir_gravacao "$resultado"
     ;;
@@ -1361,9 +1368,17 @@ SQL
   nome-trocar|nome-devolver|nome-retirar|nome-novo)
     acao=${1#nome-} denuncia=${2:?protocolo} operador=${3:?operador} novo=""
     if [ "$acao" = novo ]; then novo=${4:?nome que a pessoa escolheu}; motivo=${*:5}; else motivo=${*:4}; fi
-    psql -tA -v denuncia="$denuncia" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" -v novo="$novo" <<'SQL'
+    trocar_o_nome() {
+      psql -tA -v denuncia="$denuncia" -v operador="$operador" -v acao="$acao" -v motivo="$motivo" -v novo="$novo" <<'SQL'
 select jsonb_pretty(privado.operacao_trocar_nome(:'denuncia'::uuid, :'operador'::uuid, :'acao', :'motivo', nullif(:'novo', '')));
 SQL
+    }
+    if [ "$acao" = devolver ]; then
+      saida=$(trocar_o_nome 2>&1) || recusa_de_volta "$saida"
+      printf '%s\n' "$saida"
+    else
+      trocar_o_nome
+    fi
     ;;
 
   ordem-marcar)

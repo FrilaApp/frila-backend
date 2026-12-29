@@ -2648,6 +2648,20 @@ Deno.test("alerta: o teto de recibos cheio diz o que muda para quem avisa", () =
   assert(!alertaParaEquipe("avisos_sem_conta", 30).texto.includes(frase));
 });
 
+Deno.test("alerta: classificado, com o protocolo curto e o prazo, e os dois acréscimos", () => {
+  const primeiro = alertaParaEquipe("classificado_sem_analise_0123abcd", undefined, null, { prazo: "14/02 09:00" });
+  assertStringIncludes(primeiro.texto, "Protocolo 0123abcd: conteúdo classificado como de criança ou adolescente sem a análise registrada.");
+  assertStringIncludes(primeiro.texto, "Prazo: 14/02 09:00.");
+  assert(!primeiro.texto.includes("não combinam") && !primeiro.texto.includes("Jurídico"), primeiro.texto);
+  const completo = alertaParaEquipe("classificado_sem_analise_0123abcd", undefined, null, { prazo: "x", revisar: true, chamar: true });
+  assertStringIncludes(
+    completo.texto,
+    "Protocolo 0123abcd: a marca e a classificação não combinam. O conteúdo continua guardado. Revise as duas hoje.",
+  );
+  assertStringIncludes(completo.texto, "Chame também o Jurídico e o Maestro.");
+  assert(!completo.texto.includes("Prazo:"), completo.texto);
+});
+
 Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no texto", () => {
   const prazo = alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "14/02 09:00" });
   assertStringIncludes(prazo.texto, "Caso separado esperando decisão. Prazo: 14/02 09:00.");

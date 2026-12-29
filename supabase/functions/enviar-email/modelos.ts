@@ -798,6 +798,19 @@ export function rotuloDoAmbiente(injetado?: string): string | null {
   return rotulo === "PROD" ? null : rotulo;
 }
 
+// Só o tipo, o prazo e o protocolo curto. Textos do Jurídico.
+function linhasDoClassificado(protocolo: string, detalhes: Record<string, unknown>): string[] {
+  const prazo = typeof detalhes.prazo === "string" && /^\d\d\/\d\d \d\d:\d\d$/.test(detalhes.prazo) ? detalhes.prazo : null;
+  return [
+    `Protocolo ${protocolo}: conteúdo classificado como de criança ou adolescente sem a análise registrada.`,
+    ...(prazo ? [`Prazo: ${prazo}.`] : []),
+    ...(detalhes.revisar === true
+      ? [`Protocolo ${protocolo}: a marca e a classificação não combinam. O conteúdo continua guardado. Revise as duas hoje.`]
+      : []),
+    ...(detalhes.chamar === true ? ["Chame também o Jurídico e o Maestro."] : []),
+  ];
+}
+
 export function alertaParaEquipe(
   codigo: string,
   valor?: number,
@@ -824,6 +837,7 @@ export function alertaParaEquipe(
         ? [`Caso separado esperando ${codigo.includes("_comunicar_") ? "comunicação" : "decisão"}. Prazo: ${detalhes.prazo}.`]
         : []),
       ...(codigo === "caso_separado_sem_marca" ? ["Há caso separado sem marca. Uma pessoa precisa olhar."] : []),
+      ...(/^classificado_sem_analise_[0-9a-f]{8}$/.test(codigo) ? linhasDoClassificado(codigo.slice(-8), detalhes) : []),
       ...(codigo.startsWith("caso_separado_baixado_") ? ["Caso separado: a marca de indício foi baixada. Confira."] : []),
       ...(codigo === "caso_separado_guarda_falhou" ? ["A guarda do caso separado falhou na rotina. Olhe hoje."] : []),
       ...(codigo.startsWith("caso_separado_arquivo_ficou_") ? ["Caso separado validado: o arquivo original ainda existe. Confira a fila de expurgo."] : []),
