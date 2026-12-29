@@ -66,13 +66,15 @@ $$;
 create function privado.pendencias_de_aviso()
 returns table (protocolo uuid, tipo text, alvo uuid, chave text, vence_em timestamptz)
 language sql stable security definer set search_path to '' as $$
-  select x.protocolo, x.tipo, x.alvo, p.chave, p.vence_em
-    from (select o.ocorrencia_id as protocolo, 'vaga' as tipo, o.vaga_id as alvo
+  -- O protocolo da retirada só se procura para o que passou no filtro.
+  select case when x.tipo = 'retirada' then privado.protocolo_da_retirada(x.alvo) else x.chamado end, x.tipo, x.alvo,
+         p.chave, p.vence_em
+    from (select o.ocorrencia_id as chamado, 'vaga' as tipo, o.vaga_id as alvo
             from privado.vaga_ocultada o where o.apagado_em is null
           union all
           select t.ocorrencia_id, 'texto', t.vaga_id from privado.texto_da_vaga_ocultado t where t.apagado_em is null
           union all
-          select privado.protocolo_da_retirada(e.id), 'retirada', e.id
+          select null, 'retirada', e.id
             from privado.conteudo_escondido e where e.decisao = 'retirar' and e.aviso_de_apagamento_em is null) x
    cross join lateral privado.pendencia_de_aviso(x.tipo, x.alvo) p
 $$;
