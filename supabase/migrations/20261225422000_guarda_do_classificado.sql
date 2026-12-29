@@ -321,7 +321,7 @@ begin
   end if;
 end $$;
 
--- A denúncia que sustenta uma classificação (classificar, a regra e a correção): espera quem a está apagando, fica com ela
+-- A denúncia que sustenta uma classificação (classificar e a correção): espera quem a está apagando, fica com ela
 -- até o fim da transação e só então responde. A trava segue a ordem de quem decide: o conteúdo, depois a denúncia.
 create or replace function privado.retirada_com_denuncia_liberada(p_retirada uuid)
 returns boolean language plpgsql security definer set search_path to '' as $$
@@ -638,6 +638,11 @@ begin
     ('privado.operacao_moderar_conteudo(uuid,text,text,uuid)',
      'delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
      E'perform privado.recusar_volta_do_classificado(array[v_vaga_id], ''vaga'');\n    delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),
+    -- A regra também espera quem está apagando a ocorrência, depois do conteúdo e antes de conferir o vínculo.
+    ('privado.operacao_gravar_regra(uuid,text,uuid)',
+     $a$ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'));$a$,
+     $b$ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'))
+     for key share;$b$, 1),
     ('privado.operacao_moderar_texto(uuid,text,text,uuid)',
      'delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
      E'perform privado.recusar_volta_do_classificado(array[v_vaga_id], ''texto'');\n    delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),

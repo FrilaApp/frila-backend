@@ -82,6 +82,10 @@ begin
     ('privado.operacao_moderar_conteudo(uuid,text,text,uuid)',
      E'perform privado.recusar_volta_do_classificado(array[v_vaga_id], ''vaga'');\n    delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
      'delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),
+    ('privado.operacao_gravar_regra(uuid,text,uuid)',
+     $b$ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'))
+     for key share;$b$,
+     $a$ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado'));$a$, 1),
     ('privado.operacao_moderar_texto(uuid,text,text,uuid)',
      E'perform privado.recusar_volta_do_classificado(array[v_vaga_id], ''texto'');\n    delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
      'delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),

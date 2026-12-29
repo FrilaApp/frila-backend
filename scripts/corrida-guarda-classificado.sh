@@ -2,8 +2,8 @@
 # Guarda do conteúdo classificado (20261225422000) com duas sessões. O pgTAP roda numa só.
 # 1. a classificação demora a fechar enquanto a rotina diária passa; 2. a vigia demora a fechar enquanto a equipe grava;
 # 3. a classificação demora a fechar enquanto a volta roda; 4 e 5. a limpeza de denúncias e a correção da classificação, nas
-# duas ordens; 6. a limpeza e uma classificação gravada sem passar pela conferência da denúncia. Grava dado sintético no
-# banco LOCAL e apaga no fim.
+# duas ordens; 6. a limpeza e uma classificação gravada sem passar pela conferência da denúncia; 7 e 8. a limpeza e o comando
+# `regra`, nas duas ordens. Grava dado sintético no banco LOCAL e apaga no fim.
 # Rode num banco recriado: a volta não pode encontrar conteúdo de outro teste.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -251,5 +251,58 @@ wait "$dois"; exigir "$?" 0 "a gravação fecha depois"
 exigir "$(denuncia)" 0 "a denúncia saiu"
 exigir "$(pendencia)" 0 "sem pendência para ela"
 exigir "$(na_guarda)" 1 "e o conteúdo está na guarda"
+
+# O comando `regra` sobre a denúncia vencida: a retirada espera classificação e a ligação dela já está gravada.
+ligada() {
+  vencida || return 1
+  psql -c "set frila.troca_de_classificacao = 'correcao'" \
+    -c "update privado.conteudo_escondido set classificacao = 'pendente' where id = '$R'" </dev/null >/dev/null || return 1
+  [ "$(psql -c "select count(*) from privado.retirada_ligada_a_denuncia where ocorrencia_id = '$D' and retirada = '$R'" </dev/null)" = 1 ] \
+    || psql -c "insert into privado.retirada_ligada_a_denuncia (ocorrencia_id, retirada) values ('$D', '$R')" </dev/null
+}
+regra() {  # regra <segundos com a transação aberta>
+  cat <<SQL
+select 'PID ' || pg_backend_pid();
+begin;
+select privado.operacao_gravar_regra('$D', 'crianca', '$O');
+select pg_sleep($1);
+commit;
+SQL
+}
+
+echo "7. a limpeza de denúncias aberta e o comando regra:"
+ligada || exit 1
+: >"$primeira"; limpeza 3 | psql >"$primeira" 2>&1 & um=$!
+esperar_a_primeira || exit 1
+: >"$segunda"; regra 0 | psql >"$segunda" 2>&1 & dois=$!
+segura=
+for _ in $(seq 1 40); do
+  dois_pid=$(pid_de "$segunda")
+  [ -n "$dois_pid" ] && segura=$(quem_segura "$dois_pid")
+  [ -n "$segura" ] && break
+  sleep 0.05
+done
+exigir "$segura" "$um_pid" "a regra (PID ${dois_pid:-?}) espera a limpeza (PID $um_pid)"
+wait "$um"; exigir "$?" 0 "a limpeza fecha"
+wait "$dois"; exigir "$([ $? -ne 0 ] && echo recusou || echo gravou)" recusou "e a regra é recusada"
+exigir "$(grep -m1 -c 'nao_encontrado' "$segunda")" 1 "porque a denúncia saiu"
+exigir "$(denuncia)" 0 "a denúncia saiu"
+exigir "$(pendencia)" 0 "sem pendência para ela"
+exigir "$(classificada)" 0 "e a classificação não foi gravada"
+
+echo "8. o comando regra aberto e a limpeza de denúncias:"
+ligada || exit 1
+: >"$primeira"; regra 3 | psql >"$primeira" 2>&1 & um=$!
+esperar_a_primeira || exit 1
+limpeza 0 | psql >"$segunda" 2>&1
+exigir "$?" 0 "a limpeza termina, sem espera circular"
+exigir "$(dormindo "$um_pid")" sim "e termina com a regra (PID $um_pid) ainda aberta"
+printf '  regra no PID %s, limpeza no PID %s\n' "$um_pid" "$(pid_de "$segunda")"
+exigir "$(denuncia)" 1 "a denúncia ficou"
+wait "$um"; exigir "$?" 0 "a regra fecha"
+exigir "$(classificada)" 1 "com a classificação"
+exigir "$(pendencia)" 1 "e a pendência"
+limpeza 0 | psql >/dev/null 2>&1
+exigir "$(denuncia)" 1 "a limpeza seguinte não a apaga"
 
 exit $falha
