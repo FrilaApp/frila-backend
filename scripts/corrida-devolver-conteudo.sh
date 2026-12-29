@@ -82,8 +82,11 @@ select $(devolver ", '$codigo'") ->> 'confirmada';
 SQL
 dois=$!
 esperou=nao; espera_de "corrida-b$N" "wait_event_type = 'Lock'" && esperou=sim
-wait "$um"; wait "$dois"
+wait "$um"; um_saiu=$?
+wait "$dois"; dois_saiu=$?
 
+exigir "$um_saiu" 0 "a primeira termina sem erro"
+exigir "$dois_saiu" 3 "a segunda termina com a recusa do banco"
 exigir "$esperou" sim "a segunda espera a primeira"
 exigir "$(grep -c '^true$' "$primeira")" 1 "a primeira devolve"
 exigir "$(grep -q 'sem_retirada_para_devolver' "$segunda" && echo sim)" sim "e a segunda é recusada"
@@ -92,9 +95,12 @@ exigir "$(psql -c "select count(*) from privado.aviso_da_reanalise_desfeita wher
 
 # ── A volta com uma devolução em curso ───────────────────────────────────────
 # Sem aviso por enviar de antes: a recusa tem de vir da devolução que ainda não fechou.
+# Só os avisos do registro da corrida saem da fila. Com aviso de outro ensaio por enviar, a recusa viria dele.
+psql -c "update privado.aviso_da_reanalise_desfeita set enviado_em = now() where escondido_id = '$R' and enviado_em is null" </dev/null >/dev/null || exit 1
+outros=$(psql -c "select count(*) from privado.aviso_da_reanalise_desfeita where devolvido is not null and enviado_em is null" </dev/null) || exit 1
+[ "$outros" = 0 ] || { echo "há aviso de devolução por enviar que não é desta corrida: rode num banco recriado" >&2; exit 1; }
 D=$(novo) R=$(novo)
 psql >/dev/null <<SQL || exit 1
-update privado.aviso_da_reanalise_desfeita set enviado_em = now() where devolvido is not null and enviado_em is null;
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
 values ('$D', 'denuncia', '$A', '$U', 'assedio', 'app', now(), 'Encerrada na corrida');
 insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
@@ -109,8 +115,11 @@ docker exec -i -e PGAPPNAME="corrida-v$N" "$DB" psql -U postgres -d postgres -X 
   < supabase/operacao/voltar-devolver-conteudo.sql >"$segunda" 2>&1 &
 dois=$!
 esperou=nao; espera_de "corrida-v$N" "wait_event_type = 'Lock'" && esperou=sim
-wait "$um"; wait "$dois"
+wait "$um"; um_saiu=$?
+wait "$dois"; dois_saiu=$?
 
+exigir "$um_saiu" 0 "a devolução em curso termina sem erro"
+exigir "$dois_saiu" 3 "a volta termina com a recusa"
 exigir "$esperou" sim "a volta espera a devolução em curso"
 exigir "$(grep -q 'aviso de devolução por enviar' "$segunda" && echo sim)" sim "e, conferindo depois, recusa"
 exigir "$(psql -c "select to_regprocedure('privado.operacao_devolver_conteudo(uuid,text,uuid,text,text)') is not null" </dev/null)" t "nada foi desfeito"

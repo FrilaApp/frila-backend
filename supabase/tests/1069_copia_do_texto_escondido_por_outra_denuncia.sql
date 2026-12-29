@@ -133,14 +133,14 @@ update privado.conteudo_escondido set escondido_em = privado.agora() - interval 
 select ok(pg_temp.ver('a', 'b') ~ 'foi escondido antes de a denúncia da ordem existir', 'B1: a tela avisa quando o texto saiu antes da denúncia da ordem');
 rollback to savepoint antes;
 update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('b');
-select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b')), 'nao_encontrado ordem_id', 'B2: com a outra denúncia separada, a resposta é de ordem inexistente');
+select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b')), 'nao_encontrado ordem_id', 'B2: com a outra denúncia separada, a leitura é recusada');
 rollback to savepoint antes;
 update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('a');
 select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b')), 'nao_encontrado ordem_id', 'B3: com a da ordem separada, também');
 rollback to savepoint antes;
 insert into privado.equipe_caso (ocorrencia_id) values (pg_temp.oc('b'));
 insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.oc('b'), pg_temp.id(4), 'conheco');
-select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b', 4)), 'nao_encontrado ordem_id', 'B4: quem tem relação com a outra denúncia recebe a resposta de ordem inexistente');
+select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b', 4)), 'nao_encontrado ordem_id', 'B4: quem tem relação com a outra denúncia tem a leitura recusada');
 select is(pg_temp.recusa(format('select count(*)::text from privado.operacao_ler_guarda(%L, %L, %L)', pg_temp.ordem('a'), 'Oficio sintetico', pg_temp.id(4))),
           'sem_permissao operador_id', 'B5: nem lê a cópia que veio dela');
 select is(pg_temp.recusa(format('select count(*)::text from privado.operacao_ler_guarda(%L, %L, %L)', pg_temp.ordem('a'), 'Oficio sintetico', pg_temp.id(5))),
@@ -148,7 +148,7 @@ select is(pg_temp.recusa(format('select count(*)::text from privado.operacao_ler
 rollback to savepoint antes;
 insert into privado.equipe_caso (ocorrencia_id) values (pg_temp.oc('a'));
 insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.oc('a'), pg_temp.id(4), 'conheco');
-select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b', 4)), 'nao_encontrado ordem_id', 'B7: com a denúncia da ordem, a mesma resposta');
+select is(pg_temp.recusa(pg_temp.sql_ver('a', 'b', 4)), 'nao_encontrado ordem_id', 'B7: com a denúncia da ordem, a leitura também é recusada');
 select is(pg_temp.recusa(format('select count(*)::text from privado.operacao_ler_guarda(%L, %L, %L)', pg_temp.ordem('a'), 'Oficio sintetico', pg_temp.id(4))),
           'sem_permissao operador_id', 'B8: quem disse que conhece uma das partes não lê a cópia da ordem');
 create temp table conta as select privado.operacao_marcar_ordem('conta', pg_temp.id(12), 'oficio sintetico 1069 conta', null, pg_temp.id(3), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as id;

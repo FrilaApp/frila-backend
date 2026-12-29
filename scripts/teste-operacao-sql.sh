@@ -1280,9 +1280,29 @@ SQL
   grep -qF '"vence_em"' <<<"$saida" || falhou "moderar.sh contestacao-chegada: não disse o prazo" "$saida"
   saida=$(moderar_local contestacoes "$OPERADOR_ID" 2>&1) || falhou "moderar.sh contestacoes depois da chegada" "$saida"
   grep -qF "ATRASADA" <<<"$saida" || falhou "moderar.sh contestacoes: o prazo não conta da chegada" "$saida"
+  # Um aviso do banco que não recusa: tem de aparecer na prévia e na gravação.
+  psql_cmd -c "create function privado.aviso_sintetico_do_teste() returns trigger language plpgsql as \$f\$ begin raise warning 'aviso sintetico do teste'; return null; end \$f\$;
+    create trigger aviso_sintetico_do_teste after update on privado.conteudo_escondido for each statement execute function privado.aviso_sintetico_do_teste()" >/dev/null
   recusa "devolver sem CONFIRMO" "Nada foi feito" com_previa_de_teste devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo"
   [ "$(psql_cmd -tAc "select decisao from privado.conteudo_escondido where id = '$esc_dev'")" = retirar ] || falhou "devolver sem CONFIRMO: gravou" ""
+  saida=$(echo | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || true
+  avisos_na_previa=$(grep -cF 'aviso sintetico do teste' <<<"$saida" || true)
+  [ "$avisos_na_previa" -gt 0 ] || falhou "moderar.sh devolver: o aviso do banco não saiu na prévia" "$saida"
+  # O arquivo temporário dos avisos sai também quando se desiste e quando a prévia não é montada.
+  mkdir "$PASTA_DO_BANCO/temporarios" "$PASTA_DO_BANCO/mktemp_vigiado" "$PASTA_DO_BANCO/deno_que_falha"
+  printf '#!/bin/sh\n: > "%s/mktemp_usado"\nexec /usr/bin/mktemp "%s/temporarios/tmp.XXXXXX"\n' "$PASTA_DO_BANCO" "$PASTA_DO_BANCO" > "$PASTA_DO_BANCO/mktemp_vigiado/mktemp"
+  printf '#!/bin/sh\nexit 1\n' > "$PASTA_DO_BANCO/deno_que_falha/deno"
+  chmod +x "$PASTA_DO_BANCO/mktemp_vigiado/mktemp" "$PASTA_DO_BANCO/deno_que_falha/deno"
+  for caso in sem_deno deno_que_falha; do
+    rm -f "$PASTA_DO_BANCO/mktemp_usado" "$PASTA_DO_BANCO"/temporarios/*
+    saida=$(echo | vigiar env PATH="$PASTA_DO_BANCO/mktemp_vigiado:$PASTA_DO_BANCO/$caso:$PATH" DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) && falhou "moderar.sh devolver ($caso): saiu como se tivesse gravado" "$saida"
+    [ -f "$PASTA_DO_BANCO/mktemp_usado" ] || falhou "moderar.sh devolver ($caso): não chegou a criar o temporário" "$saida"
+    [ -z "$(ls -A "$PASTA_DO_BANCO/temporarios")" ] || falhou "moderar.sh devolver ($caso): o temporário ficou no disco" "$saida"
+  done
   saida=$(echo CONFIRMO | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || falhou "moderar.sh devolver" "$saida"
+  psql_cmd -c "drop trigger aviso_sintetico_do_teste on privado.conteudo_escondido; drop function privado.aviso_sintetico_do_teste()" >/dev/null
+  # Confirmando, saem os da prévia e mais os da gravação.
+  [ "$(grep -cF 'aviso sintetico do teste' <<<"$saida" || true)" -gt "$avisos_na_previa" ] || falhou "moderar.sh devolver: o aviso do banco não saiu na gravação" "$saida"
   grep -qF '"modelo": "devolvida_publicou"' <<<"$saida" || falhou "moderar.sh devolver: não mostrou o e-mail de quem publicou" "$saida"
   [ "$(psql_cmd -tAc "select apresentacao from public.profissional where id = '$PROF_ID'")" = "texto sintetico devolvido" ] || falhou "moderar.sh devolver: não voltou" "$saida"
   psql_cmd -c "begin; set local privado.retencao = 'on';

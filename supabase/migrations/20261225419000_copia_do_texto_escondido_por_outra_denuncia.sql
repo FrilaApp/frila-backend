@@ -2,7 +2,7 @@
 --
 -- 1. A equipe lê o texto antes de copiar, e cada leitura fica anotada. O banco só copia da lista que a pessoa leu.
 -- 2. Copia só os trechos escolhidos. Se a denúncia da ordem tem código de conferência, o trecho tem de conferir com ele.
--- 3. Quem tem relação com uma das duas denúncias recebe a resposta de ordem inexistente, e o caso separado também.
+-- 3. Quem tem relação com uma das duas denúncias não lê nem copia.
 -- 4. A cópia registra de qual denúncia veio, segue a ordem e não muda o prazo da outra denúncia.
 -- 5. A leitura da guarda também barra quem não poderia fazer a cópia que está nela.
 -- 6. Cada cópia à mão registra o nome de quem copiou e a hipótese, de uma lista fechada, própria de cada comando e de cada ordem.
@@ -201,7 +201,7 @@ begin
     join privado.conteudo_escondido e on e.id = db.escondido_id and e.conteudo = 'texto_perfil'
     join public.profissional p on p.usuario_id = a.usuario_id and p.id = e.referencia
    where m.id = p_ordem and m.alvo = 'ocorrencia';
-  -- Ordem ou denúncia que não serve, relação com uma das duas e caso separado: a mesma resposta.
+  -- Recusa: ordem ou denúncia que não serve, relação com uma das duas e caso separado.
   if v_e is null or privado.relacao_com_a_ordem(p_ordem, p_operador) or privado.equipe_impedida(p_denuncia, p_operador)
      or privado.impedido_no_registro(v_e, p_operador)
      or privado.denuncia_separada(v_a) or privado.denuncia_separada(p_denuncia) or privado.conteudo_separado(v_e) then

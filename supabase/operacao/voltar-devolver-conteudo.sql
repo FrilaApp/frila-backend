@@ -60,6 +60,15 @@ begin
      E'\n     or exists (select 1 from privado.conteudo_escondido c where c.copia_sob_ordem is not null)', ''),
     ('privado.limpar_guarda_da_apuracao()',
      E'update privado.conteudo_escondido c set copia_sob_ordem = null\n   where c.copia_sob_ordem is not null and not privado.ordem_sobre_a_copia(c.id);\n  ', '')
+    ,
+    ('privado.dados_do_email_da_decisao(text,uuid)',
+     $b$v_modelo := case when privado.voltou_a_tela(p_id) then 'voltou' else 'apagado' end;$b$,
+     $a$v_modelo := case when v_e.voltou then 'voltou' else 'apagado' end;$a$),
+    ('privado.dados_do_email_da_decisao(text,uuid)',
+     $b$elsif privado.voltou_a_tela(p_id) and v_e.escondido_em < v_e.decidido_em then$b$,
+     $a$elsif v_e.voltou and v_e.escondido_em < v_e.decidido_em then$a$)
+    ,
+    ('privado.o_que_segura_a_decisao(uuid)', 'privado.ordem_sobre_a_copia(m.id)', 'privado.ordem_sobre_o_registro(m.id)')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
@@ -114,7 +123,8 @@ drop function privado.operacao_devolver_conteudo(uuid, text, uuid, text, text), 
   privado.operacao_registrar_chegada_da_contestacao(uuid, timestamptz, uuid), privado.contestacoes_abertas(),
   privado.prazo_da_contestacao(uuid[], timestamptz), privado.impedido_na_contestacao(uuid, uuid, uuid, uuid),
   privado.denuncias_da_contestacao(uuid, uuid, uuid), privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid),
-  privado.pecas_do_registro(uuid), privado.peca_no_ar(jsonb);
+  privado.pecas_do_registro(uuid), privado.peca_no_ar(jsonb),
+  privado.fora_do_ar_por_outro_motivo(uuid), privado.voltou_a_tela(uuid);
 
 alter table privado.conteudo_escondido drop column copia_sob_ordem;
 alter table privado.aviso_da_reanalise_desfeita drop column devolvido;
