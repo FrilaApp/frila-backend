@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1069';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(76);
+select plan(77);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10690000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -259,6 +259,11 @@ select privado.limpar_guarda_da_apuracao() \g /dev/null
 select is(pg_temp.a_mao('i'), null, 'I8: e sai com ela');
 rollback to savepoint devolucao;
 
+select throws_ok(
+  $$ update privado.copia_manual_do_perfil set hipotese = 'outra' where ordem_id = pg_temp.ordem('a') $$,
+  '23514', 'new row for relation "copia_manual_do_perfil" violates check constraint "copia_manual_do_perfil_hipotese"',
+  'H5: a hipótese anotada é uma da lista');
+
 -- ── A lista que a pessoa leu ─────────────────────────────────────────────────
 -- O registro tem um campo fora da tela e, na cópia da devolução, pedida por uma ordem sobre a denúncia "m", dois.
 savepoint lista;
@@ -282,6 +287,8 @@ update privado.ordem_de_autoridade set vale_ate = '2027-01-01' where id = pg_tem
 select is(pg_temp.recusa(pg_temp.sql_copia('l', 'm', '{1}', 'texto_escondido')), 'leia_antes', 'J7: vencida, também');
 rollback to savepoint lida;
 select pg_temp.encerra_ordem('m');
+-- No comando, cada leitura tem a sua chave: aqui a chave se repete, e a leitura de antes sai.
+delete from privado.leitura_do_escondido where ordem_id = pg_temp.ordem('l');
 select pg_temp.ver('l', 'm') \g /dev/null
 insert into caso (k, oc) select 'm2', oc from caso where k = 'm';
 select pg_temp.marca_ordem('m2');
