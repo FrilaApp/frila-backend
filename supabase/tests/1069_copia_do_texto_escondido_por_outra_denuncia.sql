@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1069';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(77);
+select plan(78);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10690000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -107,6 +107,8 @@ create temp table tela as select pg_temp.ver('a', 'b') as t;
 select ok((select t ~ '\[1\] Apresentação \(confere com o código\): Apresentação sintética 12' from tela), 'A2: a tela mostra o trecho que confere');
 select ok((select t ~ '\[2\] Onde trabalhei \(não confere: não pode ser copiado\)' from tela), 'A3: e marca o que não confere');
 select is(pg_temp.lidas('a'), 1, 'A4: a leitura fica anotada mesmo sem cópia');
+select is((select chave_resumo from privado.leitura_do_escondido where ordem_id = pg_temp.ordem('a')),
+          encode(sha256(convert_to(pg_temp.chave('a', 'b')::text, 'UTF8')), 'hex'), 'A18: da chave da leitura só se guarda o resumo');
 select is(pg_temp.recusa(pg_temp.sql_copia('a', 'b', '{2}')), 'trecho_nao_confere', 'A5: o trecho que não confere é recusado');
 select is(pg_temp.recusa(pg_temp.sql_copia('a', 'b', '{9}')), 'campo_invalido trechos', 'A6: número que não está na tela também');
 select is(pg_temp.recusa(pg_temp.sql_copia('a', 'b', '{1}', 'outra_coisa')), 'campo_invalido hipotese', 'A7: a hipótese é uma das três');
