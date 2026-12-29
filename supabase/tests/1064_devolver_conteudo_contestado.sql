@@ -6,7 +6,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1064';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(77);
+select plan(80);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10640000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -262,6 +262,16 @@ insert into caso (k, oc, esc) select 'foto_de_novo', oc, esc from caso where k =
 update privado.conteudo_escondido set devolvido_em = null, decisao = 'retirar', regra_aplicada = 'ofensa' where id = pg_temp.esc('foto');
 select is(pg_temp.recusa('foto_de_novo'), 'caso_separado -', 'E9: foto classificada como de criança na decisão dela não volta');
 rollback to savepoint foto_classificada;
+
+-- O original já apagado: nada volta, e o comando pede por quê, sem exigir a contestação marcada.
+savepoint sem_original;
+update privado.conteudo_escondido set original = '{}', apagado_em = privado.agora() where id = pg_temp.esc('ordem');
+delete from privado.contestacao_da_retirada where escondido_id = pg_temp.esc('ordem');
+select is(pg_temp.tenta(format('select pg_temp.devolve(%L, 7, pg_temp.devolve(%L) ->> %L)', 'ordem', 'ordem', 'confirmacao')),
+          'justificativa_insuficiente -', 'E11: sem o original, pede por quê');
+select is(pg_temp.confirma('ordem', 'decisão revista sem o original') ->> 'voltou', 'nada', 'E12: e não diz que voltou');
+select is(pg_temp.avisos('ordem'), 'desfeita_denunciou,desfeita_publicou', 'E13: nem os e-mails');
+rollback to savepoint sem_original;
 
 -- A mesma pessoa que decidiu escreve por quê; sem isso nada muda e nada sai.
 create temp table antes_de_errar as select pg_temp.na_fila() as n;
