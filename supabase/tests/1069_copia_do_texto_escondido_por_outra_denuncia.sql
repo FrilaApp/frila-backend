@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1069';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(61);
+select plan(69);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10690000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -169,7 +169,7 @@ delete from privado.impressao_do_perfil where ocorrencia_id = pg_temp.oc('c');
 update privado.denuncia_urgente_chave set ligada = true where unica;
 select pg_temp.denuncia('d', 35, 14, 'violencia_mulher');
 select pg_temp.marca_ordem('c');
-select is(pg_temp.outra('c'), jsonb_build_array(jsonb_build_object('protocolo', pg_temp.oc('d'), 'vence_em', null)),
+select is(pg_temp.outra('c'), jsonb_build_array(jsonb_build_object('protocolo', pg_temp.oc('d'), 'vence_em', null, 'so_com_ordem', false)),
           'C1: o resumo aponta a outra denúncia, sem data enquanto não há decisão');
 select ok(pg_temp.ver('c', 'd') ~ 'a denúncia da ordem não tem código', 'C2: sem código, a tela diz');
 savepoint visivel;
@@ -208,8 +208,10 @@ select pg_temp.denuncia('g', 38, 16);
 select pg_temp.fecha('g');
 delete from privado.impressao_do_perfil where ocorrencia_id = pg_temp.oc('g');
 select pg_temp.denuncia('h', 39, 16);
-update privado.denuncia_urgente_chave set ligada = true where unica;
-select privado.aplicar_decisao(pg_temp.oc('h'), 'retirar', 'O texto não segue as regras', pg_temp.id(3), '{}', false, 'ofensa') \g /dev/null
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
+values (pg_temp.id(302), 'texto_perfil', pg_temp.id(116), '{"apresentacao": "Apresentação sintética 16"}', privado.agora(), 'retirar', 'Motivo sintético',
+        privado.agora(), pg_temp.id(3), 'ofensa');
+update privado.denuncia_detalhe set escondido_id = pg_temp.id(302) where ocorrencia_id = pg_temp.oc('h');
 select pg_temp.marca_ordem('g');
 select ok(not privado.retirada_urgente(pg_temp.esc('h')), 'G1: é uma retirada comum');
 select is((pg_temp.outra('g') -> 0 ->> 'vence_em')::timestamptz, privado.agora() + interval '6 months', 'G2: a retirada comum também tem data');
@@ -229,6 +231,33 @@ select is(pg_temp.recusa(pg_temp.perfil((select id from h), 'perfil_de_hoje')), 
 select is(pg_temp.recusa(pg_temp.perfil((select id from h), 'prova_do_denunciado')), 'campo_invalido hipotese', 'H2: e não aceita prova do denunciado');
 select is(pg_temp.recusa(pg_temp.perfil(pg_temp.ordem('g'), 'prova_do_denunciado')), 'ok', 'H3: a ordem sobre a denúncia aceita a prova');
 select is(pg_temp.recusa(pg_temp.perfil(pg_temp.ordem('g'), 'texto_escondido')), 'campo_invalido hipotese', 'H4: e não o texto escondido');
+
+-- ── A cópia feita na devolução ───────────────────────────────────────────────
+-- O registro da denúncia "j" fica só com a cópia da devolução, pedida por uma ordem sobre ela.
+savepoint devolucao;
+update privado.denuncia_urgente_chave set ligada = false where unica;
+select pg_temp.denuncia('i', 40, 18);
+select pg_temp.fecha('i');
+delete from privado.impressao_do_perfil where ocorrencia_id = pg_temp.oc('i');
+update privado.denuncia_urgente_chave set ligada = true where unica;
+select pg_temp.denuncia('j', 41, 18, 'violencia_mulher');
+update privado.conteudo_escondido set copia_sob_ordem = jsonb_build_object('original', original, 'copiada_em', privado.agora()), original = '{}'
+ where id = pg_temp.esc('j');
+select pg_temp.marca_ordem('j');
+select pg_temp.marca_ordem('i');
+select is(pg_temp.outra('i') -> 0 ->> 'so_com_ordem', 'true', 'I1: o resumo aponta a cópia que uma ordem guarda');
+select ok(pg_temp.ver('i', 'j') ~ 'Apresentação sintética 18', 'I2: a tela lê também a cópia da devolução');
+select is(pg_temp.recusa(pg_temp.sql_copia('i', 'j', '{1}', 'texto_escondido')), 'ok', 'I3: e a cópia a alcança');
+select pg_temp.encerra_ordem('j');
+select is(pg_temp.recusa(pg_temp.sql_ver('i', 'j')), 'nada_a_copiar', 'I4: sem ordem que a peça, ela deixa de ser fonte');
+select ok(not privado.ordem_sobre_a_copia(pg_temp.esc('j')), 'I5: a ordem sobre a outra denúncia não a segura');
+select privado.limpar_guarda_da_apuracao() \g /dev/null
+select is((select copia_sob_ordem from privado.conteudo_escondido where id = pg_temp.esc('j')), null, 'I6: e a cópia da devolução sai na limpeza');
+select is(pg_temp.a_mao('i') ->> 'apresentacao', 'Apresentação sintética 18', 'I7: o trecho já copiado segue a ordem em que entrou');
+select pg_temp.encerra_ordem('i');
+select privado.limpar_guarda_da_apuracao() \g /dev/null
+select is(pg_temp.a_mao('i'), null, 'I8: e sai com ela');
+rollback to savepoint devolucao;
 
 -- ── Os prazos dos registros ──────────────────────────────────────────────────
 create function pg_temp.motivo(a text) returns text language sql as

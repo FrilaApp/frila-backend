@@ -1212,6 +1212,16 @@ SQL
     devolvido_em = now(), nao_voltou = original where id = '$esc_b'" >/dev/null
   saida=$(moderar_local ordem-encerrar "$ordem" "$OPERADOR_ID" 2>&1 || true)
   grep -qF "protocolo $oc_b, pode ser apagado a partir de 25/01/2027. Pode não ser o mesmo texto: confira hoje." <<<"$saida" || falhou "moderar.sh: aviso com data" "$saida"
+  # Só a cópia da devolução, pedida por uma ordem sobre a outra denúncia: a frase própria, e o registro volta como estava.
+  psql_cmd -c "update privado.conteudo_escondido set copia_sob_ordem = jsonb_build_object('original', original), original = '{}', nao_voltou = null where id = '$esc_b';
+    select privado.operacao_marcar_ordem('ocorrencia', '$oc_b', 'oficio sintetico b', null, '$OPERADOR_ID')" >/dev/null
+  saida=$(moderar_local ordem-encerrar "$ordem" "$OPERADOR_ID" 2>&1 || true)
+  grep -qF "há cópia de um texto deste perfil que outra denúncia tinha escondido: protocolo $oc_b. Ela só fica guardada enquanto outra ordem a pedir e pode ser apagada assim que essa ordem terminar. Pode não ser o mesmo texto: confira hoje. Chame o Jurídico e o Maestro agora." <<<"$saida" \
+    || falhou "moderar.sh: aviso da cópia da devolução" "$saida"
+  psql_cmd -c "begin; set local session_replication_role = 'replica'; delete from privado.copia_do_perfil_incompleta where ordem_id in (select id from privado.ordem_de_autoridade where alvo_id = '$oc_b');
+    delete from privado.guarda_da_apuracao where ordens && array(select id from privado.ordem_de_autoridade where alvo_id = '$oc_b');
+    delete from privado.ordem_de_autoridade where alvo_id = '$oc_b';
+    update privado.conteudo_escondido set original = copia_sob_ordem -> 'original', nao_voltou = copia_sob_ordem -> 'original', copia_sob_ordem = null where id = '$esc_b'; commit" >/dev/null
   recusa "ordem-copiar-escondido fora de um terminal" "rode num terminal" moderar_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido
   recusa "ordem-copiar-escondido com motivo na linha" "pedido na tela" moderar_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido "O oficio pede o texto escondido"
   lidas() { psql_cmd -tAc "select count(*) from privado.leitura_do_escondido where ordem_id = '$ordem'"; }

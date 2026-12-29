@@ -222,7 +222,9 @@ language sql stable security definer set search_path to '' as $$
   t as (
     select distinct t.caminho, t.texto
       from privado.conteudo_escondido e
-      cross join lateral (values (e.original), (e.nao_voltou)) v (peca)
+      -- A cópia da devolução só vale como fonte enquanto alguma ordem a pede (20261225414000).
+      cross join lateral (values (e.original), (e.nao_voltou),
+                                 (case when privado.ordem_sobre_a_copia(e.id) then e.copia_sob_ordem -> 'original' end)) v (peca)
       cross join lateral privado.trechos_do_texto(v.peca) t
      where e.id = p_escondido)
   select (row_number() over (order by array_position(array['apresentacao', 'onde_trabalhei', 'cursos', 'servicos'], t.caminho[1]),
@@ -368,7 +370,9 @@ $$;
 -- Com a cópia incompleta: as outras denúncias que escondem texto deste perfil. Sem quem denunciou.
 create function privado.texto_em_outra_denuncia(p_ordem uuid, p_operador uuid)
 returns jsonb language sql stable security definer set search_path to '' as $$
-  select coalesce(jsonb_agg(jsonb_build_object('protocolo', b.id, 'vence_em', privado.escondido_vence_em(e.id)) order by b.criada_em, b.id), '[]')
+  select coalesce(jsonb_agg(jsonb_build_object('protocolo', b.id, 'vence_em', privado.escondido_vence_em(e.id),
+                    'so_com_ordem', privado.texto_da_peca(e.original) is null and privado.texto_da_peca(e.nao_voltou) is null)
+                  order by b.criada_em, b.id), '[]')
     from privado.copia_do_perfil_incompleta c
     join privado.ordem_de_autoridade m on m.id = c.ordem_id and m.alvo = 'ocorrencia'
     join public.ocorrencia a on a.id = m.alvo_id
@@ -376,7 +380,8 @@ returns jsonb language sql stable security definer set search_path to '' as $$
     join privado.denuncia_detalhe d on d.ocorrencia_id = b.id and d.conteudo = 'texto_perfil'
     join privado.conteudo_escondido e on e.id = d.escondido_id and e.conteudo = 'texto_perfil'
    where c.ordem_id = p_ordem
-     and (privado.texto_da_peca(e.original) is not null or privado.texto_da_peca(e.nao_voltou) is not null)
+     and (privado.texto_da_peca(e.original) is not null or privado.texto_da_peca(e.nao_voltou) is not null
+          or privado.texto_da_peca(e.copia_sob_ordem -> 'original') is not null and privado.ordem_sobre_a_copia(e.id))
      and not privado.equipe_impedida(b.id, p_operador) and not privado.impedido_no_registro(e.id, p_operador)
      and not privado.denuncia_separada(a.id) and not privado.denuncia_separada(b.id)
 $$;
@@ -394,6 +399,10 @@ begin
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
      'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then',
      E'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)\n     or privado.relacao_com_a_copia(p_caso, p_operador) then'),
+    -- A cópia da devolução (20261225414000) sai quando nenhuma ordem a pede: a ordem sobre outra denúncia do perfil não a alcança.
+    ('privado.denuncia_da_versao(uuid,uuid)',
+     'and privado.texto_da_peca(e.nao_voltou) is null',
+     'and privado.texto_da_peca(e.nao_voltou) is null and privado.texto_da_peca(e.copia_sob_ordem -> ''original'') is null'),
     -- Os prazos dos registros entram na rotina diária.
     ('privado.executar_retencao_diaria()',
      $a$['guarda_da_apuracao_vencida',$a$,

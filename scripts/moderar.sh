@@ -338,10 +338,13 @@ union all
 select '=> ATENÇÃO: não dá para confirmar o conteúdo desta denúncia. Chame o Jurídico e o Maestro agora.'
  where :'r'::jsonb ->> 'copia_do_perfil' = 'sem_conferencia'
 union all
-select '=> ATENÇÃO: há texto deste perfil escondido por outra denúncia: protocolo ' || (x ->> 'protocolo')
-       || coalesce(', pode ser apagado a partir de ' || to_char((x ->> 'vence_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY'),
-                   ', ainda sem decisão e sem data para ser apagado')
-       || '. Pode não ser o mesmo texto: confira hoje. Chame o Jurídico e o Maestro agora.'
+select case when (x ->> 'so_com_ordem')::boolean
+         then '=> ATENÇÃO: há cópia de um texto deste perfil que outra denúncia tinha escondido: protocolo ' || (x ->> 'protocolo')
+              || '. Ela só fica guardada enquanto outra ordem a pedir e pode ser apagada assim que essa ordem terminar.'
+         else '=> ATENÇÃO: há texto deste perfil escondido por outra denúncia: protocolo ' || (x ->> 'protocolo')
+              || coalesce(', pode ser apagado a partir de ' || to_char((x ->> 'vence_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY'),
+                          ', ainda sem decisão e sem data para ser apagado') || '.'
+       end || ' Pode não ser o mesmo texto: confira hoje. Chame o Jurídico e o Maestro agora.'
   from jsonb_array_elements(coalesce(:'r'::jsonb -> 'outra_denuncia', '[]')) x
 union all
 select '=> ATENÇÃO: denúncia sobre texto de perfil. Chame o Jurídico e o Maestro agora.'

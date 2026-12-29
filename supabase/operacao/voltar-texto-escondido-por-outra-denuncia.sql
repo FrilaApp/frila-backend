@@ -32,6 +32,9 @@ begin
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
      E'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)\n     or privado.relacao_com_a_copia(p_caso, p_operador) then',
      'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then'),
+    ('privado.denuncia_da_versao(uuid,uuid)',
+     'and privado.texto_da_peca(e.nao_voltou) is null and privado.texto_da_peca(e.copia_sob_ordem -> ''original'') is null',
+     'and privado.texto_da_peca(e.nao_voltou) is null'),
     ('privado.executar_retencao_diaria()',
      $a$['registros_da_copia_vencidos',     'privado.limpar_registros_das_copias()'],
     $a$, '')
