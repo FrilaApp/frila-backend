@@ -6,6 +6,14 @@ set local frila.agendador_secret = 'segredo-de-teste-1063';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
+-- O envio do alerta sai na hora, e a função de e-mail o confirma (20261225410000).
+create function pg_temp.envia() returns trigger language plpgsql as $$
+begin
+  perform privado.confirmar_aviso_de_apagamento(new.message ->> 'codigo');
+  return null;
+end $$;
+create trigger envio_na_hora after insert on pgmq.q_email for each row
+  when (new.message ->> 'codigo' like 'apagamento_em_7_dias_%') execute function pg_temp.envia();
 select plan(62);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
