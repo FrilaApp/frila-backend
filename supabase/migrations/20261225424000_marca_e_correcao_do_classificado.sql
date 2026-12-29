@@ -195,7 +195,7 @@ begin
     select 'guarda:' || g.soltura as chave, g.solta_em + interval '8 days' as vence_em
       from privado.guarda_do_classificado g
      where p_tipo = 'guarda' and g.soltura = p_alvo and g.aviso_confirmado_em is null and g.aviso_emitido_em is not null
-       and privado.guarda_do_classificado_vale(g.conteudo, g.alvo))
+       and privado.guarda_do_registro_vale(g.conteudo, g.alvo))
   select i.chave, i.vence_em from (select * from item union all select * from guarda) i where$b$),
     ('privado.pendencias_do_protocolo(uuid)',
      $a$           where privado.protocolo_da_retirada(c.id) = p_protocolo) x$a$,

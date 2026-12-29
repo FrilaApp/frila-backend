@@ -680,7 +680,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 
 **Nenhum comando fica calado.** Repetir o que já está feito responde e avisa que nada mudou. `tirar-do-arquivo` em ocorrência que não entra no arquivo é recusado (`sem_efeito`): confira o número.
 
-**Classificação gravada não se troca** por `regra`, `classificar` nem `retirar`: o servidor recusa (`so_por_correcao`). `liberar` um caso que está separado é a exceção: a escolha vale para a retirada ligada àquela denúncia, e a anterior fica registrada, menos `crianca`. Se estiver errada: `./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> "<motivo>"`, que fica registrado.
+**Classificação gravada não se troca** por `regra`, `classificar` nem `retirar`: o servidor recusa (`so_por_correcao`). `liberar` um caso que está separado é a exceção: a escolha vale para a retirada ligada àquela denúncia, e a anterior fica registrada, menos `crianca`. Se estiver errada: `./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> "<motivo>"`, que fica registrado. Para sair de `crianca`, são duas pessoas: o primeiro comando só registra a proposta, e a classificação muda quando outra pessoa, sem relação com o caso, rodar o mesmo comando com o motivo dela. No lugar da regra, `nenhuma` diz que nenhuma foi violada; o conteúdo só volta ao ar pelo `devolver`.
 
 **`crianca` e `termos` na mesma foto:** com `crianca` numa retirada, `termos` é recusado nas outras (`foto_com_crianca`), e o que já estava gravado como `termos` volta a `pendente`, com registro. Classifique de novo com a regra que serve.
 
