@@ -249,6 +249,10 @@ begin
   end if;
   v_classificado := privado.classificado_como_crianca(p_conteudo, p_alvo);
   if v_classificado then
+    -- Espera quem está apagando uma denúncia ligada; as leituras seguintes já não veem a que saiu.
+    perform 1 from public.ocorrencia o
+     where o.id in (select c.ocorrencia_id from privado.casos_do_classificado(p_conteudo, p_alvo) c)
+     order by o.id for key share;
     -- O que as denúncias ligadas já dizem.
     insert into privado.guarda_do_classificado as g (conteudo, alvo, analisada_em)
     select p_conteudo, p_alvo, privado.agora()
@@ -285,7 +289,9 @@ declare
   v_marca text;
   r       record;
 begin
-  if not exists (select 1 from public.ocorrencia o where o.id = p_ocorrencia and o.tipo = 'denuncia') then
+  -- Espera quem está apagando a denúncia; a que já saiu não vira pendência.
+  perform 1 from public.ocorrencia o where o.id = p_ocorrencia and o.tipo = 'denuncia' for key share;
+  if not found then
     return;
   end if;
   select g.marca into v_marca from privado.guarda_menor g where g.ocorrencia_id = p_ocorrencia;
@@ -313,6 +319,19 @@ begin
       join privado.guarda_menor g on g.ocorrencia_id = x.ocorrencia_id and g.marca = 'repetido'
      where x.caso_id = p_ocorrencia and x.caso_id is distinct from x.ocorrencia_id;
   end if;
+end $$;
+
+-- A denúncia que sustenta uma classificação (classificar, a regra e a correção): espera quem a está apagando, fica com ela
+-- até o fim da transação e só então responde. A trava segue a ordem de quem decide: o conteúdo, depois a denúncia.
+create or replace function privado.retirada_com_denuncia_liberada(p_retirada uuid)
+returns boolean language plpgsql security definer set search_path to '' as $$
+begin
+  perform 1 from public.ocorrencia o
+   where o.id in (select d.ocorrencia_id from privado.denuncia_detalhe d
+                   where d.vista_em is not null and p_retirada in (select privado.retiradas_ligadas(d.ocorrencia_id)))
+   order by o.id for key share;
+  return exists (select 1 from privado.denuncia_detalhe d
+                  where d.vista_em is not null and p_retirada in (select privado.retiradas_ligadas(d.ocorrencia_id)));
 end $$;
 
 -- A foto barrada e a origem dela.
@@ -445,19 +464,28 @@ begin
       limit p_limite for update skip locked);
   get diagnostics v_total = row_count;
   delete from privado.pendencia_do_classificado p
-   where not privado.classificado_como_crianca(p.conteudo, p.alvo)
-     and not exists (select 1 from privado.guarda_do_classificado g where g.conteudo = p.conteudo and g.alvo = p.alvo);
+   where (p.conteudo, p.alvo, p.ocorrencia_id) in (
+     select x.conteudo, x.alvo, x.ocorrencia_id from privado.pendencia_do_classificado x
+      where not privado.classificado_como_crianca(x.conteudo, x.alvo)
+        and not exists (select 1 from privado.guarda_do_classificado g where g.conteudo = x.conteudo and g.alvo = x.alvo)
+      limit p_limite for update skip locked);
   get diagnostics v_n = row_count;
   v_total := v_total + v_n;
   delete from privado.repeticao_do_caso r
-   where not exists (select 1 from public.ocorrencia o where o.id = r.ocorrencia_id)
-     and not exists (select 1 from privado.pendencia_do_classificado p where p.ocorrencia_id = r.ocorrencia_id);
+   where r.ocorrencia_id in (
+     select x.ocorrencia_id from privado.repeticao_do_caso x
+      where not exists (select 1 from public.ocorrencia o where o.id = x.ocorrencia_id)
+        and not exists (select 1 from privado.pendencia_do_classificado p where p.ocorrencia_id = x.ocorrencia_id)
+      limit p_limite for update skip locked);
   get diagnostics v_n = row_count;
   v_total := v_total + v_n;
   -- Vínculos que já não servem.
   delete from privado.copia_do_classificado v
-   where exists (select 1 from privado.midia m where m.id = v.copia and m.arquivo_apagado_em is not null)
-      or not exists (select 1 from privado.conteudo_escondido e where e.conteudo = 'foto_perfil' and e.referencia = v.origem);
+   where (v.copia, v.origem) in (
+     select x.copia, x.origem from privado.copia_do_classificado x
+      where exists (select 1 from privado.midia m where m.id = x.copia and m.arquivo_apagado_em is not null)
+         or not exists (select 1 from privado.conteudo_escondido e where e.conteudo = 'foto_perfil' and e.referencia = x.origem)
+      limit p_limite for update skip locked);
   get diagnostics v_n = row_count;
   return v_total + v_n;
 end $$;
