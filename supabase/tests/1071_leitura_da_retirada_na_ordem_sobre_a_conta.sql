@@ -208,7 +208,7 @@ select ok((select t not like '%Responsável Sintético%' and t like '%Esta retir
           'V3: o responsável não aparece, e a tela diz que há dado a mais');
 
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(6));
-select is(pg_temp.recusa(pg_temp.sql_ler('vaga', 6)), 'nao_encontrado ordem_id', 'V4: quem é da mesma casa recebe a resposta de ordem inexistente');
+select is(pg_temp.recusa(pg_temp.sql_ler('vaga', 6)), 'nao_encontrado ordem_id', 'V4: quem é da mesma casa tem a leitura recusada');
 delete from privado.conta_equipe where usuario_id = pg_temp.id(6);
 
 select ok((select t like '%Traje: Traje da irmã%' from tv), 'V5: a vaga irmã da mesma conta aparece');

@@ -5,7 +5,7 @@
 -- 2. Só com ordem sobre a conta em vigor, só o que as peças dela pedem, e só o que a própria pessoa publicou ou escreveu:
 --    texto do perfil (peça perfil), nome (nome), traje e observações da vaga (vaga), recado (chamada) e motivo de cancelamento
 --    (ocorrencia). Recado e motivo, só na ordem judicial.
--- 3. Quem tem relação com a conta recebe a resposta de ordem inexistente. A retirada ligada a uma denúncia com que a pessoa tem
+-- 3. Quem tem relação com a conta não lê. A retirada ligada a uma denúncia com que a pessoa tem
 --    relação, e a de caso separado, não entram na lista, que sempre pede a leitura de outra pessoa. Na vaga, a conferência é vaga
 --    por vaga, também nas cópias.
 -- 4. A peça perfil vale só na ordem sobre a conta e não muda o que a ordem guarda. A ordem sobre a conta exige as peças.
