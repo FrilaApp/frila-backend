@@ -18,6 +18,8 @@
 #   ./scripts/teste-mutacao-matadores.sh
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+# O `docker` daqui é de mentira: o nome do contêiner só precisa estar dito.
+export DB_CONTAINER="${DB_CONTAINER:-banco-de-mentira}"
 
 PORTAO="$PWD/scripts/mutacao.sh"
 TMP=$(mktemp -d)

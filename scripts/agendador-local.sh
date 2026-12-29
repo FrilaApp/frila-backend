@@ -7,16 +7,23 @@
 #
 # `parar` só desliga o disparo: os agendamentos continuam cadastrados e ativos, e os testes que os conferem não mudam.
 #
-# Uso:  ./scripts/agendador-local.sh parar|ligar
+# Uso:  DB_CONTAINER=<contêiner> ./scripts/agendador-local.sh parar|ligar   (na CI, sem a variável)
 # Saída: 0 feito e conferido; 1 não consegui; 2 uso errado.
 set -euo pipefail
 
-DB="${DB_CONTAINER:-supabase_db_frila-backend}"
 case "${1:-}" in
   parar) valor=off ;;
   ligar) valor=on ;;
   *) echo "uso: $0 parar|ligar" >&2; exit 2 ;;
 esac
+# Fora do GitHub Actions, quem roda diz o banco: o padrão é o contêiner que todas as cópias do repositório compartilham.
+if [ -z "${DB_CONTAINER:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "Sem DB_CONTAINER, este comando mexeria em supabase_db_frila-backend, o banco local compartilhado." >&2
+  echo "Diga o banco: DB_CONTAINER=<contêiner> $0 $*" >&2
+  exit 2
+fi
+DB="${DB_CONTAINER:-supabase_db_frila-backend}"
+[ "${GITHUB_ACTIONS:-}" = true ] || echo "Banco: $DB" >&2
 
 sql() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -v ON_ERROR_STOP=1 "$@"; }
 
