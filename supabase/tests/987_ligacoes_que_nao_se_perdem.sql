@@ -171,7 +171,7 @@ exception when others then
 end $$;
 select is(pg_temp.recusa(format('select privado.operacao_marcar_ordem(''ocorrencia'', %L, ''Ofício sintético 9'', null, %L)', pg_temp.id(802), pg_temp.id(1)))
     || ' ' || pg_temp.recusa(format('select privado.operacao_encerrar_ordem(%L, %L)', (select id from oe), pg_temp.id(1))),
-  'sem_permissao sem_permissao', 'E0 quem aplicou a suspensão não marca nem encerra ordem sobre ela');
+  'sem_permissao nao_encontrado', 'E0 quem aplicou a suspensão não marca nem encerra ordem sobre ela');
 select is(pg_temp.lista(801, 803), '801 sai, 802 ordem, 803 suspensao_guardada', 'E1 uma suspensão sai, a outra está presa, e a reativação espera por ela');
 select ok(privado.apagar_ocorrencias_vencidas() is not null and pg_temp.existem(801, 803) = '802,803', 'E2 sai só a primeira');
 select ok(privado.operacao_encerrar_ordem((select id from oe), pg_temp.id(4)) and privado.apagar_ocorrencias_vencidas() is not null and pg_temp.existem(801, 803) is null, 'E3 solta a segunda, saem ela e a reativação');

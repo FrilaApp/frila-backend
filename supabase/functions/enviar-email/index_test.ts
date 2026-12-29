@@ -2830,7 +2830,8 @@ Deno.test("alerta de apagamento: o e-mail mostra o começo do protocolo, e não 
 });
 
 Deno.test("alerta de apagamento: o banco só ouve a confirmação quando o e-mail saiu", async () => {
-  const codigo = "apagamento_em_7_dias_turno_0123abcd";
+  // O protocolo inteiro, como o banco enfileira: é ele que volta na confirmação.
+  const codigo = "apagamento_em_7_dias_turno_0123abcd4567ef890123abcd4567ef89";
   const pedidoDoAlerta = () => pedido({ mensagem: { tipo: "alerta", codigo, valor: 1 } });
   const extras = { caixaDaEquipe: EQUIPE, caixaDosCasos: CASOS, caixaResponderPara: RESPONDER };
 
