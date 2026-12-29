@@ -16,6 +16,8 @@ end $$;
 create trigger envio_na_hora after insert on pgmq.q_email for each row
   when (new.message ->> 'codigo' like 'apagamento_em_7_dias_%') execute function pg_temp.envia();
 select plan(29);
+-- O registro da equipe não se apaga: o banco local pode trazer linhas de outras execuções. Contam só as daqui em diante.
+create temp table registro_antes as select coalesce(max(id), 0) as id from privado.equipe_registro;
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10390000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -156,7 +158,7 @@ select throws_like($$ select pg_temp.marca('texto', 'em_analise') $$, '%conteudo
 
 -- ── E. Registro, rotina e permissões ─────────────────────────────────────────
 select is((select string_agg(acao || ' ' || n, ', ' order by acao) from (select acao, count(*) as n from privado.equipe_registro
-             where acao like 'contestacao%' group by acao) x), 'contestacao 3, contestacao_respondida 1', 'E1: cada marca fica no registro da equipe');
+             where acao like 'contestacao%' and id > (select id from registro_antes) group by acao) x), 'contestacao 3, contestacao_respondida 1', 'E1: cada marca fica no registro da equipe');
 select ok(pg_get_functiondef('privado.verificar_saude()'::regprocedure) like '%vigiar_contestacoes()%'
   and not exists (select 1 from unnest(array['anon', 'authenticated']) r,
     unnest(array['privado.operacao_marcar_contestacao(uuid, text, text, uuid)', 'privado.contestacao_pendente(uuid)', 'privado.vigiar_contestacoes()']) f

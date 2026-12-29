@@ -2322,7 +2322,7 @@ Deno.test("decisão: cada texto é o de frila-docs, palavra por palavra", () => 
     [
       { modelo: "apagado", para, conteudo: "texto_perfil" },
       DECISAO,
-      "A equipe terminou a análise do texto do seu perfil e não encontrou nada contra as Regras da Comunidade. Como o conteúdo foi apagado ou trocado durante a análise, ele não volta a aparecer. Você não precisa fazer nada.",
+      "A equipe terminou a análise do texto do seu perfil e não encontrou nada contra as Regras da Comunidade. O conteúdo não volta a aparecer com esta decisão. Você não precisa fazer nada.",
     ],
     [
       { modelo: "denuncia_retirado", para, protocolo: OCORRENCIA, motivo },
