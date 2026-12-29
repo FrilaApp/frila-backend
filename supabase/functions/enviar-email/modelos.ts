@@ -836,10 +836,13 @@ export function alertaParaEquipe(
     : null;
 
   // O código na fila leva o protocolo inteiro, que identifica o que se confirma. A equipe lê o começo dele.
-  const mostrado = codigo.replace(
-    /^(apagamento_em_7_dias_(?:turno_|guarda_)?[0-9a-f]{8})[0-9a-f]{24}$/,
-    "$1",
-  );
+  // O da guarda leva no código o número da soltura; o protocolo vem nos detalhes.
+  const protocolo = typeof detalhes.protocolo === "string" && /^[0-9a-f]{8}$/.test(detalhes.protocolo)
+    ? detalhes.protocolo
+    : null;
+  const mostrado = codigo.startsWith("apagamento_em_7_dias_guarda_")
+    ? `apagamento_em_7_dias_guarda${protocolo ? `_${protocolo}` : ""}`
+    : codigo.replace(/^(apagamento_em_7_dias_(?:turno_)?[0-9a-f]{8})[0-9a-f]{24}$/, "$1");
 
   return {
     assunto: ambiente ? `[Frila ${ambiente}] Alerta: ${mostrado}` : `[Frila] Alerta: ${mostrado}`,

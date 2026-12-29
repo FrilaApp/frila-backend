@@ -4,7 +4,7 @@ set local lock_timeout = '5s';
 lock table privado.ordem_de_autoridade in exclusive mode;
 -- Ninguém grava nas fontes da guarda enquanto a volta confere e desfaz. Ocupado: rode de novo.
 lock table privado.denuncia_detalhe, privado.guarda_menor, privado.retirada_ligada_a_denuncia, privado.decisao_da_foto,
-  privado.conteudo_escondido, privado.guarda_do_classificado in share row exclusive mode nowait;
+  privado.conteudo_escondido, privado.regra_da_decisao, privado.foto_barrada, privado.guarda_do_classificado in share row exclusive mode nowait;
 
 do $confere$
 begin
@@ -51,12 +51,29 @@ begin
     ('privado.confirmar_aviso_de_apagamento(text)',
      $y$if p_codigo ~ '^apagamento_em_7_dias_guarda_[0-9a-f]{32}$' then
     update privado.guarda_do_classificado g set aviso_confirmado_em = privado.agora()
-     where g.solta_em is not null and g.aviso_confirmado_em is null and g.aviso_emitido_em >= g.solta_em
-       and replace(privado.protocolo_do_classificado(g.conteudo, g.alvo)::text, '-', '') = right(p_codigo, 32);
+     where g.soltura = right(p_codigo, 32)::uuid and g.aviso_confirmado_em is null;
     return;
   end if;
   if p_codigo !~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$' then$y$,
      $x$if p_codigo !~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$' then$x$, 1),
+    ('privado.dado_segurado_por_outro(uuid,uuid,boolean)',
+     'select privado.vaga_com_classificado_da_equipe(p_vaga) or exists (',
+     'select exists (', 1),
+    ('privado.por_que_fica(uuid)',
+     E'if privado.guarda_do_classificado_vale(''texto_vaga'', p_ocorrencia) then\n    return ''guarda_do_classificado'';\n  end if;\n  if v_motivo is not null then',
+     'if v_motivo is not null then', 1),
+    ('privado.operacao_encerrar_repetido(uuid,uuid,text,uuid)',
+     E'insert into privado.repeticao_do_caso (ocorrencia_id, caso_id) values (v_id, v_caso)\n  on conflict on constraint repeticao_do_caso_pkey do update set caso_id = excluded.caso_id;\n  insert into privado.guarda_menor as g (ocorrencia_id, marca, marcado_por, marcado_em, motivo)',
+     'insert into privado.guarda_menor as g (ocorrencia_id, marca, marcado_por, marcado_em, motivo)', 1),
+    ('privado.operacao_moderar_conteudo(uuid,text,text,uuid)',
+     E'perform privado.recusar_volta_do_classificado(array[v_vaga_id]);\n    delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
+     'delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),
+    ('privado.operacao_moderar_texto(uuid,text,text,uuid)',
+     E'perform privado.recusar_volta_do_classificado(array[v_vaga_id]);\n    delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
+     'delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),
+    ('privado.devolver_texto_das_vagas(uuid,uuid,jsonb)',
+     E'perform privado.recusar_volta_do_classificado(v_vagas || array(select x::uuid from jsonb_array_elements_text(coalesce(p_original -> ''locais'', ''[]'')) x));\n  with guardado as (',
+     'with guardado as (', 1),
     ('privado.ordem_sobre_a_copia(uuid)',
      'or e.copia_sob_ordem is not null and e.conteudo = ''texto_vaga'' and exists (',
      'or e.conteudo = ''texto_vaga'' and exists (', 2)
@@ -72,13 +89,19 @@ end $ajustes$;
 
 drop trigger guarda_do_classificado_no_registro on privado.conteudo_escondido;
 drop trigger guarda_do_classificado_na_foto on privado.decisao_da_foto;
+drop trigger guarda_do_classificado_na_regra on privado.regra_da_decisao;
 drop trigger guarda_do_classificado_na_marca on privado.guarda_menor;
 drop trigger guarda_do_classificado_no_caso on privado.denuncia_detalhe;
 drop trigger guarda_do_classificado_na_ligacao on privado.retirada_ligada_a_denuncia;
-drop function privado.acompanhar_guarda_pelo_registro(), privado.acompanhar_guarda_pela_foto(), privado.acompanhar_guarda_pelo_caso(),
-  privado.semear_guarda_do_classificado(), privado.vigiar_guarda_do_classificado(), privado.acompanhar_guarda_do_classificado(text, uuid),
-  privado.guarda_do_classificado_vale(text, uuid), privado.guarda_propria_do_classificado(text, uuid),
-  privado.protocolo_do_classificado(text, uuid), privado.analise_registrada(text, uuid), privado.casos_do_classificado(text, uuid),
+drop trigger guarda_do_classificado_na_copia on privado.foto_barrada;
+drop function privado.acompanhar_guarda_pelo_registro(), privado.acompanhar_guarda_pela_foto(), privado.acompanhar_guarda_pela_equipe(),
+  privado.acompanhar_guarda_pelo_caso(), privado.acompanhar_guarda_pela_copia(), privado.semear_guarda_do_classificado(),
+  privado.vigiar_guarda_do_classificado(), privado.anotar_caso_do_classificado(uuid), privado.guardar_vinculo_da_copia(uuid),
+  privado.acompanhar_guarda_do_classificado(text, uuid), privado.recusar_volta_do_classificado(uuid[]),
+  privado.vaga_com_classificado_da_equipe(uuid), privado.guarda_do_classificado_vale(text, uuid),
+  privado.guarda_propria_do_classificado(text, uuid), privado.protocolo_do_classificado(text, uuid),
+  privado.analise_registrada(text, uuid), privado.casos_do_classificado(text, uuid), privado.retiradas_do_caso(uuid),
   privado.classificado_no_lugar(text, uuid), privado.classificado_como_crianca(text, uuid), privado.alvo_da_guarda(text, uuid, uuid),
   privado.teto_da_guarda_do_classificado();
-drop table privado.guarda_do_classificado;
+drop table privado.guarda_do_classificado, privado.pendencia_do_classificado, privado.repeticao_do_caso,
+  privado.copia_do_classificado;

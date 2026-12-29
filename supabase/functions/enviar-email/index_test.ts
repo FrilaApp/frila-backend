@@ -2675,9 +2675,9 @@ Deno.test("alerta: classificado, vários num aviso só", () => {
 });
 
 Deno.test("alerta: o aviso depois da guarda, com o protocolo curto", () => {
-  const guarda = alertaParaEquipe(`apagamento_em_7_dias_guarda_0123abcd${"e".repeat(24)}`);
+  const guarda = alertaParaEquipe(`apagamento_em_7_dias_guarda_${"e".repeat(32)}`, undefined, null, { protocolo: "0123abcd" });
   assertStringIncludes(guarda.assunto, "apagamento_em_7_dias_guarda_0123abcd");
-  assert(!guarda.assunto.includes("e".repeat(24)), guarda.assunto);
+  assert(!guarda.assunto.includes("e".repeat(8)), guarda.assunto);
   assertStringIncludes(guarda.texto, "não se apaga antes de 7 dias deste aviso");
   assert(!guarda.texto.includes("em até 7 dias"), guarda.texto);
 });

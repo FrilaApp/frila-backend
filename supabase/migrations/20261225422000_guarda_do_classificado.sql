@@ -2,12 +2,13 @@
 -- Vem depois de 20261225414000.
 
 -- ── 1. O que se registra ─────────────────────────────────────────────────────
--- `alvo`: a retirada; na foto, o arquivo.
+-- `alvo`: a retirada (na feita pela equipe, a ocorrência dela); na foto, o arquivo.
 create table privado.guarda_do_classificado (
   conteudo            text        not null,
   alvo                uuid        not null,
   desde               timestamptz,
   solta_em            timestamptz,
+  soltura             uuid,
   analisada_em        timestamptz,
   avisado_em          timestamptz,
   aviso_emitido_em    timestamptz,
@@ -15,8 +16,36 @@ create table privado.guarda_do_classificado (
   primary key (conteudo, alvo)
 );
 comment on table privado.guarda_do_classificado is 'Guarda do conteúdo classificado. A regra está no roteiro interno.';
+
+-- Sem chave estrangeira.
+create table privado.pendencia_do_classificado (
+  conteudo      text not null,
+  alvo          uuid not null,
+  ocorrencia_id uuid not null,
+  primary key (conteudo, alvo, ocorrencia_id)
+);
+comment on table privado.pendencia_do_classificado is 'Pendência da guarda. A regra está no roteiro interno.';
+
+-- O caso a que um repetido foi ligado.
+create table privado.repeticao_do_caso (
+  ocorrencia_id uuid primary key,
+  caso_id       uuid not null
+);
+comment on table privado.repeticao_do_caso is 'Caso repetido e o caso a que foi ligado. A regra está no roteiro interno.';
+
+create table privado.copia_do_classificado (
+  copia  uuid not null,
+  origem uuid not null,
+  primary key (copia, origem)
+);
+comment on table privado.copia_do_classificado is 'Vínculo entre a foto barrada e a foto de origem. A regra está no roteiro interno.';
+
 alter table privado.guarda_do_classificado enable row level security;
-revoke all on privado.guarda_do_classificado from public, anon, authenticated, service_role;
+alter table privado.pendencia_do_classificado enable row level security;
+alter table privado.repeticao_do_caso enable row level security;
+alter table privado.copia_do_classificado enable row level security;
+revoke all on privado.guarda_do_classificado, privado.pendencia_do_classificado, privado.repeticao_do_caso, privado.copia_do_classificado
+  from public, anon, authenticated, service_role;
 
 -- O teto muda só aqui. Nulo: sem teto.
 create function privado.teto_da_guarda_do_classificado()
@@ -36,6 +65,10 @@ returns boolean language sql stable security definer set search_path to '' as $$
       or p_conteudo = 'foto_perfil' and exists (
            select 1 from privado.decisao_da_foto f
             where f.midia_id = p_alvo and f.classificacao = 'crianca' and f.situacao = 'retirado')
+      or p_conteudo = 'texto_vaga' and exists (
+           select 1 from privado.regra_da_decisao r join public.ocorrencia o on o.id = r.ocorrencia_id
+            where r.ocorrencia_id = p_alvo and r.regra = 'crianca' and o.tipo = 'suporte'
+              and privado.ato_da_equipe(o.motivo, o.resultado) = 'conteudo_retirado')
 $$;
 
 -- Algum registro do mesmo lugar.
@@ -46,6 +79,26 @@ returns boolean language sql stable security definer set search_path to '' as $$
                     and privado.classificado_como_crianca(e.conteudo, privado.alvo_da_guarda(e.conteudo, e.id, e.referencia)))
 $$;
 
+-- As retiradas a que uma denúncia está ligada.
+create function privado.retiradas_do_caso(p_ocorrencia uuid)
+returns table (conteudo text, alvo uuid)
+language sql stable security definer set search_path to '' as $$
+  with retirada (id) as (
+    select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = p_ocorrencia
+    union
+    select l.retirada from privado.retirada_ligada_a_denuncia l where l.ocorrencia_id = p_ocorrencia
+  )
+  select e.conteudo, privado.alvo_da_guarda(e.conteudo, e.id, e.referencia)
+    from retirada x join privado.conteudo_escondido e on e.id = x.id
+  union
+  select 'foto_perfil', f.midia_id from retirada x join privado.decisao_da_foto f on f.retirada_id = x.id
+  union
+  select 'texto_vaga', r.ocorrencia_id from retirada x join privado.regra_da_decisao r on r.ocorrencia_id = x.id
+  union
+  select 'foto_perfil', o.midia_id from public.ocorrencia o where o.id = p_ocorrencia and o.midia_id is not null
+$$;
+
+-- As denúncias ligadas hoje a um alvo.
 create function privado.casos_do_classificado(p_conteudo text, p_alvo uuid)
 returns table (ocorrencia_id uuid, criada_em timestamptz, marca text, validado boolean)
 language sql stable security definer set search_path to '' as $$
@@ -54,12 +107,14 @@ language sql stable security definer set search_path to '' as $$
      where e.conteudo = p_conteudo and privado.alvo_da_guarda(e.conteudo, e.id, e.referencia) = p_alvo
     union
     select f.retirada_id from privado.decisao_da_foto f where p_conteudo = 'foto_perfil' and f.midia_id = p_alvo
+    union
+    select p_alvo where p_conteudo = 'texto_vaga'
   )
   select o.id, o.criada_em, g.marca, g.validado_em is not null
     from public.ocorrencia o
     join privado.denuncia_detalhe d on d.ocorrencia_id = o.id
     left join privado.guarda_menor g on g.ocorrencia_id = o.id
-   where o.tipo = 'denuncia' and (d.separada_em is not null or g.ocorrencia_id is not null)
+   where o.tipo = 'denuncia'
      and (d.escondido_id in (select r.id from retirada r)
           or exists (select 1 from privado.retirada_ligada_a_denuncia l
                       where l.ocorrencia_id = o.id and l.retirada in (select r.id from retirada r))
@@ -68,11 +123,9 @@ $$;
 
 create function privado.analise_registrada(p_conteudo text, p_alvo uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
-  select not coalesce(bool_or(coalesce(c.marca, '') not in ('indicio', 'sem_indicio', 'repetido')), false)
-         and (coalesce(bool_or(c.marca in ('indicio', 'sem_indicio')), false)
-              or exists (select 1 from privado.guarda_do_classificado g
-                          where g.conteudo = p_conteudo and g.alvo = p_alvo and g.analisada_em is not null))
-    from privado.casos_do_classificado(p_conteudo, p_alvo) c
+  select exists (select 1 from privado.guarda_do_classificado g
+                  where g.conteudo = p_conteudo and g.alvo = p_alvo and g.analisada_em is not null)
+     and not exists (select 1 from privado.pendencia_do_classificado p where p.conteudo = p_conteudo and p.alvo = p_alvo)
 $$;
 
 create function privado.guarda_propria_do_classificado(p_conteudo text, p_alvo uuid)
@@ -95,17 +148,44 @@ create function privado.guarda_do_classificado_vale(p_conteudo text, p_alvo uuid
 returns boolean language sql stable security definer set search_path to '' as $$
   select privado.guarda_propria_do_classificado(p_conteudo, p_alvo)
       or p_conteudo = 'foto_perfil' and exists (
-           select 1 from privado.foto_barrada b
-             join privado.codigo_do_caso k on k.codigo_id = b.codigo_id
-             join privado.conteudo_escondido e on e.id = k.escondido_id
-            where b.midia_id = p_alvo and (b.identica or b.comparada = 'do_caso') and b.comparada is distinct from 'fora'
-              and e.referencia <> p_alvo and privado.guarda_propria_do_classificado('foto_perfil', e.referencia))
+           select 1 from privado.copia_do_classificado v
+            where v.copia = p_alvo and privado.guarda_propria_do_classificado('foto_perfil', v.origem))
 $$;
+
+-- Há retirada da equipe guardada nesta vaga.
+create function privado.vaga_com_classificado_da_equipe(p_vaga uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (
+    select 1 from privado.guarda_do_classificado g
+     where g.conteudo = 'texto_vaga'
+       and (exists (select 1 from privado.texto_da_vaga_ocultado t where t.vaga_id = p_vaga and t.ocorrencia_id = g.alvo)
+            or exists (select 1 from privado.vaga_ocultada v where v.vaga_id = p_vaga and v.ocorrencia_id = g.alvo)
+            or exists (select 1 from privado.regra_da_decisao r
+                        where r.ocorrencia_id = g.alvo and privado.vaga_da_retirada(r.ocorrencia_id) = p_vaga))
+       and privado.guarda_do_classificado_vale(g.conteudo, g.alvo))
+$$;
+
+-- A mesma recusa dos outros comandos que devolvem.
+create function privado.recusar_volta_do_classificado(p_vagas uuid[])
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  if exists (
+    select 1 from (select t.vaga_id, t.ocorrencia_id from privado.texto_da_vaga_ocultado t
+                   union all
+                   select v.vaga_id, v.ocorrencia_id from privado.vaga_ocultada v) x
+     where x.vaga_id = any (p_vagas)
+       and (privado.classificado_como_crianca('texto_vaga', x.ocorrencia_id)
+            or privado.guarda_do_classificado_vale('texto_vaga', x.ocorrencia_id))) then
+    perform public.erro(409, 'caso_separado');
+  end if;
+end $$;
 
 create function privado.protocolo_do_classificado(p_conteudo text, p_alvo uuid)
 returns uuid language sql stable security definer set search_path to '' as $$
   select coalesce(
     (select c.ocorrencia_id from privado.casos_do_classificado(p_conteudo, p_alvo) c order by c.criada_em, c.ocorrencia_id limit 1),
+    (select p.ocorrencia_id from privado.pendencia_do_classificado p
+      where p.conteudo = p_conteudo and p.alvo = p_alvo order by p.ocorrencia_id limit 1),
     (select e.id from privado.conteudo_escondido e
       where e.conteudo = p_conteudo and privado.alvo_da_guarda(e.conteudo, e.id, e.referencia) = p_alvo
       order by e.escondido_em, e.id limit 1),
@@ -117,30 +197,18 @@ $$;
 -- ── 2. O registro acompanha o que muda ───────────────────────────────────────
 create function privado.acompanhar_guarda_do_classificado(p_conteudo text, p_alvo uuid)
 returns void language plpgsql security definer set search_path to '' as $$
-declare
-  v_analisada boolean;
 begin
   if p_alvo is null then
     return;
   end if;
-  v_analisada := privado.analise_registrada(p_conteudo, p_alvo);
-  if v_analisada then
-    insert into privado.guarda_do_classificado as g (conteudo, alvo, analisada_em)
-    values (p_conteudo, p_alvo, privado.agora())
-    on conflict (conteudo, alvo) do update set analisada_em = excluded.analisada_em where g.analisada_em is null;
-  elsif exists (select 1 from privado.casos_do_classificado(p_conteudo, p_alvo) c
-                 where coalesce(c.marca, '') not in ('indicio', 'sem_indicio', 'repetido')) then
-    update privado.guarda_do_classificado g set analisada_em = null
-     where g.conteudo = p_conteudo and g.alvo = p_alvo and g.analisada_em is not null;
-  end if;
-  if not v_analisada and privado.classificado_como_crianca(p_conteudo, p_alvo) then
+  if privado.classificado_como_crianca(p_conteudo, p_alvo) and not privado.analise_registrada(p_conteudo, p_alvo) then
     insert into privado.guarda_do_classificado as g (conteudo, alvo, desde)
     values (p_conteudo, p_alvo, privado.agora())
     on conflict (conteudo, alvo) do update
-      set desde = excluded.desde, solta_em = null, avisado_em = null, aviso_emitido_em = null, aviso_confirmado_em = null
+      set desde = excluded.desde, solta_em = null, soltura = null, avisado_em = null, aviso_emitido_em = null, aviso_confirmado_em = null
       where g.desde is null or g.solta_em is not null;
   else
-    update privado.guarda_do_classificado g set solta_em = privado.agora()
+    update privado.guarda_do_classificado g set solta_em = privado.agora(), soltura = gen_random_uuid()
      where g.conteudo = p_conteudo and g.alvo = p_alvo and g.desde is not null and g.solta_em is null;
     if found then
       -- Reinicia o aviso de apagamento.
@@ -149,6 +217,89 @@ begin
          and e.aviso_de_apagamento_em is not null;
     end if;
   end if;
+end $$;
+
+-- Atualiza o que a denúncia tem com cada retirada.
+create function privado.anotar_caso_do_classificado(p_ocorrencia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_marca text;
+  v_final uuid;
+  r       record;
+begin
+  if not exists (select 1 from public.ocorrencia o where o.id = p_ocorrencia and o.tipo = 'denuncia') then
+    return;
+  end if;
+  select g.marca into v_marca from privado.guarda_menor g where g.ocorrencia_id = p_ocorrencia;
+  if v_marca in ('indicio', 'sem_indicio') then
+    for r in select p.conteudo, p.alvo from privado.pendencia_do_classificado p where p.ocorrencia_id = p_ocorrencia
+             union
+             select x.conteudo, x.alvo from privado.retiradas_do_caso(p_ocorrencia) x loop
+      insert into privado.guarda_do_classificado as g (conteudo, alvo, analisada_em)
+      values (r.conteudo, r.alvo, privado.agora())
+      on conflict (conteudo, alvo) do update set analisada_em = excluded.analisada_em where g.analisada_em is null;
+      delete from privado.pendencia_do_classificado p
+       where p.ocorrencia_id = p_ocorrencia and p.conteudo = r.conteudo and p.alvo = r.alvo;
+      perform privado.acompanhar_guarda_do_classificado(r.conteudo, r.alvo);
+    end loop;
+  elsif v_marca = 'repetido' then
+    -- O fim da cadeia de repetidos.
+    with recursive cadeia (id, n) as (
+      select x.caso_id, 1 from privado.repeticao_do_caso x where x.ocorrencia_id = p_ocorrencia
+      union all
+      select x.caso_id, c.n + 1 from cadeia c
+        join privado.guarda_menor g on g.ocorrencia_id = c.id and g.marca = 'repetido'
+        join privado.repeticao_do_caso x on x.ocorrencia_id = c.id
+       where c.n < 20
+    )
+    select c.id into v_final from cadeia c order by c.n desc limit 1;
+    -- Com ou sem a ligação gravada.
+    for r in select y.conteudo, y.alvo,
+                    case when v_final is null
+                         then exists (select 1 from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id
+                                       where d.ocorrencia_id = p_ocorrencia and e.conteudo = y.conteudo
+                                         and privado.alvo_da_guarda(e.conteudo, e.id, e.referencia) = y.alvo)
+                         else exists (select 1 from privado.retiradas_do_caso(v_final) f
+                                       where f.conteudo = y.conteudo and f.alvo = y.alvo) end as sai
+               from (select p.conteudo, p.alvo from privado.pendencia_do_classificado p where p.ocorrencia_id = p_ocorrencia
+                     union
+                     select x.conteudo, x.alvo from privado.retiradas_do_caso(p_ocorrencia) x) y loop
+      if r.sai then
+        delete from privado.pendencia_do_classificado p
+         where p.ocorrencia_id = p_ocorrencia and p.conteudo = r.conteudo and p.alvo = r.alvo;
+      else
+        insert into privado.pendencia_do_classificado (conteudo, alvo, ocorrencia_id)
+        values (r.conteudo, r.alvo, p_ocorrencia) on conflict do nothing;
+      end if;
+      perform privado.acompanhar_guarda_do_classificado(r.conteudo, r.alvo);
+    end loop;
+    -- Quem foi ligado a este segue a cadeia.
+    perform privado.anotar_caso_do_classificado(x.ocorrencia_id) from privado.repeticao_do_caso x
+      join privado.guarda_menor g on g.ocorrencia_id = x.ocorrencia_id and g.marca = 'repetido'
+     where x.caso_id = p_ocorrencia and x.caso_id is distinct from x.ocorrencia_id;
+  else
+    for r in select x.conteudo, x.alvo from privado.retiradas_do_caso(p_ocorrencia) x loop
+      insert into privado.pendencia_do_classificado (conteudo, alvo, ocorrencia_id)
+      values (r.conteudo, r.alvo, p_ocorrencia) on conflict do nothing;
+      perform privado.acompanhar_guarda_do_classificado(r.conteudo, r.alvo);
+    end loop;
+  end if;
+end $$;
+
+-- A foto barrada e a origem dela.
+create function privado.guardar_vinculo_da_copia(p_midia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  delete from privado.copia_do_classificado v
+   where v.copia = p_midia and exists (select 1 from privado.foto_barrada b where b.midia_id = p_midia and b.comparada = 'fora');
+  insert into privado.copia_do_classificado (copia, origem)
+  select b.midia_id, e.referencia
+    from privado.foto_barrada b
+    join privado.codigo_do_caso k on k.codigo_id = b.codigo_id
+    join privado.conteudo_escondido e on e.id = k.escondido_id
+   where b.midia_id = p_midia and (b.identica or b.comparada = 'do_caso') and b.comparada is distinct from 'fora'
+     and e.referencia <> p_midia
+  on conflict do nothing;
 end $$;
 
 create function privado.acompanhar_guarda_pelo_registro()
@@ -165,27 +316,24 @@ begin
   return null;
 end $$;
 
+create function privado.acompanhar_guarda_pela_equipe()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.acompanhar_guarda_do_classificado('texto_vaga', new.ocorrencia_id);
+  return null;
+end $$;
+
 create function privado.acompanhar_guarda_pelo_caso()
 returns trigger language plpgsql security definer set search_path to '' as $$
-declare
-  v_oc uuid := case when tg_op = 'DELETE' then old.ocorrencia_id else new.ocorrencia_id end;
-  r    record;
 begin
-  for r in
-    with retirada (id) as (
-      select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = v_oc
-      union
-      select l.retirada from privado.retirada_ligada_a_denuncia l where l.ocorrencia_id = v_oc
-    )
-    select e.conteudo, privado.alvo_da_guarda(e.conteudo, e.id, e.referencia) as alvo
-      from retirada x join privado.conteudo_escondido e on e.id = x.id
-    union
-    select 'foto_perfil', f.midia_id from retirada x join privado.decisao_da_foto f on f.retirada_id = x.id
-    union
-    select 'foto_perfil', o.midia_id from public.ocorrencia o where o.id = v_oc and o.midia_id is not null
-  loop
-    perform privado.acompanhar_guarda_do_classificado(r.conteudo, r.alvo);
-  end loop;
+  perform privado.anotar_caso_do_classificado(case when tg_op = 'DELETE' then old.ocorrencia_id else new.ocorrencia_id end);
+  return null;
+end $$;
+
+create function privado.acompanhar_guarda_pela_copia()
+returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.guardar_vinculo_da_copia(new.midia_id);
   return null;
 end $$;
 
@@ -195,15 +343,21 @@ create trigger guarda_do_classificado_no_registro
 create trigger guarda_do_classificado_na_foto
   after insert or update of classificacao, situacao on privado.decisao_da_foto
   for each row execute function privado.acompanhar_guarda_pela_foto();
+create trigger guarda_do_classificado_na_regra
+  after insert or update of regra on privado.regra_da_decisao
+  for each row execute function privado.acompanhar_guarda_pela_equipe();
 create trigger guarda_do_classificado_na_marca
   after insert or update or delete on privado.guarda_menor
   for each row execute function privado.acompanhar_guarda_pelo_caso();
 create trigger guarda_do_classificado_no_caso
-  after insert or update of separada_em, escondido_id on privado.denuncia_detalhe
+  after insert or update of escondido_id on privado.denuncia_detalhe
   for each row execute function privado.acompanhar_guarda_pelo_caso();
 create trigger guarda_do_classificado_na_ligacao
   after insert on privado.retirada_ligada_a_denuncia
   for each row execute function privado.acompanhar_guarda_pelo_caso();
+create trigger guarda_do_classificado_na_copia
+  after insert or update of codigo_id, comparada on privado.foto_barrada
+  for each row execute function privado.acompanhar_guarda_pela_copia();
 
 -- Registra o que já existe.
 create function privado.semear_guarda_do_classificado()
@@ -212,10 +366,14 @@ declare
   r   record;
   v_n integer := 0;
 begin
+  perform privado.anotar_caso_do_classificado(o.id) from public.ocorrencia o where o.tipo = 'denuncia';
+  perform privado.guardar_vinculo_da_copia(b.midia_id) from privado.foto_barrada b;
   for r in
     select e.conteudo, privado.alvo_da_guarda(e.conteudo, e.id, e.referencia) as alvo from privado.conteudo_escondido e
     union
     select 'foto_perfil', f.midia_id from privado.decisao_da_foto f
+    union
+    select 'texto_vaga', x.ocorrencia_id from privado.regra_da_decisao x
   loop
     perform privado.acompanhar_guarda_do_classificado(r.conteudo, r.alvo);
     v_n := v_n + 1;
@@ -279,15 +437,17 @@ begin
   end if;
 
   -- O aviso de apagamento depois da guarda.
-  for r in select g.conteudo, g.alvo from privado.guarda_do_classificado g
+  for r in select g.conteudo, g.alvo, g.soltura from privado.guarda_do_classificado g
             where g.solta_em is not null and g.aviso_confirmado_em is null
               and (g.aviso_emitido_em is null or g.aviso_emitido_em < g.solta_em or g.aviso_emitido_em <= v_agora - interval '24 hours')
               and privado.guarda_do_classificado_vale(g.conteudo, g.alvo)
               and (exists (select 1 from privado.conteudo_escondido e
                             where e.conteudo = g.conteudo and privado.alvo_da_guarda(e.conteudo, e.id, e.referencia) = g.alvo)
-                   or g.conteudo = 'foto_perfil' and exists (select 1 from privado.decisao_da_foto f where f.midia_id = g.alvo))
+                   or g.conteudo = 'foto_perfil' and exists (select 1 from privado.decisao_da_foto f where f.midia_id = g.alvo)
+                   or g.conteudo = 'texto_vaga' and exists (select 1 from privado.regra_da_decisao d where d.ocorrencia_id = g.alvo))
               for update of g skip locked loop
-    if privado.emitir_alerta('apagamento_em_7_dias_guarda_' || replace(privado.protocolo_do_classificado(r.conteudo, r.alvo)::text, '-', ''), '{}'::jsonb) then
+    if privado.emitir_alerta('apagamento_em_7_dias_guarda_' || replace(r.soltura::text, '-', ''),
+         jsonb_build_object('protocolo', left(replace(privado.protocolo_do_classificado(r.conteudo, r.alvo)::text, '-', ''), 8))) then
       update privado.guarda_do_classificado g set aviso_emitido_em = v_agora where g.conteudo = r.conteudo and g.alvo = r.alvo;
       v_total := v_total + 1;
     end if;
@@ -336,11 +496,31 @@ begin
      $a$if p_codigo !~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$' then$a$,
      $b$if p_codigo ~ '^apagamento_em_7_dias_guarda_[0-9a-f]{32}$' then
     update privado.guarda_do_classificado g set aviso_confirmado_em = privado.agora()
-     where g.solta_em is not null and g.aviso_confirmado_em is null and g.aviso_emitido_em >= g.solta_em
-       and replace(privado.protocolo_do_classificado(g.conteudo, g.alvo)::text, '-', '') = right(p_codigo, 32);
+     where g.soltura = right(p_codigo, 32)::uuid and g.aviso_confirmado_em is null;
     return;
   end if;
   if p_codigo !~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$' then$b$, 1),
+    -- Os dois caminhos da retirada feita pela equipe: os campos da vaga e o registro.
+    ('privado.dado_segurado_por_outro(uuid,uuid,boolean)',
+     'select exists (',
+     'select privado.vaga_com_classificado_da_equipe(p_vaga) or exists (', 1),
+    ('privado.por_que_fica(uuid)',
+     'if v_motivo is not null then',
+     E'if privado.guarda_do_classificado_vale(''texto_vaga'', p_ocorrencia) then\n    return ''guarda_do_classificado'';\n  end if;\n  if v_motivo is not null then', 1),
+    -- Grava a que caso o repetido foi ligado, antes da marca.
+    ('privado.operacao_encerrar_repetido(uuid,uuid,text,uuid)',
+     'insert into privado.guarda_menor as g (ocorrencia_id, marca, marcado_por, marcado_em, motivo)',
+     E'insert into privado.repeticao_do_caso (ocorrencia_id, caso_id) values (v_id, v_caso)\n  on conflict on constraint repeticao_do_caso_pkey do update set caso_id = excluded.caso_id;\n  insert into privado.guarda_menor as g (ocorrencia_id, marca, marcado_por, marcado_em, motivo)', 1),
+    -- Os comandos que devolvem a vaga ou o texto dela.
+    ('privado.operacao_moderar_conteudo(uuid,text,text,uuid)',
+     'delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
+     E'perform privado.recusar_volta_do_classificado(array[v_vaga_id]);\n    delete from privado.vaga_ocultada where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),
+    ('privado.operacao_moderar_texto(uuid,text,text,uuid)',
+     'delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;',
+     E'perform privado.recusar_volta_do_classificado(array[v_vaga_id]);\n    delete from privado.texto_da_vaga_ocultado where vaga_id = v_vaga_id returning ocorrencia_id into v_retirada;', 1),
+    ('privado.devolver_texto_das_vagas(uuid,uuid,jsonb)',
+     'with guardado as (',
+     E'perform privado.recusar_volta_do_classificado(v_vagas || array(select x::uuid from jsonb_array_elements_text(coalesce(p_original -> ''locais'', ''[]'')) x));\n  with guardado as (', 1),
     -- Sem cópia, não há vaga nem evento de cópia a procurar.
     ('privado.ordem_sobre_a_copia(uuid)',
      'or e.conteudo = ''texto_vaga'' and exists (',
@@ -357,11 +537,13 @@ end $guarda$;
 
 revoke all on function
   privado.teto_da_guarda_do_classificado(), privado.alvo_da_guarda(text, uuid, uuid), privado.classificado_como_crianca(text, uuid),
-  privado.classificado_no_lugar(text, uuid), privado.casos_do_classificado(text, uuid), privado.analise_registrada(text, uuid),
-  privado.guarda_propria_do_classificado(text, uuid), privado.guarda_do_classificado_vale(text, uuid),
-  privado.protocolo_do_classificado(text, uuid), privado.acompanhar_guarda_do_classificado(text, uuid),
-  privado.acompanhar_guarda_pelo_registro(), privado.acompanhar_guarda_pela_foto(), privado.acompanhar_guarda_pelo_caso(),
-  privado.semear_guarda_do_classificado(), privado.vigiar_guarda_do_classificado()
+  privado.classificado_no_lugar(text, uuid), privado.retiradas_do_caso(uuid), privado.casos_do_classificado(text, uuid),
+  privado.analise_registrada(text, uuid), privado.guarda_propria_do_classificado(text, uuid), privado.guarda_do_classificado_vale(text, uuid),
+  privado.vaga_com_classificado_da_equipe(uuid), privado.recusar_volta_do_classificado(uuid[]), privado.protocolo_do_classificado(text, uuid),
+  privado.acompanhar_guarda_do_classificado(text, uuid), privado.anotar_caso_do_classificado(uuid), privado.guardar_vinculo_da_copia(uuid),
+  privado.acompanhar_guarda_pelo_registro(), privado.acompanhar_guarda_pela_foto(), privado.acompanhar_guarda_pela_equipe(),
+  privado.acompanhar_guarda_pelo_caso(), privado.acompanhar_guarda_pela_copia(), privado.semear_guarda_do_classificado(),
+  privado.vigiar_guarda_do_classificado()
   from public, anon, authenticated;
 
 select privado.semear_guarda_do_classificado();

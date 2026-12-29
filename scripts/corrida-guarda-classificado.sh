@@ -26,6 +26,7 @@ set privado.retencao = 'on';
 delete from public.ocorrencia where id = '$D';
 delete from privado.conteudo_escondido where id = '$R';
 delete from privado.guarda_do_classificado where alvo = '$R';
+delete from privado.pendencia_do_classificado where alvo = '$R';
 SQL
 }
 limpar() {
@@ -68,23 +69,26 @@ SQL
 }
 inteiro() { psql -c "select count(*) from privado.conteudo_escondido where id = '$R' and original ? 'apresentacao'" </dev/null; }
 na_guarda() { psql -c "select count(*) from privado.guarda_do_classificado where alvo = '$R' and desde is not null and solta_em is null" </dev/null; }
+pid_de() { sed -n 's/^PID //p' "$1" | head -1; }
+dormindo() {  # dormindo <pid>: sim enquanto a sessão está no meio da transação, parada no pg_sleep
+  [ "$(psql -c "select count(*) from pg_stat_activity where pid = ${1:-0} and wait_event = 'PgSleep'" </dev/null)" = 1 ] && echo sim || echo não
+}
 # A segunda sessão só parte depois de a primeira já ter gravado, sem ter fechado a transação.
 esperar_a_primeira() {
   for _ in $(seq 1 100); do
-    [ "$(psql -c "select count(*) from pg_stat_activity where wait_event = 'PgSleep'" </dev/null)" != 0 ] && return 0
+    um_pid=$(pid_de "$primeira")
+    [ -n "$um_pid" ] && [ "$(dormindo "$um_pid")" = sim ] && return 0
     sleep 0.05
   done
   echo "a primeira sessão não chegou a gravar" >&2; cat "$primeira" >&2; return 1
 }
-quem_espera() {
-  psql -c "select 'PID ' || a.pid || ' espera o PID ' || array_to_string(pg_blocking_pids(a.pid), ',')
-             from pg_stat_activity a where cardinality(pg_blocking_pids(a.pid)) > 0" </dev/null
+quem_segura() {  # quem_segura <pid>: os PIDs de que ele depende
+  psql -c "select array_to_string(pg_blocking_pids(${1:-0}), ',')" </dev/null
 }
-pid_de() { sed -n 's/^PID //p' "$1" | head -1; }
 classificar() {  # classificar <segundos com a transação aberta>
   psql >"$primeira" 2>&1 <<SQL
-begin;
 select 'PID ' || pg_backend_pid();
+begin;
 select privado.operacao_corrigir_classificacao(retirada => '$R', regra => 'crianca', operador_id => '$O', motivo => 'motivo sintético do ensaio');
 select pg_sleep($1);
 commit;
@@ -101,11 +105,13 @@ SQL
 
 echo "1. a classificação aberta e a rotina diária:"
 caso || exit 1
-classificar 2 & um=$!
+: >"$primeira"; classificar 3 & um=$!
 esperar_a_primeira || exit 1
 rotina | psql >"$segunda" 2>&1
 exigir "$?" 0 "a rotina termina, sem espera circular"
-printf '  classificação no PID %s, rotina no PID %s\n' "$(pid_de "$primeira")" "$(pid_de "$segunda")"
+exigir "$(dormindo "$um_pid")" sim "e termina com a classificação (PID $um_pid) ainda aberta"
+exigir "$(inteiro)" 1 "antes de ela fechar, o conteúdo está inteiro"
+printf '  classificação no PID %s, rotina no PID %s\n' "$um_pid" "$(pid_de "$segunda")"
 wait "$um"; exigir "$?" 0 "a classificação fecha"
 rotina | psql >/dev/null 2>&1
 exigir "$(inteiro)" 1 "o conteúdo continua inteiro"
@@ -116,35 +122,44 @@ psql >/dev/null <<SQL || exit 1
 update privado.guarda_do_classificado set desde = now() - interval '13 hours', avisado_em = null where alvo = '$R';
 delete from privado.alerta_emitido where codigo like 'classificado_sem_analise_%';
 SQL
-psql >"$primeira" 2>&1 <<SQL &
-begin;
+: >"$primeira"; psql >"$primeira" 2>&1 <<SQL &
 select 'PID ' || pg_backend_pid();
+begin;
 select privado.vigiar_guarda_menor();
-select pg_sleep(2);
+select pg_sleep(3);
 commit;
 SQL
 um=$!
 esperar_a_primeira || exit 1
-psql >"$segunda" 2>&1 <<SQL &
+: >"$segunda"; psql >"$segunda" 2>&1 <<SQL &
 select 'PID ' || pg_backend_pid();
 set frila.troca_de_classificacao = 'correcao';
 update privado.conteudo_escondido set classificacao = 'termos' where id = '$R';
 SQL
 dois=$!
-sleep 0.5
-quem_espera | sed 's/^/  /'
+segura=
+for _ in $(seq 1 40); do
+  dois_pid=$(pid_de "$segunda")
+  [ -n "$dois_pid" ] && segura=$(quem_segura "$dois_pid")
+  [ -n "$segura" ] && break
+  sleep 0.05
+done
+exigir "$segura" "$um_pid" "o PID ${dois_pid:-?} espera só o PID $um_pid"
+exigir "$(na_guarda)" 1 "antes de a vigia fechar, o conteúdo ainda está na guarda"
 wait "$um"; exigir "$?" 0 "a vigia fecha"
 wait "$dois"; exigir "$?" 0 "a equipe grava depois, sem espera circular"
-printf '  vigia no PID %s, equipe no PID %s\n' "$(pid_de "$primeira")" "$(pid_de "$segunda")"
+exigir "$(na_guarda)" 0 "e o que ela gravou valeu"
 
 echo "3. a classificação aberta e a volta:"
 caso || exit 1
-classificar 2 & um=$!
+: >"$primeira"; classificar 3 & um=$!
 esperar_a_primeira || exit 1
 { echo "select 'PID ' || pg_backend_pid();"; cat supabase/operacao/voltar-guarda-do-classificado.sql; } | psql -1 >"$segunda" 2>&1
 saiu=$?
 exigir "$([ $saiu -ne 0 ] && echo recusou || echo desfez)" recusou "a volta não passa com a classificação aberta"
-printf '  classificação no PID %s, volta no PID %s: %s\n' "$(pid_de "$primeira")" "$(pid_de "$segunda")" "$(grep -m1 -o 'ERROR:.*' "$segunda")"
+exigir "$(grep -c 'could not obtain lock' "$segunda")" 1 "porque não conseguiu a trava, sem esperar"
+exigir "$(dormindo "$um_pid")" sim "com a classificação (PID $um_pid) ainda aberta"
+printf '  classificação no PID %s, volta no PID %s: %s\n' "$um_pid" "$(pid_de "$segunda")" "$(grep -m1 -o 'ERROR:.*' "$segunda")"
 wait "$um"; exigir "$?" 0 "a classificação fecha"
 exigir "$(na_guarda)" 1 "e a guarda ficou"
 psql -1 <supabase/operacao/voltar-guarda-do-classificado.sql >"$segunda" 2>&1

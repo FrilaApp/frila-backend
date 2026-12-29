@@ -459,9 +459,10 @@ rodar() {
   sed 's/^=> //' <<<"$resposta"
 }
 # Conteúdo que não volta tem uma resposta só, seja qual for o comando e a causa (Jurídico).
+NAO_VOLTA="Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje."
 recusa_de_volta() {
   if grep -qE '"code" : "(caso_separado|conteudo_validado)"' <<<"$1"; then
-    echo "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje." >&2
+    echo "$NAO_VOLTA" >&2
   else
     recusa_do_banco "$1"
   fi
@@ -488,7 +489,9 @@ recusa_do_banco() {
     sem_automatico/*) porque='não há e-mail automático pendente nesta denúncia: responda com F1 ou F2.' ;;
     conta_ativa/*) porque='a conta de quem denunciou está ativa: responda com F1 ou F2.' ;;
     denuncia_encerrada/*) porque='o caso já está encerrado: responda com F1 ou F2, e não com F3.' ;;
-    caso_separado/*) porque='é um caso separado: siga o roteiro próprio dele.' ;;
+    caso_separado/*)
+      if [ -n "${DEVOLVE:-}" ]; then echo "$NAO_VOLTA" >&2; return; fi
+      porque='é um caso separado: siga o roteiro próprio dele.' ;;
     */modelo) porque='o modelo é F1, F2, F3, automatico_a_mao ou sem_resposta_conta_excluida.' ;;
     */vaga_nao_ocultada) porque='a vaga não foi ocultada pela equipe: não há o que reexibir.' ;;
     */texto_nao_ocultado) porque='o texto não foi ocultado pela equipe: não há o que reexibir.' ;;
@@ -689,9 +692,9 @@ SQL
     ;;
 
   ocultar)        acao_na_vaga operacao_moderar_conteudo "${2:?vaga}" "${3:?operador}" ocultar  "${*:4}" ;;
-  reexibir)       acao_na_vaga operacao_moderar_conteudo "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
+  reexibir)       DEVOLVE=1; acao_na_vaga operacao_moderar_conteudo "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
   ocultar-texto)  acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" ocultar  "${*:4}" ;;
-  reexibir-texto) acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
+  reexibir-texto) DEVOLVE=1; acao_na_vaga operacao_moderar_texto    "${2:?vaga}" "${3:?operador}" reexibir "${*:4}" ;;
 
   # A regra que a equipe aplicou, lida por quem publicou no arquivo dos dados. As chaves estão em supabase/operacao/equipe-frila.md.
   regra)
