@@ -101,6 +101,13 @@ begin
   end loop;
 end $ajustes$;
 
+-- A conferência da 20261224321000, como era.
+create or replace function privado.retirada_com_denuncia_liberada(p_retirada uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from privado.denuncia_detalhe d
+                  where d.vista_em is not null and p_retirada in (select privado.retiradas_ligadas(d.ocorrencia_id)))
+$$;
+
 drop trigger guarda_do_classificado_no_registro on privado.conteudo_escondido;
 drop trigger guarda_do_classificado_na_foto on privado.decisao_da_foto;
 drop trigger guarda_do_classificado_na_regra on privado.regra_da_decisao;

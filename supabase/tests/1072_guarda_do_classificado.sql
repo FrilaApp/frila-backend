@@ -4,7 +4,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1072';
 update privado.denuncia_urgente_chave set ligada = true where unica;
-select plan(148);
+select plan(152);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1072' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -687,6 +687,18 @@ select pg_temp.agora('2036-06-10 12:00:00');
 select privado.executar_retencao_diaria() \g /dev/null
 select is((select count(*)::int from privado.guarda_do_classificado where alvo = pg_temp.id(261))
           + (select count(*)::int from privado.pendencia_do_classificado where alvo = pg_temp.id(261)), 0, 'X5');
+-- O limite da rodada vale em cada uma das quatro limpezas.
+select privado.limpar_guarda_do_classificado(5000) \g /dev/null
+insert into privado.guarda_do_classificado (conteudo, alvo) select 'texto_perfil', pg_temp.id(n) from unnest(array[9001, 9002]) n;
+insert into privado.pendencia_do_classificado (conteudo, alvo, ocorrencia_id)
+select 'texto_perfil', pg_temp.id(n + 10), pg_temp.id(n) from unnest(array[9001, 9002]) n;
+insert into privado.repeticao_do_caso (ocorrencia_id, caso_id) select pg_temp.id(n + 20), pg_temp.id(n) from unnest(array[9001, 9002]) n;
+insert into privado.copia_do_classificado (copia, origem, identica) select pg_temp.id(n + 30), pg_temp.id(n + 40), false from unnest(array[9001, 9002]) n;
+select privado.limpar_guarda_do_classificado(1) \g /dev/null
+select is((select count(*)::int from privado.guarda_do_classificado where alvo in (pg_temp.id(9001), pg_temp.id(9002))), 1, 'X6');
+select is((select count(*)::int from privado.pendencia_do_classificado where ocorrencia_id in (pg_temp.id(9001), pg_temp.id(9002))), 1, 'X7');
+select is((select count(*)::int from privado.repeticao_do_caso where caso_id in (pg_temp.id(9001), pg_temp.id(9002))), 1, 'X8');
+select is((select count(*)::int from privado.copia_do_classificado where origem in (pg_temp.id(9041), pg_temp.id(9042))), 1, 'X9');
 
 -- ── Y. O histórico e o código ────────────────────────────────────────────────
 select pg_temp.agora('2036-07-01 12:00:00');
