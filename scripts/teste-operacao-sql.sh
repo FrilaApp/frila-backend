@@ -1197,10 +1197,10 @@ SQL
   grep -qF '"vence_em"' <<<"$saida" || falhou "moderar.sh contestacao-chegada: não disse o prazo" "$saida"
   saida=$(moderar_local contestacoes "$OPERADOR_ID" 2>&1) || falhou "moderar.sh contestacoes depois da chegada" "$saida"
   grep -qF "ATRASADA" <<<"$saida" || falhou "moderar.sh contestacoes: o prazo não conta da chegada" "$saida"
-  recusa "devolver sem CONFIRMO" "Nada foi feito" moderar_local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo"
+  recusa "devolver sem CONFIRMO" "Nada foi feito" com_previa_de_teste devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo"
   [ "$(psql_cmd -tAc "select decisao from privado.conteudo_escondido where id = '$esc_dev'")" = retirar ] || falhou "devolver sem CONFIRMO: gravou" ""
-  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || falhou "moderar.sh devolver" "$saida"
-  grep -qF "o conteúdo voltou a aparecer no Frila" <<<"$saida" || falhou "moderar.sh devolver: não mostrou o e-mail" "$saida"
+  saida=$(echo CONFIRMO | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || falhou "moderar.sh devolver" "$saida"
+  grep -qF '"modelo": "devolvida_publicou"' <<<"$saida" || falhou "moderar.sh devolver: não mostrou o e-mail de quem publicou" "$saida"
   [ "$(psql_cmd -tAc "select apresentacao from public.profissional where id = '$PROF_ID'")" = "texto sintetico devolvido" ] || falhou "moderar.sh devolver: não voltou" "$saida"
   psql_cmd -c "begin; set local privado.retencao = 'on';
     select pgmq.delete('email', q.msg_id) from pgmq.q_email q join privado.aviso_da_reanalise_desfeita a on a.id::text = q.message ->> 'aviso_id' where a.escondido_id = '$esc_dev';
