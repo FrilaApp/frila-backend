@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Corrida da limpeza de 5 anos (20261225409000). O pgTAP roda numa sessão só.
+# Corrida da limpeza de 5 anos (20261225409000 e 20261225415000). O pgTAP roda numa sessão só.
 # A equipe grava uma guarda e demora a fechar a transação enquanto a rotina, que ainda não a vê, escolhe o registro:
-# 1. uma contestação, que trava o conteúdo; 2. uma ordem de autoridade, que não toca nele. Nos dois a rotina espera, confere
-# de novo e deixa o registro. Grava dado sintético no banco LOCAL e apaga no fim.
+# 1. uma contestação, que trava o conteúdo: a rotina não espera, deixa o registro para a próxima vez e o conta em
+# `decisoes_para_depois`; 2. uma ordem de autoridade, que não toca nele: a rotina espera, confere de novo e o deixa.
+# Grava dado sintético no banco LOCAL e apaga no fim.
 # A ordem fica no banco, encerrada: rode num banco que será recriado.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -61,18 +62,18 @@ esperar_a_equipe() {
   done
   echo "a equipe não chegou a gravar" >&2; return 1
 }
-rotina() {  # rotina <o que a equipe gravou>
-  local t0 t1
+rotina() {  # rotina <o que a equipe gravou>: deixa o que ela apagou em $n, o que ficou para depois em $depois e quanto levou em $ms
   esperar_a_equipe || exit 1
-  t0=$(date +%s)
-  psql -c "select privado.apagar_decisoes_vencidas()" </dev/null >"$saida" 2>&1
-  t1=$(date +%s)
+  psql -c "begin; select privado.apagar_decisoes_vencidas(); select current_setting('frila.decisoes_para_depois');
+           select (extract(epoch from clock_timestamp() - now()) * 1000)::int; commit" </dev/null >"$saida" 2>&1
   wait "$pid"
+  { read -r n; read -r depois; read -r ms; } < "$saida"
   echo "$1:"
-  exigir "$(cat "$saida")" 0 "a rotina não apaga nada"
-  exigir "$([ $((t1 - t0)) -ge 1 ] && echo sim || echo não)" sim "e esperou a equipe"
+  exigir "$n" 0 "a rotina não apaga nada"
   exigir "$(resta)" 1 "o registro continua"
 }
+# A equipe segura a transação por 2 s: quem levou mais de 1 s esperou por ela.
+esperou() { [ "${ms:-0}" -ge 1000 ] && echo sim || echo não; }
 
 registro || exit 1
 
@@ -87,6 +88,8 @@ commit;
 SQL
 pid=$!
 rotina "contestação"
+exigir "$(esperou)" não "e não esperou a equipe"
+exigir "$depois" 1 "ficou contado em decisoes_para_depois"
 psql -c "update privado.contestacao_da_retirada set respondida_em = now(), respondida_por = '$U' where escondido_id = '$R'" </dev/null >/dev/null
 exigir "$(psql -c "select privado.apagar_decisoes_vencidas()" </dev/null)" 1 "respondida a contestação, sai"
 exigir "$(resta)" 0 "e o registro já não está"
@@ -100,6 +103,7 @@ commit;
 SQL
 pid=$!
 rotina "ordem de autoridade"
+exigir "$(esperou)" sim "e esperou a equipe"
 psql -c "update privado.ordem_de_autoridade set encerrada_em = now(), encerrada_por = '$O' where criada_por = '$O'" </dev/null >/dev/null
 exigir "$(psql -c "select privado.apagar_decisoes_vencidas()" </dev/null)" 1 "encerrada a ordem, sai"
 

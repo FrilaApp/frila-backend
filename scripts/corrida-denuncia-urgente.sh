@@ -57,6 +57,7 @@ create temp table denuncias on commit drop as select id from public.ocorrencia w
 create temp table fotos on commit drop as select id from privado.midia where dono_usuario_id::text like 'de$(printf %06d "$RUN")-%';
 insert into denuncias select id from public.ocorrencia where tipo = 'suporte' and autor_id in ('$EQUIPE1', '$EQUIPE2');
 delete from pgmq.q_email where message ->> 'escondido_id' in (select id::text from privado.conteudo_escondido where referencia in ($CONTEUDOS) or referencia in (select id from fotos));
+delete from privado.guarda_menor where ocorrencia_id in (select id from denuncias);
 delete from privado.denuncia_detalhe where ocorrencia_id in (select id from denuncias);
 delete from privado.conta_equipe where usuario_id in ('$EQUIPE1', '$EQUIPE2');
 delete from privado.conteudo_escondido where referencia in ($CONTEUDOS) or referencia in (select id from fotos);
@@ -301,7 +302,8 @@ for rodada in $(seq 1 "$RODADAS"); do
   fim=$(psql -c "select resolvido_em is null, privado.denuncia_separada(id) from public.ocorrencia where id = '$denuncia'" </dev/null)
   oculto=$(psql -c "select privado.texto_da_vaga_oculto('$VAGA')" </dev/null)
   if [ "$fim" != "t|t" ] || [ "$oculto" != t ] || ! grep -q '^ocultou$' "$TMP/ocultar"; then falhou "separar × ocultar, rodada $rodada: aberta|separada = $fim, texto oculto: $oculto"; cat "$TMP/separar" "$TMP/ocultar" >&2; fi
-  psql -c "select privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'sem-retirada')" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
+  # O caso separado só se libera depois de marcado; sem retirada ligada, a própria marca libera.
+  psql -c "select privado.operacao_marcar_menor('$denuncia', 'nao_menor', 'Caso sintético da corrida', '$EQUIPE1')" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
   psql -c "select privado.operacao_moderar_texto('$VAGA', 'reexibir', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null >/dev/null 2>"$TMP/reexibir" \
     || { falhou "separar × ocultar, rodada $rodada: não reexibiu depois de liberado e encerrado"; cat "$TMP/reexibir" >&2; }
 done
@@ -435,6 +437,9 @@ done
 [ "$falha" = 0 ] && echo "✓ denunciar × decidir, sem impasse e sem denúncia esquecida${decisoes}"
 [ "$falha" = 0 ] && echo "✓ decidir × decidir: em $((RODADAS * 3)) disputas, uma decisão valeu e a outra foi recusada"
 [ "$falha" = 0 ] && echo "✓ denúncia urgente: $total denúncias em $PESSOAS conexões, todas tiraram o conteúdo do ar, um registro por conteúdo"
+# Liberar um caso separado pede a marca antes. Com retirada ligada, a marca fica e quem libera diz a regra.
+marcar() { psql -c "select privado.operacao_marcar_menor('$1', 'nao_menor', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null; }
+
 # J. Liberar × classificar, e liberar × liberar (20261224321000): duas pessoas da equipe sobre o mesmo caso separado, com a foto
 #    já retirada. Nas rodadas ímpares, uma libera como `crianca` e a outra classifica a foto como `termos`; nas pares, as duas
 #    liberam com regras diferentes. Fica uma classificação só, a de quem liberou primeiro, e a outra pessoa lê a recusa.
@@ -444,6 +449,7 @@ for rodada in $(seq 1 "$RODADAS"); do
   psql -c "update privado.midia set estado = 'ocultada' where id = '$foto'" -c "update privado.midia set estado = 'recusada' where id = '$foto'" </dev/null >/dev/null
   denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
   psql -c "insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values ('$denuncia', now())" </dev/null >/dev/null
+  marcar "$denuncia" || falhou "$nome, rodada $rodada: a marca não entrou"
   largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
   psql -c "begin" -c "select pg_sleep_until('$largada')" -c "select 'liberou' from privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'crianca')" \
        -c "select pg_sleep(1)" -c "commit" </dev/null > "$TMP/um" 2>&1 &
@@ -470,6 +476,7 @@ for rodada in $(seq 1 "$RODADAS"); do
   primeira=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado' order by id limit 1" </dev/null)
   denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
   psql -c "insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values ('$denuncia', now())" </dev/null >/dev/null
+  marcar "$denuncia" || falhou "$nome, rodada $rodada: a marca não entrou"
   liberar="select 'liberou' from privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'crianca')"
   classificar="select 'classificou' from privado.operacao_classificar_retirada('$primeira', 'termos', '$EQUIPE2')"
   if (( rodada % 2 )); then antes="$liberar" depois="$classificar"; else antes="$classificar" depois="$liberar"; fi
