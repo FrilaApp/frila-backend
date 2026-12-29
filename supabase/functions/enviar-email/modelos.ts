@@ -481,10 +481,10 @@ const FORA_DO_FRILA = [
 
 // Nulo quando falta um dado: melhor não enviar do que enviar uma frase quebrada.
 // A decisão da reanálise desfeita. Textos aprovados, palavra por palavra: não reescrever aqui.
-const DESFEITA_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre [conteúdo] e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. O conteúdo não volta a aparecer sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo. O que está no ar agora não muda com esta decisão. Você não precisa fazer nada.";
+const DESFEITA_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre [conteúdo] e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. O conteúdo não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo. O que está no ar agora não muda com esta decisão. Você não precisa fazer nada.";
 // Com outro bloqueio em pé, ou em motivo de cancelamento, a primeira frase vira a segunda.
-const NAO_VOLTA_E_SOLTA = "O conteúdo não volta a aparecer sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo.";
-const NAO_VOLTA = "O conteúdo não volta a aparecer, porque já tinha sido apagado ou trocado.";
+const NAO_VOLTA_E_SOLTA = "O conteúdo não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo.";
+const NAO_VOLTA = "O conteúdo não volta a aparecer com esta decisão.";
 const DESFEITA_A_QUEM_DENUNCIOU = "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo [número]. Resultado: o conteúdo não violou as Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. O conteúdo já não estava no Frila, e esta decisão não o coloca de volta, mas ele deixou de estar bloqueado. Isso não quer dizer que você agiu de má-fé. Se você tem um fato novo, que ainda não contou à equipe, responda a este e-mail em até 5 dias úteis.";
 // Com outro bloqueio em pé, este trecho sai.
 const DEIXOU_DE_ESTAR_BLOQUEADO = ", mas ele deixou de estar bloqueado";
@@ -511,9 +511,9 @@ const DEVOLVIDA_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila. Revi
 const TURNOS_NAO_VOLTAM = "Os turnos cancelados não voltam sozinhos.";
 const DEVOLVIDA_A_QUEM_DENUNCIOU = "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo [número]. Resultado: o conteúdo não violou as Regras da Comunidade e voltou a aparecer no Frila. Motivo: [motivo]. Esta decisão substitui a anterior. Isso não quer dizer que você agiu de má-fé. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.";
 const SE_HOUVER_RISCO = "Se você estiver em risco, ligue 190. Para orientação, ligue 180.";
-const PARTE_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre [conteúdo] e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. Uma parte do conteúdo voltou a aparecer no Frila. O restante não volta sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo. O que você tiver publicado no lugar não muda com esta decisão. Você não precisa fazer nada.";
-const RESTO_SOLTO = "O restante não volta sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo.";
-// Com outro bloqueio em pé, ou em motivo de cancelamento, a frase de cima vira esta.
+const PARTE_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre [conteúdo] e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. Uma parte do conteúdo voltou a aparecer no Frila. O restante não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo. O que você tiver publicado no lugar não muda com esta decisão. Você não precisa fazer nada.";
+const RESTO_SOLTO = "O restante não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo.";
+// Variação da frase de cima.
 const RESTO_PRESO = "O restante não volta a aparecer com esta decisão.";
 const PARTE_A_QUEM_DENUNCIOU = "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo [número]. Resultado: o conteúdo não violou as Regras da Comunidade, e uma parte dele voltou a aparecer no Frila. Motivo: [motivo]. Esta decisão substitui a anterior. Isso não quer dizer que você agiu de má-fé. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.";
 
@@ -661,7 +661,7 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
     case "apagado":
       return decisao(
         `A equipe terminou a análise ${`de ${conteudo}`.replace(/^de ([ao]) /, "d$1 ")} e não encontrou nada contra as Regras da Comunidade. ` +
-          "Como o conteúdo foi apagado ou trocado durante a análise, ele não volta a aparecer. Você não precisa fazer nada.",
+          "O conteúdo não volta a aparecer com esta decisão. Você não precisa fazer nada.",
       );
     default:
       return null;

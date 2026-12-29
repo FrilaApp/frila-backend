@@ -6,7 +6,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1064';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(81);
+select plan(92);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10640000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -294,6 +294,19 @@ select privado.operacao_encerrar_ordem(m.id, pg_temp.id(7)) from privado.ordem_d
 select privado.limpar_guarda_da_apuracao() \g /dev/null
 select is((select copia_sob_ordem from privado.conteudo_escondido where id = pg_temp.esc('ordem')), null, 'F5: encerrada, a cópia sai');
 
+-- Aos 5 anos, a ordem sobre outra vaga copiada segura o registro que leva a cópia.
+savepoint cinco_anos;
+select privado.operacao_marcar_ordem('vaga', pg_temp.id(36), 'oficio sintetico 1064 g', null, pg_temp.id(7)) \g /dev/null
+select pg_temp.confirma('copiada') \g /dev/null
+-- Então as denúncias do registro já saíram: sobra o que a ordem pede.
+delete from privado.denuncia_detalhe where escondido_id = pg_temp.esc('copiada');
+select is(privado.o_que_segura_a_decisao(pg_temp.esc('copiada')), 'ordem_de_autoridade', 'F11: a ordem na outra vaga copiada segura o registro');
+select pg_temp.agora('2033-01-12 12:00:00');
+select privado.apagar_decisoes_vencidas() \g /dev/null
+select is((select decisao_motivo from privado.conteudo_escondido where id = pg_temp.esc('copiada')), 'As regras permitem este conteúdo',
+          'F12: e a rotina dos 5 anos não o apaga nem tira o motivo');
+rollback to savepoint cinco_anos;
+
 -- Só com a ordem na vaga B do mesmo evento, com outro texto e o mesmo endereço.
 savepoint mesmo_endereco;
 select privado.operacao_marcar_ordem('vaga', pg_temp.id(38), 'oficio sintetico 1064 e', null, pg_temp.id(7)) \g /dev/null
@@ -374,6 +387,76 @@ select is(pg_temp.tenta(format('select privado.operacao_marcar_ordem_judicial(%L
           'nao_encontrado ordem_id', 'H10: para quem conhece a parte, a ordem não existe na marcação judicial');
 select is(pg_temp.tenta(format('select privado.operacao_encerrar_ordem(%L, %L)', pg_temp.oc('ordem_mao'), pg_temp.id(1))),
           'nao_encontrado ordem_id', 'H11: nem, para quem é da casa, no encerramento');
+
+-- ── I. O que o aviso guarda, e o que volta por outro comando ─────────────────
+-- Uma vaga a mais, publicada, para o que pede vaga no ar.
+create function pg_temp.vaga_nova(v int) returns void language sql as $$
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+    inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+  values (pg_temp.id(v), pg_temp.id(51), (select id from public.funcao where nome = 'garçom'), '2027-01-22 21:00+00', '2027-01-23 02:00+00',
+    'Rua Sintética 1064, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false,
+    'Recebe Sintético', 'Texto sintético da vaga ' || v, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00') $$;
+
+savepoint vaga_inteira;
+select pg_temp.agora('2027-01-12 12:00:00');
+select pg_temp.vaga_nova(43);
+insert into caso (k, oc)
+values ('vaga_mao', (privado.operacao_moderar_conteudo(pg_temp.id(43), 'ocultar', 'motivo sintético', pg_temp.id(7)) ->> 'ocorrencia_id')::uuid);
+select is(pg_temp.recusa('vaga_mao'), 'sem_retirada_para_devolver use reexibir', 'I1: a vaga escondida inteira volta pelo comando dela');
+rollback to savepoint vaga_inteira;
+
+-- A retirada que veio da reanálise: mantido, contestado por quem denunciou e retirado.
+savepoint da_reanalise;
+select pg_temp.agora('2027-01-12 12:00:00');
+insert into caso (k, oc) values ('reanalise', pg_temp.denuncia(16, 'profissional', 118, 'texto_perfil', 'violencia_mulher'));
+update caso set esc = (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = caso.oc) where k = 'reanalise';
+-- Trocado durante a análise: é o que deixa o que contestar depois do `manter`.
+update public.profissional set apresentacao = 'Texto trocado sintético' where id = pg_temp.id(118);
+update privado.conteudo_escondido set email_escondido_em = privado.agora() where id = pg_temp.esc('reanalise');
+select privado.aplicar_decisao(pg_temp.oc('reanalise'), 'manter', 'O conteúdo está dentro das regras', pg_temp.id(3), '{}', false, null) \g /dev/null
+select pg_temp.contesta('reanalise');
+select privado.operacao_aceitar_contestacao(pg_temp.oc('reanalise'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3),
+  privado.operacao_aceitar_contestacao(pg_temp.oc('reanalise'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3), null) ->> 'confirmacao') \g /dev/null
+select is(pg_temp.recusa('reanalise'), 'sem_retirada_para_devolver use reanalise-desfeita', 'I2: a retirada da reanálise se desfaz pelo comando dela');
+rollback to savepoint da_reanalise;
+
+-- Conta suspensa e vaga escondida à mão contam como outro bloqueio.
+create function pg_temp.bloqueio(k text) returns text language sql as $$
+  select privado.dados_do_aviso_desfeito(a.id) ->> 'outro_bloqueio' from privado.aviso_da_reanalise_desfeita a
+   where a.escondido_id = pg_temp.esc(k) and a.lado = 'publicou' $$;
+
+savepoint suspensa;
+select pg_temp.agora('2027-01-12 12:00:00');
+select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'false,false', 'I3: sem outro bloqueio, em nada e em uma parte');
+select privado.operacao_suspender_conta(pg_temp.id(n), 'Suspensão sintética do teste', pg_temp.id(7)) from unnest(array[16, 19]) n \g /dev/null
+select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'true,true', 'I4: a conta suspensa conta como outro bloqueio');
+rollback to savepoint suspensa;
+
+savepoint escondida;
+select pg_temp.agora('2027-01-12 12:00:00');
+select is(pg_temp.bloqueio('trocou') || ',' || pg_temp.bloqueio('endereco'), 'false,false', 'I5: a vaga no ar não é outro bloqueio');
+select privado.operacao_moderar_conteudo(pg_temp.id(41), 'ocultar', 'motivo sintético', pg_temp.id(7)) \g /dev/null
+select privado.operacao_moderar_texto(pg_temp.id(42), 'ocultar', 'motivo sintético', pg_temp.id(7)) \g /dev/null
+select is(pg_temp.bloqueio('trocou') || ',' || pg_temp.bloqueio('endereco'), 'true,true', 'I6: vaga ou texto escondidos à mão contam');
+rollback to savepoint escondida;
+
+-- A decisão mantida, conforme a vaga é ou não exibida.
+savepoint mantida;
+select pg_temp.agora('2027-01-12 12:00:00');
+select pg_temp.vaga_nova(44);
+insert into caso (k, oc) values ('mantida', pg_temp.denuncia(17, 'estabelecimento', 51, 'texto_vaga', 'violencia_mulher', 44));
+update caso set esc = (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = caso.oc) where k = 'mantida';
+update privado.conteudo_escondido set email_escondido_em = privado.agora() where id = pg_temp.esc('mantida');
+select privado.aplicar_decisao(pg_temp.oc('mantida'), 'manter', 'O conteúdo está dentro das regras', pg_temp.id(3), '{}', false, null) \g /dev/null
+select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'voltou', 'I7: a decisão mantida, com a vaga no ar');
+update public.vaga set estado = 'encerrada' where id = pg_temp.id(44);
+select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'apagado',
+          'I8: a decisão mantida, com a vaga encerrada');
+rollback to savepoint mantida;
+
+-- Fica fora de `savepoint`: o `finish()` conta a partir da última conferência que não foi desfeita.
+select throws_ok($$update privado.aviso_da_reanalise_desfeita set devolvido = 'nada' where devolvido is not null$$, '23514', null,
+                 'I9: o aviso só guarda que voltou tudo ou uma parte');
 
 select * from finish();
 rollback;

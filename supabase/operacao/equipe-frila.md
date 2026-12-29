@@ -168,15 +168,31 @@ Se o comando recusar:
 ```
 
 - **Prazo:** 24 horas se alguma denúncia da retirada for de imagem íntima ou violência contra a mulher; até o fim do 5º dia útil no resto, contados da chegada. Quem tem relação com qualquer uma delas não vê a contestação nem muda a chegada. Chegou antes de ser marcada, registre com `contestacao-chegada`. `contestacoes` mostra as abertas e o prazo de cada uma, também as de vaga ou texto escondidos à mão.
-- **A prévia mostra** o que volta (`tudo`, `parte` ou `nada`) e os dois e-mails, sem endereço. Só depois do `CONFIRMO` o conteúdo volta, o bloqueio de reenvio se solta, a decisão anterior fica registrada e os e-mails saem. `tudo` é quando nenhum pedaço ficou de fora, e `parte`, quando algum pedaço original voltou a aparecer. Vaga encerrada ou cancelada não volta a aparecer. O e-mail diz o mesmo.
+- **A prévia mostra** o que volta (`tudo`, `parte` ou `nada`) e os dois e-mails, sem endereço. Só depois do `CONFIRMO` o conteúdo volta, o bloqueio de reenvio se solta, a decisão anterior fica registrada e os e-mails saem. `tudo` é quando nenhum pedaço ficou de fora, e `parte`, quando algum pedaço original voltou a aparecer. Vaga encerrada ou cancelada não volta a aparecer.
 - **O motivo** vai igual aos dois e não cita denúncia, contestação nem pessoa.
-- **Turno cancelado não volta sozinho:** o e-mail a quem publicou diz isso.
+- **Turno cancelado não volta sozinho.**
 - **O original já não existe:** nada volta. O comando dispensa a contestação marcada e pede uma justificativa.
 - **Conteúdo que não volta por aqui** (criança ou adolescente, caso separado ou validado): o comando responde "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje."
 - **Recusa também:** denúncia aberta sobre o mesmo conteúdo (`outras_denuncias_abertas`), outra retirada em vigor dele (`outra_retirada_em_vigor`), retirada que veio de reanálise (`use reanalise-desfeita`), vaga escondida inteira (`use reexibir`), texto escondido à mão (`use reexibir-texto`) e quem tem relação com o caso.
 - **Com ordem de autoridade**, o comando guarda uma cópia antes de devolver; `original` a mostra, e ela sai quando nenhuma ordem a pede.
 - **Conta suspensa por essa retirada:** reveja no mesmo atendimento.
 - **Só use depois** de a `enviar-email` desta versão estar publicada.
+
+#### Resposta a quem contestou, quando o conteúdo não volta por este comando
+
+Antes de responder qualquer coisa, siga o roteiro interno. Aqui ficam só as duas respostas abaixo.
+
+**A nova análise confirma que aparece uma criança ou um adolescente.** Assunto: "Decisão sobre um conteúdo seu no Frila"
+
+> Olá! Este e-mail é da equipe do Frila. Uma pessoa da equipe analisou a sua contestação sobre [conteúdo] e manteve a decisão. Motivo: as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes, mesmo com autorização da família. Esse conteúdo não volta a aparecer no Frila e não pode ser publicado de novo. Você pode enviar outro, sem crianças nem adolescentes.
+
+- Até o fim do 5º dia útil depois da chegada. De preferência, analisa quem não decidiu antes.
+
+**A pessoa diz que quem aparece é adulto.** Não negue de forma automática e não peça documento nem outra foto. Outra pessoa da equipe revê.
+
+- **Não é adulto, ou há dúvida:** continua fora do ar. Na dúvida, chame o Jurídico antes de responder.
+- **É adulto:** chame o Jurídico e o Maestro antes de responder. A devolução desse conteúdo não passa pelo `devolver`.
+- **É a própria pessoa da conta e ela parece menor de idade:** vale a regra dos 18 anos, e não esta.
 
 **"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só enquanto houver contestação em análise, outra denúncia em análise sobre o mesmo conteúdo ou sobre a vaga, o turno, a chamada ou o perfil a que ele pertence, apuração de suspeita de que o conteúdo mostra ou cita alguém com menos de 18 anos, ou pedido de autoridade. Se outro caso confirmar a violação do mesmo conteúdo, vale o prazo que terminar por último.
 
@@ -197,7 +213,7 @@ Se o comando recusar:
   - **Desfeita sobre nome, os dois à mão.** Quem publicou, assunto "Decisão sobre um conteúdo seu no Frila": "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre um nome que você usou no Frila e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. Esse nome não volta a aparecer sozinho, porque já tinha sido trocado, mas deixou de ser proibido. O seu nome atual não muda com esta decisão. Você não precisa fazer nada." Para casa: "um nome que o seu estabelecimento usou" e "O nome atual do estabelecimento". Se restar outro bloqueio, tire ", mas deixou de ser proibido".
   - **Quem denunciou o nome,** assunto "Decisão sobre o protocolo [número curto]": "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo [número]. Resultado: o conteúdo não violou as Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. O nome denunciado já não aparecia no Frila, e esta decisão não o coloca de volta, mas ele deixou de ser proibido. Isso não quer dizer que você agiu de má-fé. Se você tem um fato novo, que ainda não contou à equipe, responda a este e-mail em até 5 dias úteis." Se restar outro bloqueio, tire "mas ele deixou de ser proibido".
   - **Conta suspensa por essa retirada:** reveja no mesmo atendimento, sem esperar pedido. 1. Só esta decisão sustentava a suspensão: reative e avise. 2. Havia outros motivos: outra pessoa avalia se bastam; se bastarem, mande o motivo corrigido, com novos 5 dias úteis para contestar. 3. Confira também turnos e vagas cancelados, falta ligada ao caso, marca de má-fé e, se a conta foi excluída suspensa, o bloqueio de 5 anos do CNPJ ou CPF. E-mail de conta reativada, assunto "[Frila] Decisão sobre a sua conta: conta reativada": "Olá, [Nome]. Revimos a decisão que levou à suspensão da sua conta e concluímos que não houve violação das Regras da Comunidade. A sua conta foi reativada, e você já pode usar o app. [Só se houve: Os turnos e as vagas cancelados na suspensão não voltam sozinhos.] Equipe Frila" Não cite denúncia. A quem denunciou, nada sobre a conta.
-- **Em 5 anos o registro sai.** Cinco anos depois da última decisão (desfazer e aceitar a contestação renovam o prazo), a rotina diária apaga o registro inteiro: o que sobrou do original, a regra, o motivo, quem decidiu e as decisões desfeitas. Registro sem decisão não entra. Fica **inteiro** enquanto houver contestação aberta, denúncia ainda ligada a ele, denúncia aberta, caso separado, apuração de menor ou ordem de autoridade sobre o mesmo conteúdo, ou original ainda não apagado. Quando só o sistema o segura (código de texto que só vale para quem publicou, decisão de foto ligada ao caso, nome ainda provisório na conta, ou vaga ou cópia dela ainda não limpa), aos 5 anos saem o motivo (fica "Expurgado (LGPD)"), quem decidiu e as decisões desfeitas, e ficam o conteúdo a que se refere, o resultado, a regra e as datas. O código que impede escrever ou enviar de novo o que foi retirado continua, só com o mês. A rotina devolve só quantos saíram.
+- **Em 5 anos o registro sai.** Cinco anos depois da última decisão ou da última resposta a uma contestação, o que vier por último (desfazer e aceitar a contestação renovam o prazo), a rotina diária apaga o registro inteiro: o que sobrou do original, a regra, o motivo, quem decidiu e as decisões desfeitas. Registro sem decisão não entra. Fica **inteiro** enquanto houver contestação aberta, denúncia ainda ligada a ele, denúncia aberta, caso separado, apuração de menor ou ordem de autoridade sobre o mesmo conteúdo, ou original ainda não apagado. Quando só o sistema o segura (código de texto que só vale para quem publicou, decisão de foto ligada ao caso, nome ainda provisório na conta, ou vaga ou cópia dela ainda não limpa), aos 5 anos saem o motivo (fica "Expurgado (LGPD)"), quem decidiu, quem classificou, as decisões desfeitas, a contestação já respondida com o histórico e, na troca de nome, o motivo e quem trocou, e ficam o conteúdo a que se refere, o resultado, a regra e as datas. O código que impede escrever ou enviar de novo o que foi retirado continua, só com o mês. A rotina devolve só quantos saíram, e o que cada passo tirou fica guardado em números por 30 dias, em `privado.resultado_da_rotina`.
 - Para reexaminar, leia o que está guardado (a foto se abre por `denuncia-foto`). Cada leitura fica anotada com quem, quando e por quê, e caso separado não se abre por aqui.
 
 ```bash
@@ -880,6 +896,23 @@ select count(*), min(incluida_em) from privado.denuncia_no_junto where enviado_e
 
 Volta: `supabase/operacao/voltar-emails-a-equipe-juntos.sql`. **Se a `enviar-email` voltar à versão anterior, rode a volta:** a versão
 antiga não manda o e-mail junto.
+
+---
+
+### 5.10. Aviso de apagamento sem confirmação
+
+O conteúdo só se apaga depois de o aviso à equipe ter o envio confirmado. Quando a confirmação não vem, o Slack avisa (`aviso de apagamento sem confirmação`, com o prazo e o começo do protocolo) e o caso aparece no `pendentes`. Nada se apaga sozinho.
+
+1. Veja por que o e-mail não saiu (função `enviar-email`, caixa da equipe) e conserte: o pedido se repete e a confirmação vem sozinha.
+2. `./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>` mostra o protocolo inteiro, as datas e o que segura o caso hoje, sem o texto e sem o autor. Quem tem relação com o caso, ou o passou por conhecer alguém, não o vê.
+3. A partir da data indicada na lista, se o envio não tiver como ser consertado, uma pessoa sem relação com o caso confere e confirma: `./scripts/moderar.sh <banco> confirmar-aviso <protocolo inteiro> <operador> <motivo…>`. O começo do protocolo, que o Slack mostra, não serve: pode ser o de mais de um caso.
+4. Confirmar é atestar o aviso, e **não** autorizar o apagamento. Vale como o envio confirmado e fica registrado; ordem de autoridade, contestação e apuração continuam segurando o que seguram. Passados o prazo e os 7 dias, o que não estiver segurado se apaga, sem volta.
+
+Sobre o aviso no Slack:
+
+- Sai um e, enquanto durar, um lembrete por dia. Um caso novo entra no lembrete seguinte, que mostra os 15 que vencem primeiro.
+- Se o Slack recebeu e a resposta se perdeu no caminho, não há como saber: o aviso pode chegar de novo cerca de uma hora depois.
+- O que não sai (sem canal, sem destinatário, sem chave ou recusado) fica em `falha_execucao`, com a origem `aviso_sem_confirmacao`, uma vez por dia para cada causa. A causa é um código curto: `sem_canal`, `sem_destinatario`, `sem_endereco`, `sem_chave`, `bloqueado`, `sem_resposta`, o da recusa (`http_403`, `channel_not_found`…), `funcao_500` quando é a própria função que falha, ou `nao_saiu` quando não é conhecida.
 
 ---
 
