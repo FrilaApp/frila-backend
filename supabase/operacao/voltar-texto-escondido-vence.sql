@@ -18,6 +18,15 @@ begin
   if to_regprocedure('privado.ha_vaga_a_apagar()') is not null then
     raise exception 'volte antes a 20261225415000: ela usa o que esta volta tira';
   end if;
+  -- A 20261225410000 deixa um comentário na coluna do alerta; sem ela, não há.
+  if col_description('privado.conteudo_escondido'::regclass,
+       (select attnum from pg_attribute where attrelid = 'privado.conteudo_escondido'::regclass and attname = 'aviso_de_apagamento_em')) is not null then
+    raise exception 'volte antes a 20261225410000: o alerta das retiradas depende da confirmação que esta volta tira';
+  end if;
+  -- A 20261225414000 remenda a contestação do texto escondido e conta o prazo dela.
+  if to_regprocedure('privado.operacao_devolver_conteudo(uuid,text,uuid,text,text)') is not null then
+    raise exception 'volte antes a 20261225414000: ela usa a contestação do texto escondido';
+  end if;
   -- Os trechos da ida, do último para o primeiro.
   for r in select * from (values
     ('privado.operacao_marcar_endereco_da_vaga(uuid,text,uuid,boolean)', 1,

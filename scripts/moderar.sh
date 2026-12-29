@@ -63,6 +63,9 @@
 #   ./scripts/moderar.sh <banco> contestacao-respondida <protocolo> <operador> <motivo…>
 #   ./scripts/moderar.sh <banco> contestacao-aceita     <protocolo> <operador> <regra> <motivo…>   (houve violação: mostra o e-mail e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> reanalise-desfeita     <protocolo> <operador> <motivo…>   (quem publicou tinha razão: mostra o que muda e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> devolver               <protocolo> <operador> <motivo…>   (contestação procede: o conteúdo volta; mostra os e-mails e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> contestacoes           <operador>   (as abertas, com o prazo)
+#   ./scripts/moderar.sh <banco> contestacao-chegada    <protocolo> <operador> <AAAA-MM-DD HH:MM>   (quando ela chegou: o prazo conta daí)
 #   ./scripts/moderar.sh <banco> parecidas
 #   ./scripts/moderar.sh <banco> parecida-ver    <foto> <operador>
 #   ./scripts/moderar.sh <banco> parecida        <foto> <operador> <nao-e|do-caso> <o que viu…>
@@ -80,6 +83,7 @@
 # Ordem de autoridade (equipe-frila.md, 5.3.1). Sobre a `denuncia`, segura o conteúdo denunciado e as cópias dele; o que o ofício
 # pedir além disso leva marca própria, na conta, na casa, na vaga ou na chamada, com as peças.
 #   ./scripts/moderar.sh <banco> ordem-marcar   <conta|casa|vaga|chamada|denuncia> <id ou protocolo> <operador> <AAAA-MM-DD|sem-data> "<ofício ou processo>" [peça,peça…]
+#   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <motivo…>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
 #
@@ -204,9 +208,9 @@ denuncias_abertas() {
   [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
 }
 
-SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens contestacoes '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil devolver contestacao-chegada '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -308,7 +312,7 @@ with n (tipo, chave, nome) as (values
   ('texto_vaga', 'r', 'texto da vaga'), ('foto_perfil', 'r', 'foto de perfil'), ('texto_perfil', 'r', 'texto do perfil'), ('nome', 'r', 'nome'),
   ('recado_chamada', 'r', 'recado da chamada'), ('motivo_cancelamento', 'r', 'motivo de cancelamento'),
   ('vaga', 'c', 'vaga'), ('evento', 'c', 'evento'), ('chamada', 'c', 'chamada'), ('ocorrencia', 'c', 'ocorrência'), ('estabelecimento', 'c', 'casa'),
-  ('convite', 'c', 'convite'), ('nome', 'c', 'nome'), ('email', 'c', 'e-mail'), ('foto', 'c', 'foto')),
+  ('convite', 'c', 'convite'), ('nome', 'c', 'nome'), ('email', 'c', 'e-mail'), ('foto', 'c', 'foto'), ('perfil', 'c', 'texto do perfil')),
 t as (
   select string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'r') as registros,
          string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'c') as copias
@@ -326,6 +330,12 @@ select '=> Guardado só por esta ordem: ' || coalesce(nullif(concat_ws('; ', 're
 union all
 select '=> ATENÇÃO: em ' || (:'r'::jsonb ->> 'originais_ja_apagados') || ' registro(s) o original já tinha sido apagado. A ordem não o traz de volta.'
  where (:'r'::jsonb ->> 'originais_ja_apagados')::int > 0
+union all
+select '=> ATENÇÃO: parte do conteúdo desta denúncia não foi guardada. Chame o Jurídico e o Maestro agora.'
+ where :'r'::jsonb ->> 'copia_do_perfil' = 'parte'
+union all
+select '=> ATENÇÃO: não dá para confirmar o conteúdo desta denúncia. Chame o Jurídico e o Maestro agora.'
+ where :'r'::jsonb ->> 'copia_do_perfil' = 'sem_conferencia'
 union all
 select '=> ATENÇÃO: denúncia sobre texto de perfil. Chame o Jurídico e o Maestro agora.'
  where (:'r'::jsonb ->> 'texto_de_perfil')::boolean
@@ -383,7 +393,7 @@ protocolo_na() { # <posição em args>
   args[$1]=$achado
 }
 case "$1" in
-  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita) protocolo_na 1 ;;
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita|devolver|contestacao-chegada) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
   ordem-marcar) [ "${2:-}" != denuncia ] || protocolo_na 2 ;;
   retirar|manter|fora)
@@ -1199,6 +1209,74 @@ SQL
     conferir_gravacao "$resultado"
     ;;
 
+  devolver)
+    devolver() {
+      psql -qtA -v oc="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" -v justificativa="$5" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_devolver_conteudo(:'oc'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), nullif(:'justificativa', '')));
+SQL
+    }
+    # Conteúdo que não volta por aqui tem uma resposta só, seja qual for a causa (Jurídico).
+    erro=$(mktemp)
+    # O arquivo sai em qualquer saída: conclusão, desistência, falha da prévia ou interrupção.
+    trap 'rm -f "$erro"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    recusa_da_devolucao() {
+      if grep -qE '"code" : "(caso_separado|conteudo_validado)"' "$erro"; then
+        echo "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje." >&2
+      else
+        recusa_do_banco "$(cat "$erro")"
+      fi
+      exit 1
+    }
+    # O que o banco avisa sai na tela também quando dá certo, e não só na recusa.
+    previa=$(devolver "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "" 2>"$erro") || recusa_da_devolucao
+    cat "$erro" >&2
+    codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    printf '%s\n\n' "$previa"
+    deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
+    ! grep -q '"voltou": "parte"' <<<"$previa" || printf '\nSÓ PARTE VOLTA A APARECER. Os e-mails dizem que foi uma parte.\n'
+    ! grep -q '"voltou": "nada"' <<<"$previa" || printf '\nNADA VOLTA A APARECER. Os e-mails não dizem que voltou.\n'
+    ! grep -q '"motivo_cita_contestacao": true' <<<"$previa" || printf '\nATENÇÃO: o motivo parece citar contestação ou reanálise. O motivo vai aos dois lados: não cite.\n'
+    ! grep -q '"copia_guardada_por_ordem": true' <<<"$previa" || printf '\nHÁ ORDEM DE AUTORIDADE sobre este registro: antes de devolver, uma cópia do original é guardada.\n'
+    if grep -q '"conta_suspensa": true' <<<"$previa"; then
+      printf '\nA CONTA DE QUEM PUBLICOU ESTÁ SUSPENSA. Reveja neste atendimento (equipe-frila.md).\n'
+    fi
+    justificativa=""
+    pede=""
+    ! grep -q '"original_guardado": false' <<<"$previa" || pede="O ORIGINAL JÁ NÃO EXISTE e nada volta. Escreva por que desfazer mesmo assim"
+    ! grep -q '"mesma_pessoa": true' <<<"$previa" || pede="VOCÊ JÁ DECIDIU NESTE CASO. De preferência, passe a outra pessoa. Para seguir, escreva por que é você de novo"
+    if [ -n "$pede" ]; then
+      printf '\n%s: ' "$pede"
+      read -r justificativa || justificativa=""
+    fi
+    printf '\nNada mudou ainda. Para devolver e enviar, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    resultado=$(devolver "$2" "$3" "${*:4}" "$codigo" "$justificativa" 2>"$erro") || recusa_da_devolucao
+    cat "$erro" >&2
+    conferir_gravacao "$resultado"
+    ;;
+
+  contestacoes)
+    VAZIA="nenhuma contestação aberta" lista -v operador="${2:?operador}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select protocolo, conteudo, to_char(chegou_em, 'DD/MM HH24:MI') as chegou, to_char(vence_em, 'DD/MM HH24:MI') as vence,
+       case when atrasada then 'ATRASADA' else '' end as situacao
+  from privado.operacao_listar_contestacoes(:'operador'::uuid);
+SQL
+    ;;
+
+  contestacao-chegada)
+    psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v quando="${*:4}" <<'SQL'
+set time zone 'America/Sao_Paulo';
+select jsonb_pretty(privado.operacao_registrar_chegada_da_contestacao(:'oc'::uuid, :'quando'::timestamptz, :'operador'::uuid));
+SQL
+    ;;
+
   contestacao|contestacao-respondida)
     acao=$([ "$1" = contestacao ] && echo em_analise || echo respondida)
     psql -qtA -v oc="${2:?protocolo}" -v acao="$acao" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
@@ -1320,6 +1398,25 @@ select ordem_id as ordem, alvo, alvo_id as sobre, referencia, array_to_string(pe
        coalesce(to_char(vale_ate, 'DD/MM/YYYY'), 'até ser encerrada') as vale, to_char(criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as desde
   from privado.operacao_listar_ordens(:'operador'::uuid);
 SQL
+    ;;
+
+  ordem-copiar-perfil)
+    copiar() {
+      rodar -v ordem="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" <<'SQL'
+select '=> ' || privado.operacao_copiar_perfil_na_ordem(:'ordem'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''))::text;
+SQL
+    }
+    previa=$(copiar "${2:?ordem}" "${3:?operador}" "${*:4}" "") || exit 1
+    numero() { sed -n "s/.*\"$1\": \"\{0,1\}\([0-9a-f]*\).*/\1/p" <<<"$previa"; }
+    codigo=$(numero confirmacao)
+    [ -n "$codigo" ] || { echo "O banco não respondeu o que era esperado. Nada foi feito." >&2; exit 1; }
+    printf 'Vai para a guarda o texto que o perfil tem agora: %s trecho(s), %s caracteres. Nada mudou ainda. Para copiar, digite CONFIRMO: ' \
+      "$(numero trechos)" "$(numero caracteres)"
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    saida=$(copiar "$2" "$3" "${*:4}" "$codigo") || exit 1
+    grep -q '"confirmada": true' <<<"$saida" || { echo "Nada foi feito: o perfil mudou. Rode de novo." >&2; exit 1; }
+    echo "Texto do perfil copiado para a guarda."
     ;;
 
   ordem-encerrar)

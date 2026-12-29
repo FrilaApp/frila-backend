@@ -7,7 +7,17 @@ insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id)
 set local frila.agendador_secret = 'segredo-de-teste-1039';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
+-- O envio do alerta sai na hora, e a função de e-mail o confirma (20261225410000).
+create function pg_temp.envia() returns trigger language plpgsql as $$
+begin
+  perform privado.confirmar_aviso_de_apagamento(new.message ->> 'codigo');
+  return null;
+end $$;
+create trigger envio_na_hora after insert on pgmq.q_email for each row
+  when (new.message ->> 'codigo' like 'apagamento_em_7_dias_%') execute function pg_temp.envia();
 select plan(29);
+-- O registro da equipe não se apaga: o banco local pode trazer linhas de outras execuções. Contam só as daqui em diante.
+create temp table registro_antes as select coalesce(max(id), 0) as id from privado.equipe_registro;
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10390000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -71,7 +81,8 @@ select privado.operacao_marcar_menor(pg_temp.oc('menor'), 'sem_indicio', 'Olhado
 create function pg_temp.marca(k text, acao text, motivo text default 'Contestação recebida por e-mail', op int default 3) returns jsonb
 language sql as $$ select privado.operacao_marcar_contestacao(pg_temp.oc(k), acao, motivo, pg_temp.id(op)) $$;
 create function pg_temp.alerta(prefixo text, k text) returns boolean language sql as
-  $$ select exists (select 1 from privado.alerta_emitido where codigo = prefixo || left(replace(pg_temp.oc(k)::text, '-', ''), 8)) $$;
+  $$ select exists (select 1 from privado.alerta_emitido where codigo = prefixo || case when prefixo = 'apagamento_em_7_dias_'
+       then replace(pg_temp.oc(k)::text, '-', '') else left(replace(pg_temp.oc(k)::text, '-', ''), 8) end) $$;
 create function pg_temp.texto() returns text language sql as
   $$ select observacoes from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(31) $$;
 
@@ -84,7 +95,7 @@ create function pg_temp.v() returns text language sql as $$ select observacoes f
 select privado.apagar_conteudo_retirado_vencido();
 select is(pg_temp.v(), 'Texto sintético 34', 'V1: vencido e sem aviso, não se apaga');
 select privado.vigiar_contestacoes();
-select ok(exists (select 1 from privado.alerta_emitido where codigo = 'apagamento_em_7_dias_' || left(replace((select oc from v)::text, '-', ''), 8)),
+select ok(exists (select 1 from privado.alerta_emitido where codigo = 'apagamento_em_7_dias_' || replace((select oc from v)::text, '-', '')),
   'V2: o que já venceu recebe o aviso');
 select privado.apagar_conteudo_retirado_vencido();
 select is(pg_temp.v(), 'Texto sintético 34', 'V3: e não sai no mesmo dia');
@@ -147,7 +158,7 @@ select throws_like($$ select pg_temp.marca('texto', 'em_analise') $$, '%conteudo
 
 -- ── E. Registro, rotina e permissões ─────────────────────────────────────────
 select is((select string_agg(acao || ' ' || n, ', ' order by acao) from (select acao, count(*) as n from privado.equipe_registro
-             where acao like 'contestacao%' group by acao) x), 'contestacao 3, contestacao_respondida 1', 'E1: cada marca fica no registro da equipe');
+             where acao like 'contestacao%' and id > (select id from registro_antes) group by acao) x), 'contestacao 3, contestacao_respondida 1', 'E1: cada marca fica no registro da equipe');
 select ok(pg_get_functiondef('privado.verificar_saude()'::regprocedure) like '%vigiar_contestacoes()%'
   and not exists (select 1 from unnest(array['anon', 'authenticated']) r,
     unnest(array['privado.operacao_marcar_contestacao(uuid, text, text, uuid)', 'privado.contestacao_pendente(uuid)', 'privado.vigiar_contestacoes()']) f
