@@ -24,6 +24,54 @@ alter table privado.equipe_registro validate constraint equipe_registro_acao;
 
 -- ── 1. Os avisos ─────────────────────────────────────────────────────────────
 
+-- Fora do registro, há outro motivo para o conteúdo não aparecer: conta suspensa ou vaga escondida à mão.
+create function privado.fora_do_ar_por_outro_motivo(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  with e as (select * from privado.conteudo_escondido c where c.id = p_escondido),
+  vagas as (select x.id from e, lateral privado.vagas_do_registro(e.id) x (id) where e.conteudo = 'texto_vaga'),
+  autores (id) as (
+    select privado.quem_publicou(e.conteudo, e.referencia) from e
+    union select v.publicado_por from public.vaga v join vagas x on x.id = v.id
+    union select f.usuario_id from e join public.profissional f on e.conteudo = 'texto_perfil' and f.id = e.referencia
+    union select m.dono_usuario_id from e join privado.midia m on e.conteudo = 'foto_perfil' and m.id = e.referencia
+    union select c.criada_por from e join public.chamada c on e.conteudo = 'recado_chamada' and c.id = e.referencia
+    union select u.id from e join public.usuario u on e.conteudo = 'nome' and u.id = e.referencia
+  )
+  select exists (select 1 from public.usuario u join autores a on a.id = u.id where u.estado = 'suspensa')
+      or exists (select 1 from vagas x where privado.vaga_oculta(x.id))
+      or exists (select 1 from vagas x join privado.textos_escondidos_a_mao() t on t.vaga_id = x.id)
+$$;
+
+-- A vaga pode ter o texto de volta e não ser exibida: aí o e-mail da decisão mantida não diz que voltou.
+create function privado.voltou_a_tela(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select coalesce(e.voltou and (e.conteudo <> 'texto_vaga' or exists (
+           select 1 from public.vaga v join public.usuario u on u.id = v.publicado_por and u.estado = 'ativa'
+            where v.id in (select privado.vagas_do_registro(e.id)) and v.estado in ('publicada', 'preenchida')
+              and v.fim_em > privado.agora() and not privado.vaga_oculta(v.id)
+              and not exists (select 1 from privado.textos_escondidos_a_mao() t where t.vaga_id = v.id))), false)
+    from privado.conteudo_escondido e where e.id = p_escondido
+$$;
+
+do $tela$
+declare
+  r     record;
+  v_def text := pg_get_functiondef('privado.dados_do_email_da_decisao(text,uuid)'::regprocedure);
+begin
+  for r in select * from (values
+    ($a$v_modelo := case when v_e.voltou then 'voltou' else 'apagado' end;$a$,
+     $b$v_modelo := case when privado.voltou_a_tela(p_id) then 'voltou' else 'apagado' end;$b$),
+    ($a$elsif v_e.voltou and v_e.escondido_em < v_e.decidido_em then$a$,
+     $b$elsif privado.voltou_a_tela(p_id) and v_e.escondido_em < v_e.decidido_em then$b$)
+  ) x (antes, depois) loop
+    if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
+      raise exception 'devolver_conteudo: trecho esperado não encontrado em privado.dados_do_email_da_decisao';
+    end if;
+    v_def := replace(v_def, r.antes, r.depois);
+  end loop;
+  execute v_def;
+end $tela$;
+
 create or replace function privado.dados_do_aviso_desfeito(p_aviso uuid)
 returns jsonb language plpgsql stable security definer set search_path to '' as $$
 declare
@@ -58,7 +106,7 @@ begin
     end if;
     return jsonb_build_object('modelo', case v_a.devolvido when 'tudo' then 'devolvida_publicou' when 'parte' then 'devolvida_parte_publicou' else 'desfeita_publicou' end,
       'para', v_email, 'conteudo', v_e.conteudo, 'motivo', v_e.decisao_motivo,
-      'outro_bloqueio', v_a.outro_bloqueio,
+      'outro_bloqueio', v_a.outro_bloqueio or privado.fora_do_ar_por_outro_motivo(v_e.id),
       'turnos_cancelados', coalesce(v_e.turnos_cancelados, 0) > 0,
       'inicio_em', (select v.inicio_em from public.vaga v where v_e.conteudo = 'texto_vaga' and v.id = v_e.referencia));
   end if;
@@ -75,7 +123,7 @@ begin
   end if;
   return jsonb_build_object('modelo', case v_a.devolvido when 'tudo' then 'devolvida_denunciou' when 'parte' then 'devolvida_parte_denunciou' else 'desfeita_denunciou' end,
     'para', v_email, 'protocolo', v_a.ocorrencia_id, 'motivo', v_e.decisao_motivo,
-    'outro_bloqueio', v_a.outro_bloqueio,
+    'outro_bloqueio', v_a.outro_bloqueio or privado.fora_do_ar_por_outro_motivo(v_e.id),
     'violencia_mulher', privado.motivo_do_caso(v_a.ocorrencia_id) = 'violencia_mulher');
 end $$;
 
@@ -591,7 +639,8 @@ begin
   end loop;
 end $ajustes$;
 
-revoke all on function privado.avisar_devolucao(uuid, uuid, timestamptz, text, boolean), privado.devolver_retirado(uuid, text, uuid, text),
+revoke all on function privado.fora_do_ar_por_outro_motivo(uuid), privado.voltou_a_tela(uuid),
+  privado.avisar_devolucao(uuid, uuid, timestamptz, text, boolean), privado.devolver_retirado(uuid, text, uuid, text),
   privado.operacao_devolver_conteudo(uuid, text, uuid, text, text), privado.prazo_da_contestacao(uuid[], timestamptz), privado.contestacoes_abertas(),
   privado.operacao_listar_contestacoes(uuid), privado.operacao_registrar_chegada_da_contestacao(uuid, timestamptz, uuid),
   privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid), privado.pecas_do_registro(uuid), privado.peca_no_ar(jsonb),

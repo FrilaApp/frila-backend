@@ -16,13 +16,13 @@ const corpo = (d: DadosDaDecisao) => decisaoSobreConteudo(d)!.texto.split("\n")[
 Deno.test("desfeita: a quem publicou, o texto aprovado", () => {
   const m = decisaoSobreConteudo(PUBLICOU)!;
   assertEquals(m.assunto, "Decisão sobre um conteúdo seu no Frila");
-  assertEquals(corpo(PUBLICOU), "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre um texto do seu perfil e concluímos que não houve violação das Regras da Comunidade. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. O conteúdo não volta a aparecer sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo. O que está no ar agora não muda com esta decisão. Você não precisa fazer nada.");
+  assertEquals(corpo(PUBLICOU), "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre um texto do seu perfil e concluímos que não houve violação das Regras da Comunidade. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. O conteúdo não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo. O que está no ar agora não muda com esta decisão. Você não precisa fazer nada.");
 });
 
 Deno.test("desfeita: com outro bloqueio, ou em motivo de cancelamento, não promete envio de novo", () => {
   for (const d of [{ ...PUBLICOU, outro_bloqueio: true }, { ...PUBLICOU, conteudo: "motivo_cancelamento" }]) {
     const c = corpo(d);
-    assert(c.includes("O conteúdo não volta a aparecer, porque já tinha sido apagado ou trocado.") && !c.includes("pode ser enviado de novo"), c);
+    assert(c.includes("O conteúdo não volta a aparecer com esta decisão.") && !c.includes("pode ser enviado de novo"), c);
   }
 });
 
@@ -80,7 +80,7 @@ const PARTE_DENUNCIOU: DadosDaDecisao = { ...DENUNCIOU, modelo: "devolvida_parte
 
 Deno.test("parte: a quem publicou, o texto aprovado", () => {
   assertEquals(decisaoSobreConteudo(PARTE)!.assunto, "Decisão sobre um conteúdo seu no Frila");
-  assertEquals(corpo(PARTE), "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre um texto do seu perfil e concluímos que não houve violação das Regras da Comunidade. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. Uma parte do conteúdo voltou a aparecer no Frila. O restante não volta sozinho, porque já tinha sido apagado ou trocado, mas deixou de estar bloqueado e pode ser enviado de novo. O que você tiver publicado no lugar não muda com esta decisão. Você não precisa fazer nada.");
+  assertEquals(corpo(PARTE), "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre um texto do seu perfil e concluímos que não houve violação das Regras da Comunidade. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. Uma parte do conteúdo voltou a aparecer no Frila. O restante não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo. O que você tiver publicado no lugar não muda com esta decisão. Você não precisa fazer nada.");
 });
 
 Deno.test("parte: com outro bloqueio, ou em motivo de cancelamento, não promete envio de novo; turno cancelado entra antes do fim", () => {
