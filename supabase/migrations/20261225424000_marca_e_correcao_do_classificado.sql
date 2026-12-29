@@ -100,7 +100,8 @@ begin
      $b$v_antes.comunicado_em is not null or (v_marca = 'nao_menor' and v_e.decisao is not null$b$),
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
      $a$if v_e.id is null or v_e.devolvido_em is not null or v_e.conteudo not in$a$,
-     $b$if privado.conteudo_ja_fora(v_id) or v_e.id is null then
+     $b$perform privado.ligar_denuncia(v_id);
+    if privado.conteudo_ja_fora(v_id) or v_e.id is null then
       if (v_aviso = 'foto') <> (coalesce(v_e.conteudo, (select 'foto_perfil' from public.ocorrencia o
                                                          where o.id = v_id and o.midia_id is not null), 'texto') = 'foto_perfil') then
         perform public.erro(422, 'campo_invalido', 'aviso');

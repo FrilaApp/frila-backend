@@ -40,7 +40,8 @@ begin
      E'false, ''crianca'');\n    perform set_config(''privado.guarda_menor'', '''', true);\n    end if;',
      E'false, ''crianca'');\n    perform set_config(''privado.guarda_menor'', '''', true);'),
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
-     $b$if privado.conteudo_ja_fora(v_id) or v_e.id is null then
+     $b$perform privado.ligar_denuncia(v_id);
+    if privado.conteudo_ja_fora(v_id) or v_e.id is null then
       if (v_aviso = 'foto') <> (coalesce(v_e.conteudo, (select 'foto_perfil' from public.ocorrencia o
                                                          where o.id = v_id and o.midia_id is not null), 'texto') = 'foto_perfil') then
         perform public.erro(422, 'campo_invalido', 'aviso');

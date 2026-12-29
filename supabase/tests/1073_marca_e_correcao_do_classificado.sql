@@ -3,7 +3,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1073';
-select plan(37);
+select plan(39);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1073' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -145,6 +145,26 @@ select is(pg_temp.tenta(format('select ''ok'' from privado.operacao_decidir_avis
                                'Sem comunicar no teste', pg_temp.id(3))), 'ok', 'H3');
 select is((select separada_em from privado.denuncia_detalhe where ocorrencia_id = pg_temp.id(320)), null, 'H4');
 select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' = 'decisao_conteudo' and message ->> 'escondido_id' is null), 0, 'H5');
+
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+values ('00000000-0000-0000-0000-000000000000', pg_temp.id(31), 'authenticated', 'authenticated', 'casa@t1073.invalid', now(), now(), false, false);
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(31), 'contratante', 'Conta Sintética', 'casa@t1073.invalid', '+5561999073090', '1990-01-01', '2026-11-13', now());
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(41), 'Casa Sintética', '99999999999900', 'food_service', 'Rua Sintética 1073', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(31), pg_temp.id(41), 'administrador');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+values (pg_temp.id(401), pg_temp.id(41), (select id from public.funcao where nome = 'garçom'), privado.agora() + interval '2 days',
+  privado.agora() + interval '2 days 4 hours', 'Rua Sintética 1073', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false,
+  'Recebe', 'Traje', 'Observação', 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(31), privado.agora());
+select privado.operacao_moderar_texto(pg_temp.id(401), 'ocultar', 'Motivo sintético do teste', pg_temp.id(3)) \g /dev/null
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, origem)
+values (pg_temp.id(322), 'denuncia', pg_temp.id(21), pg_temp.id(41), 'outro', 'Relato sintético', 'app');
+insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id, separada_em, email_decisao_em) values (pg_temp.id(322), pg_temp.id(401), privado.agora(), privado.agora());
+select is(pg_temp.marca(322, 'sem_indicio', 'dados'), 'ok', 'H6');
+select is((select r.regra from privado.regra_da_decisao r join privado.texto_da_vaga_ocultado x on x.ocorrencia_id = r.ocorrencia_id
+            where x.vaga_id = pg_temp.id(401)), 'crianca', 'H7');
 
 -- ── I. O caso da foto sem ligação ────────────────────────────────────────────
 select pg_temp.retirada_de_foto(220, 83, 13);
