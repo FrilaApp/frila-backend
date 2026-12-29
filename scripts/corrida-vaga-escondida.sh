@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Corridas da vaga inteira escondida (20261225404000). O pgTAP roda numa sessão só e não vê uma transação esperar pela outra.
+# Corridas da vaga inteira escondida (20261225404000) e do texto escondido à mão (20261225405000). O pgTAP roda numa sessão só e não vê uma transação esperar pela outra.
 #
 # V. A volta da migração com uma contestação entrando: a volta espera a marca e recusa. Se ela passar, a migração saiu do banco
 #    local: `supabase db reset`.
 # A. Pedido de autoridade entrando na hora do apagamento, na própria vaga e numa vaga republicada a partir dela: a rotina espera
-#    o pedido e não apaga.
+#    o pedido e não apaga. Vale também para o texto escondido.
 # B. A rotina primeiro: o pedido de autoridade espera a rotina acabar.
 # C. A vaga reexibida e escondida de novo enquanto a rotina está no meio da fila: a retirada nova não é apagada.
 #
@@ -26,8 +26,8 @@ exigir() {  # exigir <obtido> <esperado> <o quê>
 RUN=$(( (RANDOM % 90000) + 10000 ))   # marca desta execução
 id() { printf 'dc%06d-0000-4000-8000-%012d' "$RUN" "$1"; }
 DONO=$(id 1) EQUIPE=$(id 2) CASA=$(id 3)
-V1=$(id 11) V2=$(id 12) COPIA=$(id 13) V3=$(id 14) V4=$(id 15) V5=$(id 16) V6=$(id 17)
-VAGAS="'$V1', '$V2', '$COPIA', '$V3', '$V4', '$V5', '$V6'"
+V1=$(id 11) V2=$(id 12) COPIA=$(id 13) V3=$(id 14) V4=$(id 15) V5=$(id 16) T1=$(id 17) T2=$(id 18) T3=$(id 19) V6=$(id 20)
+VAGAS="'$V1', '$V2', '$COPIA', '$V3', '$V4', '$V5', '$T1', '$T2', '$T3', '$V6'"
 TRAVA=$RUN
 
 disparo() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -c 'show cron.launch_active_jobs'; }
@@ -44,6 +44,7 @@ limpar() {
   wait 2>/dev/null
   psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
 drop trigger if exists corrida_vaga_escondida_$RUN on public.vaga;
+drop trigger if exists corrida_texto_escondido_$RUN on privado.texto_da_vaga_ocultado;
 drop function if exists privado.corrida_vaga_escondida_$RUN();
 begin;
 set local session_replication_role = 'replica';  -- sem as travas de registro, e sem as cascatas: cada filha sai à mão
@@ -86,7 +87,7 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, republicada_de, inic
 select x.id::uuid, '$CASA', (select id from public.funcao order by nome limit 1), x.origem::uuid, now() - interval '8 months', now() - interval '8 months' + interval '4 hours',
        'Local sintético', 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, false, false, false, 'Recebe sintético', 'urgencia', 'publicada',
        gen_random_uuid(), '$DONO', now() - interval '9 months'
-  from (values ('$V1', null), ('$V2', null), ('$COPIA', '$V2'), ('$V3', null), ('$V4', null), ('$V5', null), ('$V6', null)) x (id, origem);
+  from (values ('$V1', null), ('$V2', null), ('$COPIA', '$V2'), ('$V3', null), ('$V4', null), ('$V5', null), ('$T1', null), ('$T2', null), ('$T3', null), ('$V6', null)) x (id, origem);
 SQL
 esconder() {  # esconder <vaga>
   psql >/dev/null <<SQL
@@ -127,6 +128,18 @@ wait "$marcando"
 exigir "$(grep -c 'contestação aberta' <<<"$saida")" 1 "a volta recusa a contestação que estava entrando"
 exigir "$(psql -c "select count(*) from privado.contestacao_da_vaga_escondida where vaga_id = '$V6' and respondida_em is null" </dev/null 2>/dev/null)" 1 "e a marca continua lá"
 reexibe="select privado.operacao_moderar_conteudo('$V6', 'reexibir', 'Motivo sintético da corrida', '$EQUIPE')"
+psql -c "$reexibe" </dev/null >/dev/null 2>&1
+
+# A mesma coisa na volta do texto escondido.
+psql -c "select privado.operacao_moderar_texto('$V6', 'ocultar', 'Motivo sintético da corrida', '$EQUIPE')" </dev/null >/dev/null || exit 1
+oc=$(psql -c "select ocorrencia_id from privado.texto_da_vaga_ocultado where vaga_id = '$V6'" </dev/null)
+marca_lenta "$oc" & marcando=$!
+sleep 1
+saida=$(volta voltar-texto-escondido-vence.sql)
+wait "$marcando"
+exigir "$(grep -c 'contestação aberta' <<<"$saida")" 1 "a volta do texto recusa a contestação que estava entrando"
+exigir "$(psql -c "select count(*) from privado.contestacao_do_texto_escondido where vaga_id = '$V6' and respondida_em is null" </dev/null 2>/dev/null)" 1 "e a marca continua lá"
+reexibe="select privado.operacao_moderar_texto('$V6', 'reexibir', 'Motivo sintético da corrida', '$EQUIPE')"
 psql -c "$reexibe" </dev/null >/dev/null 2>&1
 
 echo "A. Pedido de autoridade entrando na hora do apagamento"
@@ -178,6 +191,40 @@ rotina >"$TMP/rotina" 2>"$TMP/erro"; exigir "$?" 0 "a rotina termina"
 wait "$outra"; exigir "$?" 0 "a reexibição e a nova retirada entram"
 exigir "$(guardado "$V4")" "Texto não disponível" "a primeira da fila sai"
 exigir "$(guardado "$V5")" "Recebe sintético" "a retirada nova não herda o aviso da antiga"
+
+echo "D. Texto escondido à mão"
+esconder_texto() {  # esconder_texto <vaga>
+  psql >/dev/null <<SQL
+select privado.operacao_moderar_texto('$1', 'ocultar', 'Motivo sintético da corrida', '$EQUIPE');
+update privado.texto_da_vaga_ocultado set oculto_em = now() - interval '7 months', aviso_de_apagamento_em = now() - interval '8 days' where vaga_id = '$1';
+SQL
+}
+do_texto() { psql -c "select responsavel_local from privado.texto_da_vaga_ocultado where vaga_id = '$1'" </dev/null; }
+rotina_do_texto() { psql -c "select privado.apagar_texto_escondido_vencido()" </dev/null; }
+esconder_texto "$T1" || exit 1
+ordem_lenta "$T1" & marcando=$!
+sleep 0.7
+rotina_do_texto >"$TMP/rotina" 2>"$TMP/erro"; exigir "$?" 0 "a rotina do texto termina"
+wait "$marcando"
+exigir "$(do_texto "$T1")" "Recebe sintético" "com o pedido entrando, o texto fica"
+esconder_texto "$T2" || exit 1
+esconder_texto "$T3" || exit 1
+psql >/dev/null <<SQL || exit 1
+create trigger corrida_texto_escondido_$RUN after update on privado.texto_da_vaga_ocultado for each row when (old.vaga_id = '$T2')
+  execute function privado.corrida_vaga_escondida_$RUN();
+SQL
+psql >/dev/null <<SQL & outra=$!
+select pg_advisory_lock($TRAVA);
+select pg_sleep(2);
+select privado.operacao_moderar_texto('$T3', 'reexibir', 'Motivo sintético da corrida', '$EQUIPE');
+select privado.operacao_moderar_texto('$T3', 'ocultar', 'Motivo sintético da corrida', '$EQUIPE');
+select pg_advisory_unlock($TRAVA);
+SQL
+sleep 0.7
+rotina_do_texto >"$TMP/rotina" 2>"$TMP/erro"; exigir "$?" 0 "a rotina do texto termina no meio da fila"
+wait "$outra"
+exigir "$(do_texto "$T2")" "Texto não disponível" "o primeiro texto da fila sai"
+exigir "$(do_texto "$T3")" "Recebe sintético" "o texto escondido de novo não herda o aviso"
 
 [ "$falha" = 0 ] && echo "corridas da vaga escondida: ok" || echo "corridas da vaga escondida: FALHOU" >&2
 exit "$falha"

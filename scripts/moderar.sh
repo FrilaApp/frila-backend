@@ -367,7 +367,7 @@ inteiro() {
   [ "${#p}" -ne 32 ] || { printf '%s\n' "$1"; return; }
   [[ "$p" =~ ^[0-9A-Fa-f]{8,31}$ ]] ||
     { echo "Nada foi feito: isso não é um protocolo. Use o inteiro, ou as 8 primeiras letras ou mais." >&2; return 1; }
-  achados=$(psql -qtA -v p="$p" <<<"select id from public.ocorrencia where (tipo = 'denuncia' or id in (select ocorrencia_id from privado.vaga_ocultada)) and replace(id::text, '-', '') like lower(:'p') || '%' limit 2") || return 1
+  achados=$(psql -qtA -v p="$p" <<<"select id from public.ocorrencia where (tipo = 'denuncia' or id in (select ocorrencia_id from privado.vaga_ocultada) or id in (select ocorrencia_id from privado.texto_da_vaga_ocultado)) and replace(id::text, '-', '') like lower(:'p') || '%' limit 2") || return 1
   case "$achados" in
     '') echo "Nada foi feito: nenhuma denúncia deste banco começa com esse protocolo." >&2; return 1 ;;
     *$'\n'*) echo "Nada foi feito: mais de uma denúncia começa assim. Use o protocolo inteiro." >&2; return 1 ;;
