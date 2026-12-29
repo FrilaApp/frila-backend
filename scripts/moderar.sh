@@ -1442,9 +1442,10 @@ SQL
     printf 'Para ler o texto, digite o motivo, sem o texto retirado nem dado de quem denunciou: '
     read -r motivo || motivo=""
     # O texto vai do banco direto para a tela: não passa por variável, arquivo nem argumento.
-    psql -qtA -P pager=off -v ordem="$ordem" -v operador="$operador" -v motivo="$motivo" <<'SQL' || exit 1
-select privado.operacao_ler_retiradas_da_ordem(:'ordem'::uuid, :'motivo', :'operador'::uuid);
+    { motivo_na_entrada "$motivo"; cat <<'SQL'
+select privado.operacao_ler_retiradas_da_ordem(:'ordem'::uuid, current_setting('moderar.motivo'), :'operador'::uuid);
 SQL
+    } | psql -qtA -P pager=off -v ordem="$ordem" -v operador="$operador" || exit 1
     printf '\nA leitura ficou anotada. Na resposta à autoridade, leve só o que o ofício pede.\n'
     ;;
 

@@ -59,11 +59,9 @@ create function privado.operacao_ler_retiradas_da_ordem(p_ordem uuid, p_motivo t
 returns setof text language plpgsql security definer set search_path to '' as $$
 declare
   v_o     privado.ordem_de_autoridade%rowtype;
-  v_e     privado.conteudo_escondido%rowtype;
   v_nome  text;
-  v_prot  uuid;
-  v_vence timestamptz;
-  v_lidas integer := 0;
+  v_lista jsonb;
+  v_r     jsonb;
 begin
   perform privado.operacao_exigir_operador(p_operador, null);
   if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
@@ -82,33 +80,40 @@ begin
   end if;
   select coalesce(u.nome, 'sem nome') into v_nome from public.usuario u where u.id = p_operador;
 
-  for v_e in select * from privado.conteudo_escondido e
-              where e.decisao = 'retirar' and e.devolvido_em is null and privado.ordem_segura_a_retirada(p_ordem, e.id)
-              order by e.id for share loop
-    -- Denúncia com que a pessoa tem relação e caso separado: a retirada não aparece.
-    continue when privado.conteudo_separado(v_e.id)
-      or exists (select 1 from privado.denuncias_do_mesmo_conteudo(v_e.id) d (id)
-                  where privado.equipe_impedida(d.id, p_operador) or privado.denuncia_separada(d.id));
-    continue when not exists (select 1 from privado.linhas_da_retirada(v_e.id));
+  -- Os registros ficam presos antes da conferência.
+  perform 1 from privado.conteudo_escondido e
+    where e.decisao = 'retirar' and e.devolvido_em is null and privado.ordem_segura_a_retirada(p_ordem, e.id)
+    order by e.id for share;
 
-    select o.id into v_prot from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
-     where d.escondido_id = v_e.id order by o.criada_em, o.id limit 1;
-    v_prot := coalesce(v_prot, v_e.id);
-    v_vence := privado.vence_o_original(v_e.decisao::text, v_e.decidido_em);
-
-    insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, quem, motivo, versao, chave)
-    values (p_ordem, v_prot, p_operador, v_nome, btrim(p_motivo), privado.versao_do_escondido(v_e.id), gen_random_uuid());
-    v_lidas := v_lidas + 1;
-
-    return next '';
-    return next 'Protocolo ' || v_prot || ', retirado em ' || to_char(v_e.decidido_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') || '.';
-    return next 'Pode ser apagado a partir de ' || to_char(v_vence at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') || ', quando nenhuma ordem o pedir.';
-    return query select '  ' || l.campo || ': ' || privado.texto_visivel(l.texto) from privado.linhas_da_retirada(v_e.id) l order by l.n;
-  end loop;
-
-  if v_lidas = 0 then
+  -- O que a pessoa pode ver e o que vai ver, na mesma consulta: o que se anota e se mostra é o que foi conferido. Denúncia com
+  -- que ela tem relação e caso separado não entram.
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'protocolo', coalesce((select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
+                                   where d.escondido_id = e.id order by o.criada_em, o.id limit 1), e.id),
+           'retirado_em', e.decidido_em, 'vence_em', privado.vence_o_original(e.decisao::text, e.decidido_em),
+           'versao', privado.versao_do_escondido(e.id), 'linhas', x.linhas) order by e.decidido_em, e.id), '[]')
+    into v_lista
+    from privado.conteudo_escondido e
+   cross join lateral (select jsonb_agg(l.campo || ': ' || privado.texto_visivel(l.texto) order by l.n) as linhas
+                         from privado.linhas_da_retirada(e.id) l) x
+   where e.decisao = 'retirar' and e.devolvido_em is null and privado.ordem_segura_a_retirada(p_ordem, e.id)
+     and x.linhas is not null and not privado.relacao_com_a_ordem(p_ordem, p_operador) and not privado.conteudo_separado(e.id)
+     and not exists (select 1 from privado.denuncias_do_mesmo_conteudo(e.id) d (id)
+                      where privado.equipe_impedida(d.id, p_operador) or privado.denuncia_separada(d.id));
+  if v_lista = '[]' then
     perform public.erro(409, 'nada_a_ler');
   end if;
+
+  for v_r in select value from jsonb_array_elements(v_lista) loop
+    insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, quem, motivo, versao, chave)
+    values (p_ordem, (v_r ->> 'protocolo')::uuid, p_operador, v_nome, btrim(p_motivo), v_r ->> 'versao', gen_random_uuid());
+    return next '';
+    return next 'Protocolo ' || (v_r ->> 'protocolo') || ', retirado em '
+                || to_char((v_r ->> 'retirado_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') || '.';
+    return next 'Pode ser apagado a partir de ' || to_char((v_r ->> 'vence_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY')
+                || ', quando nenhuma ordem o pedir.';
+    return query select '  ' || l from jsonb_array_elements_text(v_r -> 'linhas') with ordinality t (l, n) order by t.n;
+  end loop;
 end $$;
 
 revoke all on function privado.ordem_segura_a_retirada(uuid, uuid), privado.linhas_da_retirada(uuid),
