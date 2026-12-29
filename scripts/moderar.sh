@@ -83,7 +83,8 @@
 # Ordem de autoridade (equipe-frila.md, 5.3.1). Sobre a `denuncia`, segura o conteúdo denunciado e as cópias dele; o que o ofício
 # pedir além disso leva marca própria, na conta, na casa, na vaga ou na chamada, com as peças.
 #   ./scripts/moderar.sh <banco> ordem-marcar   <conta|casa|vaga|chamada|denuncia> <id ou protocolo> <operador> <AAAA-MM-DD|sem-data> "<ofício ou processo>" [peça,peça…]
-#   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <motivo…>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <perfil_de_hoje|prova_do_denunciado>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> ordem-copiar-escondido <ordem> <protocolo da outra denúncia> <operador> <texto_escondido|prova_do_denunciado>   (pede o motivo, mostra o texto, pede os números e CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>
@@ -212,7 +213,7 @@ denuncias_abertas() {
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens contestacoes avisos-sem-confirmacao '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil devolver contestacao-chegada confirmar-aviso '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido devolver contestacao-chegada confirmar-aviso '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -307,6 +308,13 @@ sql_do_alvo() {
   esac
 }
 # O que só uma ordem de autoridade segura, em número. Usa as variáveis :ordem e :operador.
+# O motivo vai pela entrada do psql, e não pelos argumentos do processo, onde outro programa o leria.
+motivo_na_entrada() {
+  local aspa="'"
+  printf "select set_config('moderar.motivo', '%s', false) as _motivo \\gset\n" "${1//$aspa/$aspa$aspa}"
+}
+# A chave da leitura vai pelo mesmo caminho.
+chave_na_entrada() { printf "select set_config('moderar.chave', '%s', false) as _chave \\gset\n" "$1"; }
 sql_do_resumo() {
   cat <<'SQL'
 select privado.operacao_resumo_da_ordem(:'ordem'::uuid, :'operador'::uuid) as r \gset
@@ -338,6 +346,15 @@ select '=> ATENÇÃO: parte do conteúdo desta denúncia não foi guardada. Cham
 union all
 select '=> ATENÇÃO: não dá para confirmar o conteúdo desta denúncia. Chame o Jurídico e o Maestro agora.'
  where :'r'::jsonb ->> 'copia_do_perfil' = 'sem_conferencia'
+union all
+select case when (x ->> 'so_com_ordem')::boolean
+         then '=> ATENÇÃO: há cópia de um texto deste perfil que outra denúncia tinha escondido: protocolo ' || (x ->> 'protocolo')
+              || '. Ela só fica guardada enquanto outra ordem a pedir e pode ser apagada assim que essa ordem terminar.'
+         else '=> ATENÇÃO: há texto deste perfil escondido por outra denúncia: protocolo ' || (x ->> 'protocolo')
+              || coalesce(', pode ser apagado a partir de ' || to_char((x ->> 'vence_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY'),
+                          ', ainda sem decisão e sem data para ser apagado') || '.'
+       end || ' Pode não ser o mesmo texto: confira hoje. Chame o Jurídico e o Maestro agora.'
+  from jsonb_array_elements(coalesce(:'r'::jsonb -> 'outra_denuncia', '[]')) x
 union all
 select '=> ATENÇÃO: denúncia sobre texto de perfil. Chame o Jurídico e o Maestro agora.'
  where (:'r'::jsonb ->> 'texto_de_perfil')::boolean
@@ -398,6 +415,7 @@ case "$1" in
   encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita|devolver|contestacao-chegada) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
   ordem-marcar) [ "${2:-}" != denuncia ] || protocolo_na 2 ;;
+  ordem-copiar-escondido) protocolo_na 2 ;;
   retirar|manter|fora)
     if [ -n "${2:-}" ]; then
       IFS=, read -ra partes <<<"$2"
@@ -1416,11 +1434,16 @@ SQL
 
   ordem-copiar-perfil)
     copiar() {
-      rodar -v ordem="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" <<'SQL'
-select '=> ' || privado.operacao_copiar_perfil_na_ordem(:'ordem'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''))::text;
+      { motivo_na_entrada "$3"; cat <<'SQL'
+select '=> ' || privado.operacao_copiar_perfil_na_ordem(:'ordem'::uuid, current_setting('moderar.motivo'), :'operador'::uuid, nullif(:'codigo', ''), :'hipotese')::text;
 SQL
+      } | rodar -v ordem="$1" -v operador="$2" -v codigo="$4" -v hipotese="$hipotese"
     }
-    previa=$(copiar "${2:?ordem}" "${3:?operador}" "${*:4}" "") || exit 1
+    hipotese="${4:?perfil_de_hoje ou prova_do_denunciado}"
+    [ $# -le 4 ] || { echo "O motivo é pedido na tela, não na linha de comando. Nada foi feito." >&2; exit 2; }
+    printf 'Digite o motivo da cópia, sem o texto do perfil nem dado de quem denunciou: '
+    read -r motivo || motivo=""
+    previa=$(copiar "${2:?ordem}" "${3:?operador}" "$motivo" "") || exit 1
     numero() { sed -n "s/.*\"$1\": \"\{0,1\}\([0-9a-f]*\).*/\1/p" <<<"$previa"; }
     codigo=$(numero confirmacao)
     [ -n "$codigo" ] || { echo "O banco não respondeu o que era esperado. Nada foi feito." >&2; exit 1; }
@@ -1428,9 +1451,36 @@ SQL
       "$(numero trechos)" "$(numero caracteres)"
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    saida=$(copiar "$2" "$3" "${*:4}" "$codigo") || exit 1
+    saida=$(copiar "$2" "$3" "$motivo" "$codigo") || exit 1
     grep -q '"confirmada": true' <<<"$saida" || { echo "Nada foi feito: o perfil mudou. Rode de novo." >&2; exit 1; }
     echo "Texto do perfil copiado para a guarda."
+    ;;
+
+  ordem-copiar-escondido)
+    ordem="${2:?ordem}" outra="${3:?protocolo da outra denúncia}" operador="${4:?operador}" hipotese="${5:?texto_escondido ou prova_do_denunciado}"
+    [ $# -le 5 ] || { echo "O motivo é pedido na tela, não na linha de comando. Nada foi feito." >&2; exit 2; }
+    # O texto vai do banco direto para a tela: não passa por variável, arquivo nem argumento.
+    [ -t 0 ] && [ -t 1 ] || { echo "Este comando mostra o texto de uma pessoa: rode num terminal, sem redirecionar a entrada nem a saída." >&2; exit 2; }
+    printf 'Para ler o texto, digite o motivo, sem o texto do perfil nem dado de quem denunciou: '
+    read -r motivo || motivo=""
+    # A chave liga a confirmação a esta leitura.
+    chave=$(psql -qtA <<<'select gen_random_uuid()') || exit 1
+    { motivo_na_entrada "$motivo"; chave_na_entrada "$chave"; cat <<'SQL'
+select privado.operacao_ver_escondido(:'ordem'::uuid, :'outra'::uuid, current_setting('moderar.motivo'), :'operador'::uuid, current_setting('moderar.chave')::uuid);
+SQL
+    } | psql -qtA -P pager=off -v ordem="$ordem" -v outra="$outra" -v operador="$operador" || exit 1
+    printf '\nA leitura ficou anotada. Copie só se a ordem pede este texto ou se há prova de que é o mesmo; parecido não serve.\nPara copiar, digite os números dos trechos conferidos, separados por vírgula (vazio para desistir): '
+    read -r trechos || trechos=""
+    trechos=${trechos// /}
+    [[ "$trechos" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "Nada foi feito." >&2; exit 1; }
+    printf 'Vai para a guarda desta ordem: trecho(s) %s. Para copiar, digite CONFIRMO: ' "$trechos"
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    { motivo_na_entrada "$motivo"; chave_na_entrada "$chave"; cat <<'SQL'
+select privado.operacao_copiar_escondido_na_ordem(:'ordem'::uuid, :'outra'::uuid, :'trechos'::integer[], current_setting('moderar.motivo'), :'operador'::uuid, :'hipotese', current_setting('moderar.chave')::uuid) as r \gset
+select '=> Copiado para a guarda: ' || (:'r'::jsonb ->> 'trechos') || ' trecho(s), ' || (:'r'::jsonb ->> 'caracteres') || ' caracteres.';
+SQL
+    } | rodar -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v trechos="{$trechos}" -v hipotese="$hipotese"
     ;;
 
   ordem-encerrar)
