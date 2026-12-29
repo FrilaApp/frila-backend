@@ -110,11 +110,15 @@ select pg_temp.id(v), pg_temp.id(50), (select id from public.funcao where nome =
        'Expurgado (LGPD)', privado.ponto_expurgado(), 'Plano Piloto', 15000, 1, true, false, false, 'Expurgado (LGPD)', null,
        'urgencia', 'encerrada', gen_random_uuid(), pg_temp.id(1), '2026-12-10 12:00+00'
   from unnest(array[61, 62]) v;
-update public.vaga set republicada_de = pg_temp.id(61), local = 'Rua Sintética 1062', responsavel_local = 'Recebe Sintético',
-                       ponto = 'POINT(-47.8822 -15.7942)' where id = pg_temp.id(62);
+update public.vaga set republicada_de = pg_temp.id(61) where id = pg_temp.id(62);
 select pg_temp.registro(20, 'retirar', '{}', false, 'texto_vaga', pg_temp.id(61));
+-- A retirada mexe no que está na vaga. A anonimização dos 5 anos deixa a 61 limpa; a 62 segue com endereço e nome.
 delete from privado.endereco_da_vaga_ocultado where vaga_id in (pg_temp.id(61), pg_temp.id(62));
 delete from privado.texto_da_vaga_ocultado where vaga_id in (pg_temp.id(61), pg_temp.id(62));
+update public.vaga set local = 'Expurgado (LGPD)', responsavel_local = 'Expurgado (LGPD)', observacoes = null, traje = null,
+                       ponto = privado.ponto_expurgado() where id = pg_temp.id(61);
+update public.vaga set local = 'Rua Sintética 1062', responsavel_local = 'Recebe Sintético', ponto = 'POINT(-47.8822 -15.7942)'
+ where id = pg_temp.id(62);
 
 select set_config('frila.agora', '2032-02-01 12:00:00+00', true);
 

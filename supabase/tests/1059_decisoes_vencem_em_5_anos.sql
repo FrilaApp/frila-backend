@@ -151,7 +151,8 @@ select ok(pg_temp.cortado(16) like 'Motivo sintético da decisão|' || pg_temp.i
 select ok(pg_temp.cortado(29) like 'Motivo sintético da decisão|' || pg_temp.id(3) || '|ninguém|[{%',
   'E4 decisão antiga desfeita há pouco fica: os 5 anos contam da nova decisão');
 
-update privado.contestacao_da_retirada set respondida_em = privado.agora(), respondida_por = pg_temp.id(3) where escondido_id = pg_temp.id(216);
+-- Respondida há mais de 5 anos: a resposta recente também seguraria (20261225423000).
+update privado.contestacao_da_retirada set respondida_em = '2027-01-20 12:00+00', respondida_por = pg_temp.id(3) where escondido_id = pg_temp.id(216);
 
 -- ── A vaga limpa não serve de origem a uma cópia ligada ─────────────────────
 -- Os dois caminhos que ligam uma vaga a outra recusam a que já passou. Cada um recebe uma origem que serviria, se não
