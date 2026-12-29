@@ -90,7 +90,8 @@ pid=$!
 rotina "contestação"
 exigir "$(esperou)" não "e não esperou a equipe"
 exigir "$depois" 1 "ficou contado em decisoes_para_depois"
-psql -c "update privado.contestacao_da_retirada set respondida_em = now(), respondida_por = '$U' where escondido_id = '$R'" </dev/null >/dev/null
+# A resposta é antiga: resposta recente pode segurar o registro por conta própria.
+psql -c "update privado.contestacao_da_retirada set respondida_em = now() - interval '5 years 1 day', respondida_por = '$U' where escondido_id = '$R'" </dev/null >/dev/null
 exigir "$(psql -c "select privado.apagar_decisoes_vencidas()" </dev/null)" 1 "respondida a contestação, sai"
 exigir "$(resta)" 0 "e o registro já não está"
 
