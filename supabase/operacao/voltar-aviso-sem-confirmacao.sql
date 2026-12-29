@@ -21,10 +21,11 @@ begin
   end if;
 end $volta$;
 drop function privado.tocar_avisos_sem_confirmacao(), privado.operacao_confirmar_aviso_a_mao(text, text, uuid),
-  privado.operacao_listar_avisos_sem_confirmacao(uuid), privado.sem_relacao_com_o_aviso(uuid, uuid),
-  privado.exigir_sem_relacao_com_o_aviso(uuid, uuid), privado.avisos_sem_confirmacao();
-drop table privado.toque_de_aviso;
+  privado.operacao_listar_avisos_sem_confirmacao(uuid), privado.o_que_segura_o_aviso(uuid),
+  privado.sem_relacao_com_o_aviso(uuid, uuid), privado.exigir_sem_relacao_com_o_aviso(uuid, uuid),
+  privado.avisos_sem_confirmacao();
 drop trigger alerta_primeiro_pedido on privado.alerta_emitido;
-drop function privado.marcar_primeiro_pedido();
-alter table privado.alerta_emitido drop column primeiro_em;
+drop function privado.guardar_primeiro_pedido(), privado.pendencias_de_aviso(), privado.pendencias_do_protocolo(uuid),
+  privado.protocolo_da_retirada(uuid), privado.pendencia_de_aviso(text, uuid);
+drop table privado.toque_de_aviso, privado.aviso_pedido;
 commit;

@@ -83,7 +83,7 @@
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>
-#   ./scripts/moderar.sh <banco> confirmar-aviso <protocolo> <operador> <motivo…>   (pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> confirmar-aviso <protocolo inteiro> <operador> <motivo…>   (mostra o caso e pede CONFIRMO)
 #
 # <banco> é `local` (o Supabase deste computador, `supabase start`) ou o nome de um serviço do psql que liga ao servidor
 # (pg_service.conf; a senha fica no .pgpass). Não há padrão: sem dizer, o script recusa. Endereço e senha não vão na linha de
@@ -477,6 +477,9 @@ recusa_do_banco() {
     nao_espera_comparacao/*) porque='esta foto não espera comparação: veja a lista em parecidas.' ;;
     falta_abrir_a_foto/*) porque='abra o link do parecida-ver e veja a foto carregar antes de dizer o que ela é.' ;;
     justificativa_insuficiente/*) porque='escreva a justificativa com 10 letras ou mais.' ;;
+    ja_confirmado/*) porque='o aviso já está confirmado, pelo e-mail ou por outra pessoa.' ;;
+    ainda_no_prazo/*) porque='ainda não é a data de confirmar à mão, que a lista mostra: conserte o envio.' ;;
+    aviso_nao_gravado/*) porque='a confirmação não foi gravada: rode avisos-sem-confirmacao e confira.' ;;
     nao_encontrado/*) porque='não há registro com esse id.' ;;
     campo_obrigatorio/*) porque="falta preencher: $detalhe." ;;
     /) printf '%s\n' "$1" >&2; return ;;
@@ -630,7 +633,7 @@ select a.protocolo, to_char(min(a.pedido_desde) at time zone 'America/Sao_Paulo'
        to_char(min(a.vence_em) at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as vence_em
   from privado.avisos_sem_confirmacao() a
  group by a.protocolo having min(a.pedido_desde) <= privado.agora() - interval '24 hours'
- order by 3, 1;
+ order by min(a.vence_em), 1;
 SQL
     ;;
 
@@ -1351,7 +1354,8 @@ SQL
 \pset title 'Avisos de apagamento sem confirmação'
 select protocolo, to_char(pedido_desde at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as pedido_desde,
        to_char(vence_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as vence_em,
-       to_char(confirmar_a_partir_de at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as confirmar_a_partir_de
+       to_char(confirmar_a_partir_de at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as confirmar_a_partir_de,
+       segura_hoje
   from privado.operacao_listar_avisos_sem_confirmacao(:'operador'::uuid);
 SQL
     ;;
@@ -1359,7 +1363,21 @@ SQL
   confirmar-aviso)
     protocolo="${2:?protocolo}" operador="${3:?operador}" motivo="${*:4}"
     [ -n "$motivo" ] || { echo "Diga o motivo." >&2; exit 2; }
-    printf 'Confirmar vale como o envio do aviso: passado o prazo, o conteúdo se apaga, sem volta.\nNada mudou ainda. Para confirmar, digite CONFIRMO: '
+    # O caso aparece antes do CONFIRMO, e só pelo protocolo inteiro.
+    caso=$(rodar -v protocolo="$protocolo" -v operador="$operador" <<'SQL'
+with c as (select * from privado.operacao_listar_avisos_sem_confirmacao(:'operador'::uuid)
+            where replace(protocolo::text, '-', '') = replace(lower(:'protocolo'), '-', ''))
+select '=> Protocolo ' || protocolo || ' · vence em ' || to_char(vence_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+       || ' · segura hoje: ' || segura_hoje from c
+union all
+select '=> fora da lista' where not exists (select 1 from c);
+SQL
+) || exit 1
+    if [ "$caso" = 'fora da lista' ]; then
+      echo "Este protocolo não está na lista: use o protocolo inteiro, de avisos-sem-confirmacao. Pode já estar confirmado. Nada foi feito." >&2
+      exit 1
+    fi
+    printf '%s\n\nConfirmar é atestar que o aviso chegou à equipe, e não autorizar o apagamento: o que segura o caso continua\nsegurando. Passados o prazo e os dias de espera, o que não estiver segurado se apaga, sem volta.\nNada mudou ainda. Para confirmar, digite CONFIRMO: ' "$caso"
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     rodar -v protocolo="$protocolo" -v operador="$operador" -v motivo="$motivo" <<'SQL'

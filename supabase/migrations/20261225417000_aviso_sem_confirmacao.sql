@@ -11,75 +11,129 @@
 -- Publique a função tocar-alerta antes. Volta: supabase/operacao/voltar-aviso-sem-confirmacao.sql.
 set local lock_timeout = '5s';
 
--- ── 1. Desde quando o alerta é pedido ────────────────────────────────────────
-alter table privado.alerta_emitido add column primeiro_em timestamptz;
-comment on column privado.alerta_emitido.primeiro_em is
-  'Primeiro pedido da sequência em curso: recomeça quando o alerta fica dias sem ser pedido.';
+-- ── 1. O que espera a confirmação ────────────────────────────────────────────
+-- O alvo é a vaga escondida, o texto escondido ou a retirada. A chave diz qual é a pendência: o alvo e as datas da decisão
+-- que a abriu. Volta vazio quando o alvo não espera nada: já confirmado, já apagado ou a mais de 7 dias de vencer, que a
+-- confirmação não alcança. Na retirada entra também o que não voltou na reanálise.
+create function privado.pendencia_de_aviso(p_tipo text, p_alvo uuid)
+returns table (chave text, vence_em timestamptz)
+language sql stable security definer set search_path to '' as $$
+  with item as (
+    select concat_ws(':', p_tipo, o.vaga_id, extract(epoch from o.oculta_em),
+                     extract(epoch from privado.vaga_confirmada_em(o.vaga_id))) as chave,
+           privado.vaga_escondida_vence_em(o.vaga_id) as vence_em
+      from privado.vaga_ocultada o
+     where p_tipo = 'vaga' and o.vaga_id = p_alvo and o.apagado_em is null and privado.vaga_avisada_em(o.vaga_id) is null
+    union all
+    select concat_ws(':', p_tipo, t.vaga_id, extract(epoch from t.oculto_em),
+                     extract(epoch from privado.vaga_confirmada_em(t.vaga_id))),
+           privado.texto_escondido_vence_em(t.vaga_id)
+      from privado.texto_da_vaga_ocultado t
+     where p_tipo = 'texto' and t.vaga_id = p_alvo and t.apagado_em is null and privado.texto_avisado_em(t.vaga_id) is null
+    union all
+    select concat_ws(':', p_tipo, e.id, extract(epoch from e.decidido_em), extract(epoch from e.devolvido_em)),
+           privado.vence_o_original(e.decisao, e.decidido_em)
+      from privado.conteudo_escondido e
+     where p_tipo = 'retirada' and e.id = p_alvo and e.decisao = 'retirar' and e.aviso_de_apagamento_em is null
+       and (e.devolvido_em is null and e.apagado_em is null
+              or e.devolvido_em is not null and (e.nao_voltou is not null or e.conteudo = 'nome' and e.original ? 'nome')))
+  select i.chave, i.vence_em from item i where i.vence_em <= privado.agora() + interval '7 days'
+$$;
 
-create function privado.marcar_primeiro_pedido()
-returns trigger language plpgsql set search_path to '' as $$
+-- O protocolo do conteúdo retirado é o da primeira denúncia; sem denúncia, o da própria retirada.
+create function privado.protocolo_da_retirada(p_escondido uuid)
+returns uuid language sql stable security definer set search_path to '' as $$
+  select coalesce((select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
+                    where d.escondido_id = p_escondido order by o.criada_em, o.id limit 1), p_escondido)
+$$;
+
+create function privado.pendencias_do_protocolo(p_protocolo uuid)
+returns table (tipo text, alvo uuid, chave text, vence_em timestamptz)
+language sql stable security definer set search_path to '' as $$
+  select x.tipo, x.alvo, p.chave, p.vence_em
+    from (select 'vaga' as tipo, o.vaga_id as alvo from privado.vaga_ocultada o where o.ocorrencia_id = p_protocolo
+          union all
+          select 'texto', t.vaga_id from privado.texto_da_vaga_ocultado t where t.ocorrencia_id = p_protocolo
+          union all
+          select 'retirada', c.id
+            from (select p_protocolo as id
+                  union
+                  select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = p_protocolo) c
+           where privado.protocolo_da_retirada(c.id) = p_protocolo) x
+   cross join lateral privado.pendencia_de_aviso(x.tipo, x.alvo) p
+$$;
+
+create function privado.pendencias_de_aviso()
+returns table (protocolo uuid, tipo text, alvo uuid, chave text, vence_em timestamptz)
+language sql stable security definer set search_path to '' as $$
+  select x.protocolo, x.tipo, x.alvo, p.chave, p.vence_em
+    from (select o.ocorrencia_id as protocolo, 'vaga' as tipo, o.vaga_id as alvo
+            from privado.vaga_ocultada o where o.apagado_em is null
+          union all
+          select t.ocorrencia_id, 'texto', t.vaga_id from privado.texto_da_vaga_ocultado t where t.apagado_em is null
+          union all
+          select privado.protocolo_da_retirada(e.id), 'retirada', e.id
+            from privado.conteudo_escondido e where e.decisao = 'retirar' and e.aviso_de_apagamento_em is null) x
+   cross join lateral privado.pendencia_de_aviso(x.tipo, x.alvo) p
+$$;
+
+-- ── 2. Desde quando se pede ──────────────────────────────────────────────────
+-- O primeiro pedido de cada pendência fica gravado e não recomeça: nem quando a rotina passa dias sem repetir, nem quando o
+-- código muda por causa de um turno. Mudando a decisão, é outra pendência.
+create table privado.aviso_pedido (
+  pendencia text primary key,
+  desde     timestamptz not null
+);
+comment on table privado.aviso_pedido is
+  'Desde quando o alerta de apagamento é pedido, por item e decisão. Só identificadores e datas.';
+alter table privado.aviso_pedido enable row level security;
+
+create function privado.guardar_primeiro_pedido()
+returns trigger language plpgsql security definer set search_path to '' as $$
 begin
-  if tg_op = 'UPDATE' and old.ultimo_em >= new.ultimo_em - interval '48 hours' then
-    new.primeiro_em := coalesce(old.primeiro_em, old.ultimo_em);
-  else
-    new.primeiro_em := new.ultimo_em;
-  end if;
-  return new;
+  insert into privado.aviso_pedido (pendencia, desde)
+  select p.chave, new.ultimo_em from privado.pendencias_do_protocolo(right(new.codigo, 32)::uuid) p
+  on conflict (pendencia) do nothing;
+  return null;
 end $$;
-create trigger alerta_primeiro_pedido before insert or update of ultimo_em on privado.alerta_emitido
-  for each row execute function privado.marcar_primeiro_pedido();
+create trigger alerta_primeiro_pedido after insert or update of ultimo_em on privado.alerta_emitido
+  for each row when (new.codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$')
+  execute function privado.guardar_primeiro_pedido();
 
--- ── 2. O que está esperando a confirmação ────────────────────────────────────
--- O que ainda é pedido (a rotina repete o pedido enquanto falta a confirmação), não tem a data do envio e está a até 7 dias
--- de vencer, que é o que a confirmação alcança. Na retirada entra também o que não voltou na reanálise.
+-- O que já foi pedido e ainda espera.
 create function privado.avisos_sem_confirmacao()
 returns table (protocolo uuid, vaga_id uuid, escondido_id uuid, pedido_desde timestamptz, vence_em timestamptz)
 language sql stable security definer set search_path to '' as $$
-  with pedidos as (
-    select right(a.codigo, 32) as chave, min(coalesce(a.primeiro_em, a.ultimo_em)) as desde
-      from privado.alerta_emitido a
-     where a.codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$' and a.ultimo_em > privado.agora() - interval '48 hours'
-     group by 1),
-  espera as (
-    select o.ocorrencia_id as protocolo, o.vaga_id, null::uuid as escondido_id, privado.vaga_escondida_vence_em(o.vaga_id) as vence_em
-      from privado.vaga_ocultada o where o.apagado_em is null and privado.vaga_avisada_em(o.vaga_id) is null
-    union all
-    select t.ocorrencia_id, t.vaga_id, null, privado.texto_escondido_vence_em(t.vaga_id)
-      from privado.texto_da_vaga_ocultado t where t.apagado_em is null and privado.texto_avisado_em(t.vaga_id) is null
-    union all
-    -- O protocolo do conteúdo retirado é o da primeira denúncia; sem denúncia, o da própria retirada.
-    select coalesce((select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
-                      where d.escondido_id = e.id order by o.criada_em, o.id limit 1), e.id),
-           null, e.id, privado.vence_o_original(e.decisao, e.decidido_em)
-      from privado.conteudo_escondido e
-     where e.decisao = 'retirar' and e.aviso_de_apagamento_em is null
-       and (e.devolvido_em is null and e.apagado_em is null
-              or e.devolvido_em is not null and (e.nao_voltou is not null or e.conteudo = 'nome' and e.original ? 'nome')))
-  select e.protocolo, e.vaga_id, e.escondido_id, p.desde, e.vence_em
-    from espera e join pedidos p on p.chave = replace(e.protocolo::text, '-', '')
-   where e.vence_em <= privado.agora() + interval '7 days'
+  select p.protocolo, case when p.tipo <> 'retirada' then p.alvo end, case when p.tipo = 'retirada' then p.alvo end,
+         k.desde, p.vence_em
+    from privado.pendencias_de_aviso() p join privado.aviso_pedido k on k.pendencia = p.chave
 $$;
 
+-- ── 3. Quem pode ver e confirmar ─────────────────────────────────────────────
 -- A regra de relação é a de quem decide o caso: a das denúncias (a do protocolo, as sobre o mesmo conteúdo e as sobre a
 -- vaga) e a de quem publicou. O protocolo do que a equipe escondeu é um chamado em nome de quem escondeu, que não é parte.
+-- Quem passou o caso por conhecer alguém não o vê, seja o protocolo de denúncia ou não.
 create function privado.exigir_sem_relacao_com_o_aviso(p_operador uuid, p_protocolo uuid)
 returns void language plpgsql security definer set search_path to '' as $$
 declare
   r record;
 begin
   perform privado.operacao_exigir_operador(p_operador, null);
+  if exists (select 1 from privado.equipe_passagem x
+              where x.ocorrencia_id = p_protocolo and x.usuario_id = p_operador and x.por_que = 'conheco') then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
   perform privado.exigir_equipe_sem_relacao(p_operador, o.id)
      from public.ocorrencia o where o.id = p_protocolo and o.tipo = 'denuncia';
-  for r in select a.vaga_id, a.escondido_id from privado.avisos_sem_confirmacao() a where a.protocolo = p_protocolo loop
-    if r.escondido_id is not null then
-      perform privado.exigir_sem_relacao_com_o_conteudo(p_operador, p_protocolo, r.escondido_id);
-    end if;
-    if r.vaga_id is not null then
+  for r in select p.tipo, p.alvo from privado.pendencias_do_protocolo(p_protocolo) p loop
+    if r.tipo = 'retirada' then
+      perform privado.exigir_sem_relacao_com_o_conteudo(p_operador, p_protocolo, r.alvo);
+    else
       perform privado.exigir_equipe_sem_relacao(p_operador, c.id)
          from public.ocorrencia c
-        where c.tipo = 'denuncia' and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = r.vaga_id);
+        where c.tipo = 'denuncia' and exists (select 1 from privado.vagas_da_denuncia(c.id) x (id) where x.id = r.alvo);
       if exists (select 1 from public.vaga v
-                  where v.id = r.vaga_id
+                  where v.id = r.alvo
                     and (v.publicado_por = p_operador
                          or exists (select 1 from public.membro_estabelecimento m
                                      where m.estabelecimento_id = v.estabelecimento_id and m.usuario_id = p_operador))) then
@@ -98,14 +152,53 @@ exception when sqlstate 'PGRST' then
   return false;
 end $$;
 
--- ── 3. A lista e a confirmação à mão ─────────────────────────────────────────
--- A lista de ações cresce a partir da que está em vigor: outras migrações já puseram as delas.
+-- O que segura hoje o apagamento do que espera neste protocolo, para quem vai confirmar.
+create function privado.o_que_segura_o_aviso(p_protocolo uuid)
+returns text language plpgsql volatile security definer set search_path to '' as $$
+declare
+  r             record;
+  v_ordem       boolean := false;
+  v_contestacao boolean := false;
+  v_outra       boolean := false;
+  v_o           boolean;
+  v_c           boolean;
+  v_presa       boolean;
+begin
+  for r in select p.tipo, p.alvo from privado.pendencias_do_protocolo(p_protocolo) p loop
+    if r.tipo = 'retirada' then
+      v_o := privado.ordem_sobre_o_registro(r.alvo);
+      v_c := privado.contestacao_pendente(r.alvo) or privado.retirada_com_vaga_contestada(r.alvo);
+      v_presa := privado.retirada_ainda_presa(r.alvo)
+        or exists (select 1 from privado.conteudo_escondido e where e.id = r.alvo and e.devolvido_em is not null)
+           and privado.nao_voltou_segurado(r.alvo);
+    else
+      v_o := exists (select 1 from unnest(privado.vagas_derivadas(array[r.alvo])) d (id)
+                      where cardinality(privado.ordens_que_prendem('vaga', d.id)) > 0);
+      v_c := cardinality(privado.contestacoes_abertas_da_vaga(r.alvo)) > 0
+             or r.tipo = 'texto' and cardinality(privado.contestacoes_abertas_do_texto(r.alvo)) > 0;
+      v_presa := case when r.tipo = 'vaga' then privado.vaga_escondida_presa(r.alvo) else privado.texto_escondido_preso(r.alvo) end;
+    end if;
+    v_ordem := v_ordem or coalesce(v_o, false);
+    v_contestacao := v_contestacao or coalesce(v_c, false);
+    v_outra := v_outra or coalesce(v_presa, false) and not coalesce(v_o, false) and not coalesce(v_c, false);
+  end loop;
+  return coalesce(nullif(concat_ws(', ', case when v_ordem then 'ordem de autoridade' end,
+                                         case when v_contestacao then 'contestação aberta' end,
+                                         case when v_outra then 'caso em aberto, apuração ou outra guarda' end), ''), 'nada');
+end $$;
+
+-- ── 4. A lista e a confirmação à mão ─────────────────────────────────────────
+-- A lista de ações cresce a partir da que está em vigor: outras migrações já puseram as delas. A volta conserva a ação
+-- quando há registro com ela, e aí a reaplicação não a acrescenta de novo.
 do $acao$
 declare
   c_um constant text := '''abrir''::text';
   v_def text := (select pg_get_constraintdef(c.oid) from pg_constraint c
                   where c.conrelid = 'privado.equipe_registro'::regclass and c.conname = 'equipe_registro_acao');
 begin
+  if position('''confirmar_aviso_a_mao''' in v_def) > 0 then
+    return;
+  end if;
   if length(v_def) - length(replace(v_def, c_um, '')) <> length(c_um) then
     raise exception 'equipe_registro_acao mudou: confira a lista de ações';
   end if;
@@ -114,58 +207,90 @@ begin
     || replace(v_def, c_um, '''confirmar_aviso_a_mao''::text, ' || c_um);
 end $acao$;
 
--- Só protocolo e datas: nem o texto, nem de quem é.
+-- Só protocolo, datas e o que segura: nem o texto, nem de quem é.
 create function privado.operacao_listar_avisos_sem_confirmacao(p_operador uuid)
-returns table (protocolo uuid, pedido_desde timestamptz, vence_em timestamptz, confirmar_a_partir_de timestamptz)
+returns table (protocolo uuid, pedido_desde timestamptz, vence_em timestamptz, confirmar_a_partir_de timestamptz, segura_hoje text)
 language plpgsql security definer set search_path to '' as $$
 begin
   perform privado.operacao_exigir_operador(p_operador, null);
   return query
-    select x.protocolo, x.desde, x.vence, x.desde + interval '7 days'
-      from (select a.protocolo, min(a.pedido_desde) as desde, min(a.vence_em) as vence
-              from privado.avisos_sem_confirmacao() a group by a.protocolo) x
+    select x.protocolo, x.desde, x.vence, x.recente + interval '7 days', privado.o_que_segura_o_aviso(x.protocolo)
+      from (select p.protocolo, min(k.desde) as desde, min(p.vence_em) as vence,
+                   max(coalesce(k.desde, privado.agora())) as recente
+              from privado.pendencias_de_aviso() p left join privado.aviso_pedido k on k.pendencia = p.chave
+             group by p.protocolo) x
      where x.desde <= privado.agora() - interval '24 hours' and privado.sem_relacao_com_o_aviso(p_operador, x.protocolo)
      order by x.vence nulls last, x.protocolo;
 end $$;
 
--- "Vi, pode apagar": vale como o envio confirmado, e os dias de espera contam daqui.
+-- "Vi, pode apagar": atesta o aviso, como o envio confirmado, e os dias de espera contam daqui. O que segura o caso
+-- continua segurando.
 create function privado.operacao_confirmar_aviso_a_mao(p_protocolo text, p_motivo text, p_operador uuid)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
-  v_prefixo text := lower(replace(coalesce(p_protocolo, ''), '-', ''));
+  v_texto   text := lower(btrim(coalesce(p_protocolo, '')));
   v_motivo  text := btrim(coalesce(p_motivo, ''));
   v_oc      uuid;
-  v_quantos integer;
+  v_tipos   text[];
+  v_alvos   uuid[];
+  v_pedidos integer;
+  v_cedo    boolean;
 begin
   perform privado.operacao_exigir_operador(p_operador, null);
-  if v_prefixo !~ '^[0-9a-f]{8,32}$' then
+  -- O protocolo inteiro, tirado da lista: o começo, que o Slack mostra, pode ser o de mais de um caso.
+  if v_texto !~ '^([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$' then
     perform public.erro(422, 'campo_invalido', 'protocolo');
   end if;
-  select count(distinct a.protocolo)::integer, (array_agg(a.protocolo))[1] into v_quantos, v_oc
-    from privado.avisos_sem_confirmacao() a
-   where replace(a.protocolo::text, '-', '') like v_prefixo || '%';
-  if v_quantos <> 1 then
-    perform public.erro(422, 'campo_invalido', 'protocolo');
-  end if;
+  v_oc := v_texto::uuid;
+
+  -- As linhas ficam presas na ordem em que a confirmação do e-mail as escreve. O que se lê a seguir já é com elas presas.
+  perform 1 from privado.vaga_ocultada o where o.ocorrencia_id = v_oc order by o.vaga_id for no key update;
+  perform 1 from privado.texto_da_vaga_ocultado t where t.ocorrencia_id = v_oc order by t.vaga_id for no key update;
+  perform 1 from privado.conteudo_escondido e
+   where e.id = v_oc or e.id in (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = v_oc)
+   order by e.id for no key update;
+
   perform privado.exigir_sem_relacao_com_o_aviso(p_operador, v_oc);
+  select coalesce(array_agg(p.tipo order by p.tipo, p.alvo), '{}'), coalesce(array_agg(p.alvo order by p.tipo, p.alvo), '{}'),
+         count(k.desde)::integer, coalesce(bool_or(k.desde is null or k.desde > privado.agora() - interval '7 days'), false)
+    into v_tipos, v_alvos, v_pedidos, v_cedo
+    from privado.pendencias_do_protocolo(v_oc) p left join privado.aviso_pedido k on k.pendencia = p.chave;
+  if v_pedidos = 0 then
+    if exists (select 1 from privado.vaga_ocultada o where o.ocorrencia_id = v_oc and privado.vaga_avisada_em(o.vaga_id) is not null)
+       or exists (select 1 from privado.texto_da_vaga_ocultado t
+                   where t.ocorrencia_id = v_oc and privado.texto_avisado_em(t.vaga_id) is not null)
+       or exists (select 1 from privado.conteudo_escondido e
+                   where e.aviso_de_apagamento_em is not null and e.decisao = 'retirar'
+                     and (e.id = v_oc or e.id in (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = v_oc))
+                     and privado.protocolo_da_retirada(e.id) = v_oc) then
+      perform public.erro(409, 'ja_confirmado');
+    end if;
+    perform public.erro(422, 'campo_invalido', 'protocolo');
+  end if;
   if length(v_motivo) not between 10 and 500 then
     perform public.erro(422, 'campo_invalido', 'motivo');
   end if;
   -- Antes da data da lista, o que se faz é consertar o envio.
-  if exists (select 1 from privado.avisos_sem_confirmacao() a
-              where a.protocolo = v_oc and a.pedido_desde > privado.agora() - interval '7 days') then
+  if v_cedo then
     perform public.erro(409, 'ainda_no_prazo');
   end if;
 
   perform privado.confirmar_aviso_de_apagamento('apagamento_em_7_dias_' || replace(v_oc::text, '-', ''));
-  if exists (select 1 from privado.avisos_sem_confirmacao() a where a.protocolo = v_oc) then
+  -- Só se registra o que esta chamada gravou: cada alvo, que esperava sob a trava, tem de sair com a data.
+  if exists (select 1 from unnest(v_tipos, v_alvos) x (tipo, alvo)
+              where not case x.tipo
+                          when 'vaga' then privado.vaga_avisada_em(x.alvo) is not null
+                          when 'texto' then privado.texto_avisado_em(x.alvo) is not null
+                          else exists (select 1 from privado.conteudo_escondido e
+                                        where e.id = x.alvo and e.aviso_de_apagamento_em is not null)
+                        end) then
     perform public.erro(409, 'aviso_nao_gravado');
   end if;
   perform privado.equipe_registrar(v_oc, p_operador, 'confirmar_aviso_a_mao', v_motivo);
-  return jsonb_build_object('protocolo', left(replace(v_oc::text, '-', ''), 8), 'confirmado_em', privado.agora());
+  return jsonb_build_object('protocolo', v_oc, 'confirmado_em', privado.agora());
 end $$;
 
--- ── 4. O toque ───────────────────────────────────────────────────────────────
+-- ── 5. O toque ───────────────────────────────────────────────────────────────
 create table privado.toque_de_aviso (
   unico      boolean primary key default true constraint toque_de_aviso_unico check (unico),
   tentado_em timestamptz,
@@ -187,6 +312,7 @@ declare
   v_canal    text;
   v_endereco text;
   v_segredo  text;
+  v_falta    text;
   v_casos    jsonb;
   v_total    integer;
 begin
@@ -204,6 +330,11 @@ begin
     end if;
     if v_res = 'enviado' then
       v_est.enviado_em := v_est.tentado_em;
+    elsif v_veio then
+      -- Este é o caminho reserva: o que não sai fica registrado. "bloqueado" é a função sem chave ou configuração. Sem
+      -- resposta nenhuma não se sabe se saiu, e só se tenta de novo.
+      perform privado.registrar_falha_execucao('aviso_sem_confirmacao',
+                                               case when v_res = 'bloqueado' then 'bloqueado' else 'nao_saiu' end);
     end if;
     update privado.toque_de_aviso t set pedido = null, enviado_em = v_est.enviado_em where t.unico;
   end if;
@@ -228,18 +359,21 @@ begin
   end if;
 
   select t.canal into v_canal from privado.toque t where t.unico;
-  if v_canal is not null and exists (select 1 from privado.toque_destino) then
-    v_endereco := coalesce(
-      (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'toque_function_url' limit 1),
-      nullif(current_setting('frila.toque_function_url', true), ''),
-      (select replace(s.decrypted_secret, '/despachar', '/tocar-alerta') from vault.decrypted_secrets s
-        where s.name = 'edge_function_url' and s.decrypted_secret like '%/despachar' limit 1));
-    v_segredo := coalesce(
-      (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'agendador_secret' limit 1),
-      nullif(current_setting('frila.agendador_secret', true), ''));
-  end if;
-  if v_endereco is null or v_segredo is null then
+  v_endereco := coalesce(
+    (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'toque_function_url' limit 1),
+    nullif(current_setting('frila.toque_function_url', true), ''),
+    (select replace(s.decrypted_secret, '/despachar', '/tocar-alerta') from vault.decrypted_secrets s
+      where s.name = 'edge_function_url' and s.decrypted_secret like '%/despachar' limit 1));
+  v_segredo := coalesce(
+    (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'agendador_secret' limit 1),
+    nullif(current_setting('frila.agendador_secret', true), ''));
+  v_falta := case when v_canal is null then 'sem_canal'
+                  when not exists (select 1 from privado.toque_destino) then 'sem_destinatario'
+                  when v_endereco is null then 'sem_endereco'
+                  when v_segredo is null then 'sem_chave' end;
+  if v_falta is not null then
     update privado.toque_de_aviso t set tentado_em = v_agora where t.unico;
+    perform privado.registrar_falha_execucao('aviso_sem_confirmacao', v_falta);
     return 0;
   end if;
 
@@ -254,9 +388,11 @@ begin
   return 1;
 end $$;
 
-revoke all on privado.toque_de_aviso from public, anon, authenticated, service_role;
-revoke all on function privado.marcar_primeiro_pedido(), privado.avisos_sem_confirmacao(),
-  privado.exigir_sem_relacao_com_o_aviso(uuid, uuid), privado.sem_relacao_com_o_aviso(uuid, uuid),
+revoke all on privado.aviso_pedido, privado.toque_de_aviso from public, anon, authenticated, service_role;
+revoke all on function privado.pendencia_de_aviso(text, uuid), privado.protocolo_da_retirada(uuid),
+  privado.pendencias_do_protocolo(uuid), privado.pendencias_de_aviso(), privado.guardar_primeiro_pedido(),
+  privado.avisos_sem_confirmacao(), privado.exigir_sem_relacao_com_o_aviso(uuid, uuid),
+  privado.sem_relacao_com_o_aviso(uuid, uuid), privado.o_que_segura_o_aviso(uuid),
   privado.operacao_listar_avisos_sem_confirmacao(uuid), privado.operacao_confirmar_aviso_a_mao(text, text, uuid),
   privado.tocar_avisos_sem_confirmacao() from public, anon, authenticated;
 grant execute on function privado.operacao_listar_avisos_sem_confirmacao(uuid),
