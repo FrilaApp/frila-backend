@@ -71,7 +71,7 @@ roda() {
 }
 sem_acesso() { ! grep -qE '\|(exec|port) ' "$FALSO/chamadas" && [ ! -s "$FALSO/suite" ]; }
 conexao_nas_chamadas() {  # conexao_nas_chamadas <endereço>: todo `exec` foi com ele, sem contexto
-  grep -q '|exec ' "$FALSO/chamadas" && ! grep '|exec ' "$FALSO/chamadas" | grep -qv "^$1|-|"
+  awk -F'|' -v h="$1" '$3 ~ /^exec / { n++; if ($1 != h || $2 != "-") outra = 1 } END { exit !(n && !outra) }' "$FALSO/chamadas"
 }
 # shellcheck disable=SC2016  # expande no bash de dentro
 mostra='. scripts/lib-banco-local.sh && banco_local && echo "${DOCKER_HOST}|${DOCKER_CONTEXT-sem}"'
