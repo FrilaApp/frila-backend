@@ -1198,6 +1198,52 @@ SQL
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from privado.ordem_de_autoridade where alvo_id = '$oc_ordem'; delete from public.ocorrencia where id = '$oc_ordem'; delete from privado.conteudo_escondido where id = '$esc_ordem'; commit" >/dev/null
   echo "  ✓ moderar.sh: marca a ordem na denúncia, mostra o que fica guardado e só encerra com CONFIRMO"
 
+  # ── Devolver: a contestação de quem publicou procede ────────────────────────
+  oc_dev=$(uuid_gen) esc_dev=$(uuid_gen)
+  psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;
+    update public.profissional set apresentacao = null where id = '$PROF_ID';
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado) values ('$oc_dev', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste');
+    insert into privado.conteudo_escondido (id, conteudo, referencia, original, decisao, regra_aplicada, decisao_motivo, decidido_em, decidido_por)
+      values ('$esc_dev', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto sintetico devolvido\"}', 'retirar', 'ofensa', 'Motivo sintetico da decisao', now(), '$PUB_ID');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em) values ('$oc_dev', 'texto_perfil', '$esc_dev', now())" >/dev/null
+  saida=$(moderar_local contestacao "${oc_dev:0:8}" "$OPERADOR_ID" "contestacao sintetica recebida" 2>&1) || falhou "moderar.sh contestacao antes de devolver" "$saida"
+  saida=$(moderar_local contestacoes "$OPERADOR_ID" 2>&1) || falhou "moderar.sh contestacoes" "$saida"
+  grep -qF "$oc_dev" <<<"$saida" || falhou "moderar.sh contestacoes: não listou" "$saida"
+  saida=$(moderar_local contestacao-chegada "${oc_dev:0:8}" "$OPERADOR_ID" "2026-01-05 10:00" 2>&1) || falhou "moderar.sh contestacao-chegada" "$saida"
+  grep -qF '"vence_em"' <<<"$saida" || falhou "moderar.sh contestacao-chegada: não disse o prazo" "$saida"
+  saida=$(moderar_local contestacoes "$OPERADOR_ID" 2>&1) || falhou "moderar.sh contestacoes depois da chegada" "$saida"
+  grep -qF "ATRASADA" <<<"$saida" || falhou "moderar.sh contestacoes: o prazo não conta da chegada" "$saida"
+  # Um aviso do banco que não recusa: tem de aparecer na prévia e na gravação.
+  psql_cmd -c "create function privado.aviso_sintetico_do_teste() returns trigger language plpgsql as \$f\$ begin raise warning 'aviso sintetico do teste'; return null; end \$f\$;
+    create trigger aviso_sintetico_do_teste after update on privado.conteudo_escondido for each statement execute function privado.aviso_sintetico_do_teste()" >/dev/null
+  recusa "devolver sem CONFIRMO" "Nada foi feito" com_previa_de_teste devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo"
+  [ "$(psql_cmd -tAc "select decisao from privado.conteudo_escondido where id = '$esc_dev'")" = retirar ] || falhou "devolver sem CONFIRMO: gravou" ""
+  saida=$(echo | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || true
+  avisos_na_previa=$(grep -cF 'aviso sintetico do teste' <<<"$saida" || true)
+  [ "$avisos_na_previa" -gt 0 ] || falhou "moderar.sh devolver: o aviso do banco não saiu na prévia" "$saida"
+  # O arquivo temporário dos avisos sai também quando se desiste e quando a prévia não é montada.
+  mkdir "$PASTA_DO_BANCO/temporarios" "$PASTA_DO_BANCO/mktemp_vigiado" "$PASTA_DO_BANCO/deno_que_falha"
+  printf '#!/bin/sh\n: > "%s/mktemp_usado"\nexec /usr/bin/mktemp "%s/temporarios/tmp.XXXXXX"\n' "$PASTA_DO_BANCO" "$PASTA_DO_BANCO" > "$PASTA_DO_BANCO/mktemp_vigiado/mktemp"
+  printf '#!/bin/sh\nexit 1\n' > "$PASTA_DO_BANCO/deno_que_falha/deno"
+  chmod +x "$PASTA_DO_BANCO/mktemp_vigiado/mktemp" "$PASTA_DO_BANCO/deno_que_falha/deno"
+  for caso in sem_deno deno_que_falha; do
+    rm -f "$PASTA_DO_BANCO/mktemp_usado" "$PASTA_DO_BANCO"/temporarios/*
+    saida=$(echo | vigiar env PATH="$PASTA_DO_BANCO/mktemp_vigiado:$PASTA_DO_BANCO/$caso:$PATH" DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) && falhou "moderar.sh devolver ($caso): saiu como se tivesse gravado" "$saida"
+    [ -f "$PASTA_DO_BANCO/mktemp_usado" ] || falhou "moderar.sh devolver ($caso): não chegou a criar o temporário" "$saida"
+    [ -z "$(ls -A "$PASTA_DO_BANCO/temporarios")" ] || falhou "moderar.sh devolver ($caso): o temporário ficou no disco" "$saida"
+  done
+  saida=$(echo CONFIRMO | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || falhou "moderar.sh devolver" "$saida"
+  psql_cmd -c "drop trigger aviso_sintetico_do_teste on privado.conteudo_escondido; drop function privado.aviso_sintetico_do_teste()" >/dev/null
+  # Confirmando, saem os da prévia e mais os da gravação.
+  [ "$(grep -cF 'aviso sintetico do teste' <<<"$saida" || true)" -gt "$avisos_na_previa" ] || falhou "moderar.sh devolver: o aviso do banco não saiu na gravação" "$saida"
+  grep -qF '"modelo": "devolvida_publicou"' <<<"$saida" || falhou "moderar.sh devolver: não mostrou o e-mail de quem publicou" "$saida"
+  [ "$(psql_cmd -tAc "select apresentacao from public.profissional where id = '$PROF_ID'")" = "texto sintetico devolvido" ] || falhou "moderar.sh devolver: não voltou" "$saida"
+  psql_cmd -c "begin; set local privado.retencao = 'on';
+    select pgmq.delete('email', q.msg_id) from pgmq.q_email q join privado.aviso_da_reanalise_desfeita a on a.id::text = q.message ->> 'aviso_id' where a.escondido_id = '$esc_dev';
+    delete from privado.denuncia_detalhe where ocorrencia_id = '$oc_dev'; delete from public.ocorrencia where id = '$oc_dev';
+    delete from privado.conteudo_escondido where id = '$esc_dev'; update public.profissional set apresentacao = null where id = '$PROF_ID'; commit" >/dev/null
+  echo "  ✓ moderar.sh: mostra o prazo, devolve só com CONFIRMO e o conteúdo volta"
+
   # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
   caso_sep=$(uuid_gen)
   psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;
@@ -1259,10 +1305,19 @@ PYTHON
   grep -qF "$ALVO_ID|ativa" <<<"$saida" || falhou "manual: a consulta do id de operador não achou a conta" "$saida"
   saida=$(roda_do_manual "insert into privado.conta_equipe" "$ALVO_ID" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de entrar na lista não confirmou a entrada" "$saida"
-  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  # A conta denunciou a chamada dessa vaga: na lista ou não, ela não age ali.
+  fora_da_lista
+  vaga_livre=$(uuid_gen)
+  psql_cmd -c "insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, valor_centavos, posicoes,
+      inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, chave_cliente, publicado_por)
+    select '$vaga_livre', estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, valor_centavos, posicoes,
+      inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, gen_random_uuid(), publicado_por
+      from public.vaga where id = '$VAGA_ID'" >/dev/null
+  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$vaga_livre" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "manual: depois de entrar na lista, a conta continuou sem agir"
-  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local reexibir "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local reexibir "$vaga_livre" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "moderar.sh reexibir pela conta que entrou na lista"
+  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.vaga where id = '$vaga_livre'; commit" >/dev/null
   saida=$(roda_do_manual "delete from privado.conta_equipe" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de sair da lista não disse quem saiu" "$saida"
   fora_da_lista

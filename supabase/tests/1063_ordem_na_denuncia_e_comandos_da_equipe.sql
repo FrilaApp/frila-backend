@@ -70,7 +70,7 @@ savepoint ocultada;
 -- A base é a do teste: o relógio volta para antes de qualquer prazo, e o que o banco local já trouxe de fora sai do caminho,
 -- só até o fim deste bloco.
 select pg_temp.agora('2000-01-01 12:00:00');
-update privado.conteudo_escondido set devolvido_em = coalesce(devolvido_em, privado.agora()), original = original - 'nome', nao_voltou = null;
+update privado.conteudo_escondido set devolvido_em = coalesce(devolvido_em, privado.agora()), original = original - 'nome', nao_voltou = null, copia_sob_ordem = null;
 select privado.travar_ordens_para_apagar() \g /dev/null
 select ok(not pg_temp.ordens_travadas(), 'L1: sem o que apagar, as ordens não são travadas');
 insert into public.ocorrencia (id, tipo, autor_id, motivo, resolvido_em, resultado)

@@ -159,6 +159,41 @@ Se o comando recusar:
 - `caso_separado`: siga o roteiro próprio do caso.
 - `sem_contestacao_aberta` (em `contestacao-respondida`): não há contestação marcada nesse protocolo. Confira o número.
 
+**Quem publicou tem razão: devolver.** Com a contestação marcada, rode `devolver`. Não use `contestacao-respondida` antes: o comando fecha a contestação depois da volta.
+
+```bash
+./scripts/moderar.sh <banco> devolver            <protocolo> <operador> <motivo…>
+./scripts/moderar.sh <banco> contestacoes        <operador>
+./scripts/moderar.sh <banco> contestacao-chegada <protocolo> <operador> <AAAA-MM-DD HH:MM>
+```
+
+- **Prazo:** 24 horas se alguma denúncia da retirada for de imagem íntima ou violência contra a mulher; até o fim do 5º dia útil no resto, contados da chegada. Quem tem relação com qualquer uma delas não vê a contestação nem muda a chegada. Chegou antes de ser marcada, registre com `contestacao-chegada`. `contestacoes` mostra as abertas e o prazo de cada uma, também as de vaga ou texto escondidos à mão.
+- **A prévia mostra** o que volta (`tudo`, `parte` ou `nada`) e os dois e-mails, sem endereço. Só depois do `CONFIRMO` o conteúdo volta, o bloqueio de reenvio se solta, a decisão anterior fica registrada e os e-mails saem. `tudo` é quando nenhum pedaço ficou de fora, e `parte`, quando algum pedaço original voltou a aparecer. Vaga encerrada ou cancelada não volta a aparecer.
+- **O motivo** vai igual aos dois e não cita denúncia, contestação nem pessoa.
+- **Turno cancelado não volta sozinho.**
+- **O original já não existe:** nada volta. O comando dispensa a contestação marcada e pede uma justificativa.
+- **Conteúdo que não volta por aqui** (criança ou adolescente, caso separado ou validado): o comando responde "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje."
+- **Recusa também:** denúncia aberta sobre o mesmo conteúdo (`outras_denuncias_abertas`), outra retirada em vigor dele (`outra_retirada_em_vigor`), retirada que veio de reanálise (`use reanalise-desfeita`), vaga escondida inteira (`use reexibir`), texto escondido à mão (`use reexibir-texto`) e quem tem relação com o caso.
+- **Com ordem de autoridade**, o comando guarda uma cópia antes de devolver; `original` a mostra, e ela sai quando nenhuma ordem a pede.
+- **Conta suspensa por essa retirada:** reveja no mesmo atendimento.
+- **Só use depois** de a `enviar-email` desta versão estar publicada.
+
+#### Resposta a quem contestou, quando o conteúdo não volta por este comando
+
+Antes de responder qualquer coisa, siga o roteiro interno. Aqui ficam só as duas respostas abaixo.
+
+**A nova análise confirma que aparece uma criança ou um adolescente.** Assunto: "Decisão sobre um conteúdo seu no Frila"
+
+> Olá! Este e-mail é da equipe do Frila. Uma pessoa da equipe analisou a sua contestação sobre [conteúdo] e manteve a decisão. Motivo: as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes, mesmo com autorização da família. Esse conteúdo não volta a aparecer no Frila e não pode ser publicado de novo. Você pode enviar outro, sem crianças nem adolescentes.
+
+- Até o fim do 5º dia útil depois da chegada. De preferência, analisa quem não decidiu antes.
+
+**A pessoa diz que quem aparece é adulto.** Não negue de forma automática e não peça documento nem outra foto. Outra pessoa da equipe revê.
+
+- **Não é adulto, ou há dúvida:** continua fora do ar. Na dúvida, chame o Jurídico antes de responder.
+- **É adulto:** chame o Jurídico e o Maestro antes de responder. A devolução desse conteúdo não passa pelo `devolver`.
+- **É a própria pessoa da conta e ela parece menor de idade:** vale a regra dos 18 anos, e não esta.
+
 **"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só enquanto houver contestação em análise, outra denúncia em análise sobre o mesmo conteúdo ou sobre a vaga, o turno, a chamada ou o perfil a que ele pertence, apuração de suspeita de que o conteúdo mostra ou cita alguém com menos de 18 anos, ou pedido de autoridade. Se outro caso confirmar a violação do mesmo conteúdo, vale o prazo que terminar por último.
 
 - Se quem denunciou contestar, marque com `contestacao <protocolo>` dentro dos 15 dias. Depois que o prazo passa e a rotina roda, não se abre contestação nova; as abertas se renovam e se respondem.
