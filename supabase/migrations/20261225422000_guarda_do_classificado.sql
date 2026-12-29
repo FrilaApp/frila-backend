@@ -79,7 +79,7 @@ begin
     update privado.guarda_do_classificado g set solta_em = privado.agora()
      where g.conteudo = p_conteudo and g.referencia = p_referencia and g.solta_em is null;
     if found then
-      -- O aviso de apagamento já enviado não conta.
+      -- Reinicia o aviso de apagamento.
       update privado.conteudo_escondido e set aviso_de_apagamento_em = null
        where e.conteudo = p_conteudo and e.referencia = p_referencia and e.aviso_de_apagamento_em is not null;
     end if;
@@ -131,7 +131,7 @@ create trigger guarda_do_classificado_no_caso
   after insert or update of separada_em, escondido_id on privado.denuncia_detalhe
   for each row execute function privado.acompanhar_guarda_pelo_caso();
 
--- O que já existe começa a contar na aplicação.
+-- Registra o que já existe.
 create function privado.semear_guarda_do_classificado()
 returns integer language plpgsql security definer set search_path to '' as $$
 declare
@@ -150,7 +150,7 @@ begin
 end $$;
 
 -- ── 3. O aviso à equipe ──────────────────────────────────────────────────────
--- Só o tipo, o prazo e o protocolo curto. A guarda não depende do envio.
+-- Só o tipo, o prazo e o protocolo curto.
 create function privado.vigiar_guarda_do_classificado()
 returns integer language plpgsql security definer set search_path to '' as $$
 declare

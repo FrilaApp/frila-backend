@@ -36,7 +36,7 @@ select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', null from
 -- A base é a do teste, dentro desta transação.
 update privado.ordem_de_autoridade set encerrada_em = privado.agora(), encerrada_por = pg_temp.id(3) where encerrada_em is null;
 
--- Um texto de perfil retirado há `ha`, com o aviso de apagamento já vencido.
+-- Um texto de perfil retirado há `ha`.
 create function pg_temp.retirada(n int, alvo int, classe text, ha interval default '7 months') returns void language sql as $$
   insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
     decidido_em, decidido_por, classificacao, classificada_por, aviso_de_apagamento_em)
@@ -67,7 +67,7 @@ select pg_temp.retirada(202, 13, 'termos');
 select is(pg_temp.linha(12), '11 12 presa', 'A1');
 select is(pg_temp.linha(13), 'sem linha', 'A2');
 select privado.apagar_conteudo_retirado_vencido() \g /dev/null
-select is(pg_temp.inteiro(202), false, 'A3: o de controle sai no prazo');
+select is(pg_temp.inteiro(202), false, 'A3: o de controle');
 select is(pg_temp.inteiro(201), true, 'A4');
 select pg_temp.retirada(203, 14, 'crianca', '6 years');
 select is(privado.o_que_segura_a_decisao(pg_temp.id(203)), 'guarda_do_classificado', 'A5');
@@ -110,7 +110,6 @@ select is(pg_temp.vale(16), true, 'B10');
 select is(pg_temp.linha(16), '20 13 solta', 'B11');
 select pg_temp.agora('2027-02-01 12:00:00');
 select is(pg_temp.vale(16), false, 'B12');
--- Validada pela autoridade, sem espera.
 select pg_temp.retirada(205, 17, 'crianca');
 select pg_temp.caso(304, 205, 17);
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
@@ -132,7 +131,7 @@ update privado.conteudo_escondido set classificacao = 'termos' where id = pg_tem
 select pg_temp.agora('2027-03-11 12:00:00');
 update privado.conteudo_escondido set aviso_de_apagamento_em = privado.agora() - interval '8 days' where id = pg_temp.id(206);
 select privado.apagar_conteudo_retirado_vencido() \g /dev/null
-select is(pg_temp.inteiro(206), false, 'C5: passada a espera, com aviso novo, sai');
+select is(pg_temp.inteiro(206), false, 'C5');
 
 -- ── D. O teto ────────────────────────────────────────────────────────────────
 savepoint teto;
@@ -177,7 +176,7 @@ select pg_temp.retirada(209, 19, 'crianca');
 delete from privado.guarda_do_classificado where referencia = pg_temp.id(119);
 select pg_temp.agora('2027-05-04 09:00:00');
 select privado.semear_guarda_do_classificado() \g /dev/null
-select is(pg_temp.linha(19), '04 09 presa', 'F1: o que já existia conta da aplicação');
+select is(pg_temp.linha(19), '04 09 presa', 'F1');
 
 -- ── G. A mesma resposta nos outros comandos ──────────────────────────────────
 create function pg_temp.denuncia(conta int, alvo int, conteudo text) returns uuid language plpgsql as $$
@@ -222,7 +221,6 @@ create function pg_temp.desfaz() returns text language sql as $$
 savepoint texto;
 select is(pg_temp.desfaz(), 'ok', 'G3: o de controle desfaz');
 rollback to savepoint texto;
--- A classificação está em outro registro do mesmo conteúdo.
 select pg_temp.retirada(210, 12, 'crianca');
 select is(pg_temp.desfaz(), 'caso_separado', 'G4');
 
