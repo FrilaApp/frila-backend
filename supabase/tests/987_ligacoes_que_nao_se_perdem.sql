@@ -151,7 +151,7 @@ select ok(not exists (select 1 from public.turno where id = pg_temp.id(3038)) an
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (pg_temp.id(701), pg_temp.id(13), 'profissional', 'foto_perfil', 'sintetico/987-701.jpg', 'image/jpeg', 1000, 'recusada');
 insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, criada_em, resolvido_em, motivo) values (pg_temp.id(702), 'denuncia', pg_temp.id(12), pg_temp.id(13), pg_temp.id(701), '2027-03-01', '2027-03-02', 'outro');
 insert into privado.decisao_da_foto (midia_id, situacao, em) values (pg_temp.id(701), 'retirado', '2027-03-02');
-create temp table od as select privado.operacao_marcar_ordem('conta', pg_temp.id(13), 'Ofício sintético 6', null, pg_temp.id(1)) as id;
+create temp table od as select privado.operacao_marcar_ordem('conta', pg_temp.id(13), 'Ofício sintético 6', null, pg_temp.id(1), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as id;
 select is(privado.apagar_decisoes_da_foto_vencidas(), 0, 'D1 a denúncia encerrada, mas presa por ordem, segura o dia da decisão sobre a foto');
 select ok(privado.operacao_encerrar_ordem((select id from od), pg_temp.id(1)) and privado.apagar_decisoes_da_foto_vencidas() = 1, 'D2 sem a ordem, ele sai');
 

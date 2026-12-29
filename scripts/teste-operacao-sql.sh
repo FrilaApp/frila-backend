@@ -1066,11 +1066,17 @@ STUB
   oc_equipe=$(psql_cmd -tAc "select ocorrencia_id from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA_ID'")
   psql_cmd -c "update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = '$oc_equipe'" >/dev/null
   recusa "reexibir-texto de retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
+  moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes da volta da vaga falhou"
+  moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir com outra retirada guardada falhou"
+  [ "$(psql_cmd -tAc "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)")" = t ] \
+    || falhou "moderar.sh reexibir: o texto guardado voltou junto com a vaga"
   moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes da recusa falhou"
+  oc_equipe_vaga=$(psql_cmd -tAc "select ocorrencia_id from privado.vaga_ocultada where vaga_id = '$VAGA_ID'")
+  psql_cmd -c "update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = '$oc_equipe_vaga'" >/dev/null
   recusa "reexibir de vaga com retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
   psql_cmd -c "begin; set local frila.troca_de_classificacao = 'correcao';
-    update privado.regra_da_decisao set regra = 'pendente' where ocorrencia_id = '$oc_equipe';
-    delete from privado.guarda_do_classificado where alvo = '$oc_equipe'; commit" >/dev/null
+    update privado.regra_da_decisao set regra = 'pendente' where ocorrencia_id in ('$oc_equipe', '$oc_equipe_vaga');
+    delete from privado.guarda_do_classificado where alvo in ('$oc_equipe', '$oc_equipe_vaga'); commit" >/dev/null
   moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir depois da recusa falhou"
   moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto depois da recusa falhou"
   echo "  ✓ moderar.sh: reexibir e reexibir-texto respondem como o devolver"
@@ -1196,12 +1202,15 @@ SQL
   # A cópia à mão do texto do perfil: mostra o tamanho, e só copia com CONFIRMO.
   antes_do_texto=$(psql_cmd -tAc "select coalesce(apresentacao, '') from public.profissional where usuario_id = '$ALVO_ID'")
   psql_cmd -c "update public.profissional set apresentacao = 'texto de hoje' where usuario_id = '$ALVO_ID'" >/dev/null
-  saida=$(moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico" 2>&1) || falhou "moderar.sh ordem-marcar conta" "$saida"
+  saida=$(moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico" perfil 2>&1) || falhou "moderar.sh ordem-marcar conta" "$saida"
+  recusa "ordem-marcar conta sem peças" "diga as peças" moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico"
   ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo = 'conta' and alvo_id = '$ALVO_ID' and encerrada_em is null")
   copiados() { psql_cmd -tAc "select count(*) from privado.copia_manual_do_perfil where ordem_id = '$ordem'"; }
-  recusa "ordem-copiar-perfil sem CONFIRMO" "Nada foi feito" moderar_local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" "O oficio pede o perfil de hoje"
+  if saida=$(echo "O oficio pede o perfil de hoje" | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje 2>&1); then falhou "ordem-copiar-perfil sem CONFIRMO: saiu como sucesso" "$saida"; fi
+  grep -qF "Nada foi feito" <<<"$saida" || falhou "ordem-copiar-perfil sem CONFIRMO: resposta" "$saida"
+  recusa "ordem-copiar-perfil com motivo na linha" "pedido na tela" moderar_local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje "O oficio pede o perfil de hoje"
   [ "$(copiados)" = 0 ] || falhou "ordem-copiar-perfil sem CONFIRMO: copiou" ""
-  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" O oficio pede o perfil de hoje 2>&1) \
+  saida=$(printf 'O oficio pede o perfil de hoje\nCONFIRMO\n' | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje 2>&1) \
     || falhou "moderar.sh ordem-copiar-perfil" "$saida"
   grep -qF "13 caracteres" <<<"$saida" && ! grep -qF "texto de hoje" <<<"$saida" && [ "$(copiados)" = 1 ] \
     || falhou "moderar.sh ordem-copiar-perfil: resposta" "$saida"
@@ -1209,6 +1218,70 @@ SQL
     delete from privado.guarda_da_apuracao where '$ordem' = any (ordens); delete from privado.ordem_de_autoridade where id = '$ordem';
     update public.profissional set apresentacao = nullif('$antes_do_texto', '') where usuario_id = '$ALVO_ID'; commit" >/dev/null
   echo "  ✓ moderar.sh: copia o texto do perfil à mão só com CONFIRMO, sem mostrar o texto"
+
+  # Ordem sobre a conta: a leitura do que foi retirado, só num terminal, e a ordem judicial.
+  esc_r=$(uuid_gen)
+  psql_cmd -c "insert into privado.conteudo_escondido (id, conteudo, referencia, original, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
+    values ('$esc_r', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto retirado sintetico\"}', 'retirar', 'Motivo sintetico', now(), '$OPERADOR_ID', 'ofensa')" >/dev/null
+  saida=$(moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico" perfil 2>&1) || falhou "moderar.sh ordem-marcar conta perfil" "$saida"
+  ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo = 'conta' and alvo_id = '$ALVO_ID' and encerrada_em is null")
+  recusa "ordem-ler-retiradas fora de um terminal" "rode num terminal" moderar_local ordem-ler-retiradas "$ordem" "$OPERADOR_ID"
+  saida=$(no_terminal "ensaio_local,O oficio pede o texto retirado" ensaio_local ordem-ler-retiradas "$ordem" "$OPERADOR_ID") || falhou "moderar.sh ordem-ler-retiradas" "$saida"
+  grep -qF "texto retirado sintetico" <<<"$saida" && grep -qF "Esta lista pode não mostrar tudo." <<<"$saida" || falhou "moderar.sh ordem-ler-retiradas: resposta" "$saida"
+  recusa "ordem-judicial sem CONFIRMO" "só se há ordem de juiz" moderar_local ordem-judicial "$ordem" "$OPERADOR_ID"
+  [ "$(psql_cmd -tAc "select judicial from privado.ordem_de_autoridade where id = '$ordem'")" = f ] || falhou "ordem-judicial sem CONFIRMO: anotou" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-judicial "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-judicial" "$saida"
+  [ "$(psql_cmd -tAc "select judicial from privado.ordem_de_autoridade where id = '$ordem'")" = t ] || falhou "moderar.sh ordem-judicial: não anotou" "$saida"
+  psql_cmd -c "begin; set local session_replication_role = 'replica'; delete from privado.leitura_do_escondido where ordem_id = '$ordem';
+    delete from privado.guarda_da_apuracao where '$ordem' = any (ordens); delete from privado.ordem_de_autoridade where id = '$ordem';
+    delete from privado.conteudo_escondido where id = '$esc_r'; commit" >/dev/null
+  echo "  ✓ moderar.sh: lê o texto retirado só num terminal, e anota a ordem judicial"
+
+  # O texto escondido por outra denúncia: só num terminal, e o resumo diz a data.
+  oc_a=$(uuid_gen) oc_b=$(uuid_gen) esc_b=$(uuid_gen)
+  psql_cmd -c "insert into privado.conteudo_escondido (id, conteudo, referencia, original) values ('$esc_b', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto escondido sintetico\"}');
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado) values ('$oc_a', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste');
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem) values ('$oc_b', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo) values ('$oc_a', 'texto_perfil');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id) values ('$oc_b', 'texto_perfil', '$esc_b');
+    delete from privado.impressao_do_perfil where ocorrencia_id = '$oc_a'" >/dev/null
+  saida=$(moderar_local ordem-marcar denuncia "$oc_a" "$OPERADOR_ID" sem-data "oficio sintetico" 2>&1) || falhou "moderar.sh ordem-marcar com outra denúncia" "$saida"
+  grep -qF "há texto deste perfil escondido por outra denúncia: protocolo $oc_b, ainda sem decisão e sem data para ser apagado. Pode não ser o mesmo texto: confira hoje. Chame o Jurídico e o Maestro agora." <<<"$saida" \
+    || falhou "moderar.sh ordem-marcar: aviso sem data" "$saida"
+  ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo_id = '$oc_a' and encerrada_em is null")
+  psql_cmd -c "update privado.conteudo_escondido set decisao = 'manter', decisao_motivo = 'Motivo sintetico', decidido_em = '2027-01-10 12:00+00', decidido_por = '$OPERADOR_ID',
+    devolvido_em = now(), nao_voltou = original where id = '$esc_b'" >/dev/null
+  saida=$(moderar_local ordem-encerrar "$ordem" "$OPERADOR_ID" 2>&1 || true)
+  grep -qF "protocolo $oc_b, pode ser apagado a partir de 25/01/2027. Pode não ser o mesmo texto: confira hoje." <<<"$saida" || falhou "moderar.sh: aviso com data" "$saida"
+  # Só a cópia da devolução, pedida por uma ordem sobre a outra denúncia: a frase própria, e o registro volta como estava.
+  psql_cmd -c "update privado.conteudo_escondido set copia_sob_ordem = jsonb_build_object('original', original), original = '{}', nao_voltou = null where id = '$esc_b';
+    select privado.operacao_marcar_ordem('ocorrencia', '$oc_b', 'oficio sintetico b', null, '$OPERADOR_ID')" >/dev/null
+  saida=$(moderar_local ordem-encerrar "$ordem" "$OPERADOR_ID" 2>&1 || true)
+  grep -qF "há cópia de um texto deste perfil que outra denúncia tinha escondido: protocolo $oc_b. Ela só fica guardada enquanto outra ordem a pedir e pode ser apagada assim que essa ordem terminar. Pode não ser o mesmo texto: confira hoje. Chame o Jurídico e o Maestro agora." <<<"$saida" \
+    || falhou "moderar.sh: aviso da cópia da devolução" "$saida"
+  psql_cmd -c "begin; set local session_replication_role = 'replica'; delete from privado.copia_do_perfil_incompleta where ordem_id in (select id from privado.ordem_de_autoridade where alvo_id = '$oc_b');
+    delete from privado.guarda_da_apuracao where ordens && array(select id from privado.ordem_de_autoridade where alvo_id = '$oc_b');
+    delete from privado.ordem_de_autoridade where alvo_id = '$oc_b';
+    update privado.conteudo_escondido set original = copia_sob_ordem -> 'original', nao_voltou = copia_sob_ordem -> 'original', copia_sob_ordem = null where id = '$esc_b'; commit" >/dev/null
+  recusa "ordem-copiar-escondido fora de um terminal" "rode num terminal" moderar_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido
+  recusa "ordem-copiar-escondido com motivo na linha" "pedido na tela" moderar_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido "O oficio pede o texto escondido"
+  lidas() { psql_cmd -tAc "select count(*) from privado.leitura_do_escondido where ordem_id = '$ordem'"; }
+  [ "$(lidas)" = 0 ] || falhou "ordem-copiar-escondido fora de um terminal: leu" ""
+  saida=$(no_terminal "ensaio_local,O oficio pede o texto escondido,1,CONFIRMO" ensaio_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido) \
+    || falhou "moderar.sh ordem-copiar-escondido" "$saida"
+  grep -qF "texto escondido sintetico" <<<"$saida" && grep -qF "Copiado para a guarda: 1 trecho(s)" <<<"$saida" && [ "$(lidas)" = 1 ] \
+    || falhou "moderar.sh ordem-copiar-escondido: resposta" "$saida"
+  # Com a cópia da outra denúncia na guarda, a volta recusa, e quem tem relação com ela segue sem ler.
+  if saida=$(psql_cmd -1 < supabase/operacao/voltar-texto-escondido-por-outra-denuncia.sql 2>&1); then falhou "voltar o texto escondido com cópia na guarda: saiu como sucesso" "$saida"; fi
+  grep -qF "há cópia na guarda que veio de outra denúncia" <<<"$saida" || falhou "voltar o texto escondido: não explicou" "$saida"
+  psql_cmd -c "insert into privado.equipe_caso (ocorrencia_id) values ('$oc_b'); insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values ('$oc_b', '$OPERADOR_ID', 'conheco')" >/dev/null
+  if saida=$(psql_cmd -c "select count(*) from privado.operacao_ler_guarda('$ordem', 'Oficio sintetico', '$OPERADOR_ID')" 2>&1); then falhou "depois da volta recusada, quem tem relação com a outra denúncia leu a cópia" ""; fi
+  grep -qF "sem_permissao" <<<"$saida" || falhou "ler a guarda depois da volta recusada: resposta" "$saida"
+  psql_cmd -c "delete from privado.equipe_passagem where ocorrencia_id = '$oc_b'; delete from privado.equipe_caso where ocorrencia_id = '$oc_b'" >/dev/null
+  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from privado.copia_manual_do_perfil where ordem_id = '$ordem'; delete from privado.leitura_do_escondido where ordem_id = '$ordem';
+    delete from privado.guarda_da_apuracao where '$ordem' = any (ordens); delete from privado.ordem_de_autoridade where id = '$ordem';
+    delete from public.ocorrencia where id in ('$oc_a', '$oc_b'); delete from privado.conteudo_escondido where id = '$esc_b'; commit" >/dev/null
+  echo "  ✓ moderar.sh: diz a data do texto escondido por outra denúncia, só o mostra num terminal, e a volta recusa com a cópia na guarda"
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from privado.ordem_de_autoridade where alvo_id = '$oc_ordem'; delete from public.ocorrencia where id = '$oc_ordem'; delete from privado.conteudo_escondido where id = '$esc_ordem'; commit" >/dev/null
   echo "  ✓ moderar.sh: marca a ordem na denúncia, mostra o que fica guardado e só encerra com CONFIRMO"
 
