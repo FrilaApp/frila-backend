@@ -1244,6 +1244,23 @@ SQL
     delete from privado.conteudo_escondido where id = '$esc_dev'; update public.profissional set apresentacao = null where id = '$PROF_ID'; commit" >/dev/null
   echo "  ✓ moderar.sh: mostra o prazo, devolve só com CONFIRMO e o conteúdo volta"
 
+  # ── A mesma resposta nos outros comandos que devolvem ──
+  oc_nome=$(uuid_gen) esc_nome=$(uuid_gen) oc_rea=$(uuid_gen) esc_rea=$(uuid_gen)
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
+      values ('$oc_nome', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste'),
+             ('$oc_rea', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste');
+    insert into privado.conteudo_escondido (id, conteudo, referencia, original, decisao, regra_aplicada, decisao_motivo, decidido_em, decidido_por, classificacao, classificada_por, reanalise_em)
+      values ('$esc_nome', 'nome', '$ALVO_ID', jsonb_build_object('nome', 'Nome Sintetico', 'ocorrencia_id', '$oc_nome'), 'retirar', 'ofensa', 'Motivo sintetico da decisao', now(), '$PUB_ID', 'crianca', '$PUB_ID', null),
+             ('$esc_rea', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto sintetico\"}', 'retirar', 'ofensa', 'Motivo sintetico da decisao', now(), '$PUB_ID', 'crianca', '$PUB_ID', now());
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em)
+      values ('$oc_nome', 'nome', null, now()), ('$oc_rea', 'texto_perfil', '$esc_rea', now())" >/dev/null
+  recusa "nome-devolver de conteudo que nao volta" "Este conteúdo não volta por este comando" moderar_local nome-devolver "$oc_nome" "$OPERADOR_ID" "motivo sintetico"
+  recusa "reanalise-desfeita de conteudo que nao volta" "Este conteúdo não volta por este comando" moderar_local reanalise-desfeita "${oc_rea:0:8}" "$OPERADOR_ID" "motivo sintetico"
+  psql_cmd -c "begin; set local privado.retencao = 'on';
+    delete from privado.denuncia_detalhe where ocorrencia_id in ('$oc_nome', '$oc_rea'); delete from public.ocorrencia where id in ('$oc_nome', '$oc_rea');
+    delete from privado.conteudo_escondido where id in ('$esc_nome', '$esc_rea'); delete from privado.guarda_do_classificado where referencia in ('$ALVO_ID', '$PROF_ID'); commit" >/dev/null
+  echo "  ✓ moderar.sh: nome-devolver e reanalise-desfeita respondem como o devolver"
+
   # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
   caso_sep=$(uuid_gen)
   psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;

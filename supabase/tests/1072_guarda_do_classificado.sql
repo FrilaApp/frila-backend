@@ -1,12 +1,13 @@
 -- Guarda do conteúdo classificado (20261225422000). A regra está no roteiro interno da equipe.
--- Ids `10720000`, só dados sintéticos.
+-- Ids `1072nnnn`, só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1072';
+update privado.denuncia_urgente_chave set ligada = true where unica;
 select plan(42);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
-  $$ select ('10720000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+  $$ select ('1072' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
 create function pg_temp.como(n int) returns void language sql as
   $$ select set_config('request.jwt.claims',
@@ -32,7 +33,7 @@ select pg_temp.id(n), 'profissional', 'Conta Sintética ' || chr(64 + n), 'p' ||
   from unnest(array[3, 6, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24]) n;
 insert into privado.conta_equipe (usuario_id) select pg_temp.id(n) from unnest(array[3, 6]) n;
 insert into public.profissional (id, usuario_id, ponto_base, apresentacao)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', null from unnest(array[12, 13, 14, 15, 16, 17, 18, 19]) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', null from unnest(array[12, 13, 14, 15, 16, 17, 18, 19, 24]) n;
 -- A base é a do teste, dentro desta transação.
 update privado.ordem_de_autoridade set encerrada_em = privado.agora(), encerrada_por = pg_temp.id(3) where encerrada_em is null;
 
@@ -117,6 +118,8 @@ values (pg_temp.id(304), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sint�
 select is(pg_temp.vale(17), false, 'B13');
 
 -- ── C. A classificação ───────────────────────────────────────────────────────
+-- A classificação gravada só se troca como correção.
+set local frila.troca_de_classificacao = 'correcao';
 select pg_temp.agora('2027-03-01 12:00:00');
 select pg_temp.retirada(206, 18, 'crianca');
 update privado.conteudo_escondido set classificacao = 'termos' where id = pg_temp.id(206);
@@ -148,12 +151,12 @@ savepoint aviso;
 select pg_temp.agora('2027-04-01 00:00:00');
 select pg_temp.retirada(208, 19, 'crianca');
 create function pg_temp.avisos() returns int language sql as
-  $$ select count(*)::int from pgmq.q_email where message ->> 'codigo' = 'classificado_sem_analise_10720000' $$;
+  $$ select count(*)::int from pgmq.q_email where message ->> 'codigo' = 'classificado_sem_analise_10720208' $$;
 create function pg_temp.vigia(em text) returns void language sql as $$
   select pg_temp.agora(em);
   select privado.vigiar_guarda_menor() $$;
 create function pg_temp.ultimo() returns jsonb language sql as
-  $$ select message -> 'detalhes' from pgmq.q_email where message ->> 'codigo' = 'classificado_sem_analise_10720000' order by msg_id desc limit 1 $$;
+  $$ select message -> 'detalhes' from pgmq.q_email where message ->> 'codigo' = 'classificado_sem_analise_10720208' order by msg_id desc limit 1 $$;
 select pgmq.delete('email', msg_id) from pgmq.q_email where message ->> 'codigo' like 'classificado_sem_analise_%';
 select pg_temp.vigia('2027-04-01 11:00:00');
 select is(pg_temp.avisos(), 0, 'E1');
@@ -206,22 +209,23 @@ update privado.conteudo_escondido e set classificacao = 'crianca', classificada_
  where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = pg_temp.oc('nome')::text;
 select is(pg_temp.troca('devolver'), 'caso_separado', 'G2');
 
-update public.profissional set apresentacao = 'Texto sintético denunciado' where id = pg_temp.id(112);
-insert into g (k, oc) values ('texto', pg_temp.denuncia(23, 112, 'texto_perfil'));
+update public.profissional set apresentacao = 'Texto sintético denunciado' where id = pg_temp.id(124);
+insert into g (k, oc) values ('texto', pg_temp.denuncia(23, 124, 'texto_perfil'));
 update g set esc = (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = g.oc) where k = 'texto';
-update public.profissional set apresentacao = 'Texto trocado sintético' where id = pg_temp.id(112);
+update public.profissional set apresentacao = 'Texto trocado sintético' where id = pg_temp.id(124);
 update privado.conteudo_escondido set email_escondido_em = privado.agora() where id = (select esc from g where k = 'texto');
 select privado.aplicar_decisao(pg_temp.oc('texto'), 'manter', 'O conteúdo está dentro das regras', pg_temp.id(3), '{}', false, null) \g /dev/null
 select privado.operacao_marcar_contestacao(pg_temp.oc('texto'), 'em_analise', 'contestação sintética recebida', pg_temp.id(3)) \g /dev/null
 select privado.operacao_aceitar_contestacao(pg_temp.oc('texto'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3),
   privado.operacao_aceitar_contestacao(pg_temp.oc('texto'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3), null) ->> 'confirmacao') \g /dev/null
+select privado.operacao_marcar_contestacao(pg_temp.oc('texto'), 'em_analise', 'contestação sintética de quem publicou', pg_temp.id(3)) \g /dev/null
 create function pg_temp.desfaz() returns text language sql as $$
   select pg_temp.tenta(format('select privado.operacao_desfazer_reanalise(%L, %L, %L)', pg_temp.oc('texto'), 'O conteúdo está dentro das regras',
                               pg_temp.id(6))) $$;
 savepoint texto;
 select is(pg_temp.desfaz(), 'ok', 'G3: o de controle desfaz');
 rollback to savepoint texto;
-select pg_temp.retirada(210, 12, 'crianca');
+select pg_temp.retirada(210, 24, 'crianca');
 select is(pg_temp.desfaz(), 'caso_separado', 'G4');
 
 -- Fica fora de `savepoint`: o `finish()` conta a partir da última conferência que não foi desfeita.

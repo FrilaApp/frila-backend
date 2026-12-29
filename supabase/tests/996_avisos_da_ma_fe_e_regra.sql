@@ -421,6 +421,9 @@ select pg_temp.muda(535, 'aprovada');
 select pg_temp.retirar(535, '2027-02-10 12:00:00');
 select pg_temp.classificar(pg_temp.ret(534, 2), 'contato');
 create temp table antes_t11 as select pg_temp.linhas(34) as l;
+-- A classificação da foto é corrigida antes da limpeza (20261225422000).
+select privado.operacao_corrigir_classificacao(f.retirada_id, 'contato', 'Correção sintética do teste', pg_temp.id(8))
+  from privado.decisao_da_foto f where f.midia_id = pg_temp.id(534) and f.situacao = 'retirado' and f.classificacao = 'crianca' \g /dev/null
 select pg_temp.agora('2032-01-15 12:00:00');
 select privado.apagar_ocorrencias_vencidas(5000), privado.apagar_decisoes_da_foto_vencidas(5000);
 select is(array[(select count(*) from public.ocorrencia where id in (pg_temp.oc('cen_b'), pg_temp.oc('cen_b_b'), pg_temp.oc('cen_c'), pg_temp.oc('cen_c_b')))::int,
