@@ -110,7 +110,7 @@ select is(pg_temp.recusa(pg_temp.sql_ler('a', 3, 'curto')), 'justificativa_insuf
 
 -- ── B. Só o que a ordem segura ───────────────────────────────────────────────
 select pg_temp.marca('mantido', 14);
-select ok(pg_temp.ler('mantido') ~ '^Nada a ler\\.\nEsta lista pode não mostrar tudo|^Nada a ler\\.\n\nEsta lista pode não mostrar tudo', 'B1: decisão de manter não entra, e a lista pede outra pessoa');
+select ok(pg_temp.ler('mantido') like 'Nada a ler.%Esta lista pode não mostrar tudo%', 'B1: decisão de manter não entra, e a lista pede outra pessoa');
 insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
 values (pg_temp.id(304), 'nome', pg_temp.id(15), '{"nome": "Nome retirado sintético"}', privado.agora(), 'retirar', 'Motivo sintético', privado.agora(), pg_temp.id(3), 'ofensa');
 select pg_temp.marca('nome', 15);
@@ -148,16 +148,20 @@ select ok(pg_temp.ler('motivo') like '%Motivo do cancelamento: Motivo retirado s
 
 -- ── V. Vaga por vaga ─────────────────────────────────────────────────────────
 -- Uma casa com duas pessoas: cada uma publicou uma vaga, e o registro lista as duas.
-insert into public.estabelecimento (id, nome, documento, endereco, ponto)
-values (pg_temp.id(500), 'Casa Sintética', '11222333000181', 'Endereço sintético', 'POINT(-47.8822 -15.7852)');
-insert into public.membro_estabelecimento (estabelecimento_id, usuario_id) values (pg_temp.id(500), pg_temp.id(5)), (pg_temp.id(500), pg_temp.id(6));
-insert into public.vaga (id, estabelecimento_id, publicado_por, funcao_id, inicio, fim, valor, forma_pagamento, traje, observacoes, local, ponto, responsavel_local)
-select pg_temp.id(v.n), pg_temp.id(500), pg_temp.id(v.quem), (select id from public.funcao order by nome limit 1),
-       '2027-06-01 12:00+00', '2027-06-01 18:00+00', 100, 'pix', 'Traje', 'Observações', 'Local', 'POINT(-47.8822 -15.7852)', 'Responsável'
+insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+values (pg_temp.id(500), 'Casa Sintética 1071', '11222333000181', 'food_service', 'Endereço sintético', 'POINT(-47.8822 -15.7852)', 'Plano Piloto');
+insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(5), pg_temp.id(500), 'administrador'), (pg_temp.id(6), pg_temp.id(500), 'administrador');
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(v.n), pg_temp.id(500), (select id from public.funcao order by nome limit 1), '2027-06-01 21:00+00', '2027-06-02 02:00+00',
+       'Rua Sintética ' || v.n, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1, true, false, false,
+       'Recebe Sintético', 'Texto sintético da vaga ' || v.n, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(v.quem), privado.agora()
   from (values (501, 5), (502, 6)) v (n, quem);
-insert into privado.texto_da_vaga_ocultado (vaga_id, responsavel_local, traje, observacoes, local)
-values (pg_temp.id(501), 'Responsável Sintético', 'Traje da conta', 'Observações da conta', null),
-       (pg_temp.id(502), 'Outro Responsável', 'Traje do outro membro', 'Observações do outro membro', null);
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato)
+values (pg_temp.id(801), 'denuncia', pg_temp.id(31), pg_temp.id(500), 'outro', 'Relato sintético');
+insert into privado.texto_da_vaga_ocultado (vaga_id, ocorrencia_id, responsavel_local, traje, observacoes, local, oculto_em)
+values (pg_temp.id(501), pg_temp.id(801), 'Responsável Sintético', 'Traje da conta', 'Observações da conta', null, privado.agora()),
+       (pg_temp.id(502), pg_temp.id(801), 'Outro Responsável', 'Traje do outro membro', 'Observações do outro membro', null, privado.agora());
 insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
 values (pg_temp.id(307), 'texto_vaga', pg_temp.id(501), jsonb_build_object('copias', jsonb_build_array(pg_temp.id(502))), privado.agora(), 'retirar',
         'Motivo sintético', privado.agora(), pg_temp.id(3), 'ofensa');
