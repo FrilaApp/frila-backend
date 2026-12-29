@@ -22,10 +22,13 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
-DB=$DB_CONTAINER
-. scripts/lib-banco-local.sh
-banco_local || exit 2
+# Fora do GitHub Actions, o banco é dito por nome e conferido antes do primeiro acesso. Na CI vale o banco da execução.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  [ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+  . scripts/lib-banco-local.sh
+  banco_local || exit 2
+fi
+DB=${DB_CONTAINER:-supabase_db_frila-backend}
 BANCO=${BANCO:-postgres}
 RODADAS=${RODADAS:-3}
 psql() { docker exec -i "$DB" psql -U postgres -d "$BANCO" -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }

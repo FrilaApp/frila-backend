@@ -138,7 +138,7 @@ confere "  sem perguntar o contexto" bash -c '! grep -q "context inspect" "$1"' 
 
 echo "▸ corridas"
 for c in corrida-limpeza-de-decisoes corrida-denuncia-urgente corrida-travas corrida-email-junto corrida-nome-contestacao \
-         corrida-vaga-escondida corrida-aviso-sem-conta; do
+         corrida-vaga-escondida corrida-aviso-sem-conta corrida-aviso-cota-moderacao; do
   zerar
   confere "$c sem DB_CONTAINER sai com 2" roda 2 bash "scripts/$c.sh"
   confere "  sem tocar no banco" sem_acesso
@@ -146,6 +146,14 @@ for c in corrida-limpeza-de-decisoes corrida-denuncia-urgente corrida-travas cor
   confere "$c com destino remoto sai com 2" roda 2 DB_CONTAINER=$DB bash "scripts/$c.sh"
   confere "  sem tocar no banco" sem_acesso
 done
+
+# A CI roda o aviso sem conta por dentro da corrida do aviso de cota, sem DB_CONTAINER. O disparo de mentira em "x" faz o
+# roteiro parar logo depois da conferência: chegar ali prova que passou por ela.
+zerar; echo x >"$FALSO/jobs"
+roda 1 GITHUB_ACTIONS=true timeout 120 bash scripts/corrida-aviso-cota-moderacao.sh
+confere "no GitHub Actions, a corrida do aviso de cota chega ao aviso sem conta sem DB_CONTAINER" \
+  grep -q 'não sei se os agendamentos disparam' "$TMP/saida"
+confere "  sem perguntar o contexto" bash -c '! grep -q "context inspect" "$1"' _ "$FALSO/chamadas"
 
 # Uma sessão que não termina (a outra a segura, e quem a soltaria espera por ela) tem de reprovar, não travar o roteiro.
 cat >"$TMP/presa.sh" <<'EOF'
