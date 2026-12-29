@@ -1269,10 +1269,19 @@ PYTHON
   grep -qF "$ALVO_ID|ativa" <<<"$saida" || falhou "manual: a consulta do id de operador não achou a conta" "$saida"
   saida=$(roda_do_manual "insert into privado.conta_equipe" "$ALVO_ID" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de entrar na lista não confirmou a entrada" "$saida"
-  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  # A conta denunciou a chamada dessa vaga: na lista ou não, ela não age ali.
+  fora_da_lista
+  vaga_livre=$(uuid_gen)
+  psql_cmd -c "insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, valor_centavos, posicoes,
+      inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, chave_cliente, publicado_por)
+    select '$vaga_livre', estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, valor_centavos, posicoes,
+      inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, modo, estado, gen_random_uuid(), publicado_por
+      from public.vaga where id = '$VAGA_ID'" >/dev/null
+  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ocultar "$vaga_livre" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "manual: depois de entrar na lista, a conta continuou sem agir"
-  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local reexibir "$VAGA_ID" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
+  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local reexibir "$vaga_livre" "$ALVO_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 \
     || falhou "moderar.sh reexibir pela conta que entrou na lista"
+  psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.vaga where id = '$vaga_livre'; commit" >/dev/null
   saida=$(roda_do_manual "delete from privado.conta_equipe" "$ALVO_ID")
   grep -qF "$ALVO_ID" <<<"$saida" || falhou "manual: o SQL de sair da lista não disse quem saiu" "$saida"
   fora_da_lista
