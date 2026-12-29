@@ -6,7 +6,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1062';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(28);
+select plan(30);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10620000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -102,6 +102,15 @@ insert into privado.codigo_de_texto (codigo, escondido_id, so_do_autor) values (
 select pg_temp.contestacao(19, '2027-01-15 12:00+00');
 select privado.operacao_marcar_ordem('conta', pg_temp.id(19), 'oficio sintetico 1062', null, pg_temp.id(3), array['vaga']) \g /dev/null
 
+-- ── A resposta recente junto de outro motivo ─────────────────────────────────
+-- 21: código só de quem publicou. 22: ordem sobre a conta. Os dois com contestação respondida há pouco.
+select pg_temp.registro(21, 'retirar', '{}', false);
+insert into privado.codigo_de_texto (codigo, escondido_id, so_do_autor) values (repeat('e', 64), pg_temp.id(221), true);
+select pg_temp.contestacao(21, '2031-01-10 12:00+00');
+select pg_temp.registro(22, 'retirar', '{}', false);
+select pg_temp.contestacao(22, '2031-01-10 12:00+00');
+select privado.operacao_marcar_ordem('conta', pg_temp.id(22), 'oficio sintetico 1062 b', null, pg_temp.id(3), array['vaga']) \g /dev/null
+
 -- ── Uma cópia ainda suja, sozinha, segura ────────────────────────────────────
 -- A vaga 61 já está limpa; a 62, republicada dela, não.
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
@@ -129,12 +138,16 @@ select is(coalesce(pg_temp.segura(12), '-') || ' ' || coalesce(pg_temp.segura(13
 select is(pg_temp.segura(14) || ' ' || pg_temp.segura(18), 'nome_provisorio codigo_so_do_autor', 'A3: o que só o sistema segura');
 select is(pg_temp.segura(16) || ' ' || pg_temp.segura(19), 'contestacao ordem_de_autoridade', 'A4: a prova vem antes do sistema');
 select is(pg_temp.segura(20), 'vaga_no_banco', 'A5: a cópia que ainda não está limpa segura sozinha');
+select is(pg_temp.segura(21) || ' ' || pg_temp.segura(22), 'resposta_recente ordem_de_autoridade',
+  'A6: a resposta recente vem antes do que só o sistema segura, e depois da ordem');
 
 select privado.apagar_decisoes_vencidas() \g /dev/null
 
 select is(array[pg_temp.existe(11), pg_temp.existe(17), pg_temp.existe(12), pg_temp.existe(13)],
   array[true, true, false, false], 'B1: fica o respondido há pouco, e sai o que tem 5 anos da resposta');
 select is(pg_temp.guardado(11), '1 0 0', 'B2: o que a resposta segura fica inteiro');
+select is((select decisao_motivo from privado.conteudo_escondido where id = pg_temp.id(221)) || ' ' || pg_temp.guardado(21),
+  'Motivo sintético da decisão 1 0 0', 'B3: a resposta recente guarda o motivo e a contestação do que o sistema segura');
 select is(pg_temp.guardado(14), '0 0 2', 'C1: a contestação sai, e a troca de nome perde o motivo e quem trocou');
 select is((select string_agg(concat_ws(' ', acao, ocorrencia_id::text, to_char(em at time zone 'UTC', 'YYYY-MM-DD')), ', ' order by ordem)
              from privado.troca_de_nome where escondido_id = pg_temp.id(214)),
