@@ -1226,7 +1226,7 @@ SQL
   recusa "ordem-copiar-escondido com motivo na linha" "pedido na tela" moderar_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido "O oficio pede o texto escondido"
   lidas() { psql_cmd -tAc "select count(*) from privado.leitura_do_escondido where ordem_id = '$ordem'"; }
   [ "$(lidas)" = 0 ] || falhou "ordem-copiar-escondido fora de um terminal: leu" ""
-  saida=$(no_terminal "O oficio pede o texto escondido,1,CONFIRMO" ensaio_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido) \
+  saida=$(no_terminal "ensaio_local,O oficio pede o texto escondido,1,CONFIRMO" ensaio_local ordem-copiar-escondido "$ordem" "$oc_b" "$OPERADOR_ID" texto_escondido) \
     || falhou "moderar.sh ordem-copiar-escondido" "$saida"
   grep -qF "texto escondido sintetico" <<<"$saida" && grep -qF "Copiado para a guarda: 1 trecho(s)" <<<"$saida" && [ "$(lidas)" = 1 ] \
     || falhou "moderar.sh ordem-copiar-escondido: resposta" "$saida"
