@@ -8,11 +8,14 @@
 # A limpeza é a do banco inteiro: só no banco LOCAL. Para o disparo dos agendamentos enquanto roda. No fim apaga o que criou, com as
 # mensagens e os alertas dos casos criados, devolve a chave da denúncia urgente se ninguém a mudou e religa os agendamentos.
 #
-# Uso: ./scripts/corrida-nome-contestacao.sh        SEGURA_S=4
+# Uso: DB_CONTAINER=<contêiner> ./scripts/corrida-nome-contestacao.sh        SEGURA_S=4
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+banco_local || exit 2
 SEGURA_S=${SEGURA_S:-4}
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
 

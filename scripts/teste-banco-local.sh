@@ -137,7 +137,8 @@ confere "no GitHub Actions vale o nome padrão, sem conferir o contexto" roda 0 
 confere "  sem perguntar o contexto" bash -c '! grep -q "context inspect" "$1"' _ "$FALSO/chamadas"
 
 echo "▸ corridas"
-for c in corrida-limpeza-de-decisoes corrida-denuncia-urgente; do
+for c in corrida-limpeza-de-decisoes corrida-denuncia-urgente corrida-travas corrida-email-junto corrida-nome-contestacao \
+         corrida-vaga-escondida corrida-aviso-sem-conta; do
   zerar
   confere "$c sem DB_CONTAINER sai com 2" roda 2 bash "scripts/$c.sh"
   confere "  sem tocar no banco" sem_acesso

@@ -18,11 +18,14 @@
 # Para o disparo dos agendamentos enquanto roda: o vigia de saúde, a cada 5 minutos, também manda alerta e gasta do mesmo dia.
 # Grava o limite que precisa e liga a chave no banco LOCAL, e deixa os dois como estavam, com tudo o que criou apagado.
 #
-# Uso: ./scripts/corrida-aviso-sem-conta.sh        BANCO=aviso RODADAS=4 ./scripts/corrida-aviso-sem-conta.sh
+# Uso: DB_CONTAINER=<contêiner> ./scripts/corrida-aviso-sem-conta.sh        DB_CONTAINER=<contêiner> BANCO=aviso RODADAS=4 ./scripts/corrida-aviso-sem-conta.sh
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+banco_local || exit 2
 BANCO=${BANCO:-postgres}
 RODADAS=${RODADAS:-3}
 psql() { docker exec -i "$DB" psql -U postgres -d "$BANCO" -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }

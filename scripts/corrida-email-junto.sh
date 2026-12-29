@@ -5,10 +5,15 @@
 #
 # Para o disparo dos agendamentos enquanto roda, para a rotina não entrar no meio. Grava o valor no banco LOCAL e deixa como estava, com
 # tudo o que criou apagado. Só no banco local.
+#
+# Uso: DB_CONTAINER=<contêiner> ./scripts/corrida-email-junto.sh
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+banco_local || exit 2
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
 disparo() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -c 'show cron.launch_active_jobs'; }
 MIGRACAO=supabase/migrations/20261225403000_emails_a_equipe_juntos_por_conta.sql

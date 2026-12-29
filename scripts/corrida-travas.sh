@@ -12,11 +12,14 @@
 #
 # Só no banco LOCAL. Para os agendamentos, e apaga no fim o que criou.
 #
-# Uso: ./scripts/corrida-travas.sh [rotina…]
+# Uso: DB_CONTAINER=<contêiner> ./scripts/corrida-travas.sh [rotina…]
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+banco_local || exit 2
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
 
 RUN=$(( (RANDOM % 90000) + 10000 ))   # marca desta execução
