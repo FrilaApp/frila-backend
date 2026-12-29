@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Guarda do conteúdo classificado (20261225422000) com duas sessões. O pgTAP roda numa só.
+# 1. a classificação demora a fechar enquanto a rotina diária passa; 2. a vigia demora a fechar enquanto a equipe grava;
+# 3. a classificação demora a fechar enquanto a volta roda. Grava dado sintético no banco LOCAL e apaga no fim.
+# Rode num banco recriado: a volta não pode encontrar conteúdo de outro teste.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+
+DB=${DB_CONTAINER:-supabase_db_frila-backend}
+psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
+
+U=c0e1a072-0000-4000-8000-000000000001
+P=c0e1a072-0000-4000-8000-000000000002
+R=c0e1a072-0000-4000-8000-000000000003
+O=c0e1a072-0000-4000-8000-000000000004
+D=c0e1a072-0000-4000-8000-000000000005
+falha=0
+exigir() {  # exigir <obtido> <esperado> <o quê>
+  if [ "$1" = "$2" ]; then printf '  ✓ %s\n' "$3"; else printf '  ✗ %s: esperado %s, veio %s\n' "$3" "$2" "$1" >&2; falha=1; fi
+}
+primeira=$(mktemp)
+segunda=$(mktemp)
+apagar_o_caso() {
+  psql >/dev/null <<SQL
+set privado.retencao = 'on';
+delete from public.ocorrencia where id = '$D';
+delete from privado.conteudo_escondido where id = '$R';
+delete from privado.guarda_do_classificado where alvo = '$R';
+SQL
+}
+limpar() {
+  apagar_o_caso 2>/dev/null
+  psql >/dev/null <<SQL
+set privado.retencao = 'on';
+delete from public.ocorrencia where autor_id in ('$U', '$O');
+delete from privado.conta_equipe where usuario_id = '$O';
+delete from public.profissional where id = '$P';
+delete from public.usuario where id in ('$U', '$O');
+delete from auth.users where id in ('$U', '$O');
+SQL
+}
+trap 'limpar; rm -f "$primeira" "$segunda"' EXIT
+limpar || exit 2
+
+psql >/dev/null <<SQL || exit 1
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+select '00000000-0000-0000-0000-000000000000', x.id::uuid, 'authenticated', 'authenticated', x.email, now(), now(), false, false
+  from (values ('$U', 'prof@corrida1072.invalid'), ('$O', 'equipe@corrida1072.invalid')) x (id, email);
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+values ('$U', 'profissional', 'Conta Sintética', 'prof@corrida1072.invalid', '+5561999005901', '1990-01-01', '2026-11-13', now()),
+       ('$O', 'profissional', 'Conta Sintética', 'equipe@corrida1072.invalid', '+5561999005902', '1990-01-01', '2026-11-13', now());
+insert into public.profissional (id, usuario_id, ponto_base) values ('$P', '$U', 'POINT(-47.8822 -15.7852)');
+insert into privado.conta_equipe (usuario_id) values ('$O');
+SQL
+# Uma retirada vencida, com o aviso antigo, e uma denúncia liberada sobre ela.
+caso() {
+  apagar_o_caso
+  psql >/dev/null <<SQL
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
+  decidido_em, decidido_por, aviso_de_apagamento_em)
+values ('$R', 'texto_perfil', '$P', '{"apresentacao": "Texto sintético retirado"}', now() - interval '7 months', 'retirar', 'ofensa',
+  'Motivo sintético da decisão', now() - interval '7 months', '$O', now() - interval '8 days');
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado, criada_em)
+values ('$D', 'denuncia', '$U', '$U', 'assedio', 'app', now(), 'Encerrada no teste', now() - interval '7 months');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em, vista_em)
+values ('$D', 'texto_perfil', '$R', now(), now());
+SQL
+}
+inteiro() { psql -c "select count(*) from privado.conteudo_escondido where id = '$R' and original ? 'apresentacao'" </dev/null; }
+na_guarda() { psql -c "select count(*) from privado.guarda_do_classificado where alvo = '$R' and desde is not null and solta_em is null" </dev/null; }
+# A segunda sessão só parte depois de a primeira já ter gravado, sem ter fechado a transação.
+esperar_a_primeira() {
+  for _ in $(seq 1 100); do
+    [ "$(psql -c "select count(*) from pg_stat_activity where wait_event = 'PgSleep'" </dev/null)" != 0 ] && return 0
+    sleep 0.05
+  done
+  echo "a primeira sessão não chegou a gravar" >&2; cat "$primeira" >&2; return 1
+}
+quem_espera() {
+  psql -c "select 'PID ' || a.pid || ' espera o PID ' || array_to_string(pg_blocking_pids(a.pid), ',')
+             from pg_stat_activity a where cardinality(pg_blocking_pids(a.pid)) > 0" </dev/null
+}
+pid_de() { sed -n 's/^PID //p' "$1" | head -1; }
+classificar() {  # classificar <segundos com a transação aberta>
+  psql >"$primeira" 2>&1 <<SQL
+begin;
+select 'PID ' || pg_backend_pid();
+select privado.operacao_corrigir_classificacao(retirada => '$R', regra => 'crianca', operador_id => '$O', motivo => 'motivo sintético do ensaio');
+select pg_sleep($1);
+commit;
+SQL
+}
+rotina() {
+  cat <<SQL
+select 'PID ' || pg_backend_pid();
+select privado.apagar_conteudo_retirado_vencido();
+select privado.vigiar_guarda_menor();
+select privado.apagar_decisoes_vencidas();
+SQL
+}
+
+echo "1. a classificação aberta e a rotina diária:"
+caso || exit 1
+classificar 2 & um=$!
+esperar_a_primeira || exit 1
+rotina | psql >"$segunda" 2>&1
+exigir "$?" 0 "a rotina termina, sem espera circular"
+printf '  classificação no PID %s, rotina no PID %s\n' "$(pid_de "$primeira")" "$(pid_de "$segunda")"
+wait "$um"; exigir "$?" 0 "a classificação fecha"
+rotina | psql >/dev/null 2>&1
+exigir "$(inteiro)" 1 "o conteúdo continua inteiro"
+exigir "$(na_guarda)" 1 "e está na guarda"
+
+echo "2. a vigia aberta e a equipe gravando:"
+psql >/dev/null <<SQL || exit 1
+update privado.guarda_do_classificado set desde = now() - interval '13 hours', avisado_em = null where alvo = '$R';
+delete from privado.alerta_emitido where codigo like 'classificado_sem_analise_%';
+SQL
+psql >"$primeira" 2>&1 <<SQL &
+begin;
+select 'PID ' || pg_backend_pid();
+select privado.vigiar_guarda_menor();
+select pg_sleep(2);
+commit;
+SQL
+um=$!
+esperar_a_primeira || exit 1
+psql >"$segunda" 2>&1 <<SQL &
+select 'PID ' || pg_backend_pid();
+set frila.troca_de_classificacao = 'correcao';
+update privado.conteudo_escondido set classificacao = 'termos' where id = '$R';
+SQL
+dois=$!
+sleep 0.5
+quem_espera | sed 's/^/  /'
+wait "$um"; exigir "$?" 0 "a vigia fecha"
+wait "$dois"; exigir "$?" 0 "a equipe grava depois, sem espera circular"
+printf '  vigia no PID %s, equipe no PID %s\n' "$(pid_de "$primeira")" "$(pid_de "$segunda")"
+
+echo "3. a classificação aberta e a volta:"
+caso || exit 1
+classificar 2 & um=$!
+esperar_a_primeira || exit 1
+{ echo "select 'PID ' || pg_backend_pid();"; cat supabase/operacao/voltar-guarda-do-classificado.sql; } | psql -1 >"$segunda" 2>&1
+saiu=$?
+exigir "$([ $saiu -ne 0 ] && echo recusou || echo desfez)" recusou "a volta não passa com a classificação aberta"
+printf '  classificação no PID %s, volta no PID %s: %s\n' "$(pid_de "$primeira")" "$(pid_de "$segunda")" "$(grep -m1 -o 'ERROR:.*' "$segunda")"
+wait "$um"; exigir "$?" 0 "a classificação fecha"
+exigir "$(na_guarda)" 1 "e a guarda ficou"
+psql -1 <supabase/operacao/voltar-guarda-do-classificado.sql >"$segunda" 2>&1
+exigir "$(grep -c 'há conteúdo na guarda' "$segunda")" 1 "depois, a volta recusa pelo conteúdo guardado"
+
+exit $falha
