@@ -216,7 +216,10 @@ update public.vaga set responsavel_local = 'Outra Pessoa Sintética', observacoe
  where id = pg_temp.id(41);
 select is(pg_temp.confirma('trocou') ->> 'voltou', 'nada', 'D5: trocado tudo, nada voltou, mesmo com os campos preenchidos');
 
--- O endereço da 42 segue escondido por outro registro.
+-- O endereço da 42 segue escondido por outra retirada em vigor, que o lista.
+insert into privado.conteudo_escondido (conteudo, referencia, original, decisao, regra_aplicada, decisao_motivo, decidido_em, decidido_por)
+values ('texto_vaga', pg_temp.id(38), jsonb_build_object('enderecos', jsonb_build_array(pg_temp.id(42))), 'retirar', 'ofensa',
+        'Outra retirada sintética', privado.agora(), pg_temp.id(3));
 insert into privado.endereco_da_vaga_ocultado (vaga_id, oculto_em, local, ponto)
 select id, privado.agora(), local, ponto from public.vaga where id = pg_temp.id(42);
 update public.vaga set local = 'Texto não disponível' where id = pg_temp.id(42);
@@ -332,8 +335,9 @@ select is(privado.prazo_da_contestacao(array[pg_temp.oc('nome')], '2027-01-11 12
 
 -- Uma segunda denúncia da mesma retirada, de violência contra a mulher: vale o conjunto.
 savepoint conjunto;
-insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, resolvido_em, resultado)
-values (pg_temp.id(814), 'denuncia', pg_temp.id(19), pg_temp.id(51), 'violencia_mulher', 'Relato sintético', privado.agora(), 'Encerrada no teste');
+insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, criada_em, resolvido_em, resultado)
+values (pg_temp.id(814), 'denuncia', pg_temp.id(19), pg_temp.id(51), 'violencia_mulher', 'Relato sintético', privado.agora() + interval '1 hour',
+        privado.agora(), 'Encerrada no teste');
 insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, escondido_id) values (pg_temp.id(814), 'texto_vaga', pg_temp.id(33), pg_temp.esc('velho'));
 select is(pg_temp.vence('velho'), '2027-01-09 12:00:00+00'::timestamptz, 'G7: com uma delas de violência contra a mulher, 24 horas');
 insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.id(814), pg_temp.id(6), 'conheco');
@@ -343,6 +347,7 @@ select is(pg_temp.tenta(format('select privado.operacao_registrar_chegada_da_con
 rollback to savepoint conjunto;
 
 -- ── H. O texto escondido à mão, e quem tem relação ───────────────────────────
+select pg_temp.agora('2027-07-12 12:00:00');
 insert into caso (k, oc)
 values ('sup', (privado.operacao_moderar_texto(pg_temp.id(37), 'ocultar', 'motivo sintético', pg_temp.id(7)) ->> 'ocorrencia_id')::uuid);
 insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.oc('mao'), pg_temp.id(6), 'conheco');
