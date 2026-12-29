@@ -45,8 +45,8 @@ begin
     ('privado.o_que_segura_a_decisao(uuid)',
      $a$when exists (select 1 from privado.contestacao_da_retirada c
                   where c.escondido_id = p_escondido and c.respondida_em > privado.agora() - interval '5 years') then 'resposta_recente'
-    when exists (select 1 from privado.denuncia_detalhe d where d.escondido_id = p_escondido)$a$,
-     $b$when exists (select 1 from privado.denuncia_detalhe d where d.escondido_id = p_escondido)$b$),
+    when exists (select 1 from e join privado.codigo_de_texto k on k.escondido_id = e.id$a$,
+     $b$when exists (select 1 from e join privado.codigo_de_texto k on k.escondido_id = e.id$b$),
     ('privado.apagar_decisoes_vencidas(integer)',
      $a$or e.reanalises_desfeitas <> '[]'
                     or exists (select 1 from privado.contestacao_da_retirada c where c.escondido_id = e.id)

@@ -4,7 +4,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1059';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(26);
+select plan(28);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10590000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -126,6 +126,21 @@ select is(pg_temp.segura(24), 'nome_provisorio', 'B6 nome ainda provisório na c
 select is(pg_temp.segura(25), 'codigo_so_do_autor', 'B7 código que só vale para quem publicou');
 select is(pg_temp.segura(26), 'vaga_no_banco', 'B8 vaga ainda não limpa');
 select is(pg_temp.segura(28), null, 'B9 limpa e antiga, a vaga não segura mais');
+
+-- A resposta recente a uma contestação (20261225423000) não toma o lugar dos motivos de prova: vem depois de todos eles e antes
+-- só dos que o sistema tem. O 30 é outro registro do conteúdo do 16, cuja contestação está aberta.
+savepoint resposta_recente;
+select pg_temp.registro(30, 'manter', '2027-01-10 12:00+00', '{}', true, null, 'texto_perfil', pg_temp.id(116)) \g /dev/null
+insert into privado.contestacao_da_retirada (escondido_id, ate, marcada_em, marcada_por, motivo, respondida_em, respondida_por)
+select pg_temp.id(200 + k), '2027-02-09 12:00+00', '2027-01-10 12:00+00', pg_temp.id(3), 'Contestação sintética', '2031-01-10 12:00+00', pg_temp.id(3)
+  from unnest(array[17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30]) k;
+select is((select string_agg(pg_temp.segura(k), ' ' order by k) from unnest(array[30, 17, 18, 19, 20, 21, 23, 27]) k),
+  'denuncia denuncia_aberta caso_separado apuracao_de_menor ordem_de_autoridade original_guardado original_guardado contestacao',
+  'B10 com resposta recente, cada motivo de prova continua sendo o dito');
+select is((select string_agg(pg_temp.segura(k), ' ' order by k) from unnest(array[22, 24, 25, 26, 28]) k),
+  'resposta_recente resposta_recente resposta_recente resposta_recente resposta_recente',
+  'B11 e ela vem antes do que só o sistema segura');
+rollback to savepoint resposta_recente;
 
 select is(privado.apagar_decisoes_vencidas(), 4, 'A1 saem só os quatro vencidos que nada segura, e a resposta é o número');
 select is(pg_temp.restam(), '14,15,16,17,18,19,20,21,22,23,24,25,26,27,29',
