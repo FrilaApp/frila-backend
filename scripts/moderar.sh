@@ -1441,6 +1441,9 @@ SQL
     ;;
 
   ordem-judicial)
+    printf 'A ordem judicial libera a leitura de recado e de motivo de cancelamento, e não se desfaz. Marque só se há ordem de juiz.\nPara marcar, digite CONFIRMO: '
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     rodar -v ordem="${2:?ordem}" -v operador="${3:?operador}" <<'SQL' || exit 1
 select privado.operacao_marcar_ordem_judicial(:'ordem'::uuid, :'operador'::uuid) as ok \gset
 select '=> Ordem anotada como judicial.';

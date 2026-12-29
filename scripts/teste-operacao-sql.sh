@@ -1208,7 +1208,9 @@ SQL
   recusa "ordem-ler-retiradas fora de um terminal" "rode num terminal" moderar_local ordem-ler-retiradas "$ordem" "$OPERADOR_ID"
   saida=$(no_terminal "ensaio_local,O oficio pede o texto retirado" ensaio_local ordem-ler-retiradas "$ordem" "$OPERADOR_ID") || falhou "moderar.sh ordem-ler-retiradas" "$saida"
   grep -qF "texto retirado sintetico" <<<"$saida" && grep -qF "Esta lista pode não mostrar tudo." <<<"$saida" || falhou "moderar.sh ordem-ler-retiradas: resposta" "$saida"
-  saida=$(moderar_local ordem-judicial "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-judicial" "$saida"
+  recusa "ordem-judicial sem CONFIRMO" "só se há ordem de juiz" moderar_local ordem-judicial "$ordem" "$OPERADOR_ID"
+  [ "$(psql_cmd -tAc "select judicial from privado.ordem_de_autoridade where id = '$ordem'")" = f ] || falhou "ordem-judicial sem CONFIRMO: anotou" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-judicial "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-judicial" "$saida"
   [ "$(psql_cmd -tAc "select judicial from privado.ordem_de_autoridade where id = '$ordem'")" = t ] || falhou "moderar.sh ordem-judicial: não anotou" "$saida"
   psql_cmd -c "begin; set local session_replication_role = 'replica'; delete from privado.leitura_do_escondido where ordem_id = '$ordem';
     delete from privado.guarda_da_apuracao where '$ordem' = any (ordens); delete from privado.ordem_de_autoridade where id = '$ordem';

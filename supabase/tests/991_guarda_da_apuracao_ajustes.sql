@@ -69,9 +69,9 @@ select is(pg_temp.erro(format('select privado.operacao_identificar_vaga(%L, %L, 
 insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
 select pg_temp.id(80 + n), pg_temp.id(n), 'profissional', 'foto_perfil', 'sintetica/976-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada' from unnest(array[13, 14]) n;
 create temp table ordens as
-select privado.operacao_marcar_ordem('conta', pg_temp.id(13), 'Ofício sintético 13', null, pg_temp.id(9)) as so_padrao,
+select privado.operacao_marcar_ordem('conta', pg_temp.id(13), 'Ofício sintético 13', null, pg_temp.id(9), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as so_padrao,
        privado.operacao_marcar_ordem('conta', pg_temp.id(14), 'Ofício sintético 14', null, pg_temp.id(9), array['nome', 'email', 'foto']) as com_pessoa;
-select is((select pecas from privado.ordem_de_autoridade where id = (select so_padrao from ordens)), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento'], 'C1 sem dizer as peças, nome, e-mail e foto ficam desmarcados');
+select is((select pecas from privado.ordem_de_autoridade where id = (select so_padrao from ordens)), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento'], 'C1 nome, e-mail e foto só quando ditos');
 select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L, %L)', 'conta', pg_temp.id(13), 'Ofício', pg_temp.id(9), '{}')), 'campo_invalido pecas', 'C2 a ordem pede ao menos uma peça');
 select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L, %L)', 'conta', pg_temp.id(13), 'Ofício', pg_temp.id(9), '{senha}')), 'campo_invalido pecas', 'C3 de um tipo conhecido');
 select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L, %L)', 'vaga', pg_temp.id(31), 'Ofício', pg_temp.id(9), '{nome}')), 'campo_invalido pecas', 'C4 e nome e e-mail são de uma conta');

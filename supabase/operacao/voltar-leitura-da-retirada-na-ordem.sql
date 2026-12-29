@@ -16,7 +16,15 @@ begin
      $b$'nome', 'email', 'foto']$b$),
     ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
      $a$(p_alvo <> 'conta' and p_pecas && array['nome', 'email', 'perfil'])$a$,
-     $b$(p_alvo <> 'conta' and p_pecas && array['nome', 'email'])$b$)
+     $b$(p_alvo <> 'conta' and p_pecas && array['nome', 'email'])$b$),
+    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
+     $a$if p_pecas is null and p_alvo <> 'conta' then
+    p_pecas := array['vaga', 'chamada', 'ocorrencia', 'estabelecimento'];
+  end if;
+  $a$, ''),
+    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
+     $a$DEFAULT NULL::text[]$a$,
+     $b$DEFAULT ARRAY['vaga'::text, 'chamada'::text, 'ocorrencia'::text, 'estabelecimento'::text]$b$)
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
@@ -26,7 +34,7 @@ begin
   end loop;
 end $ajustes$;
 
-drop function privado.operacao_ler_retiradas_da_ordem(uuid, text, uuid), privado.retirada_guarda_outro_dado(uuid, uuid),
-  privado.linhas_da_retirada(uuid, uuid), privado.vagas_pedidas(uuid, uuid), privado.ordem_pede_a_retirada(uuid, uuid);
+drop function privado.operacao_ler_retiradas_da_ordem(uuid, text, uuid), privado.retirada_guarda_outro_dado(uuid, uuid, uuid),
+  privado.linhas_da_retirada(uuid, uuid, uuid), privado.vagas_pedidas(uuid, uuid, uuid), privado.ordem_pede_a_retirada(uuid, uuid);
 comment on table privado.leitura_do_escondido is
   'Quem da Equipe Frila leu o texto escondido por outra denúncia para uma ordem, quando e por quê. Sem o conteúdo.';
