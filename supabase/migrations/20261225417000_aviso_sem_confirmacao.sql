@@ -6,7 +6,7 @@
 --
 -- * O pedido é da função `tocar-alerta`, com um tipo próprio: sem menção, sem contar como caso urgente e com o estado numa
 --   tabela própria, para uma falha dele não pesar no toque de urgência.
--- * Sem agendamento novo: entra no `verificar_saude`, antes do toque.
+-- * Sem agendamento novo: o toque entra no `verificar_saude` e a limpeza do que já não espera, na rotina diária.
 --
 -- Publique a função tocar-alerta antes. Volta: supabase/operacao/voltar-aviso-sem-confirmacao.sql.
 set local lock_timeout = '5s';
@@ -14,8 +14,9 @@ set local lock_timeout = '5s';
 -- ── 1. O que espera a confirmação ────────────────────────────────────────────
 -- O alvo é a vaga escondida, o texto escondido ou a retirada. A chave diz qual é a pendência: o alvo e as datas da decisão
 -- que a abriu. Volta vazio quando o alvo não espera nada: já confirmado, já apagado ou a mais de 7 dias de vencer, que a
--- confirmação não alcança. Na retirada entra também o que não voltou na reanálise.
-create function privado.pendencia_de_aviso(p_tipo text, p_alvo uuid)
+-- confirmação não alcança. Na retirada entra também o que não voltou na reanálise. Com p_sem_janela entra o que espera mas
+-- ainda está longe de vencer, que a limpeza conserva.
+create function privado.pendencia_de_aviso(p_tipo text, p_alvo uuid, p_sem_janela boolean default false)
 returns table (chave text, vence_em timestamptz)
 language sql stable security definer set search_path to '' as $$
   with item as (
@@ -37,7 +38,7 @@ language sql stable security definer set search_path to '' as $$
      where p_tipo = 'retirada' and e.id = p_alvo and e.decisao = 'retirar' and e.aviso_de_apagamento_em is null
        and (e.devolvido_em is null and e.apagado_em is null
               or e.devolvido_em is not null and (e.nao_voltou is not null or e.conteudo = 'nome' and e.original ? 'nome')))
-  select i.chave, i.vence_em from item i where i.vence_em <= privado.agora() + interval '7 days'
+  select i.chave, i.vence_em from item i where p_sem_janela or i.vence_em <= privado.agora() + interval '7 days'
 $$;
 
 -- O protocolo do conteúdo retirado é o da primeira denúncia; sem denúncia, o da própria retirada.
@@ -87,7 +88,7 @@ create table privado.aviso_pedido (
   desde     timestamptz not null
 );
 comment on table privado.aviso_pedido is
-  'Desde quando o alerta de apagamento é pedido, por item e decisão. Só identificadores e datas.';
+  'Desde quando o alerta de apagamento é pedido, por item e decisão. Só identificadores e datas. A linha sai pela rotina diária quando o caso deixa de estar pendente.';
 alter table privado.aviso_pedido enable row level security;
 
 create function privado.guardar_primeiro_pedido()
@@ -101,6 +102,36 @@ end $$;
 create trigger alerta_primeiro_pedido after insert or update of ultimo_em on privado.alerta_emitido
   for each row when (new.codigo ~ '^apagamento_em_7_dias_(turno_)?[0-9a-f]{32}$')
   execute function privado.guardar_primeiro_pedido();
+
+-- A linha sai quando o caso já não está pendente: confirmado, apagado, devolvido ou com decisão nova. O que só ficou longe de
+-- vencer continua pendente, e a conta dele fica.
+create function privado.limpar_avisos_pedidos(p_limite integer)
+returns integer language plpgsql security definer set search_path to '' as $$
+declare
+  v_n integer;
+begin
+  delete from privado.aviso_pedido k
+   where k.pendencia in (
+     select x.pendencia from privado.aviso_pedido x
+      where not exists (select 1 from privado.pendencia_de_aviso(split_part(x.pendencia, ':', 1),
+                                                                 split_part(x.pendencia, ':', 2)::uuid, true) p
+                         where p.chave = x.pendencia)
+      limit p_limite);
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+-- A rotina diária ganha o passo, depois do que apaga os registros escondidos. Trecho conferido.
+do $passo$
+declare
+  c_antes constant text := $a$['decisoes_escondidas_vencidas',     'privado.apagar_decisoes_vencidas(500)'],$a$;
+  v_def   text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+begin
+  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
+    raise exception 'aviso_sem_confirmacao: trecho esperado não encontrado uma vez na rotina diária';
+  end if;
+  execute replace(v_def, c_antes, c_antes || E'\n    [''avisos_pedidos_encerrados'',        ''privado.limpar_avisos_pedidos(500)''],');
+end $passo$;
 
 -- O que já foi pedido e ainda espera.
 create function privado.avisos_sem_confirmacao()
@@ -209,8 +240,8 @@ begin
     || replace(v_def, c_um, '''confirmar_aviso_a_mao''::text, ' || c_um);
 end $acao$;
 
--- Só protocolo, datas e o que segura: nem o texto, nem de quem é.
-create function privado.operacao_listar_avisos_sem_confirmacao(p_operador uuid)
+-- Só protocolo, datas e o que segura: nem o texto, nem de quem é. Com o protocolo, só o caso dele é lido.
+create function privado.operacao_listar_avisos_sem_confirmacao(p_operador uuid, p_protocolo uuid default null)
 returns table (protocolo uuid, pedido_desde timestamptz, vence_em timestamptz, confirmar_a_partir_de timestamptz, segura_hoje text)
 language plpgsql security definer set search_path to '' as $$
 begin
@@ -219,7 +250,11 @@ begin
     select x.protocolo, x.desde, x.vence, x.recente + interval '7 days', privado.o_que_segura_o_aviso(x.protocolo)
       from (select p.protocolo, min(k.desde) as desde, min(p.vence_em) as vence,
                    max(coalesce(k.desde, privado.agora())) as recente
-              from privado.pendencias_de_aviso() p left join privado.aviso_pedido k on k.pendencia = p.chave
+              from (select t.protocolo, t.chave, t.vence_em from privado.pendencias_de_aviso() t where p_protocolo is null
+                    union all
+                    select p_protocolo, u.chave, u.vence_em from privado.pendencias_do_protocolo(p_protocolo) u
+                     where p_protocolo is not null) p
+              left join privado.aviso_pedido k on k.pendencia = p.chave
              group by p.protocolo) x
      where x.desde <= privado.agora() - interval '24 hours' and privado.sem_relacao_com_o_aviso(p_operador, x.protocolo)
      order by x.vence nulls last, x.protocolo;
@@ -304,6 +339,17 @@ comment on table privado.toque_de_aviso is
 insert into privado.toque_de_aviso (unico) values (true);
 alter table privado.toque_de_aviso enable row level security;
 
+-- Enquanto o mesmo motivo durar, um registro por dia: cada falha registrada vira um e-mail à equipe.
+create function privado.registrar_aviso_que_nao_saiu(p_codigo text)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  if not exists (select 1 from privado.falha_execucao f
+                  where f.origem = 'aviso_sem_confirmacao' and f.codigo = p_codigo
+                    and f.criada_em > privado.agora() - interval '23 hours 55 minutes') then
+    perform privado.registrar_falha_execucao('aviso_sem_confirmacao', p_codigo);
+  end if;
+end $$;
+
 create function privado.tocar_avisos_sem_confirmacao()
 returns integer language plpgsql security definer set search_path to '' set lock_timeout to '2s' as $$
 declare
@@ -335,8 +381,7 @@ begin
     elsif v_veio then
       -- Este é o caminho reserva: o que não sai fica registrado. "bloqueado" é a função sem chave ou configuração. Sem
       -- resposta nenhuma não se sabe se saiu, e só se tenta de novo.
-      perform privado.registrar_falha_execucao('aviso_sem_confirmacao',
-                                               case when v_res = 'bloqueado' then 'bloqueado' else 'nao_saiu' end);
+      perform privado.registrar_aviso_que_nao_saiu(case when v_res = 'bloqueado' then 'bloqueado' else 'nao_saiu' end);
     end if;
     update privado.toque_de_aviso t set pedido = null, enviado_em = v_est.enviado_em where t.unico;
   end if;
@@ -375,7 +420,7 @@ begin
                   when v_segredo is null then 'sem_chave' end;
   if v_falta is not null then
     update privado.toque_de_aviso t set tentado_em = v_agora where t.unico;
-    perform privado.registrar_falha_execucao('aviso_sem_confirmacao', v_falta);
+    perform privado.registrar_aviso_que_nao_saiu(v_falta);
     return 0;
   end if;
 
@@ -391,13 +436,14 @@ begin
 end $$;
 
 revoke all on privado.aviso_pedido, privado.toque_de_aviso from public, anon, authenticated, service_role;
-revoke all on function privado.pendencia_de_aviso(text, uuid), privado.protocolo_da_retirada(uuid),
+revoke all on function privado.pendencia_de_aviso(text, uuid, boolean), privado.protocolo_da_retirada(uuid),
+  privado.limpar_avisos_pedidos(integer), privado.registrar_aviso_que_nao_saiu(text),
   privado.pendencias_do_protocolo(uuid), privado.pendencias_de_aviso(), privado.guardar_primeiro_pedido(),
   privado.avisos_sem_confirmacao(), privado.exigir_sem_relacao_com_o_aviso(uuid, uuid),
   privado.sem_relacao_com_o_aviso(uuid, uuid), privado.o_que_segura_o_aviso(uuid),
-  privado.operacao_listar_avisos_sem_confirmacao(uuid), privado.operacao_confirmar_aviso_a_mao(text, text, uuid),
+  privado.operacao_listar_avisos_sem_confirmacao(uuid, uuid), privado.operacao_confirmar_aviso_a_mao(text, text, uuid),
   privado.tocar_avisos_sem_confirmacao() from public, anon, authenticated;
-grant execute on function privado.operacao_listar_avisos_sem_confirmacao(uuid),
+grant execute on function privado.operacao_listar_avisos_sem_confirmacao(uuid, uuid),
   privado.operacao_confirmar_aviso_a_mao(text, text, uuid) to service_role;
 
 -- No vigia, antes do toque, que continua o último passo.

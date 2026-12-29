@@ -10,7 +10,7 @@ set local frila.toque_function_url = 'http://funcao.invalid/tocar-alerta';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 delete from vault.secrets where name in ('toque_function_url', 'edge_function_url', 'agendador_secret');
-select plan(64);
+select plan(74);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10670000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -212,6 +212,9 @@ delete from privado.contestacao_da_vaga_escondida where vaga_id = pg_temp.id(32)
 select privado.operacao_marcar_ordem('vaga', pg_temp.id(33), 'oficio sintetico 1067', null, pg_temp.id(3), array['vaga']) \g /dev/null
 select is((select l.segura_hoje from privado.operacao_listar_avisos_sem_confirmacao(pg_temp.id(5)) l
             where l.protocolo = pg_temp.protocolo(33)), 'ordem de autoridade', 'E4d: a ordem aparece na lista');
+select is((select count(*)::int from privado.operacao_listar_avisos_sem_confirmacao(pg_temp.id(3), pg_temp.protocolo(33))) || ' '
+          || (select count(*)::int from privado.operacao_listar_avisos_sem_confirmacao(pg_temp.id(4), pg_temp.protocolo(33))), '1 0',
+  'E4e: a prévia traz só o caso pedido, e a regra de relação vale nela');
 
 select is(pg_temp.confirma(32, 3), 'feito', 'E5: quem não tem relação confirma');
 select is(pg_temp.confirma(32, 3), 'ja_confirmado', 'E5b: quem chega depois é avisado');
@@ -270,26 +273,51 @@ select pg_temp.agora('2027-08-17 11:00:00');
 update privado.toque_de_aviso set tentado_em = null, enviado_em = null, pedido = null;
 update privado.toque set canal = null where unico;
 select is(pg_temp.toca('2027-08-17 12:00:00') || ' ' || pg_temp.falha(), '0 sem_canal', 'I1: sem canal');
+create temp table falhas_antes as select pg_temp.falhas() as n;
+select is(pg_temp.toca('2027-08-17 13:00:00') || ' ' || (pg_temp.falhas() - (select n from falhas_antes)), '0 0',
+  'I1b: o mesmo motivo, uma hora depois, não se registra de novo');
 update privado.toque set canal = 'C0000000001' where unico;
 delete from privado.toque_destino;
-select is(pg_temp.toca('2027-08-17 13:00:00') || ' ' || pg_temp.falha(), '0 sem_destinatario', 'I2: sem destinatário');
+select is(pg_temp.toca('2027-08-17 14:00:00') || ' ' || pg_temp.falha(), '0 sem_destinatario', 'I2: sem destinatário');
 insert into privado.toque_destino (membro) values ('U0000000001');
 set local frila.toque_function_url = '';
-select is(pg_temp.toca('2027-08-17 14:00:00') || ' ' || pg_temp.falha(), '0 sem_endereco', 'I3: sem endereço da função');
+select is(pg_temp.toca('2027-08-17 15:00:00') || ' ' || pg_temp.falha(), '0 sem_endereco', 'I3: sem endereço da função');
 set local frila.toque_function_url = 'http://funcao.invalid/tocar-alerta';
 set local frila.agendador_secret = '';
-select is(pg_temp.toca('2027-08-17 15:00:00') || ' ' || pg_temp.falha(), '0 sem_chave', 'I4: sem chave');
+select is(pg_temp.toca('2027-08-17 16:00:00') || ' ' || pg_temp.falha(), '0 sem_chave', 'I4: sem chave');
 set local frila.agendador_secret = 'segredo-de-teste-1067';
-select is(pg_temp.toca('2027-08-17 16:00:00'), 1, 'I5: com tudo no lugar, pede o envio');
+select is(pg_temp.toca('2027-08-17 17:00:00'), 1, 'I5: com tudo no lugar, pede o envio');
 select pg_temp.responde('bloqueado');
-select pg_temp.toca('2027-08-17 16:10:00');
+select pg_temp.toca('2027-08-17 17:10:00');
 select is(pg_temp.falha(), 'bloqueado', 'I6: a função sem chave ou configuração também fica registrada');
+update privado.toque set canal = null where unico;
+update falhas_antes set n = pg_temp.falhas();
+select is(pg_temp.toca('2027-08-18 13:00:00') || ' ' || (pg_temp.falhas() - (select n from falhas_antes)), '0 1',
+  'I7: no dia seguinte, o mesmo motivo volta a ser registrado');
+
+-- ── O que já não espera sai ──────────────────────────────────────────────────
+create function pg_temp.linhas(alvo uuid) returns int language sql as
+  $$ select count(*)::int from privado.aviso_pedido k where split_part(k.pendencia, ':', 2) = alvo::text $$;
+-- Um texto que espera e ficou longe de vencer, com o pedido já gravado.
+insert into privado.aviso_pedido (pendencia, desde)
+select p.chave, privado.agora() from privado.pendencia_de_aviso('texto', pg_temp.id(34), true) p;
+update privado.conteudo_escondido set devolvido_em = privado.agora() where id = pg_temp.id(742);
+update privado.conteudo_escondido set apagado_em = privado.agora() where id = pg_temp.id(734);
+select is(pg_temp.linhas(pg_temp.id(737)), 2, 'K1: antes da limpeza, a decisão antiga ainda tem a linha dela');
+select privado.limpar_avisos_pedidos(500);
+select is(pg_temp.linhas(pg_temp.id(737)) || ' ' || pg_temp.desde(737), '1 08-06', 'K2: da decisão antiga a linha sai, e a nova fica');
+select is(pg_temp.linhas(pg_temp.id(741)) + pg_temp.linhas(pg_temp.id(32)) + pg_temp.linhas(pg_temp.id(31)), 0, 'K3: o confirmado sai');
+select is(pg_temp.linhas(pg_temp.id(742)) + pg_temp.linhas(pg_temp.id(734)), 0, 'K4: o devolvido e o apagado saem');
+select is(pg_temp.linhas(pg_temp.id(735)), 1, 'K5: o que ainda espera fica');
+select is(pg_temp.linhas(pg_temp.id(34)), 1, 'K6: o que espera e está longe de vencer também fica');
+select ok(pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure) like '%privado.limpar_avisos_pedidos(500)%',
+  'K7: a limpeza é um passo da rotina diária');
 
 -- ── Quem chama ───────────────────────────────────────────────────────────────
 select is((select count(*)::int from unnest(array['privado.avisos_sem_confirmacao()', 'privado.tocar_avisos_sem_confirmacao()',
-                                                  'privado.operacao_listar_avisos_sem_confirmacao(uuid)',
+                                                  'privado.operacao_listar_avisos_sem_confirmacao(uuid,uuid)',
                                                   'privado.operacao_confirmar_aviso_a_mao(text,text,uuid)', 'privado.pendencias_de_aviso()',
-                                                  'privado.o_que_segura_o_aviso(uuid)']) f,
+                                                  'privado.o_que_segura_o_aviso(uuid)', 'privado.limpar_avisos_pedidos(integer)']) f,
                                       unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute')), 0,
   'J1: o app não chama nenhuma delas');
 -- A lista de ações do registro só ganha a nova: as que já existiam continuam valendo.

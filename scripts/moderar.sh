@@ -1364,9 +1364,11 @@ SQL
     protocolo="${2:?protocolo}" operador="${3:?operador}" motivo="${*:4}"
     [ -n "$motivo" ] || { echo "Diga o motivo." >&2; exit 2; }
     # O caso aparece antes do CONFIRMO, e só pelo protocolo inteiro.
+    inteiro='^([0-9a-fA-F]{32}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$'
+    [[ "$protocolo" =~ $inteiro ]] ||
+      { echo "Use o protocolo inteiro, de avisos-sem-confirmacao: o começo não serve. Nada foi feito." >&2; exit 1; }
     caso=$(rodar -v protocolo="$protocolo" -v operador="$operador" <<'SQL'
-with c as (select * from privado.operacao_listar_avisos_sem_confirmacao(:'operador'::uuid)
-            where replace(protocolo::text, '-', '') = replace(lower(:'protocolo'), '-', ''))
+with c as (select * from privado.operacao_listar_avisos_sem_confirmacao(:'operador'::uuid, :'protocolo'::uuid))
 select '=> Protocolo ' || protocolo || ' · vence em ' || to_char(vence_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
        || ' · segura hoje: ' || segura_hoje from c
 union all
@@ -1374,7 +1376,7 @@ select '=> fora da lista' where not exists (select 1 from c);
 SQL
 ) || exit 1
     if [ "$caso" = 'fora da lista' ]; then
-      echo "Este protocolo não está na lista: use o protocolo inteiro, de avisos-sem-confirmacao. Pode já estar confirmado. Nada foi feito." >&2
+      echo "Este protocolo não está na lista de avisos-sem-confirmacao. Pode já estar confirmado. Nada foi feito." >&2
       exit 1
     fi
     printf '%s\n\nConfirmar é atestar que o aviso chegou à equipe, e não autorizar o apagamento: o que segura o caso continua\nsegurando. Passados o prazo e os dias de espera, o que não estiver segurado se apaga, sem volta.\nNada mudou ainda. Para confirmar, digite CONFIRMO: ' "$caso"

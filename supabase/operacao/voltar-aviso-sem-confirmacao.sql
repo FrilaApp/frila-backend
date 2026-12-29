@@ -20,12 +20,23 @@ begin
       || replace(v_def, '''confirmar_aviso_a_mao''::text, ', '');
   end if;
 end $volta$;
+do $passo$
+declare
+  c_passo constant text := E'\n    [''avisos_pedidos_encerrados'',        ''privado.limpar_avisos_pedidos(500)''],';
+  v_def   text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+begin
+  if length(v_def) - length(replace(v_def, c_passo, '')) <> length(c_passo) then
+    raise exception 'voltar aviso_sem_confirmacao: o passo não está na rotina diária';
+  end if;
+  execute replace(v_def, c_passo, '');
+end $passo$;
 drop function privado.tocar_avisos_sem_confirmacao(), privado.operacao_confirmar_aviso_a_mao(text, text, uuid),
-  privado.operacao_listar_avisos_sem_confirmacao(uuid), privado.o_que_segura_o_aviso(uuid),
+  privado.operacao_listar_avisos_sem_confirmacao(uuid, uuid), privado.o_que_segura_o_aviso(uuid),
   privado.sem_relacao_com_o_aviso(uuid, uuid), privado.exigir_sem_relacao_com_o_aviso(uuid, uuid),
   privado.avisos_sem_confirmacao();
 drop trigger alerta_primeiro_pedido on privado.alerta_emitido;
 drop function privado.guardar_primeiro_pedido(), privado.pendencias_de_aviso(), privado.pendencias_do_protocolo(uuid),
-  privado.protocolo_da_retirada(uuid), privado.pendencia_de_aviso(text, uuid);
+  privado.protocolo_da_retirada(uuid), privado.limpar_avisos_pedidos(integer), privado.pendencia_de_aviso(text, uuid, boolean),
+  privado.registrar_aviso_que_nao_saiu(text);
 drop table privado.toque_de_aviso, privado.aviso_pedido;
 commit;

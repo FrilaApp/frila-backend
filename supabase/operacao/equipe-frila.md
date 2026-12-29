@@ -877,7 +877,7 @@ Sobre o aviso no Slack:
 
 - Sai um e, enquanto durar, um lembrete por dia. Um caso novo entra no lembrete seguinte, que mostra os 15 que vencem primeiro.
 - Se o Slack recebeu e a resposta se perdeu no caminho, não há como saber: o aviso pode chegar de novo cerca de uma hora depois.
-- O que não sai (sem canal, sem destinatário, sem chave ou recusado) fica em `falha_execucao`, com a origem `aviso_sem_confirmacao`.
+- O que não sai (sem canal, sem destinatário, sem chave ou recusado) fica em `falha_execucao`, com a origem `aviso_sem_confirmacao`, uma vez por dia enquanto o motivo durar.
 
 ---
 
