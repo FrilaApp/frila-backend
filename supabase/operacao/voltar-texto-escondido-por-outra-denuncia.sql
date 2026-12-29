@@ -30,18 +30,6 @@ begin
       'texto_de_perfil', v_o.alvo$a$,
      $b$'texto_de_perfil', v_o.alvo$b$),
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
-     $a$perform 1 from privado.ordem_de_autoridade m where m.id = p_caso for share;
-  if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)
-     or privado.relacao_com_a_copia(p_caso, p_operador) then$a$,
-     $b$if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then$b$),
-    ('privado.operacao_ler_guarda(uuid,text,uuid)',
-     $a$v_linhas integer;
-  v_pecas jsonb;
-  v_impedido boolean;
-begin$a$,
-     $b$v_linhas integer;
-begin$b$),
-    ('privado.operacao_ler_guarda(uuid,text,uuid)',
      $a$-- O impedimento e as peças, na mesma consulta: o que se conta, se anota e se entrega é o que foi conferido.
   select privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador)
            or privado.equipe_impedida(p_caso, p_operador) or privado.relacao_com_a_copia(p_caso, p_operador),
@@ -60,6 +48,18 @@ begin$b$),
   insert into privado.guarda_da_apuracao_leitura (operador_id, caso_id, motivo, linhas) values (p_operador, p_caso, btrim(p_motivo), v_linhas);
   return query select g.origem, g.origem_id, g.dados, g.guardado_em from privado.guarda_da_apuracao g
                 where p_caso = any (g.casos || g.ordens) order by g.guardado_em, g.id;$b$),
+    ('privado.operacao_ler_guarda(uuid,text,uuid)',
+     $a$v_linhas integer;
+  v_pecas jsonb;
+  v_impedido boolean;
+begin$a$,
+     $b$v_linhas integer;
+begin$b$),
+    ('privado.operacao_ler_guarda(uuid,text,uuid)',
+     $a$perform 1 from privado.ordem_de_autoridade m where m.id = p_caso for share;
+  if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)
+     or privado.relacao_com_a_copia(p_caso, p_operador) then$a$,
+     $b$if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then$b$),
     ('privado.denuncia_da_versao(uuid,uuid)',
      'and privado.texto_da_peca(e.nao_voltou) is null and privado.texto_da_peca(e.copia_sob_ordem -> ''original'') is null',
      'and privado.texto_da_peca(e.nao_voltou) is null'),
