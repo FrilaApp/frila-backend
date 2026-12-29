@@ -1,5 +1,5 @@
 -- Volta da 20261225404000. Recusa enquanto houver vaga com texto ou endereço já apagado (sem a migração, ela poderia ser
--- reexibida) ou contestação aberta (a marca se perderia).
+-- reexibida) ou contestação aberta.
 begin;
 set local lock_timeout = '5s';
 -- As duas antes de conferir, na ordem de quem marca: a marca que está entrando termina e é vista.
