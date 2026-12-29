@@ -1,4 +1,5 @@
 -- Quem publicou contestou a retirada com razão: o conteúdo volta, os dois lados são avisados e a equipe vê o prazo.
+-- Vem depois de 20261225405000: a contestação do texto escondido à mão entra no mesmo prazo.
 --
 -- 1. Um comando devolve o conteúdo, solta o bloqueio de reenvio, guarda a decisão desfeita e fecha a contestação.
 -- 2. Com ordem de autoridade sobre o registro, o original é copiado antes e fica enquanto a ordem valer.
@@ -12,6 +13,7 @@ alter table privado.conteudo_escondido add column copia_sob_ordem jsonb;
 alter table privado.aviso_da_reanalise_desfeita add column devolvido boolean not null default false;
 alter table privado.contestacao_da_retirada add column chegou_em timestamptz;
 alter table privado.contestacao_da_vaga_escondida add column chegou_em timestamptz;
+alter table privado.contestacao_do_texto_escondido add column chegou_em timestamptz;
 
 alter table privado.equipe_registro drop constraint equipe_registro_acao;
 alter table privado.equipe_registro add constraint equipe_registro_acao
@@ -138,6 +140,9 @@ begin
   if privado.vaga_escondida_do_protocolo(p_ocorrencia) is not null then
     perform public.erro(409, 'sem_retirada_para_devolver', 'use reexibir');
   end if;
+  if privado.texto_escondido_do_protocolo(p_ocorrencia) is not null then
+    perform public.erro(409, 'sem_retirada_para_devolver', 'use reexibir-texto');
+  end if;
   select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id
    where d.ocorrencia_id = p_ocorrencia;
   if not found then
@@ -169,7 +174,11 @@ begin
   end if;
   if privado.conteudo_separado(v_e.id) or v_e.classificacao = 'crianca'
      or exists (select 1 from privado.denuncia_detalhe d join privado.guarda_menor g on g.ocorrencia_id = d.ocorrencia_id
-                 where d.escondido_id = v_e.id and g.marca in ('indicio', 'sem_indicio')) then
+                 where d.escondido_id = v_e.id and g.marca in ('indicio', 'sem_indicio'))
+     -- A decisão sobre a própria foto também classifica.
+     or v_e.conteudo = 'foto_perfil' and exists (
+          select 1 from privado.decisao_da_foto f
+           where f.classificacao = 'crianca' and (f.midia_id = v_e.referencia or f.retirada_id = v_e.id or f.escondido_id = v_e.id)) then
     perform public.erro(409, 'caso_separado');
   end if;
   if privado.conteudo_validado(v_e.id) or privado.original_validado(v_e.id) then
@@ -323,6 +332,10 @@ language sql stable security definer set search_path to '' as $$
   select c.protocolo, null, c.vaga_id, 'vaga', coalesce(c.chegou_em, c.ate - interval '30 days')
     from privado.contestacao_da_vaga_escondida c
    where c.respondida_em is null
+  union all
+  select c.protocolo, null, c.vaga_id, 'texto_vaga', coalesce(c.chegou_em, c.ate - interval '30 days')
+    from privado.contestacao_do_texto_escondido c
+   where c.respondida_em is null
 $$;
 
 -- As abertas, com o prazo, sem as de caso com que o operador tem relação.
@@ -350,6 +363,8 @@ declare
   v_chegou timestamptz := operacao_registrar_chegada_da_contestacao.chegou_em;
   v_vaga   uuid;
   v_e      uuid;
+  v_total  integer;
+  v_linhas integer;
 begin
   perform privado.exigir_equipe_sem_relacao(operacao_registrar_chegada_da_contestacao.operador_id, v_id);
   select x.escondido_id, x.vaga_id into v_e, v_vaga from privado.contestacoes_abertas() x where x.protocolo = v_id limit 1;
@@ -364,12 +379,16 @@ begin
   end if;
   update privado.contestacao_da_retirada c set chegou_em = v_chegou
    where c.escondido_id = v_e and c.respondida_em is null and v_chegou <= c.marcada_em;
-  if not found then
-    update privado.contestacao_da_vaga_escondida c set chegou_em = v_chegou
-     where c.vaga_id = v_vaga and c.protocolo = v_id and c.respondida_em is null and v_chegou <= c.ate - interval '30 days';
-    if not found then
-      perform public.erro(422, 'campo_invalido', 'chegou_em');
-    end if;
+  get diagnostics v_total = row_count;
+  update privado.contestacao_da_vaga_escondida c set chegou_em = v_chegou
+   where c.vaga_id = v_vaga and c.protocolo = v_id and c.respondida_em is null and v_chegou <= c.ate - interval '30 days';
+  get diagnostics v_linhas = row_count;
+  v_total := v_total + v_linhas;
+  update privado.contestacao_do_texto_escondido c set chegou_em = v_chegou
+   where c.vaga_id = v_vaga and c.protocolo = v_id and c.respondida_em is null and v_chegou <= c.ate - interval '30 days';
+  get diagnostics v_linhas = row_count;
+  if v_total + v_linhas = 0 then
+    perform public.erro(422, 'campo_invalido', 'chegou_em');
   end if;
   return jsonb_build_object('ocorrencia_id', v_id, 'chegou_em', v_chegou, 'vence_em', privado.prazo_da_contestacao(v_id, v_chegou));
 end $$;
@@ -380,8 +399,24 @@ create function privado.relacao_com_a_vaga(p_vaga uuid, p_usuario uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select exists (select 1 from public.vaga v join public.membro_estabelecimento m on m.estabelecimento_id = v.estabelecimento_id
                   where v.id = p_vaga and m.usuario_id = p_usuario)
-      or exists (select 1 from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id and o.tipo = 'denuncia'
-                  where d.vaga_id = p_vaga and privado.equipe_impedida(o.id, p_usuario))
+      or exists (select 1 from public.ocorrencia o
+                  where o.tipo = 'denuncia' and exists (select 1 from privado.vagas_da_denuncia(o.id) x (id) where x.id = p_vaga)
+                    and privado.equipe_impedida(o.id, p_usuario))
+$$;
+
+-- A cópia vale enquanto alguma ordem pede o registro ou uma das vagas que a cópia guarda.
+create function privado.ordem_sobre_a_copia(p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select privado.ordem_sobre_o_registro(e.id)
+      or e.conteudo = 'texto_vaga' and exists (
+           select 1
+             from unnest(privado.vagas_derivadas(
+                    privado.vagas_listadas(e.copia_sob_ordem -> 'original')
+                    || array(select (x ->> 'vaga_id')::uuid
+                               from jsonb_array_elements(coalesce(e.copia_sob_ordem -> 'vagas', '[]')
+                                                         || coalesce(e.copia_sob_ordem -> 'enderecos', '[]')) x))) v (id)
+            where cardinality(privado.ordens_que_prendem('vaga', v.id)) > 0)
+    from privado.conteudo_escondido e where e.id = p_escondido
 $$;
 
 do $ajustes$
@@ -400,8 +435,16 @@ begin
      'privado.tem_relacao_com_a_denuncia(c.id, v_op)',
      'privado.equipe_impedida(c.id, v_op)'),
     ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)',
-     'and privado.tem_relacao_com_a_denuncia(p_oc, p_op) then',
-     'and privado.equipe_impedida(p_oc, p_op) then'),
+     'privado.tem_relacao_com_a_denuncia(c.id, p_op)',
+     'privado.equipe_impedida(c.id, p_op)'),
+    ('privado.marcar_contestacao_do_texto(uuid,text,text,uuid)',
+     'privado.tem_relacao_com_a_denuncia(c.id, p_op)',
+     'privado.equipe_impedida(c.id, p_op)'),
+    ('privado.marcar_contestacao_do_texto(uuid,text,text,uuid)',
+     'do update set ate = excluded.ate, respondida_em = null;',
+     $b$do update set ate = excluded.ate, respondida_em = null,
+      chegou_em = case when contestacao_do_texto_escondido.respondida_em is null
+                       then coalesce(contestacao_do_texto_escondido.chegou_em, contestacao_do_texto_escondido.ate - interval '30 days') end;$b$),
     -- Remarcar a contestação aberta não muda a chegada dela; a nova começa do zero.
     ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)',
      'do update set ate = excluded.ate, respondida_em = null;',
@@ -413,7 +456,7 @@ begin
      'respondida_em = null, respondida_por = null, chegou_em = case when c.respondida_em is null then coalesce(c.chegou_em, c.marcada_em) end,'),
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
      'if privado.tem_relacao_com_o_caso(p_caso, p_operador) then',
-     'if privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then'),
+     'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then'),
     ('privado.operacao_marcar_ordem_judicial(uuid,uuid)',
      '-- Fica quem marcou primeiro: repetir não troca.',
      E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(404, \'nao_encontrado\', \'ordem_id\');\n  end if;\n  -- Fica quem marcou primeiro: repetir não troca.'),
@@ -430,7 +473,7 @@ begin
      E'where c.nao_voltou is not null)\n     or exists (select 1 from privado.conteudo_escondido c where c.copia_sob_ordem is not null)'),
     ('privado.limpar_guarda_da_apuracao()',
      'delete from privado.guarda_da_apuracao g',
-     E'update privado.conteudo_escondido c set copia_sob_ordem = null\n   where c.copia_sob_ordem is not null and not privado.ordem_sobre_o_registro(c.id);\n  delete from privado.guarda_da_apuracao g')
+     E'update privado.conteudo_escondido c set copia_sob_ordem = null\n   where c.copia_sob_ordem is not null and not privado.ordem_sobre_a_copia(c.id);\n  delete from privado.guarda_da_apuracao g')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
@@ -443,5 +486,5 @@ end $ajustes$;
 revoke all on function privado.avisar_devolucao(uuid, uuid, timestamptz, boolean, boolean), privado.devolver_retirado(uuid, text, uuid, text),
   privado.operacao_devolver_conteudo(uuid, text, uuid, text, text), privado.prazo_da_contestacao(uuid, timestamptz), privado.contestacoes_abertas(),
   privado.operacao_listar_contestacoes(uuid), privado.operacao_registrar_chegada_da_contestacao(uuid, timestamptz, uuid),
-  privado.relacao_com_a_vaga(uuid, uuid)
+  privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid)
   from public, anon, authenticated;

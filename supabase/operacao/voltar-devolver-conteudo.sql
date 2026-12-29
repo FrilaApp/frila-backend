@@ -1,5 +1,6 @@
 -- Volta de 20261225414000_devolver_conteudo_contestado.sql. Rodar numa transação: psql -X -1 -v ON_ERROR_STOP=1 -f.
 -- Recusa enquanto houver cópia guardada por ordem ou aviso de devolução por enviar. O que já voltou ao ar continua no ar.
+-- Rode antes das voltas de 20261225415000 e 20261225405000.
 -- Depois, apague a linha da migração em supabase_migrations.schema_migrations.
 
 set local lock_timeout = '5s';
@@ -28,7 +29,14 @@ begin
     ('privado.operacao_marcar_endereco_da_vaga(uuid,text,uuid,boolean)',
      'privado.equipe_impedida(c.id, v_op)', 'privado.tem_relacao_com_a_denuncia(c.id, v_op)'),
     ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)',
-     'and privado.equipe_impedida(p_oc, p_op) then', 'and privado.tem_relacao_com_a_denuncia(p_oc, p_op) then'),
+     'privado.equipe_impedida(c.id, p_op)', 'privado.tem_relacao_com_a_denuncia(c.id, p_op)'),
+    ('privado.marcar_contestacao_do_texto(uuid,text,text,uuid)',
+     'privado.equipe_impedida(c.id, p_op)', 'privado.tem_relacao_com_a_denuncia(c.id, p_op)'),
+    ('privado.marcar_contestacao_do_texto(uuid,text,text,uuid)',
+     $b$do update set ate = excluded.ate, respondida_em = null,
+      chegou_em = case when contestacao_do_texto_escondido.respondida_em is null
+                       then coalesce(contestacao_do_texto_escondido.chegou_em, contestacao_do_texto_escondido.ate - interval '30 days') end;$b$,
+     'do update set ate = excluded.ate, respondida_em = null;'),
     ('privado.marcar_contestacao_da_vaga(uuid,text,text,uuid)',
      $b$do update set ate = excluded.ate, respondida_em = null,
       chegou_em = case when contestacao_da_vaga_escondida.respondida_em is null
@@ -37,8 +45,7 @@ begin
     ('privado.operacao_marcar_contestacao(uuid,text,text,uuid)',
      ' chegou_em = case when c.respondida_em is null then coalesce(c.chegou_em, c.marcada_em) end,', ''),
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
-     'if privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then',
-     'if privado.tem_relacao_com_o_caso(p_caso, p_operador) then'),
+     ' or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)', ''),
     ('privado.operacao_marcar_ordem_judicial(uuid,uuid)',
      E'if privado.relacao_com_a_ordem(p_ordem, p_operador) then\n    perform public.erro(404, \'nao_encontrado\', \'ordem_id\');\n  end if;\n  ', ''),
     ('privado.operacao_ler_original(uuid,text,uuid)',
@@ -49,7 +56,7 @@ begin
     ('privado.travar_ordens_para_apagar()',
      E'\n     or exists (select 1 from privado.conteudo_escondido c where c.copia_sob_ordem is not null)', ''),
     ('privado.limpar_guarda_da_apuracao()',
-     E'update privado.conteudo_escondido c set copia_sob_ordem = null\n   where c.copia_sob_ordem is not null and not privado.ordem_sobre_o_registro(c.id);\n  ', '')
+     E'update privado.conteudo_escondido c set copia_sob_ordem = null\n   where c.copia_sob_ordem is not null and not privado.ordem_sobre_a_copia(c.id);\n  ', '')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
@@ -102,10 +109,11 @@ end $$;
 drop function privado.operacao_devolver_conteudo(uuid, text, uuid, text, text), privado.devolver_retirado(uuid, text, uuid, text),
   privado.avisar_devolucao(uuid, uuid, timestamptz, boolean, boolean), privado.operacao_listar_contestacoes(uuid),
   privado.operacao_registrar_chegada_da_contestacao(uuid, timestamptz, uuid), privado.contestacoes_abertas(),
-  privado.prazo_da_contestacao(uuid, timestamptz), privado.relacao_com_a_vaga(uuid, uuid);
+  privado.prazo_da_contestacao(uuid, timestamptz), privado.relacao_com_a_vaga(uuid, uuid), privado.ordem_sobre_a_copia(uuid);
 
 alter table privado.conteudo_escondido drop column copia_sob_ordem;
 alter table privado.aviso_da_reanalise_desfeita drop column devolvido;
 alter table privado.contestacao_da_retirada drop column chegou_em;
 alter table privado.contestacao_da_vaga_escondida drop column chegou_em;
+alter table privado.contestacao_do_texto_escondido drop column chegou_em;
 -- A lista de ações da equipe fica com a nova: o registro do que já foi devolvido não se apaga.

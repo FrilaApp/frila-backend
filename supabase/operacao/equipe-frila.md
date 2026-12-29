@@ -167,12 +167,12 @@ Se o comando recusar:
 ./scripts/moderar.sh <banco> contestacao-chegada <protocolo> <operador> <AAAA-MM-DD HH:MM>
 ```
 
-- **Prazo:** 24 horas em imagem íntima e violência contra a mulher; até o fim do 5º dia útil no resto, contados da chegada. Chegou antes de ser marcada, registre com `contestacao-chegada`. `contestacoes` mostra as abertas e o prazo de cada uma.
+- **Prazo:** 24 horas em imagem íntima e violência contra a mulher; até o fim do 5º dia útil no resto, contados da chegada. Chegou antes de ser marcada, registre com `contestacao-chegada`. `contestacoes` mostra as abertas e o prazo de cada uma, também as de vaga ou texto escondidos à mão.
 - **A prévia mostra** o que volta (`tudo`, `parte` ou `nada`) e os dois e-mails, sem endereço. Só depois do `CONFIRMO` o conteúdo volta, o bloqueio de reenvio se solta, a decisão anterior fica registrada e os e-mails saem. O e-mail só diz que o conteúdo voltou quando voltou inteiro.
 - **O motivo** vai igual aos dois e não cita denúncia, contestação nem pessoa.
 - **Turno cancelado não volta sozinho:** o e-mail a quem publicou diz isso.
 - **O original já não existe:** nada volta. O comando dispensa a contestação marcada e pede uma justificativa.
-- **Recusa:** caso separado ou apuração de menor (`caso_separado`), conteúdo validado, denúncia aberta sobre o mesmo conteúdo (`outras_denuncias_abertas`), outra retirada em vigor dele (`outra_retirada_em_vigor`), retirada que veio de reanálise (`use reanalise-desfeita`), vaga escondida inteira (`use reexibir`) e quem tem relação com o caso.
+- **Recusa:** caso separado ou apuração de menor (`caso_separado`), conteúdo validado, denúncia aberta sobre o mesmo conteúdo (`outras_denuncias_abertas`), outra retirada em vigor dele (`outra_retirada_em_vigor`), retirada que veio de reanálise (`use reanalise-desfeita`), vaga escondida inteira (`use reexibir`), texto escondido à mão (`use reexibir-texto`) e quem tem relação com o caso.
 - **Com ordem de autoridade**, o comando guarda uma cópia antes de devolver; `original` a mostra, e ela sai quando nenhuma ordem a pede.
 - **Conta suspensa por essa retirada:** reveja no mesmo atendimento.
 - **Só use depois** de a `enviar-email` desta versão estar publicada.

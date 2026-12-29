@@ -6,7 +6,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1064';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(50);
+select plan(65);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10640000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -46,6 +46,14 @@ select pg_temp.id(v), pg_temp.id(51), (select id from public.funcao where nome =
        'Rua Sintética 1064, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false,
        'Recebe Sintético', 'Texto sintético da vaga ' || v, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
   from unnest(array[31, 32, 33]) v;
+-- 35 e 36 têm o mesmo texto; a 37 é a do texto que a equipe esconde à mão.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+select pg_temp.id(v), pg_temp.id(51), (select id from public.funcao where nome = 'garçom'), '2027-01-22 21:00+00', '2027-01-23 02:00+00',
+       'Rua Sintética 1064, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 2, true, false, false,
+       'Recebe Sintético', case when v = 37 then 'Texto sintético da vaga 37' else 'Texto sintético repetido 1064' end,
+       'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(1), '2027-01-10 12:00+00'
+  from unnest(array[35, 36, 37]) v;
 insert into public.posicao (id, vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
 values (pg_temp.id(331), pg_temp.id(31), '2027-01-22 21:00+00', '2027-01-23 02:00+00', 'confirmada', pg_temp.id(127), '2027-01-10 13:00+00'),
        (pg_temp.id(333), pg_temp.id(33), '2027-01-22 21:00+00', '2027-01-23 02:00+00', 'confirmada', pg_temp.id(128), '2027-01-10 13:00+00');
@@ -86,14 +94,16 @@ insert into caso (k, oc) values ('perfil', pg_temp.denuncia(21, 'profissional', 
                                 ('recado', pg_temp.denuncia(15, 'estabelecimento', 51, 'recado_chamada', 'outro', null, 60)),
                                 ('troca', pg_temp.denuncia(25, 'profissional', 116, 'texto_perfil', 'outro')),
                                 ('ordem', pg_temp.denuncia(26, 'profissional', 117, 'texto_perfil', 'outro')),
-                                ('velho', pg_temp.denuncia(29, 'estabelecimento', 51, 'texto_vaga', 'outro', 33));
-update privado.denuncia_detalhe d set automatico = 'limite' from caso c where d.ocorrencia_id = c.oc and c.k <> 'nome';
+                                ('velho', pg_temp.denuncia(29, 'estabelecimento', 51, 'texto_vaga', 'outro', 33)),
+                                ('copiada', pg_temp.denuncia(27, 'estabelecimento', 51, 'texto_vaga', 'outro', 35)),
+                                ('mao', pg_temp.denuncia(28, 'estabelecimento', 51, 'texto_vaga', 'outro', 37));
+update privado.denuncia_detalhe d set automatico = 'limite' from caso c where d.ocorrencia_id = c.oc and c.k not in ('nome', 'mao');
 set local frila.problema_no_endereco = 'sim';
 create function pg_temp.retira(k text) returns uuid language sql as $$
   select privado.aplicar_decisao(pg_temp.oc(k), 'retirar', 'O texto não segue as regras', pg_temp.id(3), '{}', false, 'ofensa');
   select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = pg_temp.oc(k);
 $$;
-update caso set esc = pg_temp.retira(k) where k <> 'nome';
+update caso set esc = pg_temp.retira(k) where k not in ('nome', 'mao');
 select privado.operacao_trocar_nome(pg_temp.oc('nome'), pg_temp.id(3), 'trocar', 'motivo sintético') \g /dev/null
 select privado.operacao_trocar_nome(pg_temp.oc('nome'), pg_temp.id(3), 'retirar', 'motivo sintético') \g /dev/null
 select privado.operacao_encerrar_denuncia(pg_temp.oc('nome'), 'Caso sintético encerrado', pg_temp.id(3)) \g /dev/null
@@ -133,7 +143,7 @@ create function pg_temp.na_fila() returns int language sql as $$
 
 -- ── A. Sem contestação, não se devolve ───────────────────────────────────────
 select is(pg_temp.recusa('perfil'), 'sem_contestacao_aberta -', 'A1: sem contestação marcada, recusa');
-select pg_temp.contesta(k) from caso where k in ('perfil', 'foto', 'vaga', 'nome', 'recado', 'motivo', 'troca', 'ordem', 'velho');
+select pg_temp.contesta(k) from caso where k in ('perfil', 'foto', 'vaga', 'nome', 'recado', 'motivo', 'troca', 'ordem', 'velho', 'copiada');
 
 -- ── B. A prévia não muda nada ────────────────────────────────────────────────
 create temp table previa as select pg_temp.devolve('vaga') as r;
@@ -201,6 +211,14 @@ insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values 
 select is(pg_temp.recusa('velho', 6), 'sem_permissao operador_id', 'E5: quem disse que conhece a parte não devolve');
 rollback to savepoint recusas;
 
+savepoint foto_classificada;
+insert into privado.decisao_da_foto (midia_id, situacao, classificacao, retirada_id, episodio_desde)
+values (pg_temp.id(83), 'retirado', 'crianca', gen_random_uuid(), privado.agora());
+insert into caso (k, oc, esc) select 'foto_de_novo', oc, esc from caso where k = 'foto';
+update privado.conteudo_escondido set devolvido_em = null, decisao = 'retirar', regra_aplicada = 'ofensa' where id = pg_temp.esc('foto');
+select is(pg_temp.recusa('foto_de_novo'), 'caso_separado -', 'E9: foto classificada como de criança na decisão dela não volta');
+rollback to savepoint foto_classificada;
+
 -- A mesma pessoa que decidiu escreve por quê; sem isso nada muda e nada sai.
 create temp table antes_de_errar as select pg_temp.na_fila() as n;
 select is(pg_temp.tenta(format('select pg_temp.devolve(%L, 3, pg_temp.devolve(%L, 3) ->> %L)', 'velho', 'velho', 'confirmacao')),
@@ -221,6 +239,16 @@ select privado.operacao_encerrar_ordem(m.id, pg_temp.id(7)) from privado.ordem_d
 select privado.limpar_guarda_da_apuracao() \g /dev/null
 select is((select copia_sob_ordem from privado.conteudo_escondido where id = pg_temp.esc('ordem')), null, 'F5: encerrada, a cópia sai');
 
+-- A ordem é sobre a outra vaga do mesmo texto: a cópia a acompanha.
+select privado.operacao_marcar_ordem('vaga', pg_temp.id(36), 'oficio sintetico 1064 b', null, pg_temp.id(7)) \g /dev/null
+select is((pg_temp.confirma('copiada') ->> 'copia_guardada_por_ordem')::boolean, true, 'F6: com ordem sobre a vaga copiada, a cópia é feita');
+select privado.limpar_guarda_da_apuracao() \g /dev/null
+select is((select copia_sob_ordem is not null from privado.conteudo_escondido where id = pg_temp.esc('copiada')), true,
+          'F7: e fica enquanto a ordem sobre a outra vaga vale');
+select privado.operacao_encerrar_ordem(m.id, pg_temp.id(7)) from privado.ordem_de_autoridade m where m.alvo_id = pg_temp.id(36) and m.encerrada_em is null \g /dev/null
+select privado.limpar_guarda_da_apuracao() \g /dev/null
+select is((select copia_sob_ordem from privado.conteudo_escondido where id = pg_temp.esc('copiada')), null, 'F8: encerrada, sai');
+
 -- ── G. O prazo, contado da chegada ───────────────────────────────────────────
 create function pg_temp.vence(k text, quem int default 7) returns timestamptz language sql as
   $$ select x.vence_em from privado.operacao_listar_contestacoes(pg_temp.id(quem)) x where x.protocolo = pg_temp.oc(k) $$;
@@ -234,6 +262,36 @@ select pg_temp.contesta('velho');
 select is(pg_temp.vence('velho'), '2027-01-16 03:00:00+00'::timestamptz, 'G5: remarcar não muda a chegada');
 select is(privado.prazo_da_contestacao(pg_temp.oc('nome'), '2027-01-11 12:00+00'), '2027-01-12 12:00:00+00'::timestamptz,
           'G6: em violência contra a mulher, 24 horas');
+
+-- ── H. O texto escondido à mão, e quem tem relação ───────────────────────────
+insert into caso (k, oc)
+values ('sup', (privado.operacao_moderar_texto(pg_temp.id(37), 'ocultar', 'motivo sintético', pg_temp.id(7)) ->> 'ocorrencia_id')::uuid);
+insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.oc('mao'), pg_temp.id(6), 'conheco');
+select is(pg_temp.tenta(format('select privado.operacao_marcar_contestacao(%L, %L, %L, %L)', pg_temp.oc('sup'), 'em_analise',
+                               'contestação sintética recebida', pg_temp.id(6))), 'sem_permissao operador_id',
+          'H1: quem conhece a parte não marca a contestação do texto escondido');
+select pg_temp.contesta('sup');
+select is(pg_temp.recusa('sup'), 'sem_retirada_para_devolver use reexibir-texto', 'H2: o texto escondido à mão volta pelo comando dele');
+select is((select x.conteudo || ' ' || (x.vence_em = privado.prazo_da_contestacao(x.protocolo, x.chegou_em))::text
+             from privado.operacao_listar_contestacoes(pg_temp.id(7)) x where x.protocolo = pg_temp.oc('sup')), 'texto_vaga true',
+          'H3: a contestação dele entra na lista, com o prazo');
+select is(pg_temp.vence('sup', 6), null, 'H4: quem conhece a parte não a vê');
+select privado.operacao_registrar_chegada_da_contestacao(pg_temp.oc('sup'), '2027-07-01 12:00+00', pg_temp.id(7)) \g /dev/null
+select pg_temp.contesta('sup');
+select is(pg_temp.vence('sup'), '2027-07-09 03:00:00+00'::timestamptz, 'H5: o prazo conta da chegada, também depois de remarcar');
+select is(pg_temp.tenta(format('select count(*) from privado.operacao_listar_contestacoes(%L)', pg_temp.id(12))), 'sem_permissao operador_id',
+          'H6: quem não é da equipe não lista');
+select is(pg_temp.tenta(format('select privado.operacao_moderar_texto(%L, %L, %L, %L)', pg_temp.id(37), 'reexibir', 'motivo sintético',
+                               pg_temp.id(6))), 'sem_permissao operador_id', 'H7: quem conhece a parte não reexibe o texto da vaga');
+select is(pg_temp.tenta(format('select privado.operacao_moderar_conteudo(%L, %L, %L, %L)', pg_temp.id(37), 'ocultar', 'motivo sintético',
+                               pg_temp.id(6))), 'sem_permissao operador_id', 'H8: nem oculta a vaga');
+insert into caso (k, oc) values ('ordem_mao', privado.operacao_marcar_ordem('ocorrencia', pg_temp.oc('mao'), 'oficio sintetico 1064 c', null, pg_temp.id(7)));
+select is(pg_temp.tenta(format('select count(*) from privado.operacao_ler_guarda(%L, %L, %L)', pg_temp.oc('mao'), 'resposta sintética', pg_temp.id(6))),
+          'sem_permissao operador_id', 'H9: nem lê a guarda do caso');
+select is(pg_temp.tenta(format('select privado.operacao_marcar_ordem_judicial(%L, %L)', pg_temp.oc('ordem_mao'), pg_temp.id(6))),
+          'nao_encontrado ordem_id', 'H10: para quem conhece a parte, a ordem não existe na marcação judicial');
+select is(pg_temp.tenta(format('select privado.operacao_encerrar_ordem(%L, %L)', pg_temp.oc('ordem_mao'), pg_temp.id(1))),
+          'nao_encontrado ordem_id', 'H11: nem, para quem é da casa, no encerramento');
 
 select * from finish();
 rollback;
