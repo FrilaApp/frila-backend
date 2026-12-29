@@ -1066,11 +1066,17 @@ STUB
   oc_equipe=$(psql_cmd -tAc "select ocorrencia_id from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA_ID'")
   psql_cmd -c "update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = '$oc_equipe'" >/dev/null
   recusa "reexibir-texto de retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
+  moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes da volta da vaga falhou"
+  moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir com outra retirada guardada falhou"
+  [ "$(psql_cmd -tAc "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)")" = t ] \
+    || falhou "moderar.sh reexibir: o texto guardado voltou junto com a vaga"
   moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes da recusa falhou"
+  oc_equipe_vaga=$(psql_cmd -tAc "select ocorrencia_id from privado.vaga_ocultada where vaga_id = '$VAGA_ID'")
+  psql_cmd -c "update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = '$oc_equipe_vaga'" >/dev/null
   recusa "reexibir de vaga com retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
   psql_cmd -c "begin; set local frila.troca_de_classificacao = 'correcao';
-    update privado.regra_da_decisao set regra = 'pendente' where ocorrencia_id = '$oc_equipe';
-    delete from privado.guarda_do_classificado where alvo = '$oc_equipe'; commit" >/dev/null
+    update privado.regra_da_decisao set regra = 'pendente' where ocorrencia_id in ('$oc_equipe', '$oc_equipe_vaga');
+    delete from privado.guarda_do_classificado where alvo in ('$oc_equipe', '$oc_equipe_vaga'); commit" >/dev/null
   moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir depois da recusa falhou"
   moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto depois da recusa falhou"
   echo "  ✓ moderar.sh: reexibir e reexibir-texto respondem como o devolver"

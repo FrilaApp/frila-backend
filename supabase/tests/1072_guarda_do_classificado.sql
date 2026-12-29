@@ -4,7 +4,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1072';
 update privado.denuncia_urgente_chave set ligada = true where unica;
-select plan(118);
+select plan(148);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1072' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -199,6 +199,34 @@ select is(privado.guarda_do_classificado_vale('foto_perfil', pg_temp.id(85)), tr
 update privado.guarda_menor set comunicado_em = privado.agora(), canal = 'canal sintético', validado_em = privado.agora()
  where ocorrencia_id = pg_temp.id(305);
 select is(privado.guarda_do_classificado_vale('foto_perfil', pg_temp.id(85)), false, 'L3');
+select is(privado.guarda_do_registro_vale('foto_perfil', pg_temp.id(85)), true, 'L4');
+insert into privado.codigo_de_reenvio (id, exato) values (pg_temp.id(7002), repeat('c', 64));
+insert into privado.codigo_do_caso (escondido_id, codigo_id) values (pg_temp.id(221), pg_temp.id(7002))
+  on conflict (escondido_id) do update set codigo_id = excluded.codigo_id;
+select pg_temp.foto(88, 12, 'recusada');
+select pg_temp.foto(89, 13, 'recusada');
+insert into privado.foto_conferida (midia_id, exatos, marca) values
+  (pg_temp.id(88), array[repeat('c', 64)], null), (pg_temp.id(89), array[repeat('d', 64)], null);
+insert into privado.foto_barrada (midia_id, codigo_id, barrada_em) values
+  (pg_temp.id(88), pg_temp.id(7002), privado.agora()), (pg_temp.id(89), pg_temp.id(7002), privado.agora());
+update privado.foto_barrada set comparada = 'do_caso', comparada_em = privado.agora(), comparada_por = pg_temp.id(3) where midia_id = pg_temp.id(89);
+select is(privado.guarda_do_classificado_vale('foto_perfil', pg_temp.id(88)), false, 'L5');
+select is(privado.guarda_do_classificado_vale('foto_perfil', pg_temp.id(89)), true, 'L6');
+-- A decisão da foto.
+select pg_temp.foto(90, 14);
+update privado.midia set estado = 'ocultada' where id = pg_temp.id(90);
+update privado.midia set estado = 'recusada' where id = pg_temp.id(90);
+update privado.decisao_da_foto set classificacao = 'crianca', classificada_por = pg_temp.id(3), em = privado.agora() - interval '6 years'
+ where midia_id = pg_temp.id(90) and situacao = 'retirado';
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo, relato, resolvido_em, resultado, criada_em)
+values (pg_temp.id(360), 'denuncia', pg_temp.id(21), pg_temp.id(14), pg_temp.id(90), 'outro', 'Relato sintético', privado.agora(),
+        'Encerrada no teste', privado.agora() - interval '1 day');
+insert into privado.denuncia_detalhe (ocorrencia_id, email_decisao_em) values (pg_temp.id(360), privado.agora());
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, comunicado_em, canal, validado_em)
+values (pg_temp.id(360), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética do teste', privado.agora(), 'canal sintético', privado.agora());
+select is(pg_temp.presa(90), false, 'L7');
+select privado.apagar_decisoes_da_foto_vencidas(1000) \g /dev/null
+select is((select count(*)::int from privado.decisao_da_foto where midia_id = pg_temp.id(90) and situacao = 'retirado'), 1, 'L8');
 
 -- ── N. A ligação ─────────────────────────────────────────────────────────────
 select pg_temp.retirada(224, 17, 'crianca');
@@ -565,6 +593,129 @@ select pg_temp.agora('2028-07-10 12:00:00');
 update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.id(355);
 select is(pg_temp.repete(355, 357), 'ok', 'T11');
 select is(pg_temp.linha(246), '09 12 solta', 'T12');
+
+-- ── U. A conta excluída ──────────────────────────────────────────────────────
+select pg_temp.agora('2028-08-01 12:00:00');
+create function pg_temp.casa(n int, dono int, vagas int[]) returns void language sql as $$
+  insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+  values ('00000000-0000-0000-0000-000000000000', pg_temp.id(dono), 'authenticated', 'authenticated', 'c' || dono || '@t1072.invalid', now(), now(), false, false);
+  insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+  values (pg_temp.id(dono), 'contratante', 'Conta Sintética', 'c' || dono || '@t1072.invalid', '+5561999072' || lpad(dono::text, 3, '0'), '1990-01-01', '2026-11-13', now());
+  insert into public.estabelecimento (id, nome, documento, tipo, endereco, ponto, regiao_administrativa)
+  values (pg_temp.id(n), 'Casa Sintética', '999999999999' || (n % 100), 'food_service', 'Rua Sintética 1072', 'POINT(-47.8822 -15.7942)', 'Plano Piloto');
+  insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel) values (pg_temp.id(dono), pg_temp.id(n), 'administrador');
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+    inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, traje, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em)
+  select pg_temp.id(v), pg_temp.id(n), (select id from public.funcao where nome = 'garçom'), privado.agora() + interval '2 days',
+         privado.agora() + interval '2 days 4 hours', 'Rua Sintética 1072, sala ' || v, 'POINT(-47.8822 -15.7942)', 'Plano Piloto', 15000, 1,
+         true, false, false, 'Recebe ' || v, 'Traje ' || v, 'Observação ' || v, 'urgencia', 'publicada', gen_random_uuid(), pg_temp.id(dono), privado.agora()
+    from unnest(vagas) v $$;
+create function pg_temp.texto(n int) returns text language sql as
+  $$ select concat_ws('|', responsavel_local, coalesce(traje, '-'), coalesce(observacoes, '-')) from public.vaga where id = pg_temp.id(n) $$;
+create function pg_temp.oculta(funcao text, n int) returns text language sql as $$
+  select pg_temp.tenta(format('select privado.%I(%L, %L, %L, %L)', funcao, pg_temp.id(n), 'ocultar', 'Motivo sintético do teste', pg_temp.id(3))) $$;
+create function pg_temp.retirada_da_vaga(n int) returns uuid language sql as
+  $$ select ocorrencia_id from privado.vaga_ocultada where vaga_id = pg_temp.id(n) $$;
+create function pg_temp.retirada_do_texto(n int) returns uuid language sql as
+  $$ select ocorrencia_id from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(n) $$;
+select pg_temp.casa(42, 32, array[411, 412]);
+select pg_temp.oculta('operacao_moderar_conteudo', 411) \g /dev/null
+update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = pg_temp.retirada_da_vaga(411);
+select privado.excluir_conta(pg_temp.id(32)) \g /dev/null
+select is(pg_temp.texto(411), 'Recebe 411|Traje 411|Observação 411', 'U1');
+select is(pg_temp.texto(412), '[removido por exclusão de conta]|-|-', 'U2');
+select privado.operacao_corrigir_classificacao(retirada => pg_temp.retirada_da_vaga(411), regra => 'contato',
+  motivo => 'Correção sintética do teste', operador_id => pg_temp.id(6)) \g /dev/null
+select pg_temp.avisa_e_confirma() \g /dev/null
+select pg_temp.agora('2029-04-01 12:00:00');
+update privado.vaga_ocultada set aviso_de_apagamento_em = privado.agora() - interval '8 days' where vaga_id = pg_temp.id(411);
+select privado.apagar_vaga_escondida_vencida() \g /dev/null
+select isnt(pg_temp.texto(411), 'Recebe 411|Traje 411|Observação 411', 'U3');
+
+-- ── V. A pendência ───────────────────────────────────────────────────────────
+select pg_temp.agora('2029-05-01 12:00:00');
+select pg_temp.retirada(260, 12, 'crianca');
+select pg_temp.caso(370, 260, 12);
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, aviso_decisao, aviso_decidido_em, aviso_decidido_por)
+values (pg_temp.id(370), 'sem_indicio', pg_temp.id(3), privado.agora(), 'Marca sintética do teste', 'nao_comunicar', privado.agora(), pg_temp.id(3));
+select pg_temp.agora('2029-05-02 12:00:00');
+select pg_temp.caso(371, 260, 12);
+select is(pg_temp.comando(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.id(371), 'Liberado no teste',
+                                 pg_temp.id(3), 'crianca')), 'ok', 'V1');
+select is(privado.protocolo_do_classificado('texto_perfil', pg_temp.id(260)), pg_temp.id(371), 'V2');
+select pg_temp.agora('2036-05-03 12:00:00');
+select privado.apagar_ocorrencias_vencidas(5000) \g /dev/null
+select is((select count(*)::int from public.ocorrencia where id = pg_temp.id(371)), 1, 'V3');
+select is(privado.por_que_fica(pg_temp.id(371)), 'guarda_do_classificado', 'V4');
+select is(pg_temp.comando(format('select privado.operacao_separar_denuncia(%L, %L, %L, true)', pg_temp.id(371), 'Separado de novo no teste',
+                                 pg_temp.id(3))), 'ok', 'V5');
+select is(pg_temp.comando(format('select privado.operacao_marcar_menor(%L, %L, %L, %L)', pg_temp.id(371), 'indicio',
+                                 'Marca sintética do teste', pg_temp.id(3))), 'ok', 'V6');
+select is((select solta_em is not null from privado.guarda_do_classificado where alvo = pg_temp.id(260)), true, 'V7');
+select is(privado.por_que_fica(pg_temp.id(371)) is distinct from 'guarda_do_classificado', true, 'V8');
+
+-- ── W. Duas retiradas ────────────────────────────────────────────────────────
+select pg_temp.agora('2036-06-01 12:00:00');
+select pg_temp.casa(43, 33, array[421, 422]);
+create function pg_temp.volta(funcao text, n int) returns text language sql as $$
+  select pg_temp.tenta(format('select privado.%I(%L, %L, %L, %L)', funcao, pg_temp.id(n), 'reexibir', 'Motivo sintético do teste', pg_temp.id(3))) $$;
+select pg_temp.oculta('operacao_moderar_texto', 421) \g /dev/null
+select pg_temp.oculta('operacao_moderar_conteudo', 421) \g /dev/null
+update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = pg_temp.retirada_da_vaga(421);
+select is(pg_temp.volta('operacao_moderar_conteudo', 421), 'caso_separado', 'W1');
+select is(pg_temp.volta('operacao_moderar_texto', 421), 'ok', 'W2');
+select pg_temp.oculta('operacao_moderar_conteudo', 422) \g /dev/null
+select pg_temp.oculta('operacao_moderar_texto', 422) \g /dev/null
+update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = pg_temp.retirada_do_texto(422);
+select is(pg_temp.volta('operacao_moderar_texto', 422), 'caso_separado', 'W3');
+select is(pg_temp.volta('operacao_moderar_conteudo', 422), 'ok', 'W4');
+
+-- ── X. A limpeza ─────────────────────────────────────────────────────────────
+select pg_temp.retirada(261, 13, 'termos');
+select pg_temp.caso(372, 261, 13);
+select is((select count(*)::int from privado.pendencia_do_classificado where ocorrencia_id = pg_temp.id(372))
+          + (select count(*)::int from privado.guarda_do_classificado where alvo = pg_temp.id(261)), 0, 'X1');
+set local frila.troca_de_classificacao = 'correcao';
+update privado.conteudo_escondido set classificacao = 'crianca' where id = pg_temp.id(261);
+select is((select count(*)::int from privado.pendencia_do_classificado where ocorrencia_id = pg_temp.id(372) and alvo = pg_temp.id(261)), 1, 'X2');
+select is(pg_temp.vale(261), true, 'X3');
+update privado.conteudo_escondido set classificacao = 'termos' where id = pg_temp.id(261);
+select privado.limpar_guarda_do_classificado(5000) \g /dev/null
+select is((select count(*)::int from privado.guarda_do_classificado where alvo = pg_temp.id(261)), 1, 'X4');
+select pg_temp.avisa_e_confirma() \g /dev/null
+select pg_temp.agora('2036-06-10 12:00:00');
+select privado.executar_retencao_diaria() \g /dev/null
+select is((select count(*)::int from privado.guarda_do_classificado where alvo = pg_temp.id(261))
+          + (select count(*)::int from privado.pendencia_do_classificado where alvo = pg_temp.id(261)), 0, 'X5');
+
+-- ── Y. O histórico e o código ────────────────────────────────────────────────
+select pg_temp.agora('2036-07-01 12:00:00');
+select pg_temp.retirada(262, 14, 'crianca');
+select pg_temp.retirada(263, 14, 'crianca');
+select pg_temp.decidido(373, 262, 14);
+select pg_temp.decidido(375, 263, 14);
+select pg_temp.liga(373, 263);
+select pg_temp.caso(374, 262, 14);
+select pg_temp.liga(374, 263);
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.id(374), 'repetido', pg_temp.id(3), privado.agora(), 'Marca sintética do teste');
+select is(pg_temp.vale(263), true, 'Y1');
+insert into public.ocorrencia (tipo, autor_id, motivo, criada_em, resolvido_em, resultado)
+values ('suporte', pg_temp.id(3), 'Denúncia ' || pg_temp.id(374) || '. Caso repetido, ligado ao caso ' || pg_temp.id(373) || ': motivo sintético',
+        privado.agora(), privado.agora(), 'Registro interno da Equipe Frila.');
+select privado.semear_guarda_do_classificado() \g /dev/null
+select is((select caso_id from privado.repeticao_do_caso where ocorrencia_id = pg_temp.id(374)), pg_temp.id(373), 'Y2');
+select is((select solta_em is not null from privado.guarda_do_classificado where alvo = pg_temp.id(263)), true, 'Y3');
+select pg_temp.foto(91, 15);
+select pg_temp.retirada_de_foto(264, 91);
+insert into privado.codigo_de_reenvio (id, exato) values (pg_temp.id(7003), repeat('e', 64));
+select pg_temp.foto(92, 16, 'recusada');
+insert into privado.foto_conferida (midia_id, exatos, marca) values (pg_temp.id(92), array[repeat('e', 64)], null);
+insert into privado.foto_barrada (midia_id, codigo_id, barrada_em) values (pg_temp.id(92), pg_temp.id(7003), privado.agora());
+select is(privado.guarda_do_classificado_vale('foto_perfil', pg_temp.id(92)), false, 'Y4');
+insert into privado.codigo_do_caso (escondido_id, codigo_id) values (pg_temp.id(264), pg_temp.id(7003))
+  on conflict (escondido_id) do update set codigo_id = excluded.codigo_id;
+select is(privado.guarda_do_classificado_vale('foto_perfil', pg_temp.id(92)), true, 'Y5');
 
 -- Fica fora de `savepoint`: o `finish()` conta a partir da última conferência que não foi desfeita.
 select is((select count(*)::int from privado.guarda_do_classificado where solta_em is null and alvo = pg_temp.id(209)), 1, 'H1');
