@@ -255,9 +255,8 @@ exigir "$(na_guarda)" 1 "e o conteúdo está na guarda"
 # O comando `regra` sobre a denúncia vencida, com a ligação dela já gravada.
 ligada() {
   vencida || return 1
-  psql >/dev/null <<SQL
-insert into privado.retirada_ligada_a_denuncia (ocorrencia_id, retirada) values ('$D', '$R');
-SQL
+  [ "$(psql -c "select count(*) from privado.retirada_ligada_a_denuncia where ocorrencia_id = '$D' and retirada = '$R'" </dev/null)" = 1 ] \
+    || psql -c "insert into privado.retirada_ligada_a_denuncia (ocorrencia_id, retirada) values ('$D', '$R')" </dev/null
 }
 regra() {  # regra <segundos com a transação aberta>
   cat <<SQL
