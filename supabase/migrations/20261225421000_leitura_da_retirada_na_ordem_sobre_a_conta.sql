@@ -205,7 +205,7 @@ begin
                       where privado.equipe_impedida(d.id, p_operador) or privado.denuncia_separada(d.id));
 
   if v_lista = '[]' then
-    -- A rodada fica anotada, sem protocolo e sem dizer por quê.
+    -- A rodada fica anotada.
     insert into privado.leitura_do_escondido (ordem_id, operador_id, quem, motivo)
     values (p_ordem, p_operador, v_nome, btrim(p_motivo));
     return next 'Nada a ler.';
@@ -228,7 +228,7 @@ begin
       return next 'Esta retirada também guarda dado que não aparece aqui (responsável, endereço ou nome do evento). Se o ofício pedir, chame o Jurídico.';
     end if;
   end loop;
-  -- Sempre, com ou sem o que ler: não diz por que algo ficou de fora.
+  -- Sempre, com ou sem o que ler.
   return next '';
   return next 'Esta lista pode não mostrar tudo. Antes de responder, outra pessoa da equipe, sem relação com o caso, também roda este comando. Se o ofício citar um texto que não apareceu, chame o Jurídico.';
 end $$;
