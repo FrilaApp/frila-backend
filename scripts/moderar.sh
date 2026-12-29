@@ -89,6 +89,7 @@
 #   ./scripts/moderar.sh <banco> ordem-judicial <ordem> <operador>   (a ordem é judicial: só assim o recado e o motivo de cancelamento são lidos)
 #   Em "ordem-marcar conta", as peças são obrigatórias: diga só as que o ofício pede (perfil, nome, vaga, chamada, ocorrencia…).
 #   ./scripts/moderar.sh <banco> ordens         <operador>
+#   ./scripts/moderar.sh <banco> ordem-resumo   <ordem> <operador>   (só lê: a ordem, o que ela guarda, o que ficou por copiar e os avisos)
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>
 #   ./scripts/moderar.sh <banco> confirmar-aviso <protocolo inteiro> <operador> <motivo…>   (mostra o caso e pede CONFIRMO)
@@ -214,7 +215,7 @@ denuncias_abertas() {
   [ -z "$lista" ] || printf '\nHÁ DENÚNCIA ABERTA sobre o mesmo conteúdo. Este comando não a julga:\n%s\n' "$lista"
 }
 
-SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens contestacoes avisos-sem-confirmacao '
+SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens ordem-resumo contestacoes avisos-sem-confirmacao '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido ordem-ler-retiradas ordem-judicial devolver contestacao-chegada confirmar-aviso '
 
@@ -1434,6 +1435,24 @@ select ordem_id as ordem, alvo, alvo_id as sobre, referencia, array_to_string(pe
        coalesce(to_char(vale_ate, 'DD/MM/YYYY'), 'até ser encerrada') as vale, to_char(criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as desde
   from privado.operacao_listar_ordens(:'operador'::uuid);
 SQL
+    ;;
+
+  ordem-resumo)
+    # Para uma segunda pessoa conferir. O resumo ensaia o encerramento por dentro e desfaz; a transação inteira também se desfaz.
+    # A situação da ordem vem depois dele: quem tem relação com o caso recebe a recusa antes de qualquer linha.
+    {
+      echo 'begin;'
+      sql_do_resumo
+      cat <<'SQL'
+select case when (:'r'::jsonb ->> 'encerrada')::boolean then '=> Ordem encerrada: ela já não segura nada.'
+            when (:'r'::jsonb ->> 'vale_ate')::date < (privado.agora() at time zone 'America/Sao_Paulo')::date
+              then '=> A data desta ordem passou: ela já não segura nada.'
+            else '=> Ordem em vigor.' end
+union all
+select '=> Sem aviso de cópia incompleta nesta ordem.' where :'r'::jsonb ->> 'copia_do_perfil' is null;
+rollback;
+SQL
+    } | rodar -v ordem="${2:?ordem}" -v operador="${3:?operador}"
     ;;
 
   ordem-copiar-perfil)

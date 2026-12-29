@@ -1229,6 +1229,29 @@ SQL
   grep -qF "há texto deste perfil escondido por outra denúncia: protocolo $oc_b, ainda sem decisão e sem data para ser apagado. Pode não ser o mesmo texto: confira hoje. Chame o Jurídico e o Maestro agora." <<<"$saida" \
     || falhou "moderar.sh ordem-marcar: aviso sem data" "$saida"
   ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo_id = '$oc_a' and encerrada_em is null")
+  # A segunda pessoa confere pelo resumo: mostra o aviso, não traz texto nem dado pessoal, não muda nada e recusa quem tem relação.
+  retrato() {
+    psql_cmd -tAc "select md5(concat_ws('|', (select string_agg(m::text || m.xmin::text, ',' order by m.id) from privado.ordem_de_autoridade m),
+      (select string_agg(e::text || e.xmin::text, ',' order by e.id) from privado.conteudo_escondido e),
+      (select count(*) from privado.guarda_da_apuracao), (select count(*) from privado.guarda_da_apuracao_leitura),
+      (select count(*) from privado.leitura_do_escondido), (select count(*) from privado.equipe_registro), (select count(*) from pgmq.q_email)))"
+  }
+  antes_do_resumo=$(retrato)
+  saida=$(moderar_local ordem-resumo "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-resumo" "$saida"
+  grep -qF "há texto deste perfil escondido por outra denúncia: protocolo $oc_b, ainda sem decisão e sem data para ser apagado." <<<"$saida" \
+    || falhou "moderar.sh ordem-resumo: sem o aviso da outra denúncia" "$saida"
+  grep -qF "Sobre a denúncia, oficio sintetico" <<<"$saida" && grep -qF "Guardado só por esta ordem:" <<<"$saida" && grep -qF "Ordem em vigor." <<<"$saida" \
+    || falhou "moderar.sh ordem-resumo: faltou a ordem ou o que ela guarda" "$saida"
+  ! grep -qF -e "texto escondido sintetico" -e "@" -e "$ALVO_ID" -e "$PUB_ID" <<<"$saida" || falhou "moderar.sh ordem-resumo: mostrou texto ou dado de pessoa" "$saida"
+  [ "$(retrato)" = "$antes_do_resumo" ] || falhou "moderar.sh ordem-resumo: mudou o banco" "$saida"
+  recusa "ordem-resumo de quem não é da equipe" "não pode fazer isto" moderar_local ordem-resumo "$ordem" "$PUB_ID"
+  psql_cmd -c "insert into privado.equipe_caso (ocorrencia_id) values ('$oc_a'); insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values ('$oc_a', '$OPERADOR_ID', 'conheco')" >/dev/null
+  recusa "ordem-resumo com relação com o caso" "não há registro com esse id" moderar_local ordem-resumo "$ordem" "$OPERADOR_ID"
+  psql_cmd -c "delete from privado.equipe_passagem where ocorrencia_id = '$oc_a'; delete from privado.equipe_caso where ocorrencia_id = '$oc_a';
+    insert into privado.equipe_caso (ocorrencia_id) values ('$oc_b'); insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values ('$oc_b', '$OPERADOR_ID', 'conheco')" >/dev/null
+  saida=$(moderar_local ordem-resumo "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-resumo com relação só com a outra" "$saida"
+  ! grep -qF "escondido por outra denúncia" <<<"$saida" || falhou "moderar.sh ordem-resumo: mostrou a outra denúncia a quem tem relação com ela" "$saida"
+  psql_cmd -c "delete from privado.equipe_passagem where ocorrencia_id = '$oc_b'; delete from privado.equipe_caso where ocorrencia_id = '$oc_b'" >/dev/null
   psql_cmd -c "update privado.conteudo_escondido set decisao = 'manter', decisao_motivo = 'Motivo sintetico', decidido_em = '2027-01-10 12:00+00', decidido_por = '$OPERADOR_ID',
     devolvido_em = now(), nao_voltou = original where id = '$esc_b'" >/dev/null
   saida=$(moderar_local ordem-encerrar "$ordem" "$OPERADOR_ID" 2>&1 || true)
@@ -1258,6 +1281,10 @@ SQL
   if saida=$(psql_cmd -c "select count(*) from privado.operacao_ler_guarda('$ordem', 'Oficio sintetico', '$OPERADOR_ID')" 2>&1); then falhou "depois da volta recusada, quem tem relação com a outra denúncia leu a cópia" ""; fi
   grep -qF "sem_permissao" <<<"$saida" || falhou "ler a guarda depois da volta recusada: resposta" "$saida"
   psql_cmd -c "delete from privado.equipe_passagem where ocorrencia_id = '$oc_b'; delete from privado.equipe_caso where ocorrencia_id = '$oc_b'" >/dev/null
+  psql_cmd -c "select privado.operacao_encerrar_ordem('$ordem', '$OPERADOR_ID')" >/dev/null
+  saida=$(moderar_local ordem-resumo "$ordem" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh ordem-resumo de ordem encerrada" "$saida"
+  grep -qF "Ordem encerrada: ela já não segura nada." <<<"$saida" || falhou "moderar.sh ordem-resumo: não disse que a ordem está encerrada" "$saida"
+  echo "  ✓ moderar.sh: o resumo para a segunda pessoa avisa, não mostra texto, não muda nada e recusa quem tem relação"
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from privado.copia_manual_do_perfil where ordem_id = '$ordem'; delete from privado.leitura_do_escondido where ordem_id = '$ordem';
     delete from privado.guarda_da_apuracao where '$ordem' = any (ordens); delete from privado.ordem_de_autoridade where id = '$ordem';
     delete from public.ocorrencia where id in ('$oc_a', '$oc_b'); delete from privado.conteudo_escondido where id = '$esc_b'; commit" >/dev/null
