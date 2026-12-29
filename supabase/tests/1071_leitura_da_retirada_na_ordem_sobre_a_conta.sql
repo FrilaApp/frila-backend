@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1071';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(30);
+select plan(31);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10710000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -171,6 +171,10 @@ select ok((select t like '%Traje: Traje da conta%' from tv), 'V1: o texto da vag
 select ok((select t not like '%outro membro%' from tv), 'V2: a vaga de outro membro não aparece');
 select ok((select t not like '%Responsável Sintético%' and t like '%Esta retirada também guarda dado que não aparece aqui (responsável, endereço ou nome do evento). Se o ofício pedir, chame o Jurídico.%' from tv),
           'V3: o responsável não aparece, e a tela diz que há dado a mais');
+
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(6));
+select is(pg_temp.recusa(pg_temp.sql_ler('vaga', 6)), 'nao_encontrado ordem_id', 'V4: quem é da mesma casa recebe a resposta de ordem inexistente');
+delete from privado.conta_equipe where usuario_id = pg_temp.id(6);
 
 -- ── C. Quem não pode ─────────────────────────────────────────────────────────
 select is(pg_temp.recusa(pg_temp.sql_ler('a', 6)), 'sem_permissao operador_id', 'C1: fora da equipe não lê');
