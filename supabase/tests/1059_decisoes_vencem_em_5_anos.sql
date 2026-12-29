@@ -154,14 +154,29 @@ select ok(pg_temp.cortado(29) like 'Motivo sintético da decisão|' || pg_temp.i
 update privado.contestacao_da_retirada set respondida_em = privado.agora(), respondida_por = pg_temp.id(3) where escondido_id = pg_temp.id(216);
 
 -- ── A vaga limpa não serve de origem a uma cópia ligada ─────────────────────
--- Os dois caminhos que ligam uma vaga a outra recusam a que já passou.
+-- Os dois caminhos que ligam uma vaga a outra recusam a que já passou. Cada um recebe uma origem que serviria, se não
+-- tivesse passado: uma vaga de seleção e uma vaga direta, limpas.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em, origem)
+select pg_temp.id(v), pg_temp.id(50), (select id from public.funcao where nome = 'garçom'), '2026-12-12 21:00+00', '2026-12-13 02:00+00',
+       'Expurgado (LGPD)', privado.ponto_expurgado(), 'Plano Piloto', 15000, 1, true, false, false, 'Expurgado (LGPD)', null,
+       m::public.modo_preenchimento, 'encerrada', gen_random_uuid(), pg_temp.id(1), '2026-12-10 12:00+00', o
+  from (values (62, 'selecao', 'publicacao'), (63, 'urgencia', 'chamada_direta')) x (v, m, o);
+insert into privado.recurso (chave, ligado) values ('chamada_direta', true) on conflict (chave) do update set ligado = true;
+create function pg_temp.recusa(chamada text) returns text language plpgsql as $$
+begin
+  execute chamada;
+  return 'feito';
+exception when sqlstate 'PGRST' then
+  return concat_ws(' ', sqlerrm::jsonb ->> 'code', sqlerrm::jsonb ->> 'details');
+end $$;
 select set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(1), 'role', 'authenticated')::text, true);
-select throws_ok($$ select public.republicar_posicoes_restantes(pg_temp.id(61), gen_random_uuid()) $$, 'PGRST', null,
-  'F1 as posições restantes da vaga antiga não se republicam');
-select throws_ok($$ select public.publicar_a_partir_da_chamada(pg_temp.id(61), gen_random_uuid(), 'urgencia') $$, 'PGRST', null,
-  'F2 nem ela se abre ao público de novo');
+select is(pg_temp.recusa('select public.republicar_posicoes_restantes(pg_temp.id(62), gen_random_uuid())'),
+  'republicacao_indisponivel ja_comecou', 'F1 as posições restantes da vaga antiga não se republicam, porque ela já passou');
+select is(pg_temp.recusa($$ select public.publicar_a_partir_da_chamada(pg_temp.id(63), gen_random_uuid(), 'urgencia') $$),
+  'vaga_encerrada', 'F2 nem a vaga direta antiga se abre ao público');
 select set_config('request.jwt.claims', '{}', true);
-select is((select count(*)::int from public.vaga where republicada_de = pg_temp.id(61) or vaga_origem_id = pg_temp.id(61)), 0,
+select is((select count(*)::int from public.vaga where republicada_de in (pg_temp.id(62), pg_temp.id(63)) or vaga_origem_id in (pg_temp.id(62), pg_temp.id(63))), 0,
   'F3 e nenhuma vaga ligada nasce dela');
 
 -- A rotina solta antes o que tem prazo próprio (denúncias e decisões de foto vencidas), e conta o que ela apagou.
