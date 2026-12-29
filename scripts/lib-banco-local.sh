@@ -1,18 +1,24 @@
 # shellcheck shell=bash
-# O banco local é um só para todas as cópias do repositório. Antes de tocar nele: o Docker tem de ser deste computador, o
-# contêiner tem de ser o que a suíte usa, e só uma prova usa de cada vez.
+# Fora da CI, antes de qualquer acesso ao banco local. Quem organiza o uso de um por vez fica fora do repositório.
 
-TRAVAS=${FRILA_TRAVAS:-$HOME/.cache/frila-banco-local}
-
-# Um contexto remoto com um contêiner de mesmo nome receberia as mudanças. O endereço não vai para a mensagem.
-docker_local() {
+# O Docker tem de ser deste computador, e a conexão conferida aqui é a que vale até o fim do roteiro. O endereço recusado não
+# vai para a mensagem.
+banco_local() {
   local alvo
+  if [ -n "${DOCKER_HOST:-}" ] && [ -n "${DOCKER_CONTEXT:-}" ]; then
+    echo "✗ DOCKER_HOST e DOCKER_CONTEXT estão definidos juntos: deixe um só. Nada foi feito." >&2
+    return 1
+  fi
   alvo=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)}
   case "$alvo" in
-    unix://* | npipe://*) return 0 ;;
+    unix://* | npipe://*) ;;
+    *)
+      echo "✗ o Docker ativo não é deste computador. Troque o contexto ou tire o DOCKER_HOST. Nada foi feito." >&2
+      return 1
+      ;;
   esac
-  echo "✗ o Docker ativo não é deste computador. Troque o contexto ou tire o DOCKER_HOST. Nada foi feito." >&2
-  return 1
+  export DOCKER_HOST=$alvo
+  unset DOCKER_CONTEXT
 }
 
 # A suíte (`supabase test db`) usa o banco do projeto desta cópia: o contêiner tem de ser esse, na porta dele.
@@ -25,29 +31,4 @@ banco_da_suite() {  # banco_da_suite <contêiner>
     echo "✗ $1 não é o banco que a suíte desta cópia usa (supabase_db_$projeto, porta $porta). Nada foi feito." >&2
     return 1
   fi
-}
-
-# Trava de uso único, por banco. A de um processo que já não existe é tomada.
-TRAVA_USO=""
-travar_uso() {  # travar_uso <contêiner>
-  local d="$TRAVAS/$1.uso" dono
-  mkdir -p "$TRAVAS" || return 1
-  if ! mkdir "$d" 2>/dev/null; then
-    dono=$(cat "$d/pid" 2>/dev/null)
-    if [ -n "$dono" ] && kill -0 "$dono" 2>/dev/null; then
-      echo "✗ outra prova está usando o banco $1 (processo $dono). Nada foi feito." >&2
-      return 1
-    fi
-    rm -f "$d/pid"
-    rmdir "$d" 2>/dev/null
-    mkdir "$d" || return 1
-  fi
-  echo "$$" >"$d/pid"
-  TRAVA_USO=$d
-}
-soltar_uso() {
-  [ -n "$TRAVA_USO" ] || return 0
-  rm -f "$TRAVA_USO/pid"
-  rmdir "$TRAVA_USO" 2>/dev/null
-  TRAVA_USO=""
 }

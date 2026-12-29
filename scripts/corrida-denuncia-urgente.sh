@@ -34,8 +34,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 [ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
 DB=$DB_CONTAINER
 . scripts/lib-banco-local.sh
-docker_local || exit 1
-travar_uso "$DB" || exit 1
+banco_local || exit 2
 RODADAS=${RODADAS:-10}
 PESSOAS=${PESSOAS:-6}      # de 2 a 6
 SEGUNDOS=${SEGUNDOS:-5}
@@ -51,18 +50,10 @@ DONO=$(id 1) CASA=$(id 2) VAGA=$(id 3) FOTO=$(id 4) PERFIL=$(id 5)   # quem denu
 EQUIPE1=$(id 17) EQUIPE2=$(id 18) TURNO=$(id 6)
 CONTEUDOS="'$FOTO', '$VAGA', '$PERFIL'"
 
-# A chave como estava antes fica guardada fora do banco: se a execução anterior caiu sem devolvê-la, é a dela que vale.
-guardada="$TRAVAS/$DB.chave_urgente"
-if [ -f "$guardada" ]; then
-  chave_antes=$(cat "$guardada")
-  echo "▸ a execução anterior não devolveu a chave: o estado de antes ($chave_antes) é recuperado." >&2
-else
-  chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; soltar_uso; exit 1; }
-  printf '%s\n' "$chave_antes" >"$guardada"
-fi
+chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; exit 1; }
 
 limpar() {
-  psql >/dev/null <<SQL && rm -f "$guardada" || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
+  psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
 begin;
 set local session_replication_role = 'replica';
 create temp table denuncias on commit drop as select id from public.ocorrencia where estabelecimento_id = '$CASA' or usuario_id = '$(id 16)' or (tipo = 'denuncia' and usuario_id::text like 'de$(printf %06d "$RUN")-%');
@@ -102,7 +93,7 @@ commit;
 SQL
   rm -rf "$TMP"
 }
-trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar; soltar_uso' EXIT
+trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar' EXIT
 trap '' PIPE
 . scripts/lib-corrida-sessoes.sh
 
@@ -470,8 +461,10 @@ done
 #    Liberar um caso separado pede a marca antes: aqui é "não é menor", e por isso nenhuma liberação é com `crianca`.
 # Com retirada ligada, a marca fica e quem libera diz a regra.
 marcar() { psql -c "select privado.operacao_marcar_menor('$1', 'nao_menor', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null; }
+# Três rodadas no mínimo, com qualquer RODADAS: os três casos de J e as duas ordens de K.
+RODADAS_JK=$((RODADAS < 3 ? 3 : RODADAS))
 nome="liberar × classificar"
-for rodada in $(seq 1 "$RODADAS"); do
+for rodada in $(seq 1 "$RODADAS_JK"); do
   foto=$(psql -c "insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (gen_random_uuid(), '$(id 19)', 'profissional', 'foto_perfil', 'perfil/corrida-$RUN-j$rodada.jpg', 'image/jpeg', 1000, 'aprovada') returning id" </dev/null)
   psql -c "update privado.midia set estado = 'ocultada' where id = '$foto'" -c "update privado.midia set estado = 'recusada' where id = '$foto'" </dev/null >/dev/null
   denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
@@ -492,13 +485,13 @@ for rodada in $(seq 1 "$RODADAS"); do
     sessao_saida a >&2; sessao_saida b >&2
   fi
 done
-[ "$falha" = 0 ] && echo "✓ $nome: em $RODADAS disputas, a segunda parou na primeira, valeu a de quem liberou, e a outra foi recusada"
+[ "$falha" = 0 ] && echo "✓ $nome: em $RODADAS_JK disputas, a segunda parou na primeira, valeu a de quem liberou, e a outra foi recusada"
 
 # K. Retiradas diferentes da mesma foto, nas duas ordens: a primeira segura a transação até a segunda parar nela. A `crianca` é
 #    gravada na segunda retirada, cuja denúncia já foi liberada, e o `termos` na primeira.
 nome="termos × crianca em retiradas diferentes"
 antes_k=$falha
-for rodada in $(seq 1 "$RODADAS"); do
+for rodada in $(seq 1 "$RODADAS_JK"); do
   foto=$(psql -c "insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (gen_random_uuid(), '$(id 19)', 'profissional', 'foto_perfil', 'perfil/corrida-$RUN-k$rodada.jpg', 'image/jpeg', 1000, 'aprovada') returning id" </dev/null)
   # Duas retiradas da mesma foto, com a volta no meio; a denúncia é da segunda, e já foi liberada.
   for estado in ocultada recusada aprovada ocultada recusada; do psql -c "update privado.midia set estado = '$estado' where id = '$foto'" </dev/null >/dev/null; done
@@ -522,5 +515,5 @@ for rodada in $(seq 1 "$RODADAS"); do
     sessao_saida a >&2; sessao_saida b >&2
   fi
 done
-[ "$falha" = "$antes_k" ] && echo "✓ $nome: em $RODADAS disputas, nas duas ordens, a segunda parou na primeira e as duas não ficaram juntas"
+[ "$falha" = "$antes_k" ] && echo "✓ $nome: em $RODADAS_JK disputas, nas duas ordens, a segunda parou na primeira e as duas não ficaram juntas"
 exit "$falha"

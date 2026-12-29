@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Autoteste da conferência do banco local (lib-banco-local.sh) e do estado guardado pelo agendador-local.sh, com um `docker`
-# de mentira: não toca em banco nenhum e roda sem Docker. RAIZ aponta outra cópia do repositório, para provar que os casos caem.
+# Autoteste do que vale fora da CI antes de tocar no banco local (lib-banco-local.sh e quem a usa), com um `docker` e um
+# `supabase` de mentira: não toca em banco nenhum e roda sem Docker. RAIZ aponta outra cópia do repositório, para provar que os
+# casos caem.
 #
 # Uso: ./scripts/teste-banco-local.sh      Saída: 0 todos passaram; 1 algum falhou.
 set -uo pipefail
@@ -10,13 +11,13 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/frila-banco-local.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
 
+# Cada chamada é anotada com a conexão que valia nela.
 cat >"$TMP/bin/docker" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >>"$FALSO/chamadas"
+printf '%s|%s|%s\n' "${DOCKER_HOST:--}" "${DOCKER_CONTEXT:--}" "$*" >>"$FALSO/chamadas"
 case "$1 ${2:-}" in
-  "context inspect") echo "$FALSO_ENDERECO"; exit 0 ;;
+  "context inspect") if [ -n "${DOCKER_CONTEXT:-}" ]; then echo "$FALSO_DO_CONTEXTO"; else echo "$FALSO_ENDERECO"; fi; exit 0 ;;
   "port "*) echo "0.0.0.0:$FALSO_PORTA"; exit 0 ;;
-  "inspect --format") cat "$FALSO/id"; exit 0 ;;
 esac
 linha="$*"
 case "$linha" in
@@ -25,128 +26,126 @@ case "$linha" in
   *"job_run_details"*) echo 0 ;;
 esac
 EOF
-chmod +x "$TMP/bin/docker"
+# A suíte de mentira anota a conexão com que foi chamada e sai vermelha: o `mutacao.sh` para na linha de base.
+cat >"$TMP/bin/supabase" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s|%s\n' "${DOCKER_HOST:--}" "${DOCKER_CONTEXT:--}" "$*" >>"$FALSO/suite"
+exit 1
+EOF
+chmod +x "$TMP/bin/docker" "$TMP/bin/supabase"
+# O `mutacao.sh` pede o `timeout` do GNU, que o macOS não traz.
+command -v timeout >/dev/null || { command -v gtimeout >/dev/null && ln -s "$(command -v gtimeout)" "$TMP/bin/timeout"; }
 
-export PATH="$TMP/bin:$PATH" FALSO="$TMP/falso" FRILA_TRAVAS="$TMP/travas" FALSO_PORTA=54322
+export PATH="$TMP/bin:$PATH" FALSO="$TMP/falso"
 DB=supabase_db_frila-backend
-unset GITHUB_ACTIONS DOCKER_HOST
+unset GITHUB_ACTIONS DOCKER_HOST DOCKER_CONTEXT DB_CONTAINER
 
 falhas=0 casos=0
 confere() {  # confere <descrição> <comando…>
   casos=$((casos + 1))
   local nome=$1
   shift
-  if "$@"; then printf '  ✓ %s\n' "$nome"; else printf '  ✗ %s\n' "$nome"; falhas=$((falhas + 1)); [ ! -f "$TMP/saida" ] || sed 's/^/      /' "$TMP/saida" | tail -4; fi
+  if "$@"; then
+    printf '  ✓ %s\n' "$nome"
+  else
+    printf '  ✗ %s\n' "$nome"
+    falhas=$((falhas + 1))
+    [ ! -f "$TMP/saida" ] || sed 's/^/      /' "$TMP/saida" | tail -4
+  fi
 }
 zerar() {
-  rm -rf "$FALSO" "$FRILA_TRAVAS"
+  rm -rf "$FALSO"
   mkdir -p "$FALSO"
   echo on >"$FALSO/jobs"
-  echo conteiner-a >"$FALSO/id"
   : >"$FALSO/chamadas"
-  export FALSO_ENDERECO=unix:///falso.sock
+  : >"$FALSO/suite"
+  export FALSO_ENDERECO=unix:///falso.sock FALSO_DO_CONTEXTO=unix:///do-contexto.sock FALSO_PORTA=54322
 }
-jobs_estao() { [ "$(cat "$FALSO/jobs")" = "$1" ]; }
-sem_exec() { ! grep -q '^exec' "$FALSO/chamadas"; }
-# Cada chamada vem de um processo próprio, que acaba: é o dono que caiu.
-agendador() { (cd "$RAIZ" && DB_CONTAINER=$DB bash -c './scripts/agendador-local.sh "$0"; s=$?; exit $s' "$1") >"$TMP/saida" 2>&1; }
-# Um dono que segue vivo depois de parar, até a gente escrever no fifo.
-dono_vivo() {
-  rm -f "$TMP/solta" "$TMP/parou" && mkfifo "$TMP/solta"
-  (cd "$RAIZ" && DB_CONTAINER=$DB exec bash -c './scripts/agendador-local.sh parar; : >"$0/parou"; read -r _ <"$0/solta"' "$TMP") >/dev/null 2>&1 &
-  vivo=$!
-  for _ in $(seq 1 200); do [ -f "$TMP/parou" ] && return 0; sleep 0.1; done
-  return 1
+# roda <código esperado> <VAR=valor…> <comando…>, na raiz; a saída fica em $TMP/saida.
+roda() {
+  local quer=$1 s
+  shift
+  (cd "$RAIZ" && env "$@") >"$TMP/saida" 2>&1
+  s=$?
+  [ "$s" = "$quer" ]
 }
-acabar_dono() { echo >"$TMP/solta"; wait "$vivo" 2>/dev/null; }
+sem_acesso() { ! grep -qE '\|(exec|port) ' "$FALSO/chamadas" && [ ! -s "$FALSO/suite" ]; }
+conexao_nas_chamadas() {  # conexao_nas_chamadas <endereço>: todo `exec` foi com ele, sem contexto
+  grep -q '|exec ' "$FALSO/chamadas" && ! grep '|exec ' "$FALSO/chamadas" | grep -qv "^$1|-|"
+}
+# shellcheck disable=SC2016  # expande no bash de dentro
+mostra='. scripts/lib-banco-local.sh && banco_local && echo "${DOCKER_HOST}|${DOCKER_CONTEXT-sem}"'
+disse() { grep -qxF "$1" "$TMP/saida"; }
+
+echo "▸ a conexão"
+zerar
+confere "o contexto ativo, deste computador, é aceito" roda 0 bash -c "$mostra"
+confere "  e vira a conexão fixa" disse 'unix:///falso.sock|sem'
+zerar
+confere "DOCKER_CONTEXT deste computador: aceito" roda 0 DOCKER_CONTEXT=outro bash -c "$mostra"
+confere "  e a conexão fixa é a dele" disse 'unix:///do-contexto.sock|sem'
+zerar; export FALSO_DO_CONTEXTO=tcp://10.0.0.1:2375
+confere "DOCKER_CONTEXT remoto: recusado" roda 1 DOCKER_CONTEXT=longe bash -c "$mostra"
+zerar; export FALSO_ENDERECO=ssh://alguem@exemplo.invalid
+confere "contexto ativo remoto: recusado" roda 1 bash -c "$mostra"
+zerar
+confere "DOCKER_HOST remoto: recusado" roda 1 DOCKER_HOST=tcp://10.0.0.1:2375 bash -c "$mostra"
+zerar; export FALSO_DO_CONTEXTO=tcp://10.0.0.1:2375
+confere "DOCKER_HOST deste computador com DOCKER_CONTEXT remoto: recusado" roda 1 DOCKER_HOST=unix:///a.sock DOCKER_CONTEXT=longe bash -c "$mostra"
+zerar
+confere "os dois definidos, mesmo os dois deste computador: recusado" roda 1 DOCKER_HOST=unix:///a.sock DOCKER_CONTEXT=outro bash -c "$mostra"
+
+echo "▸ mutacao.sh, antes da suíte de base"
+zerar
+confere "sem DB_CONTAINER sai com 2" roda 2 ./scripts/mutacao.sh --forcar
+confere "  sem tocar no banco nem rodar a suíte" sem_acesso
+zerar; export FALSO_ENDERECO=tcp://10.0.0.1:2375
+confere "destino remoto sai com 2" roda 2 DB_CONTAINER=$DB ./scripts/mutacao.sh --forcar
+confere "  sem tocar no banco nem rodar a suíte" sem_acesso
+zerar; export FALSO_DO_CONTEXTO=tcp://10.0.0.1:2375
+confere "os dois definidos saem com 2" roda 2 DB_CONTAINER=$DB DOCKER_HOST=unix:///a.sock DOCKER_CONTEXT=longe ./scripts/mutacao.sh --forcar
+confere "  sem tocar no banco nem rodar a suíte" sem_acesso
+zerar
+confere "contêiner que não é o da suíte sai com 2" roda 2 DB_CONTAINER=supabase_db_outro ./scripts/mutacao.sh --forcar
+confere "  sem rodar a suíte" [ ! -s "$FALSO/suite" ]
+zerar; export FALSO_PORTA=55555
+confere "o mesmo nome em outra porta sai com 2" roda 2 DB_CONTAINER=$DB ./scripts/mutacao.sh --forcar
+confere "  sem rodar a suíte" [ ! -s "$FALSO/suite" ]
+zerar
+roda 1 DB_CONTAINER=$DB DOCKER_CONTEXT=outro ./scripts/mutacao.sh --forcar
+confere "conferido, a suíte de base roda" grep -q '|test db' "$FALSO/suite"
+confere "  com a conexão fixada, sem contexto" grep -q '^unix:///do-contexto.sock|-|test db' "$FALSO/suite"
 
 echo "▸ agendador"
 zerar
-confere "parar desliga" agendador parar
-confere "  e o disparo fica off" jobs_estao off
-confere "ligar, depois de o dono cair, recupera" agendador ligar
-confere "  e diz que recuperou" grep -q 'é recuperado' "$TMP/saida"
-confere "  e o disparo volta a on" jobs_estao on
-
-zerar; echo off >"$FALSO/jobs"
-agendador parar
-confere "parar sobre um banco já desligado: ligar devolve o estado de antes (off)" agendador ligar
-confere "  e o disparo continua off" jobs_estao off
-
+confere "sem DB_CONTAINER sai com 2" roda 2 ./scripts/agendador-local.sh parar
+confere "  sem tocar no banco" sem_acesso
+zerar; export FALSO_ENDERECO=tcp://10.0.0.1:2375
+confere "destino remoto é recusado" roda 1 DB_CONTAINER=$DB ./scripts/agendador-local.sh parar
+confere "  sem tocar no banco" sem_acesso
+zerar; export FALSO_DO_CONTEXTO=tcp://10.0.0.1:2375
+confere "os dois definidos são recusados" roda 1 DB_CONTAINER=$DB DOCKER_HOST=unix:///a.sock DOCKER_CONTEXT=longe ./scripts/agendador-local.sh parar
+confere "  sem tocar no banco" sem_acesso
 zerar
-agendador parar
-confere "segundo parar, com o primeiro dono caído, guarda o estado de antes dele" agendador parar
-agendador ligar
-confere "  e ligar devolve on, não o off da primeira parada" jobs_estao on
-
-zerar
-dono_vivo
-confere "com o dono vivo, ligar de outro é recusado" bash -c '! "$@"' _ env -C "$RAIZ" DB_CONTAINER=$DB ./scripts/agendador-local.sh ligar
-confere "  e o disparo continua off" jobs_estao off
-confere "com o dono vivo, parar de outro é recusado" bash -c '! "$@"' _ env -C "$RAIZ" DB_CONTAINER=$DB ./scripts/agendador-local.sh parar
-acabar_dono
-
-# Quem parou chama um roteiro que também para (as corridas fazem isso): ele usa a parada, sem tomar a guarda.
-zerar
-(cd "$RAIZ" && DB_CONTAINER=$DB bash -c '
-  ./scripts/agendador-local.sh parar
-  antes=$(cat "$0")
-  bash -c "./scripts/agendador-local.sh parar; s=\$?; exit \$s" && : >"$1/parou-dentro"
-  bash -c "./scripts/agendador-local.sh ligar; s=\$?; exit \$s" || : >"$1/recusado-dentro"
-  [ "$(cat "$0")" = "$antes" ] && : >"$1/guarda-igual"
-  ./scripts/agendador-local.sh ligar; s=$?; exit $s
-' "$FRILA_TRAVAS/$DB.agendador" "$FALSO") >"$TMP/saida" 2>&1
-confere "quem descende do dono também para" [ -f "$FALSO/parou-dentro" ]
-confere "  sem tomar a guarda dele" [ -f "$FALSO/guarda-igual" ]
-confere "  e não religa o que o dono parou" [ -f "$FALSO/recusado-dentro" ]
-confere "  e o dono religa no fim" jobs_estao on
-
-zerar; echo off >"$FALSO/jobs"
-agendador parar
-echo conteiner-b >"$FALSO/id"
-agendador ligar
-confere "outro contêiner com o mesmo nome não herda o estado guardado: ligar liga" jobs_estao on
-
-zerar
-export FALSO_ENDERECO=tcp://10.0.0.1:2375
-confere "contexto remoto: o agendador recusa" bash -c '! "$@"' _ env -C "$RAIZ" DB_CONTAINER=$DB ./scripts/agendador-local.sh parar
-confere "  sem executar nada no contêiner" sem_exec
-zerar
-confere "DOCKER_HOST remoto: o agendador recusa" bash -c '! "$@"' _ env -C "$RAIZ" DB_CONTAINER=$DB DOCKER_HOST=ssh://alguem@exemplo.invalid ./scripts/agendador-local.sh parar
-confere "  sem executar nada no contêiner" sem_exec
+confere "o banco compartilhado, dito por nome, é parado" roda 0 DB_CONTAINER=$DB DOCKER_CONTEXT=outro ./scripts/agendador-local.sh parar
+confere "  e o disparo fica off" grep -qx off "$FALSO/jobs"
+confere "  tudo pela conexão conferida" conexao_nas_chamadas unix:///do-contexto.sock
+confere "ligar religa" roda 0 DB_CONTAINER=$DB ./scripts/agendador-local.sh ligar
+confere "  e o disparo volta a on" grep -qx on "$FALSO/jobs"
+zerar; export FALSO_ENDERECO=tcp://10.0.0.1:2375
+confere "no GitHub Actions vale o nome padrão, sem conferir o contexto" roda 0 GITHUB_ACTIONS=true ./scripts/agendador-local.sh parar
+confere "  sem perguntar o contexto" bash -c '! grep -q "context inspect" "$1"' _ "$FALSO/chamadas"
 
 echo "▸ corridas"
 for c in corrida-limpeza-de-decisoes corrida-denuncia-urgente; do
   zerar
-  (cd "$RAIZ" && env -u DB_CONTAINER bash "scripts/$c.sh") >"$TMP/saida" 2>&1
-  confere "$c sem DB_CONTAINER sai com 2" [ $? = 2 ]
+  confere "$c sem DB_CONTAINER sai com 2" roda 2 bash "scripts/$c.sh"
+  confere "  sem tocar no banco" sem_acesso
   export FALSO_ENDERECO=tcp://10.0.0.1:2375
-  (cd "$RAIZ" && DB_CONTAINER=$DB bash "scripts/$c.sh") >"$TMP/saida" 2>&1
-  confere "$c com contexto remoto recusa" [ $? != 0 ]
-  confere "  sem executar nada no contêiner" sem_exec
+  confere "$c com destino remoto sai com 2" roda 2 DB_CONTAINER=$DB bash "scripts/$c.sh"
+  confere "  sem tocar no banco" sem_acesso
 done
 
-echo "▸ banco da suíte e uso único"
-zerar
-lib() { (cd "$RAIZ" && . scripts/lib-banco-local.sh && "$@") >"$TMP/saida" 2>&1; }
-confere "o contêiner do projeto, na porta dele, é aceito" lib banco_da_suite "$DB"
-confere "outro nome é recusado" bash -c '! "$@"' _ env -C "$RAIZ" bash -c '. scripts/lib-banco-local.sh && banco_da_suite supabase_db_outro 2>/dev/null'
-FALSO_PORTA=55555
-confere "o mesmo nome em outra porta é recusado" bash -c '! "$@"' _ env -C "$RAIZ" bash -c '. scripts/lib-banco-local.sh && banco_da_suite supabase_db_frila-backend 2>/dev/null'
-FALSO_PORTA=54322
-segundo() { env -C "$RAIZ" bash -c '. scripts/lib-banco-local.sh && travar_uso "$0"' "$DB" >"$TMP/saida" 2>&1; }
-mkdir -p "$FRILA_TRAVAS/$DB.uso" && echo $$ >"$FRILA_TRAVAS/$DB.uso/pid"
-confere "com outra prova viva usando o banco, a segunda é recusada" bash -c '! "$@"' _ env -C "$RAIZ" bash -c '. scripts/lib-banco-local.sh && travar_uso supabase_db_frila-backend 2>/dev/null'
-(exit 0) & morto=$!
-wait "$morto"
-echo "$morto" >"$FRILA_TRAVAS/$DB.uso/pid"
-confere "a trava de um processo que já não existe é tomada" segundo
-confere "soltar devolve a própria trava" lib eval "travar_uso $DB && soltar_uso && [ ! -d '$FRILA_TRAVAS/$DB.uso' ]"
-mkdir -p "$FRILA_TRAVAS/$DB.uso" && echo $$ >"$FRILA_TRAVAS/$DB.uso/pid"
-lib soltar_uso
-confere "quem não travou não solta a trava de outro" [ -d "$FRILA_TRAVAS/$DB.uso" ]
-
-echo "▸ sessões das corridas"
 # Uma sessão que não termina (a outra a segura, e quem a soltaria espera por ela) tem de reprovar, não travar o roteiro.
 cat >"$TMP/presa.sh" <<'EOF'
 set -uo pipefail

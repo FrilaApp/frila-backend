@@ -35,7 +35,8 @@
 # varre só se denuncia por um total que não sobe, e um total que não se lê não denuncia
 # nada.
 #
-# Fora do GitHub Actions, informe o banco em DB_CONTAINER; sem ele o script recusa.
+# Fora do GitHub Actions, informe o banco em DB_CONTAINER e use o Docker deste computador; sem isso o script recusa antes de
+# tocar no banco.
 #
 # Uso:  ./scripts/mutacao.sh                      modo rápido (mapa de matadores)
 #       ./scripts/mutacao.sh --completo           modo completo (suíte inteira por alvo)
@@ -67,6 +68,11 @@ fi
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
 [ "${GITHUB_ACTIONS:-}" = true ] || echo "Banco: $DB" >&2
 . scripts/lib-banco-local.sh
+# Antes de qualquer acesso, inclusive a suíte de base. No GitHub Actions o banco é o da execução.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  banco_local || exit 2
+  banco_da_suite "$DB" || exit 2
+fi
 MAPA="$PWD/scripts/mutacao-matadores.tsv"
 
 modo_completo=0
@@ -277,7 +283,6 @@ finalizar() {
     fi
   fi
   rm -rf "$temporarios"
-  soltar_uso
   if [ -n "$mapa_temporario" ]; then
     rm -f "$mapa_temporario"
   fi
@@ -374,13 +379,6 @@ if ! rodar_etapa 'linha de base' "$limite_suite" '' supabase test db; then
   echo "Mutação não diz nada com a suíte quebrada: toda regra pareceria coberta."
   echo "Rode 'supabase test db' e conserte antes."
   exit "$codigo_etapa"
-fi
-
-# Daqui em diante o banco é alterado. Fora da CI: Docker deste computador, o mesmo banco da suíte e um uso de cada vez.
-if [ "${GITHUB_ACTIONS:-}" != true ]; then
-  docker_local || exit 2
-  banco_da_suite "$DB" || exit 2
-  travar_uso "$DB" || exit 2
 fi
 echo "verde ✓"
 echo

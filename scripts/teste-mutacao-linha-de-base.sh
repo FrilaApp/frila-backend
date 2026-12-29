@@ -22,8 +22,11 @@ banco_de_mentira() {  # banco_de_mentira <dir>
   mkdir -p "$1/scripts" "$1/supabase"
   cp "$(dirname "$PORTAO")/lib-banco-local.sh" "$1/scripts/"
   cp "$(dirname "$PORTAO")/../supabase/config.toml" "$1/supabase/"
+  mkdir -p "$1/bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "$1 ${2:-}" in' '  "context inspect") echo "unix:///docker-de-mentira.sock" ;;' \
+    '  "port "*) echo "0.0.0.0:54322" ;;' 'esac' >"$1/bin/docker"
+  chmod +x "$1/bin/docker"
 }
-export FRILA_TRAVAS="${TMPDIR:-/tmp}/frila-travas-teste-$$"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
