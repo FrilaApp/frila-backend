@@ -6,7 +6,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1062';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(21);
+select plan(28);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10620000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -70,11 +70,11 @@ create function pg_temp.guardado(k int) returns text language sql as $$
            where escondido_id = pg_temp.id(200 + k) and (motivo <> 'Expurgado (LGPD)' or operador_id is not null)) || ' '
       || (select count(*) from privado.troca_de_nome where escondido_id = pg_temp.id(200 + k))
 $$;
--- A versão de cada linha do caso: se muda, a linha foi atualizada.
+-- O lugar de cada linha do caso: toda escrita cria outra versão dela, em outro lugar, também na mesma transação.
 create function pg_temp.versao(k int) returns text language sql as $$
   select string_agg(v, ',' order by v) from (
-    select xmin::text as v from privado.conteudo_escondido where id = pg_temp.id(200 + k)
-    union all select xmin::text from privado.troca_de_nome where escondido_id = pg_temp.id(200 + k)) x
+    select ctid::text as v from privado.conteudo_escondido where id = pg_temp.id(200 + k)
+    union all select 't' || ctid::text from privado.troca_de_nome where escondido_id = pg_temp.id(200 + k)) x
 $$;
 
 -- ── A resposta conta ─────────────────────────────────────────────────────────
@@ -155,8 +155,9 @@ insert into privado.resultado_da_rotina (executada_em, passos)
 values (privado.agora() - interval '31 days', '{"velho": 1}'), (privado.agora() - interval '29 days', '{"recente": 1}');
 create temp table rotina as select privado.executar_retencao_diaria() as r;
 create temp table guardado as select passos from privado.resultado_da_rotina order by id desc limit 1;
-select is((select passos -> 'decisoes_escondidas_vencidas' from guardado),
-          (select r -> 'decisoes_escondidas_vencidas' from rotina), 'E1: fica quantos cada passo tirou');
+select ok((select passos ? 'decisoes_escondidas_vencidas' from guardado)
+          and (select passos -> 'decisoes_escondidas_vencidas' from guardado)
+              = (select r -> 'decisoes_escondidas_vencidas' from rotina), 'E1: fica quantos cada passo tirou');
 select is((select count(*)::int from guardado, jsonb_each(passos) e
             where jsonb_typeof(e.value) not in ('number', 'object')
                or exists (select 1 from jsonb_each(case when jsonb_typeof(e.value) = 'object' then e.value else '{}' end) f
@@ -171,9 +172,32 @@ select is((select count(*)::int from unnest(array['anon', 'authenticated']) pape
             where has_table_privilege(papel, 'privado.resultado_da_rotina', 'select')
                or has_function_privilege(papel, 'privado.guardar_resultado_da_rotina(jsonb)', 'execute')), 0,
   'F1: o app não lê nem grava o resultado');
+select ok(has_table_privilege('service_role', 'privado.resultado_da_rotina', 'select')
+          and not has_table_privilege('service_role', 'privado.resultado_da_rotina', 'insert, update, delete, truncate'),
+  'F1b: o serviço só lê');
 select ok((select relrowsecurity from pg_class where oid = 'privado.resultado_da_rotina'::regclass), 'F2: a tabela nasce com RLS');
 select ok(position('privado.guardar_resultado_da_rotina(v_resultado)' in prosrc) > 0, 'F3: a rotina diária guarda o resultado')
   from pg_proc where oid = 'privado.executar_retencao_diaria()'::regprocedure;
+
+-- ── Os totais não desfazem a noite ───────────────────────────────────────────
+-- A gravação dos totais passa a falhar; há um registro vencido esperando a rotina e um total antigo para sair.
+alter table privado.resultado_da_rotina add constraint falha_forcada_no_1062 check (false) not valid;
+select pg_temp.registro(21, 'manter');
+select set_config('frila.agora', '2032-03-10 12:00:00+00', true);
+delete from privado.falha_execucao where origem = 'executar_retencao_diaria';
+select lives_ok($$ select privado.executar_retencao_diaria() $$, 'G1: sem conseguir guardar, a rotina termina');
+select ok(not pg_temp.existe(21), 'G2: e o que ela apagou continua apagado');
+select is((select count(*)::int from privado.resultado_da_rotina where executada_em < privado.agora() - interval '30 days'), 0,
+  'G3: os totais antigos saem mesmo sem a gravação nova');
+select is((select string_agg(codigo, ' ') from privado.falha_execucao where origem = 'executar_retencao_diaria'),
+  'resultado_nao_guardado', 'G4: a falha fica registrada');
+
+-- Agora o registro da falha também falha.
+create or replace function privado.registrar_falha_execucao(p_origem text, p_codigo text, p_detalhes jsonb default null)
+returns uuid language plpgsql as $$ begin raise exception 'falha forçada no 1062'; end $$;
+select pg_temp.registro(22, 'manter');
+select lives_ok($$ select privado.executar_retencao_diaria() $$, 'G5: nem a falha do registro da falha derruba a rotina');
+select ok(not pg_temp.existe(22), 'G6: e o que ela apagou continua apagado');
 
 select * from finish();
 rollback;

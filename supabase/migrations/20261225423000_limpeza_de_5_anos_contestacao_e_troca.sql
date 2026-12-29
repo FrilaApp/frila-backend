@@ -76,8 +76,15 @@ begin
      || E'    coalesce(nullif(current_setting(''frila.decisoes_para_depois'', true), ''''), ''0'')::integer);',
      E'v_resultado := v_resultado || jsonb_build_object(''falhas'', v_falhas, ''decisoes_para_depois'',\n'
      || E'    coalesce(nullif(current_setting(''frila.decisoes_para_depois'', true), ''''), ''0'')::integer);\n'
-     || E'  begin\n    perform privado.guardar_resultado_da_rotina(v_resultado);\n  exception when others then\n'
-     || E'    perform privado.registrar_falha_execucao(''executar_retencao_diaria'', ''resultado_nao_guardado'');\n  end;\n'
+     || E'  -- Os totais não podem desfazer a noite: nem a falha em guardá-los, nem a falha em registrá-la. A limpeza dos\n'
+     || E'  -- antigos não depende da gravação nova.\n'
+     || E'  begin\n    delete from privado.resultado_da_rotina r where r.executada_em < privado.agora() - interval ''30 days'';\n'
+     || E'  exception when others then\n    begin\n'
+     || E'      perform privado.registrar_falha_execucao(''executar_retencao_diaria'', ''resultado_antigo_ficou'');\n'
+     || E'    exception when others then\n      null;\n    end;\n  end;\n'
+     || E'  begin\n    perform privado.guardar_resultado_da_rotina(v_resultado);\n  exception when others then\n    begin\n'
+     || E'      perform privado.registrar_falha_execucao(''executar_retencao_diaria'', ''resultado_nao_guardado'');\n'
+     || E'    exception when others then\n      null;\n    end;\n  end;\n'
      || E'  return v_resultado;')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
@@ -96,13 +103,12 @@ create table privado.resultado_da_rotina (
 comment on table privado.resultado_da_rotina is
   'O que cada passo da rotina diária devolveu, só em números, para a conferência. Fica 30 dias.';
 alter table privado.resultado_da_rotina enable row level security;
-revoke all on privado.resultado_da_rotina from public, anon, authenticated;
+revoke all on privado.resultado_da_rotina from public, anon, authenticated, service_role;
 grant select on privado.resultado_da_rotina to service_role;
 
 create function privado.guardar_resultado_da_rotina(p_resultado jsonb)
 returns void language plpgsql security definer set search_path to '' as $$
 begin
-  delete from privado.resultado_da_rotina r where r.executada_em < privado.agora() - interval '30 days';
   -- Só números, também os de dentro de um passo que devolve vários; das falhas, a quantidade.
   insert into privado.resultado_da_rotina (passos)
   select coalesce(jsonb_object_agg(x.chave, x.valor), '{}') || jsonb_build_object(

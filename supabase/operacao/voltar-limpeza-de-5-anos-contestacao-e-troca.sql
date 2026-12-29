@@ -61,8 +61,15 @@ begin
     ('privado.executar_retencao_diaria()',
      E'v_resultado := v_resultado || jsonb_build_object(''falhas'', v_falhas, ''decisoes_para_depois'',\n'
      || E'    coalesce(nullif(current_setting(''frila.decisoes_para_depois'', true), ''''), ''0'')::integer);\n'
-     || E'  begin\n    perform privado.guardar_resultado_da_rotina(v_resultado);\n  exception when others then\n'
-     || E'    perform privado.registrar_falha_execucao(''executar_retencao_diaria'', ''resultado_nao_guardado'');\n  end;\n'
+     || E'  -- Os totais não podem desfazer a noite: nem a falha em guardá-los, nem a falha em registrá-la. A limpeza dos\n'
+     || E'  -- antigos não depende da gravação nova.\n'
+     || E'  begin\n    delete from privado.resultado_da_rotina r where r.executada_em < privado.agora() - interval ''30 days'';\n'
+     || E'  exception when others then\n    begin\n'
+     || E'      perform privado.registrar_falha_execucao(''executar_retencao_diaria'', ''resultado_antigo_ficou'');\n'
+     || E'    exception when others then\n      null;\n    end;\n  end;\n'
+     || E'  begin\n    perform privado.guardar_resultado_da_rotina(v_resultado);\n  exception when others then\n    begin\n'
+     || E'      perform privado.registrar_falha_execucao(''executar_retencao_diaria'', ''resultado_nao_guardado'');\n'
+     || E'    exception when others then\n      null;\n    end;\n  end;\n'
      || E'  return v_resultado;',
      E'return v_resultado || jsonb_build_object(''falhas'', v_falhas, ''decisoes_para_depois'',\n'
      || E'    coalesce(nullif(current_setting(''frila.decisoes_para_depois'', true), ''''), ''0'')::integer);')
