@@ -1,0 +1,133 @@
+-- Marca e correção do conteúdo classificado (20261225424000). A regra está no roteiro interno da equipe.
+-- Ids `1073nnnn`, só dados sintéticos.
+begin;
+insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
+set local frila.agendador_secret = 'segredo-de-teste-1073';
+select plan(23);
+
+create function pg_temp.id(n int) returns uuid language sql immutable as
+  $$ select ('1073' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
+create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
+create function pg_temp.tenta(sql text) returns text language plpgsql as $$
+declare v_msg text; v_det text; v_r text;
+begin
+  execute sql into v_r;
+  return coalesce(v_r, 'ok');
+exception when sqlstate 'PGRST' then
+  get stacked diagnostics v_msg = message_text;
+  v_det := v_msg::json ->> 'details';
+  return concat_ws(' ', v_msg::json ->> 'code', v_det);
+end $$;
+select pg_temp.agora('2027-01-11 12:00:00');
+
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1073.invalid', now(), now(), false, false
+  from unnest(array[3, 6, 12, 13, 14, 15, 16, 17, 18, 19, 21]) n;
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+select pg_temp.id(n), 'profissional', 'Conta Sintética ' || chr(64 + n), 'p' || n || '@t1073.invalid',
+       '+5561999073' || lpad(n::text, 3, '0'), '1990-01-01', '2026-11-13', now()
+  from unnest(array[3, 6, 12, 13, 14, 15, 16, 17, 18, 19, 21]) n;
+insert into privado.conta_equipe (usuario_id) select pg_temp.id(n) from unnest(array[3, 6]) n;
+insert into public.profissional (id, usuario_id, ponto_base, apresentacao)
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', null from unnest(array[12, 13, 14, 15, 16, 17, 18, 19]) n;
+
+create function pg_temp.retirada(n int, alvo int, classe text) returns void language sql as $$
+  insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
+    decidido_em, decidido_por, classificacao, classificada_por, email_decisao_em)
+  values (pg_temp.id(n), 'texto_perfil', pg_temp.id(100 + alvo), '{"apresentacao": "Texto sintético retirado"}', privado.agora(),
+    'retirar', 'ofensa', 'Motivo sintético da decisão', privado.agora(), pg_temp.id(3), classe, pg_temp.id(3), privado.agora()) $$;
+create function pg_temp.caso(n int, retirada int, alvo int, separado boolean default true) returns void language sql as $$
+  insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
+  values (pg_temp.id(n), 'denuncia', pg_temp.id(21), pg_temp.id(alvo), 'assedio', 'app', privado.agora(), 'Encerrada no teste');
+  insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em, separada_em)
+  values (pg_temp.id(n), 'texto_perfil', pg_temp.id(retirada), privado.agora(), case when separado then privado.agora() end) $$;
+-- Uma foto retirada pela decisão comum, com o caso separado.
+create function pg_temp.foto(n int, caso int, alvo int) returns void language plpgsql as $$
+begin
+  insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em)
+  values (pg_temp.id(n), pg_temp.id(alvo), 'profissional', 'foto_perfil', 'perfil/1073-' || n || '.jpg', 'image/jpeg', 1000, 'aprovada', privado.agora());
+  update privado.midia set estado = 'ocultada' where id = pg_temp.id(n);
+  update privado.midia set estado = 'recusada' where id = pg_temp.id(n);
+  insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo, relato, resolvido_em, resultado)
+  values (pg_temp.id(caso), 'denuncia', pg_temp.id(21), pg_temp.id(alvo), pg_temp.id(n), 'outro', 'Relato sintético', privado.agora(), 'Encerrada no teste');
+  insert into privado.denuncia_detalhe (ocorrencia_id, separada_em, email_decisao_em) values (pg_temp.id(caso), privado.agora(), privado.agora());
+end $$;
+create function pg_temp.marca(caso int, qual text, aviso text default null) returns text language sql as $$
+  select pg_temp.tenta(format('select ''ok'' from privado.operacao_marcar_menor(%L, %L, %L, %L, %L)', pg_temp.id(caso), qual,
+                              'Marca sintética do teste', pg_temp.id(3), aviso)) $$;
+create function pg_temp.corrige(n int, regra text, quem int) returns text language sql as $$
+  select pg_temp.tenta(format('select privado.operacao_corrigir_classificacao(%L, %L, %L, %L)::text', pg_temp.id(n), regra,
+                              'Correção sintética do teste', pg_temp.id(quem))) $$;
+create function pg_temp.classe(n int) returns text language sql as
+  $$ select classificacao from privado.conteudo_escondido where id = pg_temp.id(n) $$;
+create function pg_temp.na_fila(n int) returns int language sql as
+  $$ select count(*)::int from pgmq.q_email where message ->> 'escondido_id' = pg_temp.id(n)::text $$;
+
+-- ── A. Conteúdo que já saiu ──────────────────────────────────────────────────
+select pg_temp.retirada(201, 12, 'crianca');
+select pg_temp.caso(301, 201, 12);
+create temp table antes as select decidido_em, pg_temp.na_fila(201) as fila from privado.conteudo_escondido where id = pg_temp.id(201);
+select is(pg_temp.marca(301, 'nao_menor'), 'conteudo_ja_decidido', 'A1');
+select pg_temp.agora('2027-01-12 12:00:00');
+select is(pg_temp.marca(301, 'sem_indicio', 'dados'), 'ok', 'A2');
+select is((select decidido_em from privado.conteudo_escondido where id = pg_temp.id(201)), (select decidido_em from antes), 'A3');
+select is(pg_temp.na_fila(201), (select fila from antes), 'A4');
+select is((select solta_em is not null from privado.guarda_do_classificado where referencia = pg_temp.id(112)), true, 'A5');
+
+-- ── B. A foto retirada pela decisão comum ────────────────────────────────────
+select pg_temp.foto(81, 302, 13);
+select is(pg_temp.marca(302, 'sem_indicio', 'foto'), 'ok', 'B1');
+select is((select classificacao from privado.decisao_da_foto where midia_id = pg_temp.id(81) and situacao = 'retirado'), 'crianca', 'B2');
+
+-- ── C. Liberar ───────────────────────────────────────────────────────────────
+select pg_temp.foto(82, 303, 14);
+select pg_temp.marca(303, 'nao_menor') \g /dev/null
+select is(pg_temp.tenta(format('select ''ok'' from privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.id(303), 'Liberado no teste',
+                               pg_temp.id(3), 'crianca')), 'marca_nao_menor regra', 'C1');
+select is(pg_temp.tenta(format('select ''ok'' from privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.id(303), 'Liberado no teste',
+                               pg_temp.id(3), 'contato')), 'ok', 'C2');
+
+-- ── D. A correção pede outra pessoa ──────────────────────────────────────────
+set local frila.troca_de_classificacao = '';
+select pg_temp.retirada(204, 15, 'crianca');
+select is(pg_temp.corrige(204, 'contato', 3), 'false', 'D1');
+select is(pg_temp.classe(204), 'crianca', 'D2');
+select is(pg_temp.corrige(204, 'contato', 3), 'false', 'D3');
+select is(pg_temp.corrige(204, 'contato', 6), 'true', 'D4');
+select is(pg_temp.classe(204), 'contato', 'D5');
+select is((select solta_em is not null from privado.guarda_do_classificado where referencia = pg_temp.id(115)), true, 'D6');
+
+select pg_temp.retirada(205, 16, 'crianca');
+select pg_temp.caso(305, 205, 16, false);
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.id(305), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética do teste');
+select is(pg_temp.corrige(205, 'contato', 3), 'caso_com_indicio retirada', 'E1');
+
+-- Quem propôs passa a ter relação: a confirmação não vale.
+select pg_temp.retirada(206, 17, 'crianca');
+select pg_temp.caso(306, 206, 17, false);
+select pg_temp.corrige(206, 'contato', 3) \g /dev/null
+savepoint relacao;
+insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.id(306), pg_temp.id(3), 'conheco');
+select is(pg_temp.corrige(206, 'contato', 6), 'sem_permissao operador_id', 'E2');
+rollback to savepoint relacao;
+
+-- ── F. Nenhuma regra violada ─────────────────────────────────────────────────
+select pg_temp.retirada(207, 18, 'contato');
+select is(pg_temp.corrige(207, 'nenhuma', 3), 'campo_invalido regra', 'F1');
+select pg_temp.retirada(208, 19, 'crianca');
+select pg_temp.caso(308, 208, 19, false);
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.id(308), 'sem_indicio', pg_temp.id(3), privado.agora(), 'Marca sintética do teste');
+select pg_temp.corrige(208, 'nenhuma', 3) \g /dev/null
+select is(pg_temp.corrige(208, 'nenhuma', 6), 'true', 'F2');
+select is(pg_temp.classe(208), 'pendente', 'F3');
+select is((select marca from privado.guarda_menor where ocorrencia_id = pg_temp.id(308)), 'nao_menor', 'F4');
+select privado.operacao_marcar_contestacao(pg_temp.id(308), 'em_analise', 'contestação sintética recebida', pg_temp.id(3)) \g /dev/null
+select is((privado.operacao_devolver_conteudo(pg_temp.id(308), 'As regras permitem este conteúdo', pg_temp.id(6)) ->> 'voltou'), 'tudo', 'F5: o devolver segue daqui');
+
+-- Fica fora de `savepoint`, por causa da contagem do `finish()`.
+select is((select count(*)::int from privado.proposta_de_correcao where retirada in (pg_temp.id(204), pg_temp.id(208))), 0, 'G1');
+
+select * from finish();
+rollback;

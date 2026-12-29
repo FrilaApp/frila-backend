@@ -20,7 +20,7 @@
 #   ./scripts/moderar.sh <banco> tirar-do-arquivo <ocorrencia> <operador>
 #   ./scripts/moderar.sh <banco> retiradas
 #   ./scripts/moderar.sh <banco> classificar    <retirada> <operador> <regra|termos|fora>
-#   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra> <motivo…>
+#   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra|nenhuma> <motivo…>
 #   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh <banco> marca          <protocolo> <operador> <nao-menor|indicio> <motivo…>
 #   ./scripts/moderar.sh <banco> marca          <protocolo> <operador> sem-indicio <foto|dados|trabalho> <motivo…>
@@ -492,6 +492,8 @@ recusa_do_banco() {
     caso_separado/*)
       if [ -n "${DEVOLVE:-}" ]; then echo "$NAO_VOLTA" >&2; return; fi
       porque='é um caso separado: siga o roteiro próprio dele.' ;;
+    marca_nao_menor/*) porque='o caso está marcado "não é menor": essa regra não se aplica.' ;;
+    caso_com_indicio/*) porque='há indício ou comunicação neste conteúdo: siga o roteiro interno.' ;;
     */modelo) porque='o modelo é F1, F2, F3, automatico_a_mao ou sem_resposta_conta_excluida.' ;;
     */vaga_nao_ocultada) porque='a vaga não foi ocultada pela equipe: não há o que reexibir.' ;;
     */texto_nao_ocultado) porque='o texto não foi ocultado pela equipe: não há o que reexibir.' ;;
