@@ -6,7 +6,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1064';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(80);
+select plan(81);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10640000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -220,10 +220,8 @@ select is(pg_temp.confirma('trocou') ->> 'voltou', 'nada', 'D5: trocado tudo, na
 insert into privado.conteudo_escondido (conteudo, referencia, original, decisao, regra_aplicada, decisao_motivo, decidido_em, decidido_por)
 values ('texto_vaga', pg_temp.id(38), jsonb_build_object('enderecos', jsonb_build_array(pg_temp.id(42))), 'retirar', 'ofensa',
         'Outra retirada sintética', privado.agora(), pg_temp.id(3));
-insert into privado.endereco_da_vaga_ocultado (vaga_id, oculto_em, local, ponto)
-select id, privado.agora(), local, ponto from public.vaga where id = pg_temp.id(42);
-update public.vaga set local = 'Texto não disponível' where id = pg_temp.id(42);
 select is(pg_temp.confirma('endereco') ->> 'voltou', 'parte', 'D6: com o endereço ainda escondido, não diz que voltou tudo');
+select is((select local from public.vaga where id = pg_temp.id(42)), 'Texto não disponível', 'D11: e o endereço segue escondido');
 
 update public.vaga set estado = 'encerrada' where id = pg_temp.id(40);
 select is(pg_temp.confirma('encerrada') ->> 'voltou', 'nada', 'D7: na vaga encerrada, nada voltou a aparecer');
