@@ -38,7 +38,7 @@ pedidos() { psql1 -c "select count(*) from privado.alerta_emitido where codigo =
 # 1. A rotina já gravou e não terminou.
 monta
 abre a; rotina; espera a 1
-abre b; troca; t=$(parou_em b 1)
+abre b; troca; parou_em b 1; t=$TRAVA
 manda a 'commit;'; fecha a
 espera b 1; manda b 'commit;'; fecha b
 nome='rotina em andamento que já gravou'
@@ -48,8 +48,8 @@ then ok "$nome"; else ruim "$nome" "trava=${t:-nenhuma} saídas=$saida_a,$saida_
 # 2. A rotina começou e ainda não chegou no registro: fica parada antes dele.
 monta
 abre c; manda c 'begin;'; manda c 'lock table privado.contestacao_da_retirada in access exclusive mode;'; manda c "select 'feito';"; espera c 1
-abre a; rotina; ta=$(parou_em a 1)
-abre b; troca; t=$(parou_em b 1)
+abre a; rotina; parou_em a 1; ta=$TRAVA
+abre b; troca; parou_em b 1; t=$TRAVA
 manda c 'commit;'; fecha c
 espera a 1; manda a 'commit;'; fecha a
 espera b 1; manda b 'commit;'; fecha b
@@ -61,7 +61,7 @@ then ok "$nome"; else ruim "$nome" "travas=${ta:-nenhuma}/${t:-nenhuma} saídas=
 # 3. Ordem inversa: a troca presa primeiro; a rotina espera e, liberada depois do commit, já roda o código novo.
 monta
 abre b; troca; espera b 1
-abre a; rotina; ta=$(parou_em a 1)
+abre a; rotina; parou_em a 1; ta=$TRAVA
 manda b 'commit;'; fecha b
 espera a 1; manda a 'commit;'; fecha a
 nome='rotina que chega durante a troca'

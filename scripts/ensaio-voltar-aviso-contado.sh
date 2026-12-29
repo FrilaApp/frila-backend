@@ -51,7 +51,7 @@ if [ "$saida_b" = 0 ] && voltou; then ok "$nome"; else ruim "$nome" "saída=$sai
 # 4. A rotina em andamento: a volta espera ela terminar.
 monta '3 days' '0' 'now()'
 abre a; rotina; espera a 1
-abre b; troca; t=$(parou_em b 1)
+abre b; troca; parou_em b 1; t=$TRAVA
 manda a 'commit;'; fecha a
 espera b 1; manda b 'commit;'; fecha b
 nome='espera a rotina em andamento'
@@ -61,8 +61,8 @@ then ok "$nome"; else ruim "$nome" "trava=${t:-nenhuma} saídas=$saida_a,$saida_
 # 5. A rotina começou e ainda não chegou no registro.
 monta '3 days' '0' 'now()'
 abre c; manda c 'begin;'; manda c 'lock table privado.contestacao_da_retirada in access exclusive mode;'; manda c "select 'feito';"; espera c 1
-abre a; rotina; ta=$(parou_em a 1)
-abre b; troca; t=$(parou_em b 1)
+abre a; rotina; parou_em a 1; ta=$TRAVA
+abre b; troca; parou_em b 1; t=$TRAVA
 manda c 'commit;'; fecha c
 espera a 1; manda a 'commit;'; fecha a
 espera b 1; manda b 'commit;'; fecha b
@@ -74,7 +74,7 @@ then ok "$nome"; else ruim "$nome" "travas=${ta:-nenhuma}/${t:-nenhuma} saídas=
 # 6. Ordem inversa: a volta presa primeiro; a rotina espera e segue depois do commit.
 monta '3 days' '0' 'now()'
 abre b; troca; espera b 1
-abre a; rotina; ta=$(parou_em a 1)
+abre a; rotina; parou_em a 1; ta=$TRAVA
 manda b 'commit;'; fecha b
 espera a 1; manda a 'commit;'; fecha a
 nome='rotina que chega durante a volta'

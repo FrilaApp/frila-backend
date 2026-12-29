@@ -49,8 +49,12 @@ tem_a_410000() {
 
 ensaio_fim() {
   { exec 3>&- 4>&- 5>&-; } 2>/dev/null
-  wait 2>/dev/null
   local b
+  # Sessão parada numa trava não lê o fim da entrada: é encerrada antes de esperar por ela.
+  for b in ${BANCOS[@]+"${BANCOS[@]}"}; do
+    admin -d postgres -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = '$b'" >/dev/null 2>&1
+  done
+  wait 2>/dev/null
   for b in ${BANCOS[@]+"${BANCOS[@]}"}; do
     admin -d postgres -c "drop database $b with (force)" >/dev/null 2>&1 || echo "ficou o banco descartável $b" >&2
   done
@@ -100,26 +104,31 @@ trava() {
               join pg_stat_activity s on s.pid = l.pid where s.datname = current_database() and s.application_name = 'ensaio_$1'
                and not l.granted"
 }
-# Espera a sessão $1 chegar a $2 marcas de "feito".
+# Espera que passa do tempo reprova o ensaio e para: seguir em frente mediria outra coisa.
+ESPERA_S="${ESPERA_S:-60}"
+estourou() { echo "✗ espera esgotada: $1 $(erro a) $(erro b)" >&2; exit 1; }
+# Espera a sessão $1 chegar a $2 marcas de "feito". Volta 1 se a sessão caiu antes.
 espera() {
-  local fim=$((SECONDS + 60))
+  local fim=$((SECONDS + ESPERA_S))
   while [ "$SECONDS" -lt "$fim" ]; do
     [ "$(feitos "$1")" -lt "$2" ] || return 0
     vivo "$1" || return 1
     sleep 0.05
   done
-  return 1
+  estourou "a sessão $1 não chegou à marca $2"
 }
-# A sessão $1 para numa trava, antes de chegar à marca $2: diz qual, ou nada se passou direto.
+# Espera a sessão $1 parar numa trava antes da marca $2. Deixa em TRAVA a tabela, ou nada se ela passou direto ou caiu.
 parou_em() {
-  local fim=$((SECONDS + 60)) t
+  local fim=$((SECONDS + ESPERA_S))
+  TRAVA=""
   while [ "$SECONDS" -lt "$fim" ]; do
     [ "$(feitos "$1")" -lt "$2" ] || return 0
-    t=$(trava "$1")
-    [ -z "$t" ] || { printf '%s' "$t"; return 0; }
+    TRAVA=$(trava "$1")
+    [ -z "$TRAVA" ] || return 0
     vivo "$1" || return 0
     sleep 0.05
   done
+  estourou "a sessão $1 não parou nem chegou à marca $2"
 }
 erro() { grep -m1 'ERROR' "$T/$1.out" | cut -c1-200; }
 ok() { echo "✓ $1"; }
