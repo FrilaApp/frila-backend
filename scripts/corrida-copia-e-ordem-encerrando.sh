@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Corridas da cópia à mão com a ordem sendo encerrada (20261225416000 e 20261225419000), com duas conexões de verdade, só no
 # banco local. Uma sessão encerra a ordem e demora a confirmar; a outra pede a cópia do perfil, a leitura do texto escondido ou
-# a cópia dele. A segunda espera e, confirmado o encerramento, recebe ordem inexistente, sem gravar nada.
+# a cópia dele. A segunda espera e, confirmado o encerramento, recebe a recusa, sem gravar nada.
 # E a leitura da guarda parada entre a contagem e a entrega, enquanto outra pessoa copia o trecho de outra denúncia: quem tem
 # relação com aquela denúncia não o recebe, e o registro diz o número do que foi entregue.
 # Uso: [DB_CONTAINER=…] ./scripts/corrida-copia-e-ordem-encerrando.sh
