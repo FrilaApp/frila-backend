@@ -4,8 +4,9 @@ lock table privado.ordem_de_autoridade in exclusive mode;
 
 do $ajustes$
 declare
-  r     record;
-  v_def text;
+  r        record;
+  v_funcao text;
+  v_def    text;
 begin
   for r in select * from (values
     ('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)',
@@ -56,12 +57,20 @@ begin
      $b$v_antes.comunicado_em is not null or (v_marca = 'nao_menor' and v_e.decisao is not null$b$,
      $a$v_antes.comunicado_em is not null or (v_e.decisao is not null$a$)
   ) x (funcao, antes, depois) loop
-    v_def := pg_get_functiondef(r.funcao::regprocedure);
+    -- Como na ida: a função é recriada uma vez, já inteira.
+    if r.funcao is distinct from v_funcao then
+      if v_funcao is not null then
+        execute v_def;
+      end if;
+      v_funcao := r.funcao;
+      v_def := pg_get_functiondef(r.funcao::regprocedure);
+    end if;
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
       raise exception '%: o trecho esperado não está uma vez só', r.funcao;
     end if;
-    execute replace(v_def, r.antes, r.depois);
+    v_def := replace(v_def, r.antes, r.depois);
   end loop;
+  execute v_def;
 end $ajustes$;
 
 -- O aviso depois da guarda sai de avisos-sem-confirmacao.

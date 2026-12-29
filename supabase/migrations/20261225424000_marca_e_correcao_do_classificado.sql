@@ -91,8 +91,9 @@ end $$;
 -- ── 3. Os comandos ───────────────────────────────────────────────────────────
 do $marca$
 declare
-  r     record;
-  v_def text;
+  r        record;
+  v_funcao text;
+  v_def    text;
 begin
   for r in select * from (values
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
@@ -144,12 +145,20 @@ begin
      'privado.gravar_classificacao(v_id, operacao_corrigir_classificacao.regra,',
      'privado.gravar_classificacao(v_id, case when operacao_corrigir_classificacao.regra = ''nenhuma'' then ''pendente'' else operacao_corrigir_classificacao.regra end,')
   ) x (funcao, antes, depois) loop
-    v_def := pg_get_functiondef(r.funcao::regprocedure);
+    -- Os trechos de uma função vêm juntos, e ela é recriada uma vez, já inteira.
+    if r.funcao is distinct from v_funcao then
+      if v_funcao is not null then
+        execute v_def;
+      end if;
+      v_funcao := r.funcao;
+      v_def := pg_get_functiondef(r.funcao::regprocedure);
+    end if;
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
       raise exception 'marca_e_correcao: o trecho esperado não está uma vez só em %', r.funcao;
     end if;
-    execute replace(v_def, r.antes, r.depois);
+    v_def := replace(v_def, r.antes, r.depois);
   end loop;
+  execute v_def;
 end $marca$;
 
 -- ── 4. O aviso depois da guarda, sem confirmação (20261225417000) ────────────
