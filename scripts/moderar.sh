@@ -80,6 +80,7 @@
 # Ordem de autoridade (equipe-frila.md, 5.3.1). Sobre a `denuncia`, segura o conteúdo denunciado e as cópias dele; o que o ofício
 # pedir além disso leva marca própria, na conta, na casa, na vaga ou na chamada, com as peças.
 #   ./scripts/moderar.sh <banco> ordem-marcar   <conta|casa|vaga|chamada|denuncia> <id ou protocolo> <operador> <AAAA-MM-DD|sem-data> "<ofício ou processo>" [peça,peça…]
+#   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <motivo…>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>
@@ -208,7 +209,7 @@ denuncias_abertas() {
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens avisos-sem-confirmacao '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar confirmar-aviso '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil confirmar-aviso '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -310,7 +311,7 @@ with n (tipo, chave, nome) as (values
   ('texto_vaga', 'r', 'texto da vaga'), ('foto_perfil', 'r', 'foto de perfil'), ('texto_perfil', 'r', 'texto do perfil'), ('nome', 'r', 'nome'),
   ('recado_chamada', 'r', 'recado da chamada'), ('motivo_cancelamento', 'r', 'motivo de cancelamento'),
   ('vaga', 'c', 'vaga'), ('evento', 'c', 'evento'), ('chamada', 'c', 'chamada'), ('ocorrencia', 'c', 'ocorrência'), ('estabelecimento', 'c', 'casa'),
-  ('convite', 'c', 'convite'), ('nome', 'c', 'nome'), ('email', 'c', 'e-mail'), ('foto', 'c', 'foto')),
+  ('convite', 'c', 'convite'), ('nome', 'c', 'nome'), ('email', 'c', 'e-mail'), ('foto', 'c', 'foto'), ('perfil', 'c', 'texto do perfil')),
 t as (
   select string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'r') as registros,
          string_agg(n.nome || ': ' || x.value, ', ' order by n.nome) filter (where n.chave = 'c') as copias
@@ -328,6 +329,12 @@ select '=> Guardado só por esta ordem: ' || coalesce(nullif(concat_ws('; ', 're
 union all
 select '=> ATENÇÃO: em ' || (:'r'::jsonb ->> 'originais_ja_apagados') || ' registro(s) o original já tinha sido apagado. A ordem não o traz de volta.'
  where (:'r'::jsonb ->> 'originais_ja_apagados')::int > 0
+union all
+select '=> ATENÇÃO: parte do conteúdo desta denúncia não foi guardada. Chame o Jurídico e o Maestro agora.'
+ where :'r'::jsonb ->> 'copia_do_perfil' = 'parte'
+union all
+select '=> ATENÇÃO: não dá para confirmar o conteúdo desta denúncia. Chame o Jurídico e o Maestro agora.'
+ where :'r'::jsonb ->> 'copia_do_perfil' = 'sem_conferencia'
 union all
 select '=> ATENÇÃO: denúncia sobre texto de perfil. Chame o Jurídico e o Maestro agora.'
  where (:'r'::jsonb ->> 'texto_de_perfil')::boolean
@@ -1334,6 +1341,25 @@ select ordem_id as ordem, alvo, alvo_id as sobre, referencia, array_to_string(pe
        coalesce(to_char(vale_ate, 'DD/MM/YYYY'), 'até ser encerrada') as vale, to_char(criada_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as desde
   from privado.operacao_listar_ordens(:'operador'::uuid);
 SQL
+    ;;
+
+  ordem-copiar-perfil)
+    copiar() {
+      rodar -v ordem="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" <<'SQL'
+select '=> ' || privado.operacao_copiar_perfil_na_ordem(:'ordem'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''))::text;
+SQL
+    }
+    previa=$(copiar "${2:?ordem}" "${3:?operador}" "${*:4}" "") || exit 1
+    numero() { sed -n "s/.*\"$1\": \"\{0,1\}\([0-9a-f]*\).*/\1/p" <<<"$previa"; }
+    codigo=$(numero confirmacao)
+    [ -n "$codigo" ] || { echo "O banco não respondeu o que era esperado. Nada foi feito." >&2; exit 1; }
+    printf 'Vai para a guarda o texto que o perfil tem agora: %s trecho(s), %s caracteres. Nada mudou ainda. Para copiar, digite CONFIRMO: ' \
+      "$(numero trechos)" "$(numero caracteres)"
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    saida=$(copiar "$2" "$3" "${*:4}" "$codigo") || exit 1
+    grep -q '"confirmada": true' <<<"$saida" || { echo "Nada foi feito: o perfil mudou. Rode de novo." >&2; exit 1; }
+    echo "Texto do perfil copiado para a guarda."
     ;;
 
   ordem-encerrar)
