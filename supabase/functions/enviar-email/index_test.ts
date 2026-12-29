@@ -2662,6 +2662,26 @@ Deno.test("alerta: classificado, com o protocolo curto e o prazo, e os dois acr�
   assert(!completo.texto.includes("Prazo:"), completo.texto);
 });
 
+Deno.test("alerta: classificado, vários num aviso só", () => {
+  const varios = alertaParaEquipe("classificado_sem_analise_varios", undefined, null, {
+    quantidade: 3,
+    prazo: "14/02 09:00",
+    revisar: ["0123abcd", "texto solto"],
+  });
+  assertStringIncludes(varios.texto, "3 conteúdos classificados como de criança ou adolescente sem a análise registrada.");
+  assertStringIncludes(varios.texto, "Prazo mais curto: 14/02 09:00.");
+  assertStringIncludes(varios.texto, "Protocolo 0123abcd: a marca e a classificação não combinam.");
+  assert(!varios.texto.includes("texto solto") && !varios.texto.includes("Jurídico"), varios.texto);
+});
+
+Deno.test("alerta: o aviso depois da guarda, com o protocolo curto", () => {
+  const guarda = alertaParaEquipe(`apagamento_em_7_dias_guarda_0123abcd${"e".repeat(24)}`);
+  assertStringIncludes(guarda.assunto, "apagamento_em_7_dias_guarda_0123abcd");
+  assert(!guarda.assunto.includes("e".repeat(24)), guarda.assunto);
+  assertStringIncludes(guarda.texto, "não se apaga antes de 7 dias deste aviso");
+  assert(!guarda.texto.includes("em até 7 dias"), guarda.texto);
+});
+
 Deno.test("alerta: o caso separado diz o prazo, sem o motivo no assunto nem no texto", () => {
   const prazo = alertaParaEquipe("caso_separado_prazo_0123abcd", undefined, null, { prazo: "14/02 09:00" });
   assertStringIncludes(prazo.texto, "Caso separado esperando decisão. Prazo: 14/02 09:00.");

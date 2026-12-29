@@ -1258,7 +1258,7 @@ SQL
   recusa "reanalise-desfeita de conteudo que nao volta" "Este conteúdo não volta por este comando" moderar_local reanalise-desfeita "${oc_rea:0:8}" "$OPERADOR_ID" "motivo sintetico"
   psql_cmd -c "begin; set local privado.retencao = 'on';
     delete from privado.denuncia_detalhe where ocorrencia_id in ('$oc_nome', '$oc_rea'); delete from public.ocorrencia where id in ('$oc_nome', '$oc_rea');
-    delete from privado.conteudo_escondido where id in ('$esc_nome', '$esc_rea'); delete from privado.guarda_do_classificado where referencia in ('$ALVO_ID', '$PROF_ID'); commit" >/dev/null
+    delete from privado.conteudo_escondido where id in ('$esc_nome', '$esc_rea'); delete from privado.guarda_do_classificado where alvo in ('$esc_nome', '$esc_rea'); commit" >/dev/null
   echo "  ✓ moderar.sh: nome-devolver e reanalise-desfeita respondem como o devolver"
 
   # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
