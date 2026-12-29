@@ -1068,8 +1068,9 @@ STUB
   recusa "reexibir-texto de retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
   moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes da recusa falhou"
   recusa "reexibir de vaga com retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
-  psql_cmd -c "update privado.regra_da_decisao set regra = 'pendente' where ocorrencia_id = '$oc_equipe';
-    delete from privado.guarda_do_classificado where alvo = '$oc_equipe'" >/dev/null
+  psql_cmd -c "begin; set local frila.troca_de_classificacao = 'correcao';
+    update privado.regra_da_decisao set regra = 'pendente' where ocorrencia_id = '$oc_equipe';
+    delete from privado.guarda_do_classificado where alvo = '$oc_equipe'; commit" >/dev/null
   moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir depois da recusa falhou"
   moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto depois da recusa falhou"
   echo "  ✓ moderar.sh: reexibir e reexibir-texto respondem como o devolver"
