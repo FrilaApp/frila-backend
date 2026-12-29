@@ -168,9 +168,9 @@ Se o comando recusar:
 ```
 
 - **Prazo:** 24 horas se alguma denúncia da retirada for de imagem íntima ou violência contra a mulher; até o fim do 5º dia útil no resto, contados da chegada. Quem tem relação com qualquer uma delas não vê a contestação nem muda a chegada. Chegou antes de ser marcada, registre com `contestacao-chegada`. `contestacoes` mostra as abertas e o prazo de cada uma, também as de vaga ou texto escondidos à mão.
-- **A prévia mostra** o que volta (`tudo`, `parte` ou `nada`) e os dois e-mails, sem endereço. Só depois do `CONFIRMO` o conteúdo volta, o bloqueio de reenvio se solta, a decisão anterior fica registrada e os e-mails saem. `tudo` é quando nenhum pedaço ficou de fora, e `parte`, quando algum pedaço original voltou a aparecer. Vaga encerrada ou cancelada não volta a aparecer. O e-mail diz o mesmo.
+- **A prévia mostra** o que volta (`tudo`, `parte` ou `nada`) e os dois e-mails, sem endereço. Só depois do `CONFIRMO` o conteúdo volta, o bloqueio de reenvio se solta, a decisão anterior fica registrada e os e-mails saem. `tudo` é quando nenhum pedaço ficou de fora, e `parte`, quando algum pedaço original voltou a aparecer. Vaga encerrada ou cancelada não volta a aparecer.
 - **O motivo** vai igual aos dois e não cita denúncia, contestação nem pessoa.
-- **Turno cancelado não volta sozinho:** o e-mail a quem publicou diz isso.
+- **Turno cancelado não volta sozinho.**
 - **O original já não existe:** nada volta. O comando dispensa a contestação marcada e pede uma justificativa.
 - **Conteúdo que não volta por aqui** (criança ou adolescente, caso separado ou validado): o comando responde "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje."
 - **Recusa também:** denúncia aberta sobre o mesmo conteúdo (`outras_denuncias_abertas`), outra retirada em vigor dele (`outra_retirada_em_vigor`), retirada que veio de reanálise (`use reanalise-desfeita`), vaga escondida inteira (`use reexibir`), texto escondido à mão (`use reexibir-texto`) e quem tem relação com o caso.

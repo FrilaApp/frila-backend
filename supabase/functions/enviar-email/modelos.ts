@@ -513,7 +513,7 @@ const DEVOLVIDA_A_QUEM_DENUNCIOU = "Olá! Este e-mail é da equipe do Frila. Rev
 const SE_HOUVER_RISCO = "Se você estiver em risco, ligue 190. Para orientação, ligue 180.";
 const PARTE_A_QUEM_PUBLICOU = "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre [conteúdo] e concluímos que não houve violação das Regras da Comunidade. Motivo: [motivo]. Esta decisão substitui a anterior. Uma parte do conteúdo voltou a aparecer no Frila. O restante não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo. O que você tiver publicado no lugar não muda com esta decisão. Você não precisa fazer nada.";
 const RESTO_SOLTO = "O restante não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo.";
-// Com outro bloqueio em pé, ou em motivo de cancelamento, a frase de cima vira esta.
+// Variação da frase de cima.
 const RESTO_PRESO = "O restante não volta a aparecer com esta decisão.";
 const PARTE_A_QUEM_DENUNCIOU = "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo [número]. Resultado: o conteúdo não violou as Regras da Comunidade, e uma parte dele voltou a aparecer no Frila. Motivo: [motivo]. Esta decisão substitui a anterior. Isso não quer dizer que você agiu de má-fé. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.";
 

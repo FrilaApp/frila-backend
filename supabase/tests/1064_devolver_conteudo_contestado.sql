@@ -420,7 +420,7 @@ select privado.operacao_aceitar_contestacao(pg_temp.oc('reanalise'), 'ofensa', '
 select is(pg_temp.recusa('reanalise'), 'sem_retirada_para_devolver use reanalise-desfeita', 'I2: a retirada da reanálise se desfaz pelo comando dela');
 rollback to savepoint da_reanalise;
 
--- Conta suspensa e vaga escondida à mão contam como outro bloqueio: o e-mail usa a frase curta.
+-- Conta suspensa e vaga escondida à mão contam como outro bloqueio.
 create function pg_temp.bloqueio(k text) returns text language sql as $$
   select privado.dados_do_aviso_desfeito(a.id) ->> 'outro_bloqueio' from privado.aviso_da_reanalise_desfeita a
    where a.escondido_id = pg_temp.esc(k) and a.lado = 'publicou' $$;
@@ -429,7 +429,7 @@ savepoint suspensa;
 select pg_temp.agora('2027-01-12 12:00:00');
 select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'false,false', 'I3: sem outro bloqueio, em nada e em uma parte');
 select privado.operacao_suspender_conta(pg_temp.id(n), 'Suspensão sintética do teste', pg_temp.id(7)) from unnest(array[16, 19]) n \g /dev/null
-select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'true,true', 'I4: com a conta suspensa, a frase é a curta');
+select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'true,true', 'I4: a conta suspensa conta como outro bloqueio');
 rollback to savepoint suspensa;
 
 savepoint escondida;
@@ -440,7 +440,7 @@ select privado.operacao_moderar_texto(pg_temp.id(42), 'ocultar', 'motivo sintét
 select is(pg_temp.bloqueio('trocou') || ',' || pg_temp.bloqueio('endereco'), 'true,true', 'I6: vaga ou texto escondidos à mão contam');
 rollback to savepoint escondida;
 
--- A decisão mantida só diz que voltou enquanto a vaga é exibida.
+-- A decisão mantida, conforme a vaga é ou não exibida.
 savepoint mantida;
 select pg_temp.agora('2027-01-12 12:00:00');
 select pg_temp.vaga_nova(44);
@@ -448,10 +448,10 @@ insert into caso (k, oc) values ('mantida', pg_temp.denuncia(17, 'estabeleciment
 update caso set esc = (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = caso.oc) where k = 'mantida';
 update privado.conteudo_escondido set email_escondido_em = privado.agora() where id = pg_temp.esc('mantida');
 select privado.aplicar_decisao(pg_temp.oc('mantida'), 'manter', 'O conteúdo está dentro das regras', pg_temp.id(3), '{}', false, null) \g /dev/null
-select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'voltou', 'I7: com a vaga no ar, voltou');
+select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'voltou', 'I7: a decisão mantida, com a vaga no ar');
 update public.vaga set estado = 'encerrada' where id = pg_temp.id(44);
 select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'apagado',
-          'I8: com a vaga encerrada, não diz que voltou a aparecer');
+          'I8: a decisão mantida, com a vaga encerrada');
 rollback to savepoint mantida;
 
 -- Fica fora de `savepoint`: o `finish()` conta a partir da última conferência que não foi desfeita.

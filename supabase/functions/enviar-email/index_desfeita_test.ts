@@ -58,7 +58,7 @@ Deno.test("devolvida: a quem publicou, o texto aprovado", () => {
   assertEquals(corpo(DEVOLVIDA), "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre um texto do seu perfil e concluímos que não houve violação das Regras da Comunidade. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior, e o conteúdo voltou a aparecer no Frila. Você não precisa fazer nada.");
 });
 
-Deno.test("devolvida: com turno cancelado, diz que ele não volta; o nome é dito como o seu nome", () => {
+Deno.test("devolvida: turno cancelado e nome", () => {
   const c = corpo({ ...DEVOLVIDA, conteudo: "texto_vaga", turnos_cancelados: true });
   assert(c.includes("voltou a aparecer no Frila. Os turnos cancelados não voltam sozinhos. Você não precisa fazer nada."), c);
   assert(corpo({ ...DEVOLVIDA, conteudo: "nome" }).includes("sobre o seu nome e"));
@@ -69,7 +69,7 @@ Deno.test("devolvida: a quem denunciou, o texto aprovado com o protocolo", () =>
   assertEquals(corpo(DEVOLVIDA_DENUNCIOU), "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo 3F2A1B9C. Resultado: o conteúdo não violou as Regras da Comunidade e voltou a aparecer no Frila. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. Isso não quer dizer que você agiu de má-fé. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.");
 });
 
-Deno.test("devolvida: em violência contra a mulher, quem denunciou recebe o 190 e o 180", () => {
+Deno.test("devolvida: violência contra a mulher, o texto a quem denunciou", () => {
   const c = corpo({ ...DEVOLVIDA_DENUNCIOU, violencia_mulher: true });
   assert(c.endsWith("respondendo a este e-mail. Se você estiver em risco, ligue 190. Para orientação, ligue 180."), c);
   assert(!corpo(DEVOLVIDA_DENUNCIOU).includes("190"));
@@ -83,7 +83,7 @@ Deno.test("parte: a quem publicou, o texto aprovado", () => {
   assertEquals(corpo(PARTE), "Olá! Este e-mail é da equipe do Frila e trata de um conteúdo seu no aplicativo. Revimos a decisão sobre um texto do seu perfil e concluímos que não houve violação das Regras da Comunidade. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. Uma parte do conteúdo voltou a aparecer no Frila. O restante não volta a aparecer com esta decisão, mas deixou de estar bloqueado e pode ser enviado de novo. O que você tiver publicado no lugar não muda com esta decisão. Você não precisa fazer nada.");
 });
 
-Deno.test("parte: com outro bloqueio, ou em motivo de cancelamento, não promete envio de novo; turno cancelado entra antes do fim", () => {
+Deno.test("parte: as variações aprovadas", () => {
   for (const d of [{ ...PARTE, outro_bloqueio: true }, { ...PARTE, conteudo: "motivo_cancelamento" }]) {
     const c = corpo(d);
     assert(c.includes("voltou a aparecer no Frila. O restante não volta a aparecer com esta decisão. O que você tiver publicado") && !c.includes("enviado de novo"), c);
@@ -92,7 +92,7 @@ Deno.test("parte: com outro bloqueio, ou em motivo de cancelamento, não promete
   assert(c.includes("não muda com esta decisão. Os turnos cancelados não voltam sozinhos. Você não precisa fazer nada."), c);
 });
 
-Deno.test("parte: a quem denunciou, o texto aprovado, sem dizer o que houve com o resto", () => {
+Deno.test("parte: a quem denunciou, o texto aprovado", () => {
   assertEquals(decisaoSobreConteudo(PARTE_DENUNCIOU)!.assunto, "Decisão sobre o protocolo 3F2A1B9C");
   assertEquals(corpo(PARTE_DENUNCIOU), "Olá! Este e-mail é da equipe do Frila. Revimos a decisão sobre a denúncia de protocolo 3F2A1B9C. Resultado: o conteúdo não violou as Regras da Comunidade, e uma parte dele voltou a aparecer no Frila. Motivo: O texto está dentro das regras. Esta decisão substitui a anterior. Isso não quer dizer que você agiu de má-fé. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.");
   const c = corpo({ ...PARTE_DENUNCIOU, violencia_mulher: true });

@@ -42,7 +42,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
       or exists (select 1 from vagas x join privado.textos_escondidos_a_mao() t on t.vaga_id = x.id)
 $$;
 
--- A vaga pode ter o texto de volta e não ser exibida: aí o e-mail da decisão mantida não diz que voltou.
+-- O que voltou à tela, e não só ao registro.
 create function privado.voltou_a_tela(p_escondido uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select coalesce(e.voltou and (e.conteudo <> 'texto_vaga' or exists (
