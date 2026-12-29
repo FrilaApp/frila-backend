@@ -1,10 +1,13 @@
--- Na ordem sobre a conta, a equipe lê o texto de uma retirada confirmada que essa ordem segura, para responder à autoridade.
+-- Na ordem sobre a conta, a equipe lê o texto de uma retirada confirmada que a ordem pede, para responder à autoridade.
 --
 -- 1. Só leitura: o texto vai para a tela. A leitura fica anotada antes de o texto sair, com o nome de quem leu e o motivo, nos
 --    prazos dos registros de leitura (20261225419000).
--- 2. Só com ordem sobre a conta em vigor, só o que ela segura conforme as peças dela, e só o que é da própria conta.
+-- 2. Só com ordem sobre a conta em vigor, só o que as peças dela pedem, e só o que a própria pessoa publicou ou escreveu:
+--    texto do perfil (peça perfil), nome (nome), traje e observações da vaga (vaga), recado (chamada) e motivo de cancelamento
+--    (ocorrencia). Recado e motivo, só na ordem judicial.
 -- 3. Quem tem relação com a conta recebe a resposta de ordem inexistente. A retirada ligada a uma denúncia com que a pessoa tem
---    relação, e a de caso separado, não aparecem.
+--    relação, e a de caso separado, não entram na lista, que sempre pede a leitura de outra pessoa.
+-- 4. A peça perfil vale só na ordem sobre a conta e não muda o que a ordem guarda.
 --
 -- Volta: supabase/operacao/voltar-leitura-da-retirada-na-ordem.sql.
 
@@ -13,19 +16,49 @@ select set_config('lock_timeout', '2s', true);
 comment on table privado.leitura_do_escondido is
   'Quem da Equipe Frila leu um texto que saiu do ar, por qual ordem, quando e por quê. Sem o conteúdo.';
 
--- Se esta ordem segura o registro, e o registro é da conta dela.
-create function privado.ordem_segura_a_retirada(p_ordem uuid, p_escondido uuid)
+-- ── A peça do perfil ─────────────────────────────────────────────────────────
+
+alter table privado.ordem_de_autoridade drop constraint ordem_de_autoridade_pecas_check;
+alter table privado.ordem_de_autoridade add constraint ordem_de_autoridade_pecas_check
+  check (cardinality(pecas) > 0 and pecas <@ array['vaga', 'chamada', 'ocorrencia', 'estabelecimento', 'nome', 'email', 'foto', 'perfil']);
+
+do $ajustes$
+declare
+  r     record;
+  v_def text;
+begin
+  for r in select * from (values
+    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
+     $a$'nome', 'email', 'foto']$a$,
+     $b$'nome', 'email', 'foto', 'perfil']$b$),
+    ('privado.operacao_marcar_ordem(text,uuid,text,date,uuid,text[])',
+     $a$(p_alvo <> 'conta' and p_pecas && array['nome', 'email'])$a$,
+     $b$(p_alvo <> 'conta' and p_pecas && array['nome', 'email', 'perfil'])$b$)
+  ) x (funcao, antes, depois) loop
+    v_def := pg_get_functiondef(r.funcao::regprocedure);
+    if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
+      raise exception '%: o trecho esperado não está uma vez só', r.funcao;
+    end if;
+    execute replace(v_def, r.antes, r.depois);
+  end loop;
+end $ajustes$;
+
+-- ── O que a ordem pede ───────────────────────────────────────────────────────
+
+-- Se a ordem pede o texto deste registro, e ele é da conta dela.
+create function privado.ordem_pede_a_retirada(p_ordem uuid, p_escondido uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
   select case e.conteudo
-           when 'texto_perfil' then exists (select 1 from public.profissional p where p.id = e.referencia and p.usuario_id = m.alvo_id)
-           when 'nome' then e.referencia = m.alvo_id
+           when 'texto_perfil' then 'perfil' = any (m.pecas)
+                  and exists (select 1 from public.profissional p where p.id = e.referencia and p.usuario_id = m.alvo_id)
+           when 'nome' then 'nome' = any (m.pecas) and e.referencia = m.alvo_id
            when 'texto_vaga' then exists (
-                  select 1 from unnest(privado.vagas_derivadas(array(select privado.vagas_do_registro(e.id)))) x (id)
+                  select 1 from unnest(array(select privado.vagas_do_registro(e.id))) x (id)
                     join public.vaga v on v.id = x.id and v.publicado_por = m.alvo_id
                    where p_ordem = any (privado.ordens_que_prendem('vaga', x.id)))
-           when 'recado_chamada' then p_ordem = any (privado.ordens_que_prendem('chamada', e.referencia))
+           when 'recado_chamada' then m.judicial and p_ordem = any (privado.ordens_que_prendem('chamada', e.referencia))
                   and exists (select 1 from public.chamada c where c.id = e.referencia and c.criada_por = m.alvo_id)
-           when 'motivo_cancelamento' then p_ordem = any (privado.ordens_que_prendem('ocorrencia', e.referencia))
+           when 'motivo_cancelamento' then m.judicial and p_ordem = any (privado.ordens_que_prendem('ocorrencia', e.referencia))
                   and exists (select 1 from public.ocorrencia o where o.id = e.referencia and o.autor_id = m.alvo_id)
            else false
          end
@@ -33,8 +66,17 @@ returns boolean language sql stable security definer set search_path to '' as $$
    where m.id = p_ordem and m.alvo = 'conta' and e.id = p_escondido
 $$;
 
--- As linhas do texto de uma retirada, sem o nome do responsável pelo local nem o endereço da vaga.
-create function privado.linhas_da_retirada(p_escondido uuid)
+-- As vagas do registro que a conta publicou e a ordem pede: a vaga de outra pessoa da casa não entra.
+create function privado.vagas_pedidas(p_ordem uuid, p_escondido uuid)
+returns setof uuid language sql stable security definer set search_path to '' as $$
+  select v.id
+    from privado.ordem_de_autoridade m
+    join public.vaga v on v.publicado_por = m.alvo_id and v.id in (select privado.vagas_do_registro(p_escondido))
+   where m.id = p_ordem and p_ordem = any (privado.ordens_que_prendem('vaga', v.id))
+$$;
+
+-- As linhas do texto, sem o nome do responsável pelo local, o endereço e o nome do evento.
+create function privado.linhas_da_retirada(p_ordem uuid, p_escondido uuid)
 returns table (n integer, campo text, texto text) language sql stable security definer set search_path to '' as $$
   with e as (select * from privado.conteudo_escondido c where c.id = p_escondido),
   t (ordem, campo, texto) as (
@@ -44,7 +86,7 @@ returns table (n integer, campo text, texto text) language sql stable security d
       from e cross join lateral privado.trechos_do_texto(e.original) x where e.conteudo = 'texto_perfil'
     union all
     select 2, v.campo, v.texto
-      from e join privado.texto_da_vaga_ocultado o on o.vaga_id in (select privado.vagas_do_registro(e.id))
+      from e join privado.texto_da_vaga_ocultado o on o.vaga_id in (select privado.vagas_pedidas(p_ordem, p_escondido))
      cross join lateral (values ('Traje', o.traje), ('Observações', o.observacoes)) v (campo, texto)
      where e.conteudo = 'texto_vaga'
     union all
@@ -53,6 +95,17 @@ returns table (n integer, campo text, texto text) language sql stable security d
       from e where e.conteudo in ('recado_chamada', 'motivo_cancelamento', 'nome'))
   select (row_number() over (order by t.ordem, t.campo, t.texto))::integer, t.campo, t.texto
     from (select distinct * from t where t.texto is not null) t
+$$;
+
+-- Se o registro da vaga guarda responsável, endereço ou nome de evento, que a lista não mostra.
+create function privado.retirada_guarda_outro_dado(p_ordem uuid, p_escondido uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select e.conteudo = 'texto_vaga' and (
+           exists (select 1 from privado.texto_da_vaga_ocultado t where t.vaga_id in (select privado.vagas_pedidas(p_ordem, p_escondido))
+                    and (t.local is not null or coalesce(t.responsavel_local, 'Texto não disponível') <> 'Texto não disponível'))
+        or exists (select 1 from privado.endereco_da_vaga_ocultado a where a.vaga_id in (select privado.vagas_pedidas(p_ordem, p_escondido)))
+        or e.original ?| array['eventos', 'evento_nome'])
+    from privado.conteudo_escondido e where e.id = p_escondido
 $$;
 
 create function privado.operacao_ler_retiradas_da_ordem(p_ordem uuid, p_motivo text, p_operador uuid)
@@ -82,7 +135,7 @@ begin
 
   -- Os registros ficam presos antes da conferência.
   perform 1 from privado.conteudo_escondido e
-    where e.decisao = 'retirar' and e.devolvido_em is null and privado.ordem_segura_a_retirada(p_ordem, e.id)
+    where e.decisao = 'retirar' and e.devolvido_em is null and privado.ordem_pede_a_retirada(p_ordem, e.id)
     order by e.id for share;
 
   -- O que a pessoa pode ver e o que vai ver, na mesma consulta: o que se anota e se mostra é o que foi conferido. Denúncia com
@@ -91,19 +144,23 @@ begin
            'protocolo', coalesce((select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
                                    where d.escondido_id = e.id order by o.criada_em, o.id limit 1), e.id),
            'retirado_em', e.decidido_em, 'vence_em', privado.vence_o_original(e.decisao::text, e.decidido_em),
-           'versao', privado.versao_do_escondido(e.id), 'linhas', x.linhas) order by e.decidido_em, e.id), '[]')
+           'versao', privado.versao_do_escondido(e.id), 'linhas', coalesce(x.linhas, '[]'), 'outro_dado', x.outro,
+           'contestada', privado.contestacao_pendente(e.id) or privado.retirada_com_vaga_contestada(e.id))
+         order by e.decidido_em, e.id), '[]')
     into v_lista
     from privado.conteudo_escondido e
-   cross join lateral (select jsonb_agg(l.campo || ': ' || privado.texto_visivel(l.texto) order by l.n) as linhas
-                         from privado.linhas_da_retirada(e.id) l) x
-   where e.decisao = 'retirar' and e.devolvido_em is null and privado.ordem_segura_a_retirada(p_ordem, e.id)
-     and x.linhas is not null and not privado.relacao_com_a_ordem(p_ordem, p_operador) and not privado.conteudo_separado(e.id)
+   cross join lateral (
+     select (select jsonb_agg(l.campo || ': ' || privado.texto_visivel(l.texto) order by l.n)
+               from privado.linhas_da_retirada(p_ordem, e.id) l) as linhas,
+            privado.retirada_guarda_outro_dado(p_ordem, e.id) as outro) x
+   where e.decisao = 'retirar' and e.devolvido_em is null and privado.ordem_pede_a_retirada(p_ordem, e.id)
+     and (x.linhas is not null or x.outro) and not privado.relacao_com_a_ordem(p_ordem, p_operador) and not privado.conteudo_separado(e.id)
      and not exists (select 1 from privado.denuncias_do_mesmo_conteudo(e.id) d (id)
                       where privado.equipe_impedida(d.id, p_operador) or privado.denuncia_separada(d.id));
-  if v_lista = '[]' then
-    perform public.erro(409, 'nada_a_ler');
-  end if;
 
+  if v_lista = '[]' then
+    return next 'Nada a ler.';
+  end if;
   for v_r in select value from jsonb_array_elements(v_lista) loop
     insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, quem, motivo, versao, chave)
     values (p_ordem, (v_r ->> 'protocolo')::uuid, p_operador, v_nome, btrim(p_motivo), v_r ->> 'versao', gen_random_uuid());
@@ -111,11 +168,20 @@ begin
     return next 'Protocolo ' || (v_r ->> 'protocolo') || ', retirado em '
                 || to_char((v_r ->> 'retirado_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') || '.';
     return next 'Pode ser apagado a partir de ' || to_char((v_r ->> 'vence_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY')
-                || ', quando nenhuma ordem o pedir.';
+                || ', quando nada mais o segurar (ordem de autoridade, contestação ou outro caso em análise).';
+    if (v_r ->> 'contestada')::boolean then
+      return next 'Há contestação em análise: esta retirada ainda pode ser desfeita. Se o texto for entregue, diga isso na resposta.';
+    end if;
     return query select '  ' || l from jsonb_array_elements_text(v_r -> 'linhas') with ordinality t (l, n) order by t.n;
+    if (v_r ->> 'outro_dado')::boolean then
+      return next 'Esta retirada também guarda dado que não aparece aqui (responsável, endereço ou nome do evento). Se o ofício pedir, chame o Jurídico.';
+    end if;
   end loop;
+  -- Sempre, com ou sem o que ler: não diz por que algo ficou de fora.
+  return next '';
+  return next 'Esta lista pode não mostrar tudo. Antes de responder, outra pessoa da equipe, sem relação com o caso, também roda este comando. Se o ofício citar um texto que não apareceu, chame o Jurídico.';
 end $$;
 
-revoke all on function privado.ordem_segura_a_retirada(uuid, uuid), privado.linhas_da_retirada(uuid),
-  privado.operacao_ler_retiradas_da_ordem(uuid, text, uuid)
+revoke all on function privado.ordem_pede_a_retirada(uuid, uuid), privado.vagas_pedidas(uuid, uuid), privado.linhas_da_retirada(uuid, uuid),
+  privado.retirada_guarda_outro_dado(uuid, uuid), privado.operacao_ler_retiradas_da_ordem(uuid, text, uuid)
   from public, anon, authenticated;

@@ -86,6 +86,8 @@
 #   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <perfil_de_hoje|prova_do_denunciado>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordem-copiar-escondido <ordem> <protocolo da outra denúncia> <operador> <texto_escondido|prova_do_denunciado>   (pede o motivo, mostra o texto, pede os números e CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordem-ler-retiradas <ordem> <operador>   (ordem sobre a conta: pede o motivo e mostra o texto retirado que ela segura)
+#   ./scripts/moderar.sh <banco> ordem-judicial <ordem> <operador>   (a ordem é judicial: só assim o recado e o motivo de cancelamento são lidos)
+#   Em "ordem-marcar conta", as peças são obrigatórias: diga só as que o ofício pede (perfil, nome, vaga, chamada, ocorrencia…).
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
 #
@@ -212,7 +214,7 @@ denuncias_abertas() {
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens contestacoes '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido ordem-ler-retiradas devolver contestacao-chegada '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido ordem-ler-retiradas ordem-judicial devolver contestacao-chegada '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -1387,6 +1389,7 @@ SQL
     ate="${5:?AAAA-MM-DD ou sem-data}"
     [ "$ate" != sem-data ] || ate=""
     pecas="${7:-}"
+    [ "$alvo" != conta ] || [ -n "$pecas" ] || { echo "Na ordem sobre a conta, diga as peças que o ofício pede (perfil, nome, vaga, chamada, ocorrencia, estabelecimento, email, foto). Nada foi feito." >&2; exit 2; }
     {
       cat <<'SQL'
 begin;
@@ -1433,6 +1436,13 @@ SQL
     saida=$(copiar "$2" "$3" "$motivo" "$codigo") || exit 1
     grep -q '"confirmada": true' <<<"$saida" || { echo "Nada foi feito: o perfil mudou. Rode de novo." >&2; exit 1; }
     echo "Texto do perfil copiado para a guarda."
+    ;;
+
+  ordem-judicial)
+    rodar -v ordem="${2:?ordem}" -v operador="${3:?operador}" <<'SQL' || exit 1
+select privado.operacao_marcar_ordem_judicial(:'ordem'::uuid, :'operador'::uuid) as ok \gset
+select '=> Ordem anotada como judicial.';
+SQL
     ;;
 
   ordem-ler-retiradas)

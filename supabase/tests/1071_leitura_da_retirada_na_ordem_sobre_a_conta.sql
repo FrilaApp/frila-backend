@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1071';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(20);
+select plan(30);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10710000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -77,10 +77,8 @@ exception when sqlstate 'PGRST' then
 end $$;
 create temp table o (k text primary key, id uuid);
 create function pg_temp.o(k text) returns uuid language sql as $$ select id from o where o.k = $1 $$;
-create function pg_temp.marca(k text, conta int, pecas text[] default null) returns void language sql as $$
-  insert into o select k, case when pecas is null
-    then privado.operacao_marcar_ordem('conta', pg_temp.id(conta), 'oficio sintetico 1071', null, pg_temp.id(3))
-    else privado.operacao_marcar_ordem('conta', pg_temp.id(conta), 'oficio sintetico 1071', null, pg_temp.id(3), pecas) end $$;
+create function pg_temp.marca(k text, conta int, pecas text[] default array['perfil', 'nome']) returns void language sql as $$
+  insert into o select k, privado.operacao_marcar_ordem('conta', pg_temp.id(conta), 'oficio sintetico 1071', null, pg_temp.id(3), pecas) $$;
 create function pg_temp.sql_ler(k text, op int default 3, motivo text default 'O oficio pede o texto retirado') returns text language sql as
   $$ select format('select count(*)::text from privado.operacao_ler_retiradas_da_ordem(%L, %L, %L)', pg_temp.o(k), motivo, pg_temp.id(op)) $$;
 create function pg_temp.ler(k text, op int default 3) returns text language sql as
@@ -100,7 +98,7 @@ select pg_temp.marca('a', 12);
 -- ── A. O que a ordem mostra ──────────────────────────────────────────────────
 create temp table tela as select pg_temp.ler('a') as t;
 select ok((select t like '%Protocolo ' || pg_temp.id(301) || ', retirado em 11/01/2027.%' from tela), 'A1: protocolo e data da retirada');
-select ok((select t like '%Pode ser apagado a partir de 11/07/2027, quando nenhuma ordem o pedir.%' from tela), 'A2: quando pode ser apagado');
+select ok((select t like '%Pode ser apagado a partir de 11/07/2027, quando nada mais o segurar (ordem de autoridade, contestação ou outro caso em análise).%' from tela), 'A2: quando pode ser apagado');
 select ok((select t like '%Apresentação: Texto retirado sintético⟨U+202E⟩fim%' from tela), 'A3: o texto, com o caractere de direção escrito');
 select ok((select position(chr(8238) in t) = 0 and t not like '%outra conta%' and t not like '%quem denunciou%' from tela), 'A4: sem caractere cru nem outra conta');
 select is(pg_temp.lidas('a'), 1, 'A5: a leitura fica anotada');
@@ -112,15 +110,63 @@ select is(pg_temp.recusa(pg_temp.sql_ler('a', 3, 'curto')), 'justificativa_insuf
 
 -- ── B. Só o que a ordem segura ───────────────────────────────────────────────
 select pg_temp.marca('mantido', 14);
-select is(pg_temp.recusa(pg_temp.sql_ler('mantido')), 'nada_a_ler', 'B1: decisão de manter não entra');
+select ok(pg_temp.ler('mantido') ~ '^Nada a ler\\.\nEsta lista pode não mostrar tudo|^Nada a ler\\.\n\nEsta lista pode não mostrar tudo', 'B1: decisão de manter não entra, e a lista pede outra pessoa');
 insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
 values (pg_temp.id(304), 'nome', pg_temp.id(15), '{"nome": "Nome retirado sintético"}', privado.agora(), 'retirar', 'Motivo sintético', privado.agora(), pg_temp.id(3), 'ofensa');
 select pg_temp.marca('nome', 15);
 select ok(pg_temp.ler('nome') like '%Nome: Nome retirado sintético%', 'B2: o nome retirado aparece');
 savepoint apagado;
 update privado.conteudo_escondido set original = '{}' where id = pg_temp.id(301);
-select is(pg_temp.recusa(pg_temp.sql_ler('a')), 'nada_a_ler', 'B3: sem texto, nada a ler');
+select ok(pg_temp.ler('a') like 'Nada a ler.%', 'B3: sem texto, nada a ler');
 rollback to savepoint apagado;
+
+-- ── P. As peças ──────────────────────────────────────────────────────────────
+select pg_temp.marca('sem_peca', 12, array['vaga']);
+select ok(pg_temp.ler('sem_peca') like 'Nada a ler.%', 'P1: sem a peça perfil, o texto do perfil não é lido');
+select pg_temp.marca('sem_nome', 15, array['perfil']);
+select ok(pg_temp.ler('sem_nome') like 'Nada a ler.%', 'P2: sem a peça nome, o nome não é lido');
+select is(pg_temp.recusa(format('select privado.operacao_marcar_ordem(''ocorrencia'', %L, ''oficio x'', null, %L, array[''perfil''])', pg_temp.id(999), pg_temp.id(3))),
+          'campo_invalido pecas', 'P3: a peça perfil é só da ordem sobre a conta');
+select throws_ok($$ insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+  values ('conta', gen_random_uuid(), 'x', array['outra'], pg_temp.id(3)) $$, '23514',
+  'new row for relation "ordem_de_autoridade" violates check constraint "ordem_de_autoridade_pecas_check"', 'P4: só as peças conhecidas');
+-- Contestação em análise: mostra, com o aviso.
+savepoint contestada;
+insert into privado.contestacao_da_retirada (escondido_id, ate, marcada_em, marcada_por, motivo)
+values (pg_temp.id(301), privado.agora() + interval '30 days', privado.agora(), pg_temp.id(3), 'Contestação sintética');
+select ok(pg_temp.ler('a') like '%Há contestação em análise: esta retirada ainda pode ser desfeita. Se o texto for entregue, diga isso na resposta.%', 'P5: com contestação, avisa');
+rollback to savepoint contestada;
+
+-- ── R. Recado e motivo só na ordem judicial ──────────────────────────────────
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
+values (pg_temp.id(306), 'motivo_cancelamento', pg_temp.id(806), '{"motivo": "Motivo retirado sintético"}', privado.agora(), 'retirar', 'Motivo sintético', privado.agora(), pg_temp.id(3), 'ofensa');
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo) values (pg_temp.id(806), 'cancelamento', pg_temp.id(17), pg_temp.id(17), 'Motivo');
+select pg_temp.marca('motivo', 17, array['ocorrencia']);
+select ok(pg_temp.ler('motivo') like 'Nada a ler.%', 'R1: ordem que não é judicial não lê o motivo');
+select privado.operacao_marcar_ordem_judicial(pg_temp.o('motivo'), pg_temp.id(3)) \g /dev/null
+select ok(pg_temp.ler('motivo') like '%Motivo do cancelamento: Motivo retirado sintético%', 'R2: na judicial, lê');
+
+-- ── V. Vaga por vaga ─────────────────────────────────────────────────────────
+-- Uma casa com duas pessoas: cada uma publicou uma vaga, e o registro lista as duas.
+insert into public.estabelecimento (id, nome, documento, endereco, ponto)
+values (pg_temp.id(500), 'Casa Sintética', '11222333000181', 'Endereço sintético', 'POINT(-47.8822 -15.7852)');
+insert into public.membro_estabelecimento (estabelecimento_id, usuario_id) values (pg_temp.id(500), pg_temp.id(5)), (pg_temp.id(500), pg_temp.id(6));
+insert into public.vaga (id, estabelecimento_id, publicado_por, funcao_id, inicio, fim, valor, forma_pagamento, traje, observacoes, local, ponto, responsavel_local)
+select pg_temp.id(v.n), pg_temp.id(500), pg_temp.id(v.quem), (select id from public.funcao order by nome limit 1),
+       '2027-06-01 12:00+00', '2027-06-01 18:00+00', 100, 'pix', 'Traje', 'Observações', 'Local', 'POINT(-47.8822 -15.7852)', 'Responsável'
+  from (values (501, 5), (502, 6)) v (n, quem);
+insert into privado.texto_da_vaga_ocultado (vaga_id, responsavel_local, traje, observacoes, local)
+values (pg_temp.id(501), 'Responsável Sintético', 'Traje da conta', 'Observações da conta', null),
+       (pg_temp.id(502), 'Outro Responsável', 'Traje do outro membro', 'Observações do outro membro', null);
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, decisao_motivo, decidido_em, decidido_por, regra_aplicada)
+values (pg_temp.id(307), 'texto_vaga', pg_temp.id(501), jsonb_build_object('copias', jsonb_build_array(pg_temp.id(502))), privado.agora(), 'retirar',
+        'Motivo sintético', privado.agora(), pg_temp.id(3), 'ofensa');
+select pg_temp.marca('vaga', 5, array['vaga']);
+create temp table tv as select pg_temp.ler('vaga') as t;
+select ok((select t like '%Traje: Traje da conta%' from tv), 'V1: o texto da vaga que a conta publicou');
+select ok((select t not like '%outro membro%' from tv), 'V2: a vaga de outro membro não aparece');
+select ok((select t not like '%Responsável Sintético%' and t like '%Esta retirada também guarda dado que não aparece aqui (responsável, endereço ou nome do evento). Se o ofício pedir, chame o Jurídico.%' from tv),
+          'V3: o responsável não aparece, e a tela diz que há dado a mais');
 
 -- ── C. Quem não pode ─────────────────────────────────────────────────────────
 select is(pg_temp.recusa(pg_temp.sql_ler('a', 6)), 'sem_permissao operador_id', 'C1: fora da equipe não lê');
@@ -130,11 +176,11 @@ update privado.denuncia_detalhe set escondido_id = pg_temp.id(305) where ocorren
 select pg_temp.marca('d', 16);
 insert into privado.equipe_caso (ocorrencia_id) values (pg_temp.oc('d'));
 insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.oc('d'), pg_temp.id(4), 'conheco');
-select is(pg_temp.recusa(pg_temp.sql_ler('d', 4)), 'nada_a_ler', 'C2: quem tem relação com a denúncia do texto não o vê');
+select ok(pg_temp.ler('d', 4) like 'Nada a ler.%Esta lista pode não mostrar tudo%', 'C2: quem tem relação com a denúncia do texto não o vê');
 select ok(pg_temp.ler('d') like '%Protocolo ' || pg_temp.oc('d') || '%', 'C3: quem não tem vê, com o protocolo da denúncia');
 savepoint separado;
 update privado.denuncia_detalhe set separada_em = privado.agora() where ocorrencia_id = pg_temp.oc('d');
-select is(pg_temp.recusa(pg_temp.sql_ler('d')), 'nada_a_ler', 'C4: caso separado não aparece');
+select ok(pg_temp.ler('d') like 'Nada a ler.%Esta lista pode não mostrar tudo%', 'C4: caso separado não aparece');
 rollback to savepoint separado;
 
 -- ── D. A ordem ───────────────────────────────────────────────────────────────
@@ -148,8 +194,8 @@ rollback to savepoint vencida;
 select privado.operacao_encerrar_ordem(pg_temp.o('a'), pg_temp.id(3)) \g /dev/null
 select is(pg_temp.recusa(pg_temp.sql_ler('a')), 'nao_encontrado ordem_id', 'D3: ordem encerrada');
 
-select is((select count(*)::int from unnest(array['privado.operacao_ler_retiradas_da_ordem(uuid,text,uuid)', 'privado.linhas_da_retirada(uuid)',
-             'privado.ordem_segura_a_retirada(uuid,uuid)']) f, unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute')),
+select is((select count(*)::int from unnest(array['privado.operacao_ler_retiradas_da_ordem(uuid,text,uuid)', 'privado.linhas_da_retirada(uuid,uuid)',
+             'privado.ordem_pede_a_retirada(uuid,uuid)']) f, unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute')),
           0, 'E1: nada disso se alcança pelo app');
 
 select * from finish();
