@@ -376,9 +376,6 @@ select is(pg_temp.tenta(format('select privado.operacao_encerrar_ordem(%L, %L)',
           'nao_encontrado ordem_id', 'H11: nem, para quem é da casa, no encerramento');
 
 -- ── I. O que o aviso guarda, e o que volta por outro comando ─────────────────
-select throws_ok($$update privado.aviso_da_reanalise_desfeita set devolvido = 'nada' where devolvido is not null$$, '23514', null,
-                 'I1: o aviso só guarda que voltou tudo ou uma parte');
-
 -- Uma vaga a mais, publicada, para o que pede vaga no ar.
 create function pg_temp.vaga_nova(v int) returns void language sql as $$
   insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
@@ -392,20 +389,22 @@ select pg_temp.agora('2027-01-12 12:00:00');
 select pg_temp.vaga_nova(43);
 insert into caso (k, oc)
 values ('vaga_mao', (privado.operacao_moderar_conteudo(pg_temp.id(43), 'ocultar', 'motivo sintético', pg_temp.id(7)) ->> 'ocorrencia_id')::uuid);
-select is(pg_temp.recusa('vaga_mao'), 'sem_retirada_para_devolver use reexibir', 'I2: a vaga escondida inteira volta pelo comando dela');
+select is(pg_temp.recusa('vaga_mao'), 'sem_retirada_para_devolver use reexibir', 'I1: a vaga escondida inteira volta pelo comando dela');
 rollback to savepoint vaga_inteira;
 
 -- A retirada que veio da reanálise: mantido, contestado por quem denunciou e retirado.
 savepoint da_reanalise;
 select pg_temp.agora('2027-01-12 12:00:00');
-insert into caso (k, oc) values ('reanalise', pg_temp.denuncia(16, 'profissional', 118, 'texto_perfil', 'outro'));
+insert into caso (k, oc) values ('reanalise', pg_temp.denuncia(16, 'profissional', 118, 'texto_perfil', 'violencia_mulher'));
 update caso set esc = (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = caso.oc) where k = 'reanalise';
+-- Trocado durante a análise: é o que deixa o que contestar depois do `manter`.
+update public.profissional set apresentacao = 'Texto trocado sintético' where id = pg_temp.id(118);
 update privado.conteudo_escondido set email_escondido_em = privado.agora() where id = pg_temp.esc('reanalise');
 select privado.aplicar_decisao(pg_temp.oc('reanalise'), 'manter', 'O conteúdo está dentro das regras', pg_temp.id(3), '{}', false, null) \g /dev/null
 select pg_temp.contesta('reanalise');
 select privado.operacao_aceitar_contestacao(pg_temp.oc('reanalise'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3),
   privado.operacao_aceitar_contestacao(pg_temp.oc('reanalise'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3), null) ->> 'confirmacao') \g /dev/null
-select is(pg_temp.recusa('reanalise'), 'sem_retirada_para_devolver use reanalise-desfeita', 'I3: a retirada da reanálise se desfaz pelo comando dela');
+select is(pg_temp.recusa('reanalise'), 'sem_retirada_para_devolver use reanalise-desfeita', 'I2: a retirada da reanálise se desfaz pelo comando dela');
 rollback to savepoint da_reanalise;
 
 -- Conta suspensa e vaga escondida à mão contam como outro bloqueio: o e-mail usa a frase curta.
@@ -415,32 +414,36 @@ create function pg_temp.bloqueio(k text) returns text language sql as $$
 
 savepoint suspensa;
 select pg_temp.agora('2027-01-12 12:00:00');
-select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'false,false', 'I4: sem outro bloqueio, em nada e em uma parte');
+select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'false,false', 'I3: sem outro bloqueio, em nada e em uma parte');
 select privado.operacao_suspender_conta(pg_temp.id(n), 'Suspensão sintética do teste', pg_temp.id(7)) from unnest(array[16, 19]) n \g /dev/null
-select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'true,true', 'I5: com a conta suspensa, a frase é a curta');
+select is(pg_temp.bloqueio('troca') || ',' || pg_temp.bloqueio('parte'), 'true,true', 'I4: com a conta suspensa, a frase é a curta');
 rollback to savepoint suspensa;
 
 savepoint escondida;
 select pg_temp.agora('2027-01-12 12:00:00');
-select is(pg_temp.bloqueio('trocou') || ',' || pg_temp.bloqueio('endereco'), 'false,false', 'I6: a vaga no ar não é outro bloqueio');
+select is(pg_temp.bloqueio('trocou') || ',' || pg_temp.bloqueio('endereco'), 'false,false', 'I5: a vaga no ar não é outro bloqueio');
 select privado.operacao_moderar_conteudo(pg_temp.id(41), 'ocultar', 'motivo sintético', pg_temp.id(7)) \g /dev/null
 select privado.operacao_moderar_texto(pg_temp.id(42), 'ocultar', 'motivo sintético', pg_temp.id(7)) \g /dev/null
-select is(pg_temp.bloqueio('trocou') || ',' || pg_temp.bloqueio('endereco'), 'true,true', 'I7: vaga ou texto escondidos à mão contam');
+select is(pg_temp.bloqueio('trocou') || ',' || pg_temp.bloqueio('endereco'), 'true,true', 'I6: vaga ou texto escondidos à mão contam');
 rollback to savepoint escondida;
 
 -- A decisão mantida só diz que voltou enquanto a vaga é exibida.
 savepoint mantida;
 select pg_temp.agora('2027-01-12 12:00:00');
 select pg_temp.vaga_nova(44);
-insert into caso (k, oc) values ('mantida', pg_temp.denuncia(17, 'estabelecimento', 51, 'texto_vaga', 'outro', 44));
+insert into caso (k, oc) values ('mantida', pg_temp.denuncia(17, 'estabelecimento', 51, 'texto_vaga', 'violencia_mulher', 44));
 update caso set esc = (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = caso.oc) where k = 'mantida';
 update privado.conteudo_escondido set email_escondido_em = privado.agora() where id = pg_temp.esc('mantida');
 select privado.aplicar_decisao(pg_temp.oc('mantida'), 'manter', 'O conteúdo está dentro das regras', pg_temp.id(3), '{}', false, null) \g /dev/null
-select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'voltou', 'I8: com a vaga no ar, voltou');
+select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'voltou', 'I7: com a vaga no ar, voltou');
 update public.vaga set estado = 'encerrada' where id = pg_temp.id(44);
 select is(privado.dados_do_email_da_decisao('decisao_conteudo', pg_temp.esc('mantida')) ->> 'modelo', 'apagado',
-          'I9: com a vaga encerrada, não diz que voltou a aparecer');
+          'I8: com a vaga encerrada, não diz que voltou a aparecer');
 rollback to savepoint mantida;
+
+-- Fica fora de `savepoint`: o `finish()` conta a partir da última conferência que não foi desfeita.
+select throws_ok($$update privado.aviso_da_reanalise_desfeita set devolvido = 'nada' where devolvido is not null$$, '23514', null,
+                 'I9: o aviso só guarda que voltou tudo ou uma parte');
 
 select * from finish();
 rollback;
