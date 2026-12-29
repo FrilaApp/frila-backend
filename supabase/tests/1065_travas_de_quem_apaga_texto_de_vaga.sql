@@ -14,6 +14,18 @@ create function pg_temp.id(n int) returns uuid language sql immutable as
 create function pg_temp.agora(em text) returns void language sql as $$ select set_config('frila.agora', em || '+00', true) $$;
 select pg_temp.agora('2027-01-11 12:00:00');
 
+-- A base é a do teste: o que o banco local já trouxe de fora sai do caminho, só dentro desta transação. Sem gatilho nem
+-- cascata, para a saída de um registro não mexer em outro.
+set local session_replication_role = 'replica';
+delete from privado.conteudo_escondido;
+delete from privado.guarda_da_apuracao;
+delete from privado.vaga_ocultada;
+delete from privado.texto_da_vaga_ocultado;
+delete from public.turno;
+delete from public.posicao;
+delete from public.vaga;
+set local session_replication_role = 'origin';
+
 -- 1 publica pela casa 21; 3 é da equipe; 5 também publica pela 21; 6 publica pela casa 22.
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1065.invalid', now(), now(), false, false
