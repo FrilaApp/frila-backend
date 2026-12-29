@@ -935,8 +935,9 @@ Chegou ofício ou pedido de autoridade sobre uma denúncia: marque no mesmo dia,
 ./scripts/moderar.sh <banco> ordem-marcar denuncia <protocolo> <uuid-do-operador> sem-data "<número do ofício ou do processo>"
 ```
 
-- **A ordem sobre a denúncia segura sozinha** a denúncia, a decisão, a contestação, as decisões desfeitas e o conteúdo denunciado (texto ou endereço da vaga, foto, texto do perfil escondido, nome, recado ou motivo de cancelamento), com as cópias, enquanto ela valer.
-- **Denúncia sobre texto de perfil:** leia o aviso do comando e chame o Jurídico e o Maestro no mesmo dia.
+- **A ordem sobre a denúncia segura sozinha** a denúncia, a decisão, a contestação, as decisões desfeitas e o conteúdo denunciado (texto ou endereço da vaga, foto, texto do perfil denunciado, nome, recado ou motivo de cancelamento), com as cópias, enquanto ela valer.
+- **Denúncia sobre texto de perfil:** leia o aviso do comando e chame o Jurídico e o Maestro no mesmo dia. Ao marcar a ordem, o texto denunciado é copiado para a guarda. Se o comando avisar que parte não foi guardada ou que não dá para confirmar, chame os dois agora.
+- **Cópia à mão do texto do perfil**, na ordem sobre a denúncia ou sobre a conta: `./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <motivo…>`. Pede justificativa e `CONFIRMO`, e fica registrado quem copiou, quando e por quê. Quando usar está no manual interno.
 - **Cada ordem vale para a versão denunciada** do nome e do texto do perfil.
 - **Denúncia que não diz o conteúdo** segura só o registro dela (e a vaga ou a chamada que apontar): marque também a conta ou a casa, com as peças do ofício.
 - **Não segura:** nome, e-mail e foto das partes que não sejam o conteúdo denunciado, os registros de acesso nem outras vagas. Se o ofício pedir algum deles, marque também a conta, a casa, a vaga ou a chamada, dizendo as peças (`vaga,chamada,ocorrencia,estabelecimento,nome,email,foto`). Registro de acesso tem guarda própria, que exige data final.
