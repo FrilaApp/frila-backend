@@ -1211,20 +1211,24 @@ SQL
     }
     # Conteúdo que não volta por aqui tem uma resposta só, seja qual for a causa (Jurídico).
     erro=$(mktemp)
+    # O arquivo sai em qualquer saída: conclusão, desistência, falha da prévia ou interrupção.
+    trap 'rm -f "$erro"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     recusa_da_devolucao() {
       if grep -qE '"code" : "(caso_separado|conteudo_validado)"' "$erro"; then
         echo "Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje." >&2
       else
         recusa_do_banco "$(cat "$erro")"
       fi
-      rm -f "$erro"
       exit 1
     }
     # O que o banco avisa sai na tela também quando dá certo, e não só na recusa.
     previa=$(devolver "${2:?protocolo}" "${3:?operador}" "${*:4}" "" "" 2>"$erro") || recusa_da_devolucao
     cat "$erro" >&2
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
-    [ -n "$codigo" ] || { printf '%s\n' "$previa"; rm -f "$erro"; exit 0; }
+    [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     printf '%s\n\n' "$previa"
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
     ! grep -q '"voltou": "parte"' <<<"$previa" || printf '\nSÓ PARTE VOLTA A APARECER. Os e-mails dizem que foi uma parte.\n'
@@ -1247,7 +1251,6 @@ SQL
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     resultado=$(devolver "$2" "$3" "${*:4}" "$codigo" "$justificativa" 2>"$erro") || recusa_da_devolucao
     cat "$erro" >&2
-    rm -f "$erro"
     conferir_gravacao "$resultado"
     ;;
 

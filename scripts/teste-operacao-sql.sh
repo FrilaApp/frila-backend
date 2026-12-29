@@ -1205,6 +1205,17 @@ SQL
   saida=$(echo | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || true
   avisos_na_previa=$(grep -cF 'aviso sintetico do teste' <<<"$saida" || true)
   [ "$avisos_na_previa" -gt 0 ] || falhou "moderar.sh devolver: o aviso do banco não saiu na prévia" "$saida"
+  # O arquivo temporário dos avisos sai também quando se desiste e quando a prévia não é montada.
+  mkdir "$PASTA_DO_BANCO/temporarios" "$PASTA_DO_BANCO/mktemp_vigiado" "$PASTA_DO_BANCO/deno_que_falha"
+  printf '#!/bin/sh\n: > "%s/mktemp_usado"\nexec /usr/bin/mktemp "%s/temporarios/tmp.XXXXXX"\n' "$PASTA_DO_BANCO" "$PASTA_DO_BANCO" > "$PASTA_DO_BANCO/mktemp_vigiado/mktemp"
+  printf '#!/bin/sh\nexit 1\n' > "$PASTA_DO_BANCO/deno_que_falha/deno"
+  chmod +x "$PASTA_DO_BANCO/mktemp_vigiado/mktemp" "$PASTA_DO_BANCO/deno_que_falha/deno"
+  for caso in sem_deno deno_que_falha; do
+    rm -f "$PASTA_DO_BANCO/mktemp_usado" "$PASTA_DO_BANCO"/temporarios/*
+    saida=$(echo | PATH="$PASTA_DO_BANCO/mktemp_vigiado:$PASTA_DO_BANCO/$caso:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) && falhou "moderar.sh devolver ($caso): saiu como se tivesse gravado" "$saida"
+    [ -f "$PASTA_DO_BANCO/mktemp_usado" ] || falhou "moderar.sh devolver ($caso): não chegou a criar o temporário" "$saida"
+    [ -z "$(ls -A "$PASTA_DO_BANCO/temporarios")" ] || falhou "moderar.sh devolver ($caso): o temporário ficou no disco" "$saida"
+  done
   saida=$(echo CONFIRMO | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local devolver "${oc_dev:0:8}" "$OPERADOR_ID" "As regras permitem este conteudo" 2>&1) || falhou "moderar.sh devolver" "$saida"
   psql_cmd -c "drop trigger aviso_sintetico_do_teste on privado.conteudo_escondido; drop function privado.aviso_sintetico_do_teste()" >/dev/null
   # Confirmando, saem os da prévia e mais os da gravação.
