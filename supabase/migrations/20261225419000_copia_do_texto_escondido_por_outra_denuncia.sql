@@ -27,7 +27,7 @@ create table if not exists privado.leitura_do_escondido (
   quem         text not null,
   motivo       text not null,
   versao       text,
-  chave        uuid not null,
+  chave_resumo text not null,
   lida_em      timestamptz not null default privado.agora()
 );
 comment on table privado.leitura_do_escondido is
@@ -261,7 +261,7 @@ returns jsonb language sql stable security definer set search_path to '' as $$
   select coalesce(jsonb_agg(to_jsonb(t) order by t.n), '[]') from privado.trechos_do_escondido(p_ordem, p_escondido) t
 $$;
 
--- O que se guarda da leitura: só o resumo criptográfico da versão do registro e da lista mostrada, preso à chave da leitura.
+-- O que se guarda da leitura: o resumo criptográfico da chave dela, e o da versão do registro com a lista mostrada.
 create function privado.versao_da_lista(p_escondido uuid, p_lista jsonb, p_chave uuid)
 returns text language sql stable security definer set search_path to '' as $$
   select encode(sha256(convert_to(concat_ws('|', p_chave, privado.versao_do_escondido(p_escondido), p_lista::text), 'UTF8')), 'hex')
@@ -293,8 +293,8 @@ begin
   if v_lista = '[]' then
     perform public.erro(409, 'nada_a_copiar');
   end if;
-  insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, quem, motivo, versao, chave)
-  select p_ordem, p_denuncia, u.id, coalesce(u.nome, 'sem nome'), btrim(p_motivo), privado.versao_da_lista(v_e, v_lista, p_chave), p_chave
+  insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, quem, motivo, versao, chave_resumo)
+  select p_ordem, p_denuncia, u.id, coalesce(u.nome, 'sem nome'), btrim(p_motivo), privado.versao_da_lista(v_e, v_lista, p_chave), encode(sha256(convert_to(p_chave::text, 'UTF8')), 'hex')
     from public.usuario u where u.id = p_operador;
   return next 'Denúncia da ordem feita em ' || to_char(v_data_a at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') || '.';
   return next 'Texto escondido pela outra denúncia em ' || to_char(v_data_e at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') || '.';
@@ -339,7 +339,7 @@ begin
   v_lista := privado.lista_do_escondido(p_ordem, v_e);
   if not exists (select 1 from privado.leitura_do_escondido l
                   where l.ordem_id = p_ordem and l.denuncia_id = p_denuncia and l.operador_id = p_operador
-                    and l.chave = p_chave and l.versao = privado.versao_da_lista(v_e, v_lista, p_chave)) then
+                    and l.chave_resumo = encode(sha256(convert_to(p_chave::text, 'UTF8')), 'hex') and l.versao = privado.versao_da_lista(v_e, v_lista, p_chave)) then
     perform public.erro(409, 'leia_antes');
   end if;
   if coalesce(cardinality(p_trechos), 0) = 0

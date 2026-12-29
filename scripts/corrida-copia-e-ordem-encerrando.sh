@@ -55,22 +55,41 @@ delete from privado.impressao_do_perfil where ocorrencia_id = '$A';
 SQL
 # corre <nome> <comando SQL da segunda sessão, com :ordem>
 corre() {
-  local ordem saida antes depois
+  local ordem saida antes depois um marca="corrida_$RANDOM$RANDOM" i
   ordem=$(psql -c "select privado.operacao_marcar_ordem('ocorrencia', '$A', 'oficio sintetico', null, '$EQUIPE')" </dev/null) || { echo "  ✗ $1: não marcou" >&2; falha=1; return; }
   if [ "$1" = "a cópia do texto escondido" ]; then
     psql -c "select count(*) from privado.operacao_ver_escondido('$ordem', '$B', 'corrida sintetica', '$EQUIPE', '$ESC')" </dev/null >/dev/null
   fi
   antes=$(psql -c "select count(*) from privado.guarda_da_apuracao where '$ordem' = any (ordens)" </dev/null)
-  psql -c "begin; select privado.operacao_encerrar_ordem('$ordem', '$EQUIPE'); select pg_sleep(3); commit" </dev/null >/dev/null &
-  sleep 1
-  local inicio=$SECONDS
-  saida=$(psql -c "${2//:ordem/$ordem}" </dev/null 2>&1) && { echo "  ✗ $1: passou com a ordem sendo encerrada" >&2; falha=1; }
-  [ $((SECONDS - inicio)) -ge 1 ] || { echo "  ✗ $1: não esperou o encerramento, a corrida não aconteceu" >&2; falha=1; }
-  wait
+  # A primeira sessão encerra, avisa pelo nome e só confirma quando for ela a bloquear a segunda.
+  psql >/dev/null <<SQL &
+begin;
+select privado.operacao_encerrar_ordem('$ordem', '$EQUIPE');
+set application_name = '${marca}_encerrou';
+do \$e\$
+begin
+  for i in 1..400 loop
+    perform pg_stat_clear_snapshot();
+    if exists (select 1 from pg_stat_activity a where a.application_name = '${marca}_segunda' and pg_backend_pid() = any (pg_blocking_pids(a.pid))) then
+      return;
+    end if;
+    perform pg_sleep(0.05);
+  end loop;
+  raise exception 'a segunda sessão não ficou bloqueada pela primeira';
+end \$e\$;
+commit;
+SQL
+  um=$!
+  for i in $(seq 1 200); do
+    [ "$(psql -c "select count(*) from pg_stat_activity where application_name = '${marca}_encerrou'" </dev/null)" = 1 ] && break
+    sleep 0.05
+  done
+  saida=$(psql -c "set application_name = '${marca}_segunda'" -c "${2//:ordem/$ordem}" </dev/null 2>&1) && { echo "  ✗ $1: passou com a ordem sendo encerrada" >&2; falha=1; }
+  wait "$um" || { echo "  ✗ $1: o encerramento falhou, ou não foi ele que segurou a segunda sessão" >&2; falha=1; }
   grep -qF nao_encontrado <<<"$saida" || { printf '  ✗ %s: resposta inesperada: %s\n' "$1" "$saida" >&2; falha=1; }
   depois=$(psql -c "select count(*) from privado.guarda_da_apuracao where '$ordem' = any (ordens)" </dev/null)
   [ "$antes" = "$depois" ] || { echo "  ✗ $1: gravou na guarda" >&2; falha=1; }
-  [ "$falha" = 0 ] && echo "  ✓ $1: esperou o encerramento e recusou"
+  [ "$falha" = 0 ] && echo "  ✓ $1: esperou o encerramento, que era quem a segurava, e recusou"
 }
 corre "a cópia do perfil" "select privado.operacao_copiar_perfil_na_ordem(':ordem', 'corrida sintetica', '$EQUIPE', null, 'perfil_de_hoje')"
 corre "a leitura do texto escondido" "select count(*) from privado.operacao_ver_escondido(':ordem', '$B', 'corrida sintetica', '$EQUIPE', gen_random_uuid())"
@@ -108,6 +127,13 @@ begin
 end \$e\$;
 select count(*) from privado.operacao_ver_escondido('$ordem', '$B', 'corrida sintetica', '$EQUIPE', '$ESC');
 select privado.operacao_copiar_escondido_na_ordem('$ordem', '$B', '{1}', 'corrida sintetica', '$EQUIPE', 'texto_escondido', '$ESC');
+-- A pausa só se solta com a peça da outra denúncia já gravada.
+do \$p\$
+begin
+  if not exists (select 1 from privado.guarda_da_apuracao g where '$ordem' = any (g.ordens) and g.origem = 'perfil' and g.dados ->> 'apresentacao' = 'texto escondido') then
+    raise exception 'a cópia concorrente não criou a peça';
+  end if;
+end \$p\$;
 select pg_advisory_unlock($TRAVA);
 SQL
   local outra=$!

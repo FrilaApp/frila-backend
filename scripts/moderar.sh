@@ -314,6 +314,8 @@ motivo_na_entrada() {
   local aspa="'"
   printf "select set_config('moderar.motivo', '%s', false) as _motivo \\gset\n" "${1//$aspa/$aspa$aspa}"
 }
+# A chave da leitura vai pelo mesmo caminho.
+chave_na_entrada() { printf "select set_config('moderar.chave', '%s', false) as _chave \\gset\n" "$1"; }
 sql_do_resumo() {
   cat <<'SQL'
 select privado.operacao_resumo_da_ordem(:'ordem'::uuid, :'operador'::uuid) as r \gset
@@ -1468,10 +1470,10 @@ SQL
     read -r motivo || motivo=""
     # A chave liga a confirmação a esta leitura.
     chave=$(psql -qtA <<<'select gen_random_uuid()') || exit 1
-    { motivo_na_entrada "$motivo"; cat <<'SQL'
-select privado.operacao_ver_escondido(:'ordem'::uuid, :'outra'::uuid, current_setting('moderar.motivo'), :'operador'::uuid, :'chave'::uuid);
+    { motivo_na_entrada "$motivo"; chave_na_entrada "$chave"; cat <<'SQL'
+select privado.operacao_ver_escondido(:'ordem'::uuid, :'outra'::uuid, current_setting('moderar.motivo'), :'operador'::uuid, current_setting('moderar.chave')::uuid);
 SQL
-    } | psql -qtA -P pager=off -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v chave="$chave" || exit 1
+    } | psql -qtA -P pager=off -v ordem="$ordem" -v outra="$outra" -v operador="$operador" || exit 1
     printf '\nA leitura ficou anotada. Copie só se a ordem pede este texto ou se há prova de que é o mesmo; parecido não serve.\nPara copiar, digite os números dos trechos conferidos, separados por vírgula (vazio para desistir): '
     read -r trechos || trechos=""
     trechos=${trechos// /}
@@ -1479,11 +1481,11 @@ SQL
     printf 'Vai para a guarda desta ordem: trecho(s) %s. Para copiar, digite CONFIRMO: ' "$trechos"
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    { motivo_na_entrada "$motivo"; cat <<'SQL'
-select privado.operacao_copiar_escondido_na_ordem(:'ordem'::uuid, :'outra'::uuid, :'trechos'::integer[], current_setting('moderar.motivo'), :'operador'::uuid, :'hipotese', :'chave'::uuid) as r \gset
+    { motivo_na_entrada "$motivo"; chave_na_entrada "$chave"; cat <<'SQL'
+select privado.operacao_copiar_escondido_na_ordem(:'ordem'::uuid, :'outra'::uuid, :'trechos'::integer[], current_setting('moderar.motivo'), :'operador'::uuid, :'hipotese', current_setting('moderar.chave')::uuid) as r \gset
 select '=> Copiado para a guarda: ' || (:'r'::jsonb ->> 'trechos') || ' trecho(s), ' || (:'r'::jsonb ->> 'caracteres') || ' caracteres.';
 SQL
-    } | rodar -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v trechos="{$trechos}" -v hipotese="$hipotese" -v chave="$chave"
+    } | rodar -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v trechos="{$trechos}" -v hipotese="$hipotese"
     ;;
 
   ordem-encerrar)
