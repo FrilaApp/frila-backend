@@ -13,7 +13,7 @@ begin
 end $$;
 create trigger envio_na_hora after insert on pgmq.q_email for each row
   when (new.message ->> 'codigo' like 'apagamento_em_7_dias_%') execute function pg_temp.envia();
-select plan(83);
+select plan(84);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10660000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -418,6 +418,11 @@ select is(array[pg_temp.vencida('UTC', '2027-08-29 00:59:00'), pg_temp.vencida('
 select is(array[pg_temp.vencida('UTC', '2027-08-29 01:00:00'), pg_temp.vencida('America/Sao_Paulo', '2027-08-29 01:00:00')],
           array[true, true], 'Q2: no prazo, vence nos dois fusos');
 set local timezone = 'UTC';
+
+select throws_ok(
+  $$ insert into privado.copia_do_perfil_incompleta (ordem_id, situacao) values (gen_random_uuid(), 'outra') $$,
+  '23514', 'new row for relation "copia_do_perfil_incompleta" violates check constraint "copia_do_perfil_incompleta_situacao_check"',
+  'O1: o aviso guardado é um dos dois conhecidos');
 
 -- ── N. Quem lê o código ──────────────────────────────────────────────────────
 -- A linha traz o sal junto: nenhuma outra função, comando ou relatório a lê.
