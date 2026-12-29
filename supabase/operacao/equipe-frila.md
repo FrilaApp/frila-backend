@@ -899,6 +899,23 @@ antiga não manda o e-mail junto.
 
 ---
 
+### 5.10. Aviso de apagamento sem confirmação
+
+O conteúdo só se apaga depois de o aviso à equipe ter o envio confirmado. Quando a confirmação não vem, o Slack avisa (`aviso de apagamento sem confirmação`, com o prazo e o começo do protocolo) e o caso aparece no `pendentes`. Nada se apaga sozinho.
+
+1. Veja por que o e-mail não saiu (função `enviar-email`, caixa da equipe) e conserte: o pedido se repete e a confirmação vem sozinha.
+2. `./scripts/moderar.sh <banco> avisos-sem-confirmacao <operador>` mostra o protocolo inteiro, as datas e o que segura o caso hoje, sem o texto e sem o autor. Quem tem relação com o caso, ou o passou por conhecer alguém, não o vê.
+3. A partir da data indicada na lista, se o envio não tiver como ser consertado, uma pessoa sem relação com o caso confere e confirma: `./scripts/moderar.sh <banco> confirmar-aviso <protocolo inteiro> <operador> <motivo…>`. O começo do protocolo, que o Slack mostra, não serve: pode ser o de mais de um caso.
+4. Confirmar é atestar o aviso, e **não** autorizar o apagamento. Vale como o envio confirmado e fica registrado; ordem de autoridade, contestação e apuração continuam segurando o que seguram. Passados o prazo e os 7 dias, o que não estiver segurado se apaga, sem volta.
+
+Sobre o aviso no Slack:
+
+- Sai um e, enquanto durar, um lembrete por dia. Um caso novo entra no lembrete seguinte, que mostra os 15 que vencem primeiro.
+- Se o Slack recebeu e a resposta se perdeu no caminho, não há como saber: o aviso pode chegar de novo cerca de uma hora depois.
+- O que não sai (sem canal, sem destinatário, sem chave ou recusado) fica em `falha_execucao`, com a origem `aviso_sem_confirmacao`, uma vez por dia para cada causa. A causa é um código curto: `sem_canal`, `sem_destinatario`, `sem_endereco`, `sem_chave`, `bloqueado`, `sem_resposta`, o da recusa (`http_403`, `channel_not_found`…), `funcao_500` quando é a própria função que falha, ou `nao_saiu` quando não é conhecida.
+
+---
+
 ## 6. Retenção de Dados e Prática de Apagar E-mails (LGPD)
 
 O Frila opera sob o princípio da necessidade e minimização de dados (LGPD art. 6º, III; art. 18; RN15, RF25, D9, SU-RN11):
