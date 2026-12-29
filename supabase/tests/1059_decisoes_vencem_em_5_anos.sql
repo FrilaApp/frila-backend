@@ -4,7 +4,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1059';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
-select plan(26);
+select plan(28);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10590000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -127,6 +127,21 @@ select is(pg_temp.segura(25), 'codigo_so_do_autor', 'B7 código que só vale par
 select is(pg_temp.segura(26), 'vaga_no_banco', 'B8 vaga ainda não limpa');
 select is(pg_temp.segura(28), null, 'B9 limpa e antiga, a vaga não segura mais');
 
+-- A resposta recente a uma contestação (20261225423000) não toma o lugar dos motivos de prova: vem depois de todos eles e antes
+-- só dos que o sistema tem. O 30 é outro registro do conteúdo do 16, cuja contestação está aberta.
+savepoint resposta_recente;
+select pg_temp.registro(30, 'manter', '2027-01-10 12:00+00', '{}', true, null, 'texto_perfil', pg_temp.id(116)) \g /dev/null
+insert into privado.contestacao_da_retirada (escondido_id, ate, marcada_em, marcada_por, motivo, respondida_em, respondida_por)
+select pg_temp.id(200 + k), '2027-02-09 12:00+00', '2027-01-10 12:00+00', pg_temp.id(3), 'Contestação sintética', '2031-01-10 12:00+00', pg_temp.id(3)
+  from unnest(array[17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30]) k;
+select is((select string_agg(pg_temp.segura(k), ' ' order by k) from unnest(array[30, 17, 18, 19, 20, 21, 23, 27]) k),
+  'denuncia denuncia_aberta caso_separado apuracao_de_menor ordem_de_autoridade original_guardado original_guardado contestacao',
+  'B10 com resposta recente, cada motivo de prova continua sendo o dito');
+select is((select string_agg(pg_temp.segura(k), ' ' order by k) from unnest(array[22, 24, 25, 26, 28]) k),
+  'resposta_recente resposta_recente resposta_recente resposta_recente resposta_recente',
+  'B11 e ela vem antes do que só o sistema segura');
+rollback to savepoint resposta_recente;
+
 select is(privado.apagar_decisoes_vencidas(), 4, 'A1 saem só os quatro vencidos que nada segura, e a resposta é o número');
 select is(pg_temp.restam(), '14,15,16,17,18,19,20,21,22,23,24,25,26,27,29',
   'A2 ficam o que não venceu, o sem decisão e os segurados');
@@ -151,17 +166,33 @@ select ok(pg_temp.cortado(16) like 'Motivo sintético da decisão|' || pg_temp.i
 select ok(pg_temp.cortado(29) like 'Motivo sintético da decisão|' || pg_temp.id(3) || '|ninguém|[{%',
   'E4 decisão antiga desfeita há pouco fica: os 5 anos contam da nova decisão');
 
-update privado.contestacao_da_retirada set respondida_em = privado.agora(), respondida_por = pg_temp.id(3) where escondido_id = pg_temp.id(216);
+-- Respondida há mais de 5 anos: a resposta recente também seguraria (20261225423000).
+update privado.contestacao_da_retirada set respondida_em = '2027-01-20 12:00+00', respondida_por = pg_temp.id(3) where escondido_id = pg_temp.id(216);
 
 -- ── A vaga limpa não serve de origem a uma cópia ligada ─────────────────────
--- Os dois caminhos que ligam uma vaga a outra recusam a que já passou.
+-- Os dois caminhos que ligam uma vaga a outra recusam a que já passou. Cada um recebe uma origem que serviria, se não
+-- tivesse passado: uma vaga de seleção e uma vaga direta, limpas.
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes,
+  inclui_refeicao, inclui_transporte, exige_material_proprio, responsavel_local, observacoes, modo, estado, chave_cliente, publicado_por, publicado_em, origem)
+select pg_temp.id(v), pg_temp.id(50), (select id from public.funcao where nome = 'garçom'), '2026-12-12 21:00+00', '2026-12-13 02:00+00',
+       'Expurgado (LGPD)', privado.ponto_expurgado(), 'Plano Piloto', 15000, 1, true, false, false, 'Expurgado (LGPD)', null,
+       m::public.modo_preenchimento, 'encerrada', gen_random_uuid(), pg_temp.id(1), '2026-12-10 12:00+00', o
+  from (values (62, 'selecao', 'publicacao'), (63, 'urgencia', 'chamada_direta')) x (v, m, o);
+insert into privado.recurso (chave, ligado) values ('chamada_direta', true) on conflict (chave) do update set ligado = true;
+create function pg_temp.recusa(chamada text) returns text language plpgsql as $$
+begin
+  execute chamada;
+  return 'feito';
+exception when sqlstate 'PGRST' then
+  return concat_ws(' ', sqlerrm::jsonb ->> 'code', sqlerrm::jsonb ->> 'details');
+end $$;
 select set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(1), 'role', 'authenticated')::text, true);
-select throws_ok($$ select public.republicar_posicoes_restantes(pg_temp.id(61), gen_random_uuid()) $$, 'PGRST', null,
-  'F1 as posições restantes da vaga antiga não se republicam');
-select throws_ok($$ select public.publicar_a_partir_da_chamada(pg_temp.id(61), gen_random_uuid(), 'urgencia') $$, 'PGRST', null,
-  'F2 nem ela se abre ao público de novo');
+select is(pg_temp.recusa('select public.republicar_posicoes_restantes(pg_temp.id(62), gen_random_uuid())'),
+  'republicacao_indisponivel ja_comecou', 'F1 as posições restantes da vaga antiga não se republicam, porque ela já passou');
+select is(pg_temp.recusa($$ select public.publicar_a_partir_da_chamada(pg_temp.id(63), gen_random_uuid(), 'urgencia') $$),
+  'vaga_encerrada', 'F2 nem a vaga direta antiga se abre ao público');
 select set_config('request.jwt.claims', '{}', true);
-select is((select count(*)::int from public.vaga where republicada_de = pg_temp.id(61) or vaga_origem_id = pg_temp.id(61)), 0,
+select is((select count(*)::int from public.vaga where republicada_de in (pg_temp.id(62), pg_temp.id(63)) or vaga_origem_id in (pg_temp.id(62), pg_temp.id(63))), 0,
   'F3 e nenhuma vaga ligada nasce dela');
 
 -- A rotina solta antes o que tem prazo próprio (denúncias e decisões de foto vencidas), e conta o que ela apagou.
