@@ -339,6 +339,24 @@ comment on table privado.toque_de_aviso is
 insert into privado.toque_de_aviso (unico) values (true);
 alter table privado.toque_de_aviso enable row level security;
 
+-- Por que o aviso não saiu, numa lista fechada: é o motivo do registro, e o que separa uma falha da outra no mesmo dia. Nada
+-- do que vem de fora entra como texto: o que não é conhecido vira nao_saiu.
+create function privado.causa_do_aviso(p_status integer, p_corpo text)
+returns text language sql immutable set search_path to '' as $$
+  select case
+           when p_status is null then 'sem_resposta'
+           when p_status not between 200 and 299 then 'funcao_' || p_status
+           when x.j ->> 'resultado' = 'bloqueado' then 'bloqueado'
+           when x.j ->> 'codigo' ~ '^http_[1-5][0-9]{2}$' then x.j ->> 'codigo'
+           when x.j ->> 'codigo' = any (array['sem_resposta', 'resposta_invalida', 'banco', 'recusado', 'channel_not_found',
+                  'not_in_channel', 'is_archived', 'invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive',
+                  'missing_scope', 'restricted_action', 'ratelimited', 'msg_too_long', 'internal_error', 'fatal_error',
+                  'service_unavailable']) then x.j ->> 'codigo'
+           else 'nao_saiu'
+         end
+    from (select case when p_corpo is json object then p_corpo::jsonb end as j) x
+$$;
+
 -- Enquanto o mesmo motivo durar, um registro por dia: cada falha registrada vira um e-mail à equipe.
 create function privado.registrar_aviso_que_nao_saiu(p_codigo text)
 returns void language plpgsql security definer set search_path to '' as $$
@@ -356,6 +374,7 @@ declare
   v_agora    timestamptz := privado.agora();
   v_est      privado.toque_de_aviso%rowtype;
   v_res      text;
+  v_causa    text;
   v_veio     boolean;
   v_canal    text;
   v_endereco text;
@@ -370,8 +389,9 @@ begin
   end if;
 
   if v_est.pedido is not null then
-    select case when r.status_code between 200 and 299 and r.content is json object then r.content::jsonb ->> 'resultado' end
-      into v_res from net._http_response r where r.id = v_est.pedido;
+    select case when r.status_code between 200 and 299 and r.content is json object then r.content::jsonb ->> 'resultado' end,
+           privado.causa_do_aviso(r.status_code, r.content)
+      into v_res, v_causa from net._http_response r where r.id = v_est.pedido;
     v_veio := found;
     if not v_veio and v_est.tentado_em > v_agora - interval '9 minutes' then
       return 0;
@@ -379,9 +399,9 @@ begin
     if v_res = 'enviado' then
       v_est.enviado_em := v_est.tentado_em;
     elsif v_veio then
-      -- Este é o caminho reserva: o que não sai fica registrado. "bloqueado" é a função sem chave ou configuração. Sem
-      -- resposta nenhuma não se sabe se saiu, e só se tenta de novo.
-      perform privado.registrar_aviso_que_nao_saiu(case when v_res = 'bloqueado' then 'bloqueado' else 'nao_saiu' end);
+      -- Este é o caminho reserva: o que não sai fica registrado, com a causa. "bloqueado" é a função sem chave ou
+      -- configuração. Sem resposta nenhuma da função não se sabe se saiu, e só se tenta de novo.
+      perform privado.registrar_aviso_que_nao_saiu(v_causa);
     end if;
     update privado.toque_de_aviso t set pedido = null, enviado_em = v_est.enviado_em where t.unico;
   end if;
@@ -437,7 +457,7 @@ end $$;
 
 revoke all on privado.aviso_pedido, privado.toque_de_aviso from public, anon, authenticated, service_role;
 revoke all on function privado.pendencia_de_aviso(text, uuid, boolean), privado.protocolo_da_retirada(uuid),
-  privado.limpar_avisos_pedidos(integer), privado.registrar_aviso_que_nao_saiu(text),
+  privado.limpar_avisos_pedidos(integer), privado.registrar_aviso_que_nao_saiu(text), privado.causa_do_aviso(integer, text),
   privado.pendencias_do_protocolo(uuid), privado.pendencias_de_aviso(), privado.guardar_primeiro_pedido(),
   privado.avisos_sem_confirmacao(), privado.exigir_sem_relacao_com_o_aviso(uuid, uuid),
   privado.sem_relacao_com_o_aviso(uuid, uuid), privado.o_que_segura_o_aviso(uuid),

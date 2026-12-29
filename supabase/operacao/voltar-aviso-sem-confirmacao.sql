@@ -37,6 +37,6 @@ drop function privado.tocar_avisos_sem_confirmacao(), privado.operacao_confirmar
 drop trigger alerta_primeiro_pedido on privado.alerta_emitido;
 drop function privado.guardar_primeiro_pedido(), privado.pendencias_de_aviso(), privado.pendencias_do_protocolo(uuid),
   privado.protocolo_da_retirada(uuid), privado.limpar_avisos_pedidos(integer), privado.pendencia_de_aviso(text, uuid, boolean),
-  privado.registrar_aviso_que_nao_saiu(text);
+  privado.registrar_aviso_que_nao_saiu(text), privado.causa_do_aviso(integer, text);
 drop table privado.toque_de_aviso, privado.aviso_pedido;
 commit;

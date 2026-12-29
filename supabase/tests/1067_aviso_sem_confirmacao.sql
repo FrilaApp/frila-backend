@@ -10,7 +10,7 @@ set local frila.toque_function_url = 'http://funcao.invalid/tocar-alerta';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 delete from vault.secrets where name in ('toque_function_url', 'edge_function_url', 'agendador_secret');
-select plan(74);
+select plan(79);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10670000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -95,9 +95,10 @@ create function pg_temp.pedidos() returns bigint language sql as
 create function pg_temp.corpo() returns jsonb language sql as $$
   select convert_from(body, 'UTF8')::jsonb from net.http_request_queue where url = 'http://funcao.invalid/tocar-alerta' order by id desc limit 1
 $$;
-create function pg_temp.responde(resultado text) returns void language sql as $$
+create function pg_temp.responde(resultado text, codigo text default null) returns void language sql as $$
   insert into net._http_response (id, status_code, content)
-  select pedido, 200, jsonb_build_object('resultado', resultado)::text from privado.toque_de_aviso where pedido is not null
+  select pedido, 200, jsonb_strip_nulls(jsonb_build_object('resultado', resultado, 'codigo', codigo))::text
+    from privado.toque_de_aviso where pedido is not null
 $$;
 create function pg_temp.confirma_texto(protocolo text, op int, motivo text default 'Conferido com a equipe no teste')
 returns text language plpgsql as $$
@@ -295,6 +296,26 @@ update falhas_antes set n = pg_temp.falhas();
 select is(pg_temp.toca('2027-08-18 13:00:00') || ' ' || (pg_temp.falhas() - (select n from falhas_antes)), '0 1',
   'I7: no dia seguinte, o mesmo motivo volta a ser registrado');
 
+-- ── Uma falha por dia para cada causa ────────────────────────────────────────
+update privado.toque set canal = 'C0000000001' where unico;
+update falhas_antes set n = pg_temp.falhas();
+create function pg_temp.tentativa(hora text, codigo text) returns text language plpgsql as $$
+declare
+  v_pediu int;
+begin
+  v_pediu := pg_temp.toca('2027-08-18 ' || hora || ':00:00');
+  perform pg_temp.responde('falhou', codigo);
+  perform pg_temp.toca('2027-08-18 ' || hora || ':10:00');
+  return v_pediu || ' ' || (pg_temp.falhas() - (select n from falhas_antes)) || ' ' || pg_temp.falha();
+end $$;
+select is(pg_temp.tentativa('14', 'sem_resposta'), '1 1 sem_resposta', 'I8: o Slack sem responder é uma causa');
+select is(pg_temp.tentativa('15', 'http_403'), '1 2 http_403', 'I9: a recusa, no mesmo dia, é outra e também fica');
+select is(pg_temp.tentativa('16', 'http_403'), '1 2 http_403', 'I10: a mesma causa repetida não se registra de novo');
+select is(pg_temp.tentativa('17', 'Recado livre com um nome'), '1 3 nao_saiu', 'I11: o que não é conhecido não entra como veio');
+select is(array[privado.causa_do_aviso(null, null), privado.causa_do_aviso(500, 'erro'), privado.causa_do_aviso(200, 'texto'),
+                privado.causa_do_aviso(200, '{"resultado":"falhou","codigo":"channel_not_found"}')],
+  array['sem_resposta', 'funcao_500', 'nao_saiu', 'channel_not_found'], 'I12: sem resposta, função fora e recusa com o código');
+
 -- ── O que já não espera sai ──────────────────────────────────────────────────
 create function pg_temp.linhas(alvo uuid) returns int language sql as
   $$ select count(*)::int from privado.aviso_pedido k where split_part(k.pendencia, ':', 2) = alvo::text $$;
@@ -317,7 +338,7 @@ select ok(pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure)
 select is((select count(*)::int from unnest(array['privado.avisos_sem_confirmacao()', 'privado.tocar_avisos_sem_confirmacao()',
                                                   'privado.operacao_listar_avisos_sem_confirmacao(uuid,uuid)',
                                                   'privado.operacao_confirmar_aviso_a_mao(text,text,uuid)', 'privado.pendencias_de_aviso()',
-                                                  'privado.o_que_segura_o_aviso(uuid)', 'privado.limpar_avisos_pedidos(integer)']) f,
+                                                  'privado.o_que_segura_o_aviso(uuid)', 'privado.limpar_avisos_pedidos(integer)', 'privado.causa_do_aviso(integer,text)']) f,
                                       unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute')), 0,
   'J1: o app não chama nenhuma delas');
 -- A lista de ações do registro só ganha a nova: as que já existiam continuam valendo.
