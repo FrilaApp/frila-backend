@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1069';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(69);
+select plan(76);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10690000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -259,6 +259,39 @@ select privado.limpar_guarda_da_apuracao() \g /dev/null
 select is(pg_temp.a_mao('i'), null, 'I8: e sai com ela');
 rollback to savepoint devolucao;
 
+-- ── A lista que a pessoa leu ─────────────────────────────────────────────────
+-- O registro tem um campo fora da tela e, na cópia da devolução, pedida por uma ordem sobre a denúncia "m", dois.
+savepoint lista;
+update privado.denuncia_urgente_chave set ligada = false where unica;
+select pg_temp.denuncia('l', 42, 19);
+select pg_temp.fecha('l');
+delete from privado.impressao_do_perfil where ocorrencia_id = pg_temp.oc('l');
+update privado.denuncia_urgente_chave set ligada = true where unica;
+select pg_temp.denuncia('m', 43, 19, 'violencia_mulher');
+update privado.conteudo_escondido set original = '{}', nao_voltou = '{"onde_trabalhei": "Campo sintético"}',
+  copia_sob_ordem = jsonb_build_object('original', '{"apresentacao": "Apresentação sintética 19", "onde_trabalhei": "Campo sintético"}'::jsonb)
+ where id = pg_temp.esc('m');
+select pg_temp.marca_ordem('m');
+select pg_temp.marca_ordem('l');
+select ok(pg_temp.ver('l', 'm') ~ '\[1\] Apresentação[^\n]*: Apresentação sintética 19', 'J5: com a ordem, a lista começa pela apresentação');
+savepoint lida;
+select pg_temp.encerra_ordem('m');
+select is(pg_temp.recusa(pg_temp.sql_copia('l', 'm', '{1}', 'texto_escondido')), 'leia_antes', 'J6: encerrada a ordem da cópia, lê-se de novo');
+rollback to savepoint lida;
+update privado.ordem_de_autoridade set vale_ate = '2027-01-01' where id = pg_temp.ordem('m');
+select is(pg_temp.recusa(pg_temp.sql_copia('l', 'm', '{1}', 'texto_escondido')), 'leia_antes', 'J7: vencida, também');
+rollback to savepoint lida;
+select pg_temp.encerra_ordem('m');
+select pg_temp.ver('l', 'm') \g /dev/null
+insert into caso (k, oc) select 'm2', oc from caso where k = 'm';
+select pg_temp.marca_ordem('m2');
+select is(pg_temp.recusa(pg_temp.sql_copia('l', 'm', '{1}', 'texto_escondido')), 'leia_antes', 'J8: marcada uma ordem nova, também');
+select pg_temp.ver('l', 'm') \g /dev/null
+select is(pg_temp.recusa(pg_temp.sql_copia('l', 'm', '{1}', 'texto_escondido')), 'ok', 'J9: lida a lista atual, copia o que o número diz');
+select is(pg_temp.a_mao('l') ->> 'apresentacao', 'Apresentação sintética 19', 'J10: o trecho copiado é o mostrado');
+select is((select count(*)::int from privado.leitura_do_escondido where ordem_id = pg_temp.ordem('l') and versao !~ '^[0-9a-f]{64}$'), 0, 'J11: da lista só se guarda o resumo');
+rollback to savepoint lista;
+
 -- ── Os prazos dos registros ──────────────────────────────────────────────────
 create function pg_temp.motivo(a text) returns text language sql as
   $$ select coalesce(max(motivo), 'saiu') || ' ' || max(hipotese) from privado.copia_manual_do_perfil where ordem_id = pg_temp.ordem(a) $$;
@@ -274,7 +307,7 @@ select is(pg_temp.motivo('a'), 'O oficio cita este trecho prova_do_denunciado', 
 select pg_temp.agora('2027-08-29 01:00:00');
 select privado.limpar_registros_das_copias() \g /dev/null
 select is(pg_temp.motivo('a'), 'saiu prova_do_denunciado', 'E2: depois deles sai o motivo, e a hipótese fica');
-select is((select count(*)::int from privado.leitura_do_escondido where ordem_id = pg_temp.ordem('a') and motivo is not null), 0, 'E3: o motivo das leituras dela também');
+select is((select count(*)::int from privado.leitura_do_escondido where ordem_id = pg_temp.ordem('a') and (motivo is not null or versao is not null)), 0, 'E3: o motivo das leituras dela também, e o resumo da lista');
 select is(pg_temp.motivo('c'), 'O oficio cita este trecho prova_do_denunciado', 'E4: a data final ainda não completou 6 meses');
 select pg_temp.agora('2027-10-02 12:00:00');
 select privado.limpar_registros_das_copias() \g /dev/null
@@ -304,7 +337,7 @@ select is((select array_agg(caso_id) from privado.guarda_da_apuracao_leitura whe
 -- ── Pelo app ─────────────────────────────────────────────────────────────────
 select is((select count(*)::int from unnest(array['privado.operacao_ver_escondido(uuid,uuid,text,uuid,uuid)',
              'privado.operacao_copiar_escondido_na_ordem(uuid,uuid,integer[],text,uuid,text,uuid)', 'privado.trechos_do_escondido(uuid,uuid)',
-             'privado.operacao_copiar_perfil_na_ordem(uuid,text,uuid,text,text)', 'privado.copiar_perfil_na_ordem(uuid,text,uuid,text)',
+             'privado.operacao_copiar_perfil_na_ordem(uuid,text,uuid,text,text)', 'privado.copiar_perfil_na_ordem(uuid,text,uuid,text)', 'privado.lista_do_escondido(uuid,uuid)',
              'privado.limpar_registros_das_copias()']) f, unnest(array['anon', 'authenticated']) papel where has_function_privilege(papel, f, 'execute'))
           + (select count(*)::int from unnest(array['anon', 'authenticated', 'service_role']) r
               where has_table_privilege(r, 'privado.leitura_do_escondido', 'select, insert, update, delete')), 0, 'F1: nada disso se alcança pelo app');

@@ -83,7 +83,7 @@
 # Ordem de autoridade (equipe-frila.md, 5.3.1). Sobre a `denuncia`, segura o conteúdo denunciado e as cópias dele; o que o ofício
 # pedir além disso leva marca própria, na conta, na casa, na vaga ou na chamada, com as peças.
 #   ./scripts/moderar.sh <banco> ordem-marcar   <conta|casa|vaga|chamada|denuncia> <id ou protocolo> <operador> <AAAA-MM-DD|sem-data> "<ofício ou processo>" [peça,peça…]
-#   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <perfil_de_hoje|prova_do_denunciado> <motivo…>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
+#   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <perfil_de_hoje|prova_do_denunciado>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordem-copiar-escondido <ordem> <protocolo da outra denúncia> <operador> <texto_escondido|prova_do_denunciado>   (pede o motivo, mostra o texto, pede os números e CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
@@ -306,6 +306,11 @@ sql_do_alvo() {
   esac
 }
 # O que só uma ordem de autoridade segura, em número. Usa as variáveis :ordem e :operador.
+# O motivo vai pela entrada do psql, e não pelos argumentos do processo, onde outro programa o leria.
+motivo_na_entrada() {
+  local aspa="'"
+  printf "select set_config('moderar.motivo', '%s', false) as _motivo \\gset\n" "${1//$aspa/$aspa$aspa}"
+}
 sql_do_resumo() {
   cat <<'SQL'
 select privado.operacao_resumo_da_ordem(:'ordem'::uuid, :'operador'::uuid) as r \gset
@@ -1407,12 +1412,16 @@ SQL
 
   ordem-copiar-perfil)
     copiar() {
-      rodar -v ordem="$1" -v operador="$2" -v motivo="$3" -v codigo="$4" -v hipotese="$hipotese" <<'SQL'
-select '=> ' || privado.operacao_copiar_perfil_na_ordem(:'ordem'::uuid, :'motivo', :'operador'::uuid, nullif(:'codigo', ''), :'hipotese')::text;
+      { motivo_na_entrada "$3"; cat <<'SQL'
+select '=> ' || privado.operacao_copiar_perfil_na_ordem(:'ordem'::uuid, current_setting('moderar.motivo'), :'operador'::uuid, nullif(:'codigo', ''), :'hipotese')::text;
 SQL
+      } | rodar -v ordem="$1" -v operador="$2" -v codigo="$4" -v hipotese="$hipotese"
     }
     hipotese="${4:?perfil_de_hoje ou prova_do_denunciado}"
-    previa=$(copiar "${2:?ordem}" "${3:?operador}" "${*:5}" "") || exit 1
+    [ $# -le 4 ] || { echo "O motivo é pedido na tela, não na linha de comando. Nada foi feito." >&2; exit 2; }
+    printf 'Digite o motivo da cópia, sem o texto do perfil nem dado de quem denunciou: '
+    read -r motivo || motivo=""
+    previa=$(copiar "${2:?ordem}" "${3:?operador}" "$motivo" "") || exit 1
     numero() { sed -n "s/.*\"$1\": \"\{0,1\}\([0-9a-f]*\).*/\1/p" <<<"$previa"; }
     codigo=$(numero confirmacao)
     [ -n "$codigo" ] || { echo "O banco não respondeu o que era esperado. Nada foi feito." >&2; exit 1; }
@@ -1420,7 +1429,7 @@ SQL
       "$(numero trechos)" "$(numero caracteres)"
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    saida=$(copiar "$2" "$3" "${*:5}" "$codigo") || exit 1
+    saida=$(copiar "$2" "$3" "$motivo" "$codigo") || exit 1
     grep -q '"confirmada": true' <<<"$saida" || { echo "Nada foi feito: o perfil mudou. Rode de novo." >&2; exit 1; }
     echo "Texto do perfil copiado para a guarda."
     ;;
@@ -1434,9 +1443,10 @@ SQL
     read -r motivo || motivo=""
     # A chave liga a confirmação a esta leitura.
     chave=$(psql -qtA <<<'select gen_random_uuid()') || exit 1
-    psql -qtA -P pager=off -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v motivo="$motivo" -v chave="$chave" <<'SQL' || exit 1
-select privado.operacao_ver_escondido(:'ordem'::uuid, :'outra'::uuid, :'motivo', :'operador'::uuid, :'chave'::uuid);
+    { motivo_na_entrada "$motivo"; cat <<'SQL'
+select privado.operacao_ver_escondido(:'ordem'::uuid, :'outra'::uuid, current_setting('moderar.motivo'), :'operador'::uuid, :'chave'::uuid);
 SQL
+    } | psql -qtA -P pager=off -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v chave="$chave" || exit 1
     printf '\nA leitura ficou anotada. Copie só se a ordem pede este texto ou se há prova de que é o mesmo; parecido não serve.\nPara copiar, digite os números dos trechos conferidos, separados por vírgula (vazio para desistir): '
     read -r trechos || trechos=""
     trechos=${trechos// /}
@@ -1444,10 +1454,11 @@ SQL
     printf 'Vai para a guarda desta ordem: trecho(s) %s. Para copiar, digite CONFIRMO: ' "$trechos"
     read -r resposta || resposta=""
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    rodar -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v motivo="$motivo" -v trechos="{$trechos}" -v hipotese="$hipotese" -v chave="$chave" <<'SQL'
-select privado.operacao_copiar_escondido_na_ordem(:'ordem'::uuid, :'outra'::uuid, :'trechos'::integer[], :'motivo', :'operador'::uuid, :'hipotese', :'chave'::uuid) as r \gset
+    { motivo_na_entrada "$motivo"; cat <<'SQL'
+select privado.operacao_copiar_escondido_na_ordem(:'ordem'::uuid, :'outra'::uuid, :'trechos'::integer[], current_setting('moderar.motivo'), :'operador'::uuid, :'hipotese', :'chave'::uuid) as r \gset
 select '=> Copiado para a guarda: ' || (:'r'::jsonb ->> 'trechos') || ' trecho(s), ' || (:'r'::jsonb ->> 'caracteres') || ' caracteres.';
 SQL
+    } | rodar -v ordem="$ordem" -v outra="$outra" -v operador="$operador" -v trechos="{$trechos}" -v hipotese="$hipotese" -v chave="$chave"
     ;;
 
   ordem-encerrar)

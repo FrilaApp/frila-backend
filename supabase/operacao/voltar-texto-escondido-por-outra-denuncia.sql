@@ -30,8 +30,36 @@ begin
       'texto_de_perfil', v_o.alvo$a$,
      $b$'texto_de_perfil', v_o.alvo$b$),
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
-     E'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)\n     or privado.relacao_com_a_copia(p_caso, p_operador) then',
-     'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then'),
+     $a$perform 1 from privado.ordem_de_autoridade m where m.id = p_caso for share;
+  if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)
+     or privado.relacao_com_a_copia(p_caso, p_operador) then$a$,
+     $b$if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then$b$),
+    ('privado.operacao_ler_guarda(uuid,text,uuid)',
+     $a$v_linhas integer;
+  v_pecas jsonb;
+  v_impedido boolean;
+begin$a$,
+     $b$v_linhas integer;
+begin$b$),
+    ('privado.operacao_ler_guarda(uuid,text,uuid)',
+     $a$-- O impedimento e as peças, na mesma consulta: o que se conta, se anota e se entrega é o que foi conferido.
+  select privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador)
+           or privado.equipe_impedida(p_caso, p_operador) or privado.relacao_com_a_copia(p_caso, p_operador),
+         (select coalesce(jsonb_agg(jsonb_build_object('origem', g.origem, 'origem_id', g.origem_id, 'dados', g.dados, 'guardado_em', g.guardado_em)
+                                    order by g.guardado_em, g.id), '[]')
+            from privado.guarda_da_apuracao g where p_caso = any (g.casos || g.ordens))
+    into v_impedido, v_pecas;
+  if v_impedido then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  v_linhas := jsonb_array_length(v_pecas);
+  insert into privado.guarda_da_apuracao_leitura (operador_id, caso_id, motivo, linhas) values (p_operador, p_caso, btrim(p_motivo), v_linhas);
+  return query select x.origem, x.origem_id, x.dados, x.guardado_em
+                 from jsonb_to_recordset(v_pecas) x (origem text, origem_id uuid, dados jsonb, guardado_em timestamptz);$a$,
+     $b$select count(*) into v_linhas from privado.guarda_da_apuracao g where p_caso = any (g.casos || g.ordens);
+  insert into privado.guarda_da_apuracao_leitura (operador_id, caso_id, motivo, linhas) values (p_operador, p_caso, btrim(p_motivo), v_linhas);
+  return query select g.origem, g.origem_id, g.dados, g.guardado_em from privado.guarda_da_apuracao g
+                where p_caso = any (g.casos || g.ordens) order by g.guardado_em, g.id;$b$),
     ('privado.denuncia_da_versao(uuid,uuid)',
      'and privado.texto_da_peca(e.nao_voltou) is null and privado.texto_da_peca(e.copia_sob_ordem -> ''original'') is null',
      'and privado.texto_da_peca(e.nao_voltou) is null'),
@@ -50,7 +78,7 @@ end $ajustes$;
 drop function privado.texto_em_outra_denuncia(uuid, uuid), privado.escondido_vence_em(uuid),
   privado.operacao_copiar_escondido_na_ordem(uuid, uuid, integer[], text, uuid, text, uuid),
   privado.operacao_ver_escondido(uuid, uuid, text, uuid, uuid),
-  privado.versao_do_escondido(uuid), privado.texto_visivel(text), privado.trechos_do_escondido(uuid, uuid), privado.escondido_para_a_ordem(uuid, uuid, uuid),
+  privado.lista_do_escondido(uuid, uuid), privado.versao_da_lista(uuid, jsonb, uuid), privado.versao_do_escondido(uuid), privado.texto_visivel(text), privado.trechos_do_escondido(uuid, uuid), privado.escondido_para_a_ordem(uuid, uuid, uuid),
   privado.impedido_no_registro(uuid, uuid), privado.relacao_com_a_copia(uuid, uuid), privado.limpar_registros_das_copias(),
   privado.fim_da_ordem(uuid);
 

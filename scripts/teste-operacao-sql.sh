@@ -1185,9 +1185,11 @@ SQL
   saida=$(moderar_local ordem-marcar conta "$ALVO_ID" "$OPERADOR_ID" sem-data "oficio sintetico" 2>&1) || falhou "moderar.sh ordem-marcar conta" "$saida"
   ordem=$(psql_cmd -tAc "select id from privado.ordem_de_autoridade where alvo = 'conta' and alvo_id = '$ALVO_ID' and encerrada_em is null")
   copiados() { psql_cmd -tAc "select count(*) from privado.copia_manual_do_perfil where ordem_id = '$ordem'"; }
-  recusa "ordem-copiar-perfil sem CONFIRMO" "Nada foi feito" moderar_local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje "O oficio pede o perfil de hoje"
+  if saida=$(echo "O oficio pede o perfil de hoje" | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje 2>&1); then falhou "ordem-copiar-perfil sem CONFIRMO: saiu como sucesso" "$saida"; fi
+  grep -qF "Nada foi feito" <<<"$saida" || falhou "ordem-copiar-perfil sem CONFIRMO: resposta" "$saida"
+  recusa "ordem-copiar-perfil com motivo na linha" "pedido na tela" moderar_local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje "O oficio pede o perfil de hoje"
   [ "$(copiados)" = 0 ] || falhou "ordem-copiar-perfil sem CONFIRMO: copiou" ""
-  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje O oficio pede o perfil de hoje 2>&1) \
+  saida=$(printf 'O oficio pede o perfil de hoje\nCONFIRMO\n' | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ordem-copiar-perfil "$ordem" "$OPERADOR_ID" perfil_de_hoje 2>&1) \
     || falhou "moderar.sh ordem-copiar-perfil" "$saida"
   grep -qF "13 caracteres" <<<"$saida" && ! grep -qF "texto de hoje" <<<"$saida" && [ "$(copiados)" = 1 ] \
     || falhou "moderar.sh ordem-copiar-perfil: resposta" "$saida"
