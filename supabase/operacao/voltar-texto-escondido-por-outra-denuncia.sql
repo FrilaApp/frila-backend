@@ -2,8 +2,22 @@
 -- Roda antes de voltar-texto-do-perfil-denunciado.sql. As cópias já feitas ficam na guarda, e os registros de quem leu e de quem
 -- copiou ficam, com as colunas novas, sem apagamento na rotina. A leitura da guarda volta à regra anterior. Depois, apague a linha da migração em
 -- supabase_migrations.schema_migrations.
+--
+-- A volta recusa enquanto houver na guarda cópia que veio de outra denúncia: a leitura delas depende desta migração. Encerre as
+-- ordens e deixe a limpeza da guarda rodar antes.
 
 set local lock_timeout = '2s';
+
+do $confere$
+begin
+  -- Trava antes de conferir: cópia nova espera a volta terminar.
+  lock table privado.ordem_de_autoridade in share mode;
+  if exists (select 1 from privado.copia_manual_do_perfil c
+              where c.denuncia_de_origem is not null
+                and exists (select 1 from privado.guarda_da_apuracao g where g.origem = 'perfil' and c.ordem_id = any (g.ordens))) then
+    raise exception 'há cópia na guarda que veio de outra denúncia: encerre as ordens e deixe a limpeza da guarda rodar antes da volta';
+  end if;
+end $confere$;
 
 do $ajustes$
 declare
@@ -16,8 +30,8 @@ begin
       'texto_de_perfil', v_o.alvo$a$,
      $b$'texto_de_perfil', v_o.alvo$b$),
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
-     'privado.relacao_com_a_leitura(p_caso, p_operador)',
-     'privado.tem_relacao_com_o_caso(p_caso, p_operador)'),
+     E'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)\n     or privado.relacao_com_a_copia(p_caso, p_operador) then',
+     'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then'),
     ('privado.executar_retencao_diaria()',
      $a$['registros_da_copia_vencidos',     'privado.limpar_registros_das_copias()'],
     $a$, '')
@@ -31,9 +45,10 @@ begin
 end $ajustes$;
 
 drop function privado.texto_em_outra_denuncia(uuid, uuid), privado.escondido_vence_em(uuid),
-  privado.operacao_copiar_escondido_na_ordem(uuid, uuid, integer[], text, uuid, text), privado.operacao_ver_escondido(uuid, uuid, text, uuid),
-  privado.versao_do_escondido(uuid), privado.trechos_do_escondido(uuid, uuid), privado.escondido_para_a_ordem(uuid, uuid, uuid),
-  privado.impedido_no_registro(uuid, uuid), privado.relacao_com_a_leitura(uuid, uuid), privado.limpar_registros_das_copias(),
+  privado.operacao_copiar_escondido_na_ordem(uuid, uuid, integer[], text, uuid, text, uuid),
+  privado.operacao_ver_escondido(uuid, uuid, text, uuid, uuid),
+  privado.versao_do_escondido(uuid), privado.texto_visivel(text), privado.trechos_do_escondido(uuid, uuid), privado.escondido_para_a_ordem(uuid, uuid, uuid),
+  privado.impedido_no_registro(uuid, uuid), privado.relacao_com_a_copia(uuid, uuid), privado.limpar_registros_das_copias(),
   privado.fim_da_ordem(uuid);
 
 drop trigger copia_manual_do_perfil_completa on privado.copia_manual_do_perfil;

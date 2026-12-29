@@ -2,10 +2,11 @@
 --
 -- 1. A equipe lê o texto antes de copiar, e cada leitura fica anotada. O banco só copia a versão que a pessoa leu.
 -- 2. Copia só os trechos escolhidos. Se a denúncia da ordem tem código de conferência, o trecho tem de conferir com ele.
--- 3. Quem tem relação com uma das duas denúncias recebe a resposta de ordem inexistente. Caso separado segue o caminho próprio.
+-- 3. Quem tem relação com uma das duas denúncias recebe a resposta de ordem inexistente, e o caso separado também.
 -- 4. A cópia registra de qual denúncia veio, segue a ordem e não muda o prazo da outra denúncia.
--- 5. A leitura da guarda segue a mesma regra de relação da cópia.
--- 6. Cada cópia à mão registra o nome de quem copiou e a hipótese, de uma lista fechada.
+-- 5. A leitura da guarda também barra quem não poderia fazer a cópia que está nela.
+-- 6. Cada cópia à mão registra o nome de quem copiou e a hipótese, de uma lista fechada, própria de cada comando e de cada ordem.
+--    Cada leitura do texto registra o nome de quem leu.
 -- 7. Prazos, na rotina diária, no calendário de São Paulo: o motivo escrito sai 6 meses depois do fim da ordem; o registro da
 --    cópia, 5 anos depois dela ou 6 meses depois do fim da ordem, o que vier por último; o de cada leitura, 5 anos depois dela.
 --
@@ -23,8 +24,10 @@ create table if not exists privado.leitura_do_escondido (
   ordem_id     uuid not null references privado.ordem_de_autoridade (id),
   denuncia_id  uuid not null,
   operador_id  uuid not null references public.usuario (id),
+  quem         text not null,
   motivo       text not null,
   versao       text not null,
+  chave        uuid not null,
   lida_em      timestamptz not null default privado.agora()
 );
 comment on table privado.leitura_do_escondido is
@@ -74,6 +77,12 @@ begin
   perform set_config('privado.hipotese_da_copia', p_hipotese, true);
   v_r := privado.copiar_perfil_na_ordem(p_ordem, p_motivo, p_operador, p_confirmacao);
   perform set_config('privado.hipotese_da_copia', '', true);
+  -- Depois das conferências de acesso: a recusa desfaz o que foi gravado. Na ordem sobre a conta só há o perfil de hoje.
+  if p_hipotese <> 'perfil_de_hoje'
+     and not (p_hipotese = 'prova_do_denunciado'
+              and exists (select 1 from privado.ordem_de_autoridade m where m.id = p_ordem and m.alvo = 'ocorrencia')) then
+    perform public.erro(422, 'campo_invalido', 'hipotese');
+  end if;
   return v_r;
 end $$;
 
@@ -144,11 +153,11 @@ end $$;
 
 -- ── Quem pode ────────────────────────────────────────────────────────────────
 
--- Na ordem sobre a conta vale a relação com qualquer denúncia contra ela; na cópia que veio de outra denúncia, também com aquela.
-create function privado.relacao_com_a_leitura(p_caso uuid, p_usuario uuid)
+-- O que a leitura da guarda soma à regra que já tem: na ordem sobre a conta, a relação com qualquer denúncia contra ela; na cópia
+-- que veio de outra denúncia, a relação com aquela.
+create function privado.relacao_com_a_copia(p_caso uuid, p_usuario uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
-  select privado.relacao_com_a_ordem(p_caso, p_usuario)
-      or exists (select 1 from privado.ordem_de_autoridade m
+  select exists (select 1 from privado.ordem_de_autoridade m
                    join public.ocorrencia o on o.usuario_id = m.alvo_id and o.tipo = 'denuncia'
                   where m.id = p_caso and m.alvo = 'conta' and privado.equipe_impedida(o.id, p_usuario))
       or exists (select 1 from privado.copia_manual_do_perfil c
@@ -174,6 +183,15 @@ begin
   if not exists (select 1 from privado.conta_equipe q where q.usuario_id = p_operador) then
     perform public.erro(403, 'sem_permissao', 'operador_id');
   end if;
+  -- A linha da ordem em vigor fica presa até o fim da operação, antes de qualquer outra conferência. Quem a encerra espera, e
+  -- quem chega depois do encerramento não a acha.
+  perform 1 from privado.ordem_de_autoridade m
+    where m.id = p_ordem and m.encerrada_em is null
+      and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date)
+    for share;
+  if not found then
+    perform public.erro(404, 'nao_encontrado', 'ordem_id');
+  end if;
   select a.id, e.id into v_a, v_e
     from privado.ordem_de_autoridade m
     join public.ocorrencia a on a.id = m.alvo_id and a.tipo = 'denuncia'
@@ -182,15 +200,12 @@ begin
     join privado.denuncia_detalhe db on db.ocorrencia_id = b.id and db.conteudo = 'texto_perfil'
     join privado.conteudo_escondido e on e.id = db.escondido_id and e.conteudo = 'texto_perfil'
     join public.profissional p on p.usuario_id = a.usuario_id and p.id = e.referencia
-   where m.id = p_ordem and m.alvo = 'ocorrencia' and m.encerrada_em is null
-     and (m.vale_ate is null or m.vale_ate >= (privado.agora() at time zone 'America/Sao_Paulo')::date);
-  -- Ordem ou denúncia que não serve e relação com uma das duas: a mesma resposta.
+   where m.id = p_ordem and m.alvo = 'ocorrencia';
+  -- Ordem ou denúncia que não serve, relação com uma das duas e caso separado: a mesma resposta.
   if v_e is null or privado.relacao_com_a_ordem(p_ordem, p_operador) or privado.equipe_impedida(p_denuncia, p_operador)
-     or privado.impedido_no_registro(v_e, p_operador) then
+     or privado.impedido_no_registro(v_e, p_operador)
+     or privado.denuncia_separada(v_a) or privado.denuncia_separada(p_denuncia) or privado.conteudo_separado(v_e) then
     perform public.erro(404, 'nao_encontrado', 'ordem_id');
-  end if;
-  if privado.denuncia_separada(v_a) or privado.denuncia_separada(p_denuncia) or privado.conteudo_separado(v_e) then
-    perform public.erro(409, 'caso_separado');
   end if;
   return v_e;
 end $$;
@@ -225,10 +240,22 @@ returns text language sql stable security definer set search_path to '' as $$
   select e.xmin::text from privado.conteudo_escondido e where e.id = p_escondido
 $$;
 
+-- O texto é de uma pessoa e vai para um terminal: caractere de controle, de direção ou sem desenho aparece escrito pelo código
+-- dele. Só a tela muda: a cópia leva o texto como está.
+create function privado.texto_visivel(p_texto text)
+returns text language sql immutable strict set search_path to '' as $$
+  select coalesce(string_agg(
+           case when n < 32 or n between 127 and 159 or n in (173, 1564, 6158, 65279) or n between 8203 and 8207
+                     or n between 8232 and 8238 or n between 8288 and 8303 or n between 65529 and 65531 or n between 917504 and 917631
+                then '⟨U+' || upper(lpad(to_hex(n), greatest(4, length(to_hex(n))), '0')) || '⟩'
+                else c end, '' order by i), '')
+    from (select x.c, x.i, ascii(x.c) as n from regexp_split_to_table(p_texto, '') with ordinality x (c, i)) y
+$$;
+
 -- ── Ler e copiar ─────────────────────────────────────────────────────────────
 
 -- As linhas para a tela da equipe. A leitura fica anotada antes de o texto sair, mesmo que nada seja copiado.
-create function privado.operacao_ver_escondido(p_ordem uuid, p_denuncia uuid, p_motivo text, p_operador uuid)
+create function privado.operacao_ver_escondido(p_ordem uuid, p_denuncia uuid, p_motivo text, p_operador uuid, p_chave uuid)
 returns setof text language plpgsql security definer set search_path to '' as $$
 declare
   v_e      uuid;
@@ -241,19 +268,23 @@ begin
     perform public.erro(422, 'justificativa_insuficiente');
   end if;
   select a.criada_em into v_data_a from privado.ordem_de_autoridade m join public.ocorrencia a on a.id = m.alvo_id where m.id = p_ordem;
-  select e.escondido_em into v_data_e from privado.conteudo_escondido e where e.id = v_e;
+  -- O registro também fica preso: a versão anotada é a do texto que sai.
+  select e.escondido_em into v_data_e from privado.conteudo_escondido e where e.id = v_e for share;
+  if p_chave is null then
+    perform public.erro(422, 'campo_obrigatorio', 'chave');
+  end if;
   if not exists (select 1 from privado.trechos_do_escondido(p_ordem, v_e)) then
     perform public.erro(409, 'nada_a_copiar');
   end if;
-  insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, motivo, versao)
-  values (p_ordem, p_denuncia, p_operador, btrim(p_motivo), privado.versao_do_escondido(v_e));
+  insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, quem, motivo, versao, chave)
+  select p_ordem, p_denuncia, u.id, coalesce(u.nome, 'sem nome'), btrim(p_motivo), privado.versao_do_escondido(v_e), p_chave
+    from public.usuario u where u.id = p_operador;
   return next 'Denúncia da ordem feita em ' || to_char(v_data_a at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') || '.';
   return next 'Texto escondido pela outra denúncia em ' || to_char(v_data_e at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') || '.';
   v_antes := v_data_e <= v_data_a;
   if v_antes then
     return next 'ATENÇÃO: este texto foi escondido antes de a denúncia da ordem existir. Em regra, não é o mesmo.';
   end if;
-  -- Caractere de controle vira espaço: o texto é de uma pessoa e vai para um terminal.
   return query
     select '[' || t.n || '] '
            || case t.caminho[1] when 'apresentacao' then 'Apresentação' when 'onde_trabalhei' then 'Onde trabalhei' when 'cursos' then 'Curso'
@@ -261,13 +292,13 @@ begin
                      || case t.caminho[3] when 'inclui' then ', o que inclui' else ', descrição' end end
            || case t.confere when true then ' (confere com o código)' when false then ' (não confere: não pode ser copiado)'
                 else ' (a denúncia da ordem não tem código)' end
-           || ': ' || regexp_replace(t.texto, '[[:cntrl:]]+', ' ', 'g')
+           || ': ' || privado.texto_visivel(t.texto)
       from privado.trechos_do_escondido(p_ordem, v_e) t order by t.n;
 end $$;
 
--- Copia os trechos escolhidos pelo número. Só depois de lidos, na versão lida.
+-- Copia os trechos escolhidos pelo número. Só depois de lidos, na versão lida, e pela chave daquela leitura.
 create function privado.operacao_copiar_escondido_na_ordem(p_ordem uuid, p_denuncia uuid, p_trechos integer[], p_motivo text, p_operador uuid,
-  p_hipotese text)
+  p_hipotese text, p_chave uuid)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_e      uuid;
@@ -280,17 +311,16 @@ begin
   -- A ordem das travas: primeiro a tabela das ordens, depois o registro.
   lock table privado.ordem_de_autoridade in row exclusive mode;
   v_e := privado.escondido_para_a_ordem(p_ordem, p_denuncia, p_operador);
-  perform 1 from privado.ordem_de_autoridade m where m.id = p_ordem for share;
   select e.referencia into v_prof from privado.conteudo_escondido e where e.id = v_e for share;
   if v_motivo is null or length(v_motivo) < 10 then
     perform public.erro(422, 'justificativa_insuficiente');
   end if;
-  if p_hipotese is null or p_hipotese not in ('perfil_de_hoje', 'texto_escondido', 'prova_do_denunciado') then
+  if p_hipotese is null or p_hipotese not in ('texto_escondido', 'prova_do_denunciado') then
     perform public.erro(422, 'campo_invalido', 'hipotese');
   end if;
   if not exists (select 1 from privado.leitura_do_escondido l
                   where l.ordem_id = p_ordem and l.denuncia_id = p_denuncia and l.operador_id = p_operador
-                    and l.versao = privado.versao_do_escondido(v_e)) then
+                    and l.chave = p_chave and l.versao = privado.versao_do_escondido(v_e)) then
     perform public.erro(409, 'leia_antes');
   end if;
   if coalesce(cardinality(p_trechos), 0) = 0
@@ -329,8 +359,8 @@ end $$;
 create function privado.escondido_vence_em(p_escondido uuid)
 returns timestamptz language sql stable security definer set search_path to '' as $$
   select case
-           when e.nao_voltou is not null then e.decidido_em + privado.prazo_do_original()
-           when e.devolvido_em is null and privado.retirada_urgente(e.id) then e.decidido_em + interval '6 months'
+           when e.nao_voltou is not null or e.decisao = 'retirar' and e.devolvido_em is null
+             then privado.vence_o_original(e.decisao::text, e.decidido_em)
          end
     from privado.conteudo_escondido e where e.id = p_escondido
 $$;
@@ -362,8 +392,8 @@ begin
      $b$'outra_denuncia', privado.texto_em_outra_denuncia(v_o.id, p_operador),
       'texto_de_perfil', v_o.alvo$b$),
     ('privado.operacao_ler_guarda(uuid,text,uuid)',
-     'privado.tem_relacao_com_o_caso(p_caso, p_operador)',
-     'privado.relacao_com_a_leitura(p_caso, p_operador)'),
+     'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador) then',
+     E'if privado.tem_relacao_com_o_caso(p_caso, p_operador) or privado.relacao_com_a_ordem(p_caso, p_operador) or privado.equipe_impedida(p_caso, p_operador)\n     or privado.relacao_com_a_copia(p_caso, p_operador) then'),
     -- Os prazos dos registros entram na rotina diária.
     ('privado.executar_retencao_diaria()',
      $a$['guarda_da_apuracao_vencida',$a$,
@@ -372,15 +402,17 @@ begin
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then
-      raise exception '%: o trecho esperado não está uma vez só', r.funcao;
+      raise exception '%: o trecho esperado não está uma vez só. Outra migração mudou esta função: junte as duas mudanças antes de aplicar.',
+        r.funcao;
     end if;
     execute replace(v_def, r.antes, r.depois);
   end loop;
 end $ajustes$;
 
-revoke all on function privado.relacao_com_a_leitura(uuid, uuid), privado.impedido_no_registro(uuid, uuid),
-  privado.escondido_para_a_ordem(uuid, uuid, uuid), privado.trechos_do_escondido(uuid, uuid), privado.versao_do_escondido(uuid),
-  privado.operacao_ver_escondido(uuid, uuid, text, uuid), privado.operacao_copiar_escondido_na_ordem(uuid, uuid, integer[], text, uuid, text),
+revoke all on function privado.relacao_com_a_copia(uuid, uuid), privado.impedido_no_registro(uuid, uuid),
+  privado.escondido_para_a_ordem(uuid, uuid, uuid), privado.trechos_do_escondido(uuid, uuid), privado.versao_do_escondido(uuid), privado.texto_visivel(text),
+  privado.operacao_ver_escondido(uuid, uuid, text, uuid, uuid),
+  privado.operacao_copiar_escondido_na_ordem(uuid, uuid, integer[], text, uuid, text, uuid),
   privado.completar_registro_da_copia(), privado.operacao_copiar_perfil_na_ordem(uuid, text, uuid, text, text),
   privado.fim_da_ordem(uuid), privado.limpar_registros_das_copias(),
   privado.escondido_vence_em(uuid), privado.texto_em_outra_denuncia(uuid, uuid)
