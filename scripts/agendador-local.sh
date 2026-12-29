@@ -8,7 +8,8 @@
 # `parar` só desliga o disparo: os agendamentos continuam cadastrados e ativos, e os testes que os conferem não mudam.
 #
 # Fora da CI, o Docker tem de ser deste computador. `parar` guarda o estado de antes e quem parou (o processo que chamou); enquanto
-# ele existir, outro não para nem religa. Se ele caiu sem religar, o próximo `parar` ou `ligar` recupera o que estava guardado.
+# ele existir, outro não para nem religa, salvo quem descende dele parar dentro da parada dele. Se ele caiu sem religar, o
+# próximo `parar` ou `ligar` recupera o que estava guardado.
 #
 # Uso:  DB_CONTAINER=<contêiner> ./scripts/agendador-local.sh parar|ligar   (na CI, sem a variável)
 # Saída: 0 feito e conferido; 1 não consegui; 2 uso errado.
@@ -32,8 +33,18 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
 sql() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -v ON_ERROR_STOP=1 "$@"; }
 
+# Quem chamou descende do processo dado.
+descende_de() {  # descende_de <pid>
+  local p=$PPID
+  while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+    [ "$p" != "$1" ] || return 0
+  done
+  return 1
+}
+
 # Na CI o banco é descartável e cada passo é um processo: não há o que guardar.
-guardado="" id=""
+guardado="" id="" dentro=""
 if [ "${GITHUB_ACTIONS:-}" != true ]; then
   docker_local || exit 1
   mkdir -p "$TRAVAS" || exit 1
@@ -44,15 +55,18 @@ if [ "${GITHUB_ACTIONS:-}" != true ]; then
   # Outro contêiner com o mesmo nome: o que estava guardado não é deste.
   [ "$de" = "$id" ] || { dono="" antes=""; }
   if [ -n "$dono" ] && [ "$dono" != "$PPID" ]; then
-    if kill -0 "$dono" 2>/dev/null; then
+    if ! kill -0 "$dono" 2>/dev/null; then
+      echo "▸ quem parou o agendador caiu sem religar: o estado de antes ($antes) é recuperado." >&2
+    elif [ "$valor" = off ] && descende_de "$dono"; then
+      dentro=1
+    else
       echo "✗ o agendador deste banco está parado por outro uso (processo $dono). Nada foi feito." >&2
       exit 1
     fi
-    echo "▸ quem parou o agendador caiu sem religar: o estado de antes ($antes) é recuperado." >&2
   fi
   if [ "$valor" = off ]; then
     [ -n "$antes" ] || antes=$(sql -c 'show cron.launch_active_jobs') || exit 1
-    printf '%s %s %s\n' "$id" "$PPID" "$antes" >"$guardado"
+    [ -n "$dentro" ] || printf '%s %s %s\n' "$id" "$PPID" "$antes" >"$guardado"
   elif [ -n "$antes" ]; then
     valor=$antes
   fi
