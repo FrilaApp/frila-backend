@@ -73,6 +73,10 @@ revoke all on function privado.operacao_marcar_ordem(text, uuid, text, date, uui
 alter table privado.leitura_do_escondido alter column denuncia_id drop not null;
 alter table privado.leitura_do_escondido alter column chave_resumo drop not null;
 
+-- Sem protocolo, é o número do registro que diz o que foi lido. Fica depois que o motivo e o resumo saem.
+alter table privado.leitura_do_escondido add column if not exists registro uuid;
+comment on column privado.leitura_do_escondido.registro is 'O registro lido, quando a leitura não tem protocolo.';
+
 -- ── O que a ordem pede ───────────────────────────────────────────────────────
 
 -- Se a ordem pede o texto deste registro, e ele é da conta dela.
@@ -208,11 +212,11 @@ begin
   end if;
   for v_r in select value from jsonb_array_elements(v_lista) loop
     -- O resumo é do registro e das linhas mostradas: o texto da vaga vem de outra tabela.
-    insert into privado.leitura_do_escondido (ordem_id, denuncia_id, operador_id, quem, motivo, versao)
-    values (p_ordem, (v_r ->> 'protocolo')::uuid, p_operador, v_nome, btrim(p_motivo),
-            privado.versao_da_lista((v_r ->> 'registro')::uuid, v_r -> 'linhas', null));
+    insert into privado.leitura_do_escondido (ordem_id, denuncia_id, registro, operador_id, quem, motivo, versao)
+    values (p_ordem, (v_r ->> 'protocolo')::uuid, case when v_r ->> 'protocolo' is null then (v_r ->> 'registro')::uuid end,
+            p_operador, v_nome, btrim(p_motivo), privado.versao_da_lista((v_r ->> 'registro')::uuid, v_r -> 'linhas', null));
     return next '';
-    return next coalesce('Protocolo ' || (v_r ->> 'protocolo'), 'Retirada sem denúncia (registro interno ' || (v_r ->> 'registro') || ')') || ', retirado em '
+    return next coalesce('Protocolo ' || (v_r ->> 'protocolo'), 'Retirada sem protocolo (registro interno ' || (v_r ->> 'registro') || ')') || ', retirado em '
                 || to_char((v_r ->> 'retirado_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') || '.';
     return next 'Pode ser apagado a partir de ' || to_char((v_r ->> 'vence_em')::timestamptz at time zone 'America/Sao_Paulo', 'DD/MM/YYYY')
                 || ', quando nada mais o segurar (ordem de autoridade, contestação ou outro caso em análise).';

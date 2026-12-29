@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1071';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = false where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(46);
+select plan(47);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10710000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -97,7 +97,9 @@ select pg_temp.marca('a', 12);
 
 -- ── A. O que a ordem mostra ──────────────────────────────────────────────────
 create temp table tela as select pg_temp.ler('a') as t;
-select ok((select t like '%Retirada sem denúncia (registro interno ' || pg_temp.id(301) || '), retirado em 11/01/2027.%' from tela), 'A1: sem denúncia, a tela não inventa protocolo');
+select ok((select t like '%Retirada sem protocolo (registro interno ' || pg_temp.id(301) || '), retirado em 11/01/2027.%' from tela), 'A1: sem denúncia, a tela não inventa protocolo');
+select is((select registro from privado.leitura_do_escondido where ordem_id = pg_temp.o('a') and denuncia_id is null order by id limit 1),
+          pg_temp.id(301), 'A1b: e a anotação diz qual registro foi lido');
 select ok((select t like '%Pode ser apagado a partir de 11/07/2027, quando nada mais o segurar (ordem de autoridade, contestação ou outro caso em análise).%' from tela), 'A2: quando pode ser apagado');
 select ok((select t like '%Apresentação: Texto retirado sintético⟨U+202E⟩fim%' from tela), 'A3: o texto, com o caractere de direção escrito');
 select ok((select position(chr(8238) in t) = 0 and t not like '%outra conta%' and t not like '%quem denunciou%' from tela), 'A4: sem caractere cru nem outra conta');
