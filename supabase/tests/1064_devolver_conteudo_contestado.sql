@@ -6,7 +6,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1064';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(81);
+select plan(84);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10640000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -374,6 +374,30 @@ select is(pg_temp.tenta(format('select privado.operacao_marcar_ordem_judicial(%L
           'nao_encontrado ordem_id', 'H10: para quem conhece a parte, a ordem não existe na marcação judicial');
 select is(pg_temp.tenta(format('select privado.operacao_encerrar_ordem(%L, %L)', pg_temp.oc('ordem_mao'), pg_temp.id(1))),
           'nao_encontrado ordem_id', 'H11: nem, para quem é da casa, no encerramento');
+
+-- ── I. O que o aviso guarda, e o que volta por outro comando ─────────────────
+select throws_ok($$update privado.aviso_da_reanalise_desfeita set devolvido = 'nada' where devolvido is not null$$, '23514', null,
+                 'I1: o aviso só guarda que voltou tudo ou uma parte');
+
+savepoint vaga_inteira;
+select pg_temp.agora('2027-01-12 12:00:00');
+insert into caso (k, oc)
+values ('vaga_mao', (privado.operacao_moderar_conteudo(pg_temp.id(38), 'ocultar', 'motivo sintético', pg_temp.id(7)) ->> 'ocorrencia_id')::uuid);
+select is(pg_temp.recusa('vaga_mao'), 'sem_retirada_para_devolver use reexibir', 'I2: a vaga escondida inteira volta pelo comando dela');
+rollback to savepoint vaga_inteira;
+
+-- A retirada que veio da reanálise: mantido, contestado por quem denunciou e retirado.
+savepoint da_reanalise;
+select pg_temp.agora('2027-01-12 12:00:00');
+insert into caso (k, oc) values ('reanalise', pg_temp.denuncia(16, 'profissional', 118, 'texto_perfil', 'outro'));
+update caso set esc = (select d.escondido_id from privado.denuncia_detalhe d where d.ocorrencia_id = caso.oc) where k = 'reanalise';
+update privado.conteudo_escondido set email_escondido_em = privado.agora() where id = pg_temp.esc('reanalise');
+select privado.aplicar_decisao(pg_temp.oc('reanalise'), 'manter', 'O conteúdo está dentro das regras', pg_temp.id(3), '{}', false, null) \g /dev/null
+select pg_temp.contesta('reanalise');
+select privado.operacao_aceitar_contestacao(pg_temp.oc('reanalise'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3),
+  privado.operacao_aceitar_contestacao(pg_temp.oc('reanalise'), 'ofensa', 'O texto ofende, na reanálise', pg_temp.id(3), null) ->> 'confirmacao') \g /dev/null
+select is(pg_temp.recusa('reanalise'), 'sem_retirada_para_devolver use reanalise-desfeita', 'I3: a retirada da reanálise se desfaz pelo comando dela');
+rollback to savepoint da_reanalise;
 
 select * from finish();
 rollback;
