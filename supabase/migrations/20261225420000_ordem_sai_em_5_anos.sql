@@ -44,14 +44,14 @@ comment on function privado.apagar_ordens_vencidas(integer) is
 revoke all on function privado.ordens_que_podem_sair(), privado.apagar_ordens_vencidas(integer)
   from public, anon, authenticated, service_role;
 
--- A rotina diária ganha o passo por último, depois dos que tiram o que cita as ordens. Trecho conferido.
+-- A rotina diária ganha o passo no fim da lista, depois dos que tiram o que cita as ordens. Trecho conferido.
 do $passo$
 declare
-  c_antes constant text := $a$['guarda_da_apuracao_vencida',      'privado.limpar_guarda_da_apuracao()']$a$;
-  v_def   text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
+  c_fim constant text := E'\n  ];';
+  v_def text := pg_get_functiondef('privado.executar_retencao_diaria()'::regprocedure);
 begin
-  if length(v_def) - length(replace(v_def, c_antes, '')) <> length(c_antes) then
-    raise exception 'ordem_sai_em_5_anos: trecho esperado não encontrado uma vez na rotina diária';
+  if length(v_def) - length(replace(v_def, c_fim, '')) <> length(c_fim) then
+    raise exception 'ordem_sai_em_5_anos: o fim da lista de passos da rotina diária não foi encontrado uma vez';
   end if;
-  execute replace(v_def, c_antes, c_antes || E',\n    [''registros_de_ordem_vencidos'',     ''privado.apagar_ordens_vencidas(500)'']');
+  execute replace(v_def, c_fim, E',\n    [''registros_de_ordem_vencidos'',     ''privado.apagar_ordens_vencidas(500)'']' || c_fim);
 end $passo$;
