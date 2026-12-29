@@ -53,9 +53,19 @@ sessao_parou_em() {
 sessao_aberta() {
   [ "$(psql -c "select state = 'idle in transaction' from pg_stat_activity where pid = $(sessao_pid "$1")" </dev/null)" = t ]
 }
-# Fecha a entrada e deixa em SAIDA o código com que o psql da sessão saiu.
+# Fecha a entrada e deixa em SAIDA o código com que o psql da sessão saiu. Sessão que não termina é encerrada no banco, e
+# estoura: parada num comando que a outra segura, ela só sairia com a outra, que o roteiro ainda não soltou.
 sessao_fecha() {
   case $1 in a) exec 6>&- ;; b) exec 7>&- ;; esac
+  local fim=$((SECONDS + ESPERA_S))
+  while sessao_viva "$1"; do
+    if [ "$SECONDS" -ge "$fim" ]; then
+      echo "espera esgotada: a sessão $1 não terminou: $(sessao_saida "$1")" >&2
+      psql -c "select pg_terminate_backend($(sessao_pid "$1"))" </dev/null >/dev/null
+      exit 1
+    fi
+    sleep 0.05
+  done
   eval "wait \$shell_$1"
   SAIDA=$?
 }

@@ -146,4 +146,22 @@ mkdir -p "$FRILA_TRAVAS/$DB.uso" && echo $$ >"$FRILA_TRAVAS/$DB.uso/pid"
 lib soltar_uso
 confere "quem não travou não solta a trava de outro" [ -d "$FRILA_TRAVAS/$DB.uso" ]
 
+echo "▸ sessões das corridas"
+# Uma sessão que não termina (a outra a segura, e quem a soltaria espera por ela) tem de reprovar, não travar o roteiro.
+cat >"$TMP/presa.sh" <<'EOF'
+set -uo pipefail
+TMP=$1; ESPERA_S=2
+psql() { if [ "${1:-}" = -c ]; then echo "$2" >>"$TMP/pedidos"; return 0; fi; echo pid:41; exec sleep 8; }
+. "$2/scripts/lib-corrida-sessoes.sh"
+sessao_abre a
+sessao_fecha a
+echo "passou direto com $SAIDA"
+EOF
+zerar; : >"$TMP/pedidos"
+SECONDS=0
+bash "$TMP/presa.sh" "$TMP" "$RAIZ" >"$TMP/saida" 2>&1; s=$?
+confere "fechar uma sessão que não termina reprova" [ "$s" = 1 ]
+confere "  dentro do prazo" [ "$SECONDS" -lt 6 ]
+confere "  e encerra a sessão dela no banco" grep -q 'pg_terminate_backend(41)' "$TMP/pedidos"
+
 if [ "$falhas" = 0 ]; then echo "✓ banco local: $casos casos"; else echo "✗ banco local: $falhas de $casos falharam"; exit 1; fi
