@@ -81,8 +81,9 @@ declare
   v_i   integer;
 begin
   for r in select * from (values
-    ('privado.pendencia_de_aviso(text,uuid,boolean)', '  , guarda as (', '  select i.chave, i.vence_em from item i where',
-     'select i.chave, i.vence_em from (select * from item union all select * from guarda) i where'),
+    ('privado.pendencia_de_aviso(text,uuid,boolean)', '  , guarda as (',
+     'select i.chave, i.vence_em from (select * from item union all select * from guarda) i where',
+     '  select i.chave, i.vence_em from item i where'),
     ('privado.pendencias_do_protocolo(uuid)', E'\n          union all\n          select ''guarda''', ') x', ') x'),
     ('privado.pendencias_de_aviso()', E'\n          union all\n          select privado.protocolo_do_classificado', ') x', ') x'),
     ('privado.o_que_segura_o_aviso(uuid)', 'if r.tipo = ''guarda'' then', 'elsif r.tipo = ''retirada'' then', 'if r.tipo = ''retirada'' then'),
