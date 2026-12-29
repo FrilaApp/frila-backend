@@ -55,10 +55,10 @@ create function pg_temp.rotina() returns void language plpgsql as $$ begin perfo
 
 -- ── A. A marca de ordem de autoridade ──────────────────────────────────────────
 select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L)', 'conta', pg_temp.id(2), 'Ofício sintético 1', pg_temp.id(13))), 'sem_permissao operador_id', 'A1 só a Equipe Frila marca');
-select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L)', 'conta', pg_temp.id(99), 'Ofício sintético 1', pg_temp.id(9))), 'nao_encontrado alvo_id', 'A2 o alvo tem de existir');
+select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L, %L)', 'conta', pg_temp.id(99), 'Ofício sintético 1', pg_temp.id(9), '{vaga}')), 'nao_encontrado alvo_id', 'A2 o alvo tem de existir');
 select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L)', 'pessoa', pg_temp.id(2), 'Ofício sintético 1', pg_temp.id(9))), 'campo_invalido alvo', 'A3 e ser de um tipo conhecido');
 select is(pg_temp.erro(format('select privado.operacao_marcar_ordem(%L, %L, %L, null, %L)', 'conta', pg_temp.id(2), ' ', pg_temp.id(9))), 'campo_obrigatorio referencia', 'A4 com a referência');
-create temp table ordem as select privado.operacao_marcar_ordem('conta', pg_temp.id(2), 'Ofício sintético 1', null, pg_temp.id(9)) as id;
+create temp table ordem as select privado.operacao_marcar_ordem('conta', pg_temp.id(2), 'Ofício sintético 1', null, pg_temp.id(9), array['vaga', 'chamada', 'ocorrencia', 'estabelecimento']) as id;
 select is((select count(*)::int from privado.ordem_de_autoridade where alvo_id = pg_temp.id(2) and encerrada_em is null), 1, 'A5 a marca fica valendo');
 
 -- ── B. A exclusão da conta nunca espera ────────────────────────────────────────

@@ -161,3 +161,35 @@ Deno.test("conferir com outro valor ou campo a mais é recusado", async () => {
     assertEquals([r.status, r.enviados.length], [400, 0], JSON.stringify(corpo));
   }
 });
+
+Deno.test("aviso de apagamento sem confirmação: sem menção, sem urgência, só prazo e protocolo", async () => {
+  const r = await chamar({ tipo: "aviso_sem_confirmacao", ...PEDIDO });
+  assertEquals(r.status, 200);
+  assertEquals(r.enviados.length, 1);
+  const { channel, text } = JSON.parse(r.enviados[0].init.body as string);
+  assertEquals(channel, "C0000000001");
+  assertEquals(
+    text,
+    [
+      "aviso de apagamento sem confirmação (3)",
+      "• vence em 11/02 14:00 · protocolo aaaaa201",
+      "• vence em sem prazo · protocolo aaaaa202",
+      "e mais 1",
+    ].join("\n"),
+  );
+});
+
+Deno.test("aviso sem confirmação: outro tipo ou campo a mais é recusado, e o pedido urgente não muda", async () => {
+  for (
+    const corpo of [
+      { tipo: "urgente", ...PEDIDO },
+      { tipo: "aviso_sem_confirmacao", ...PEDIDO, texto: "recado" },
+      { tipo: "aviso_sem_confirmacao", quantos: 1, casos: [{ prazo: null, protocolo: "aaaaa201", nome: "x" }] },
+    ]
+  ) {
+    const r = await chamar(corpo);
+    assertEquals(r.status, 400, JSON.stringify(corpo));
+    assertEquals(r.enviados.length, 0);
+  }
+  assert(montarTexto(PEDIDO, ["U0000000001"]).startsWith("<@U0000000001>\nURGENTE sem dono (3)"));
+});
