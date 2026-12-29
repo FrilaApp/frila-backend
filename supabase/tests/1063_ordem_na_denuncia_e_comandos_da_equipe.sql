@@ -6,6 +6,14 @@ set local frila.agendador_secret = 'segredo-de-teste-1063';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
+-- O envio do alerta sai na hora, e a função de e-mail o confirma (20261225410000).
+create function pg_temp.envia() returns trigger language plpgsql as $$
+begin
+  perform privado.confirmar_aviso_de_apagamento(new.message ->> 'codigo');
+  return null;
+end $$;
+create trigger envio_na_hora after insert on pgmq.q_email for each row
+  when (new.message ->> 'codigo' like 'apagamento_em_7_dias_%') execute function pg_temp.envia();
 select plan(62);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -59,6 +67,10 @@ create function pg_temp.ordens_travadas() returns boolean language sql as $$
   select exists (select 1 from pg_locks l where l.relation = 'privado.ordem_de_autoridade'::regclass and l.mode = 'ShareLock'
                     and l.pid = pg_backend_pid() and l.granted) $$;
 savepoint ocultada;
+-- A base é a do teste: o relógio volta para antes de qualquer prazo, e o que o banco local já trouxe de fora sai do caminho,
+-- só até o fim deste bloco.
+select pg_temp.agora('2000-01-01 12:00:00');
+update privado.conteudo_escondido set devolvido_em = coalesce(devolvido_em, privado.agora()), original = original - 'nome', nao_voltou = null;
 select privado.travar_ordens_para_apagar() \g /dev/null
 select ok(not pg_temp.ordens_travadas(), 'L1: sem o que apagar, as ordens não são travadas');
 insert into public.ocorrencia (id, tipo, autor_id, motivo, resolvido_em, resultado)
