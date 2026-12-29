@@ -146,6 +146,8 @@ select is(pg_temp.rotina('2027-07-12 12:00:00'), 0, 'C1b: com o alerta pedido e 
 select pg_temp.agora('2027-07-04 12:00:00');
 select pg_temp.confirma(v) from unnest(array[31, 32, 35, 36, 37, 42]) v;
 select pg_temp.confirma(34, true);
+-- A retirada do texto também segura: o envio do alerta dela se confirma à parte.
+select privado.confirmar_aviso_de_apagamento('apagamento_em_7_dias_' || replace(pg_temp.id(634)::text, '-', ''));
 select pg_temp.confirma(39), pg_temp.confirma(40), pg_temp.confirma(41);
 select is(pg_temp.alerta('apagamento_em_7_dias_' || pg_temp.completo(31)), 1, 'C2: a equipe é avisada 7 dias antes');
 select is(pg_temp.alerta('apagamento_em_7_dias_turno_' || pg_temp.completo(34)), 1, 'C3: com denúncia e turno por terminar, o alerta diz que há turno');
@@ -396,12 +398,12 @@ select pg_temp.agora('2027-07-05 12:00:00');
 insert into public.ocorrencia (id, tipo, usuario_id, estabelecimento_id, autor_id, motivo, criada_em, resolvido_em, resultado)
 select ('bbbbbbbb-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'suporte', pg_temp.id(1), pg_temp.id(21), pg_temp.id(3),
        'Moderação Texto ocultado: sintética', privado.agora(), privado.agora(), 'Sintético' from unnest(array[1, 2]) n;
-select privado.operacao_moderar_conteudo(pg_temp.id(33), 'ocultar', 'Motivo sintético do teste', pg_temp.id(3));
-update privado.vaga_ocultada set ocorrencia_id = 'bbbbbbbb-0000-4000-8000-000000000001', oculta_em = '2027-01-01 12:00+00' where vaga_id = pg_temp.id(33);
+select privado.operacao_moderar_conteudo(pg_temp.id(35), 'ocultar', 'Motivo sintético do teste', pg_temp.id(3));
+update privado.vaga_ocultada set ocorrencia_id = 'bbbbbbbb-0000-4000-8000-000000000001', oculta_em = '2027-01-01 12:00+00' where vaga_id = pg_temp.id(35);
 update privado.texto_da_vaga_ocultado set ocorrencia_id = 'bbbbbbbb-0000-4000-8000-000000000002', oculto_em = '2027-01-01 12:00+00',
        aviso_de_apagamento_em = null, apagado_em = null where vaga_id = pg_temp.id(31);
 select privado.confirmar_aviso_de_apagamento('apagamento_em_7_dias_bbbbbbbb000040008000000000000001');
-select ok((select aviso_de_apagamento_em is not null from privado.vaga_ocultada where vaga_id = pg_temp.id(33)), 'Q1: o envio confirma a vaga do protocolo');
+select ok((select aviso_de_apagamento_em is not null from privado.vaga_ocultada where vaga_id = pg_temp.id(35)), 'Q1: o envio confirma a vaga do protocolo');
 select is((select aviso_de_apagamento_em from privado.texto_da_vaga_ocultado where vaga_id = pg_temp.id(31)), null, 'Q2: e não o texto cujo protocolo começa igual');
 rollback to savepoint gemeos;
 
