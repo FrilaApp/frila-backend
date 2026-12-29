@@ -178,6 +178,29 @@ Se o comando recusar:
 - **Conta suspensa por essa retirada:** reveja no mesmo atendimento.
 - **Só use depois** de a `enviar-email` desta versão estar publicada.
 
+#### Resposta a quem contestou, quando o conteúdo não volta por este comando
+
+Vale para conteúdo de criança ou adolescente e para caso separado ou validado. `contestacao` não marca caso com marca de menor: anote a chegada e o prazo e avise o Maestro no mesmo dia.
+
+**a) Caso separado, com indício, ou aviso a quem publicou ainda retido.** A resposta não confirma retirada, denúncia nem apuração:
+
+> Olá! Recebemos a sua mensagem, e uma pessoa da equipe vai analisar. Você não precisa mandar foto nem arquivo. Se precisarmos de mais alguma informação ou tivermos uma resposta, escrevemos para este e-mail.
+
+Nada além disso sai sem o Jurídico. Com ordem de sigilo, passa antes por advogado com OAB.
+
+**b) Aviso já enviado, sem indício, e a nova análise confirma que aparece uma criança ou um adolescente.** Assunto: "Decisão sobre um conteúdo seu no Frila"
+
+> Olá! Este e-mail é da equipe do Frila. Uma pessoa da equipe analisou a sua contestação sobre [conteúdo] e manteve a decisão. Motivo: as Regras da Comunidade proíbem publicar qualquer conteúdo envolvendo crianças e adolescentes, mesmo com autorização da família. Esse conteúdo não volta a aparecer no Frila e não pode ser publicado de novo. Você pode enviar outro, sem crianças nem adolescentes.
+
+- Até o fim do 5º dia útil depois da chegada. De preferência, analisa quem não decidiu antes.
+- Não fale em crime, denúncia nem apuração.
+
+**c) A pessoa diz que quem aparece é adulto.** Não negue de forma automática e não peça documento nem outra foto. Outra pessoa da equipe revê.
+
+- **Não é adulto, ou há dúvida:** continua fora do ar. Na dúvida, chame o Jurídico antes de responder.
+- **É adulto:** chame o Jurídico e o Maestro antes de responder. A devolução desse conteúdo não passa pelo `devolver`.
+- **É a própria pessoa da conta e ela parece menor de idade:** vale a regra dos 18 anos, e não esta.
+
 **"Não violou as regras", mas já tinha saído.** Quando a decisão mantém o conteúdo e quem publicou já tinha apagado ou trocado, o que não volta à tela (nome, foto ou texto) fica guardado por 15 dias depois da decisão e sai na rotina diária seguinte. O que volta à tela não ganha cópia. Fica por mais tempo só enquanto houver contestação em análise, outra denúncia em análise sobre o mesmo conteúdo ou sobre a vaga, o turno, a chamada ou o perfil a que ele pertence, apuração de suspeita de que o conteúdo mostra ou cita alguém com menos de 18 anos, ou pedido de autoridade. Se outro caso confirmar a violação do mesmo conteúdo, vale o prazo que terminar por último.
 
 - Se quem denunciou contestar, marque com `contestacao <protocolo>` dentro dos 15 dias. Depois que o prazo passa e a rotina roda, não se abre contestação nova; as abertas se renovam e se respondem.
