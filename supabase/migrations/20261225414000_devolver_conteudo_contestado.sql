@@ -630,6 +630,10 @@ begin
     ('privado.limpar_guarda_da_apuracao()',
      'delete from privado.guarda_da_apuracao g',
      E'update privado.conteudo_escondido c set copia_sob_ordem = null\n   where c.copia_sob_ordem is not null and not privado.ordem_sobre_a_copia(c.id);\n  delete from privado.guarda_da_apuracao g')
+    ,
+    -- A ordem sobre outra vaga copiada também segura, nos 5 anos, o registro que leva a cópia. Só alarga a guarda.
+    ('privado.o_que_segura_a_decisao(uuid)',
+     'privado.ordem_sobre_o_registro(m.id)', 'privado.ordem_sobre_a_copia(m.id)')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then

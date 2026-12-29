@@ -67,6 +67,8 @@ begin
     ('privado.dados_do_email_da_decisao(text,uuid)',
      $b$elsif privado.voltou_a_tela(p_id) and v_e.escondido_em < v_e.decidido_em then$b$,
      $a$elsif v_e.voltou and v_e.escondido_em < v_e.decidido_em then$a$)
+    ,
+    ('privado.o_que_segura_a_decisao(uuid)', 'privado.ordem_sobre_a_copia(m.id)', 'privado.ordem_sobre_o_registro(m.id)')
   ) x (funcao, antes, depois) loop
     v_def := pg_get_functiondef(r.funcao::regprocedure);
     if (length(v_def) - length(replace(v_def, r.antes, ''))) <> length(r.antes) then

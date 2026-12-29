@@ -6,7 +6,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1064';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(90);
+select plan(92);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10640000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -293,6 +293,19 @@ select is((select copia_sob_ordem is not null from privado.conteudo_escondido wh
 select privado.operacao_encerrar_ordem(m.id, pg_temp.id(7)) from privado.ordem_de_autoridade m where m.alvo_id = pg_temp.oc('ordem') \g /dev/null
 select privado.limpar_guarda_da_apuracao() \g /dev/null
 select is((select copia_sob_ordem from privado.conteudo_escondido where id = pg_temp.esc('ordem')), null, 'F5: encerrada, a cópia sai');
+
+-- Aos 5 anos, a ordem sobre outra vaga copiada segura o registro que leva a cópia.
+savepoint cinco_anos;
+select privado.operacao_marcar_ordem('vaga', pg_temp.id(36), 'oficio sintetico 1064 g', null, pg_temp.id(7)) \g /dev/null
+select pg_temp.confirma('copiada') \g /dev/null
+-- Então as denúncias do registro já saíram: sobra o que a ordem pede.
+delete from privado.denuncia_detalhe where escondido_id = pg_temp.esc('copiada');
+select is(privado.o_que_segura_a_decisao(pg_temp.esc('copiada')), 'ordem_de_autoridade', 'F11: a ordem na outra vaga copiada segura o registro');
+select pg_temp.agora('2033-01-12 12:00:00');
+select privado.apagar_decisoes_vencidas() \g /dev/null
+select is((select decisao_motivo from privado.conteudo_escondido where id = pg_temp.esc('copiada')), 'As regras permitem este conteúdo',
+          'F12: e a rotina dos 5 anos não o apaga nem tira o motivo');
+rollback to savepoint cinco_anos;
 
 -- Só com a ordem na vaga B do mesmo evento, com outro texto e o mesmo endereço.
 savepoint mesmo_endereco;
