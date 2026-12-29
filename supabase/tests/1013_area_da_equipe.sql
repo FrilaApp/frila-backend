@@ -19,6 +19,8 @@ on conflict (id) do update set eh_teste = true;
 select set_config('frila.agora', '2026-12-28 12:00:00+00', true);
 
 select plan(127);
+-- O registro da equipe não se apaga: o banco local pode trazer linhas de outras execuções. Contam só as daqui em diante.
+create temp table registro_antes as select coalesce(max(id), 0) as id from privado.equipe_registro;
 
 -- ── Ajudantes ─────────────────────────────────────────────────────────────────
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -366,7 +368,8 @@ select throws_like($$ truncate privado.equipe_registro $$, '%não muda nem se ap
 select pg_temp.agora('2026-12-29 12:00:00+00');
 
 -- ── I. O registro de abertura ─────────────────────────────────────────────────
-select is((select string_agg(distinct acao, ',' order by acao) from privado.equipe_registro), 'abrir,assumir,mostrar_quem_denunciou',
+select is((select string_agg(distinct acao, ',' order by acao) from privado.equipe_registro where id > (select id from registro_antes)),
+          'abrir,assumir,mostrar_quem_denunciou',
   'I1: cada entrega fica registrada');
 select throws_like($$ delete from privado.equipe_registro $$, '%não muda nem se apaga%', 'I2: não se apaga');
 select throws_like($$ update privado.equipe_registro set quem = 'outro' $$, '%não muda nem se apaga%', 'I3: nem se muda');
