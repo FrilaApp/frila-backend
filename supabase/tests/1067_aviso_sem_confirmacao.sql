@@ -10,7 +10,7 @@ set local frila.toque_function_url = 'http://funcao.invalid/tocar-alerta';
 set local frila.problema_no_endereco = 'nao';
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 delete from vault.secrets where name in ('toque_function_url', 'edge_function_url', 'agendador_secret');
-select plan(63);
+select plan(64);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10670000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -300,6 +300,9 @@ select is((select count(*)::int from unnest(array['abrir', 'assumir', 'mostrar_q
 select ok(position('privado.tocar_avisos_sem_confirmacao()' in prosrc) between 1 and position('privado.tocar()' in prosrc) - 1,
   'J2: o vigia chama o aviso antes do toque de urgência, que segue por último')
   from pg_proc where oid = 'privado.verificar_saude()'::regprocedure;
+
+select throws_ok($$ insert into privado.toque_de_aviso (unico) values (false) $$, '23514', null,
+  'J4: o estado do toque é uma linha só');
 
 select * from finish();
 rollback;
