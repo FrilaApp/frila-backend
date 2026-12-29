@@ -27,6 +27,9 @@ begin
     ('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)',
      $b$operacao_corrigir_classificacao.regra not in ('termos', 'nenhuma')$b$,
      $a$operacao_corrigir_classificacao.regra <> 'termos'$a$),
+    ('privado.operacao_decidir_aviso_menor(uuid,text,text,uuid)',
+     $b$'escondido_id', v_e) as corpo where v_e is not null$b$,
+     $a$'escondido_id', v_e) as corpo$a$),
     ('privado.operacao_liberar_com_regra(uuid,text,uuid,text)',
      E'perform privado.exigir_equipe_sem_relacao(operacao_liberar_com_regra.operador_id, v_id);\n'
      || E'  if v_regra = ''crianca'' and exists (select 1 from privado.casos_do_conteudo(v_id) c (id)\n'
@@ -37,11 +40,14 @@ begin
      E'false, ''crianca'');\n    perform set_config(''privado.guarda_menor'', '''', true);\n    end if;',
      E'false, ''crianca'');\n    perform set_config(''privado.guarda_menor'', '''', true);'),
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
-     $b$if privado.conteudo_ja_fora(v_id) then
-      if (v_aviso = 'foto') <> (coalesce(v_e.conteudo, 'foto_perfil') = 'foto_perfil') then
+     $b$if privado.conteudo_ja_fora(v_id) or v_e.id is null then
+      if (v_aviso = 'foto') <> (coalesce(v_e.conteudo, (select 'foto_perfil' from public.ocorrencia o
+                                                         where o.id = v_id and o.midia_id is not null), 'texto') = 'foto_perfil') then
         perform public.erro(422, 'campo_invalido', 'aviso');
       end if;
-      perform privado.classificar_sem_refazer(v_id, v_op);
+      if privado.conteudo_ja_fora(v_id) then
+        perform privado.classificar_sem_refazer(v_id, v_op);
+      end if;
     else
     if v_e.id is null or v_e.devolvido_em is not null or v_e.conteudo not in$b$,
      $a$if v_e.id is null or v_e.devolvido_em is not null or v_e.conteudo not in$a$),
@@ -56,6 +62,41 @@ begin
     execute replace(v_def, r.antes, r.depois);
   end loop;
 end $ajustes$;
+
+-- O aviso depois da guarda sai de avisos-sem-confirmacao.
+do $aviso$
+declare
+  r     record;
+  v_def text;
+  v_i   integer;
+begin
+  for r in select * from (values
+    ('privado.pendencia_de_aviso(text,uuid,boolean)', '  , guarda as (', '  select i.chave, i.vence_em from item i where',
+     'select i.chave, i.vence_em from (select * from item union all select * from guarda) i where'),
+    ('privado.pendencias_do_protocolo(uuid)', E'\n          union all\n          select ''guarda''', ') x', ') x'),
+    ('privado.pendencias_de_aviso()', E'\n          union all\n          select privado.protocolo_do_classificado', ') x', ') x'),
+    ('privado.o_que_segura_o_aviso(uuid)', 'if r.tipo = ''guarda'' then', 'elsif r.tipo = ''retirada'' then', 'if r.tipo = ''retirada'' then'),
+    ('privado.exigir_sem_relacao_com_o_aviso(uuid,uuid)', 'if r.tipo = ''guarda'' then', 'elsif r.tipo = ''retirada'' then', 'if r.tipo = ''retirada'' then'),
+    ('privado.operacao_confirmar_aviso_a_mao(text,text,uuid)', '  perform 1 from privado.guarda_do_classificado g',
+     '  perform privado.exigir_sem_relacao_com_o_aviso(p_operador, v_oc);', '  perform privado.exigir_sem_relacao_com_o_aviso(p_operador, v_oc);'),
+    ('privado.operacao_confirmar_aviso_a_mao(text,text,uuid)', E'\n       or exists (select 1 from privado.guarda_do_classificado g', ') then', ') then'),
+    ('privado.operacao_confirmar_aviso_a_mao(text,text,uuid)',
+     '  perform privado.confirmar_aviso_de_apagamento(''apagamento_em_7_dias_guarda_''',
+     '  perform privado.confirmar_aviso_de_apagamento(''apagamento_em_7_dias_'' ||', '  perform privado.confirmar_aviso_de_apagamento(''apagamento_em_7_dias_'' ||'),
+    ('privado.operacao_confirmar_aviso_a_mao(text,text,uuid)', E'\n                          when ''guarda'' then', E'\n                        end', E'\n                        end')
+  ) x (funcao, inicio, fim, fica) loop
+    -- Tira do começo do acréscimo até o começo do trecho original, que volta.
+    v_def := pg_get_functiondef(r.funcao::regprocedure);
+    v_i := position(r.inicio in v_def);
+    if v_i = 0 or position(r.fim in substr(v_def, v_i)) = 0 then
+      raise exception '%: o acréscimo não foi achado', r.funcao;
+    end if;
+    execute substr(v_def, 1, v_i - 1) || r.fica || substr(v_def, v_i + position(r.fim in substr(v_def, v_i)) - 1 + length(r.fim));
+  end loop;
+end $aviso$;
+drop trigger alerta_pedido_da_guarda on privado.alerta_emitido;
+delete from privado.aviso_pedido where pendencia like 'guarda:%';
+drop function privado.guardar_pedido_da_guarda(), privado.exigir_sem_relacao_com_a_guarda(uuid, uuid);
 
 drop function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid), privado.conteudo_ja_fora(uuid),
   privado.classificar_sem_refazer(uuid, uuid);

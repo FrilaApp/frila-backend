@@ -3,7 +3,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1073';
-select plan(23);
+select plan(37);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1073' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -52,6 +52,13 @@ begin
   values (pg_temp.id(caso), 'denuncia', pg_temp.id(21), pg_temp.id(alvo), pg_temp.id(n), 'outro', 'Relato sintético', privado.agora(), 'Encerrada no teste');
   insert into privado.denuncia_detalhe (ocorrencia_id, separada_em, email_decisao_em) values (pg_temp.id(caso), privado.agora(), privado.agora());
 end $$;
+create function pg_temp.retirada_de_foto(n int, midia int, dono int) returns void language sql as $$
+  insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em)
+  values (pg_temp.id(midia), pg_temp.id(dono), 'profissional', 'foto_perfil', 'perfil/1073-' || midia || '.jpg', 'image/jpeg', 1000, 'aprovada', privado.agora());
+  insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
+    decidido_em, decidido_por, classificacao, classificada_por)
+  values (pg_temp.id(n), 'foto_perfil', pg_temp.id(midia), '{}', privado.agora(), 'retirar', 'ofensa', 'Motivo sintético da decisão',
+    privado.agora(), pg_temp.id(3), 'crianca', pg_temp.id(3)) $$;
 create function pg_temp.marca(caso int, qual text, aviso text default null) returns text language sql as $$
   select pg_temp.tenta(format('select ''ok'' from privado.operacao_marcar_menor(%L, %L, %L, %L, %L)', pg_temp.id(caso), qual,
                               'Marca sintética do teste', pg_temp.id(3), aviso)) $$;
@@ -72,7 +79,7 @@ select pg_temp.agora('2027-01-12 12:00:00');
 select is(pg_temp.marca(301, 'sem_indicio', 'dados'), 'ok', 'A2');
 select is((select decidido_em from privado.conteudo_escondido where id = pg_temp.id(201)), (select decidido_em from antes), 'A3');
 select is(pg_temp.na_fila(201), (select fila from antes), 'A4');
-select is((select solta_em is not null from privado.guarda_do_classificado where referencia = pg_temp.id(112)), true, 'A5');
+select is((select solta_em is not null from privado.guarda_do_classificado where alvo = pg_temp.id(201)), true, 'A5');
 
 -- ── B. A foto retirada pela decisão comum ────────────────────────────────────
 select pg_temp.foto(81, 302, 13);
@@ -95,7 +102,7 @@ select is(pg_temp.classe(204), 'crianca', 'D2');
 select is(pg_temp.corrige(204, 'contato', 3), 'false', 'D3');
 select is(pg_temp.corrige(204, 'contato', 6), 'true', 'D4');
 select is(pg_temp.classe(204), 'contato', 'D5');
-select is((select solta_em is not null from privado.guarda_do_classificado where referencia = pg_temp.id(115)), true, 'D6');
+select is((select solta_em is not null from privado.guarda_do_classificado where alvo = pg_temp.id(204)), true, 'D6');
 
 select pg_temp.retirada(205, 16, 'crianca');
 select pg_temp.caso(305, 205, 16, false);
@@ -125,6 +132,50 @@ select is(pg_temp.classe(208), 'pendente', 'F3');
 select is((select marca from privado.guarda_menor where ocorrencia_id = pg_temp.id(308)), 'nao_menor', 'F4');
 select privado.operacao_marcar_contestacao(pg_temp.id(308), 'em_analise', 'contestação sintética recebida', pg_temp.id(3)) \g /dev/null
 select is((privado.operacao_devolver_conteudo(pg_temp.id(308), 'As regras permitem este conteúdo', pg_temp.id(6)) ->> 'voltou'), 'tudo', 'F5: o devolver segue daqui');
+
+-- ── H. Sem conteúdo escondido ────────────────────────────────────────────────
+create function pg_temp.solto(n int, alvo int) returns void language sql as $$
+  insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, relato)
+  values (pg_temp.id(n), 'denuncia', pg_temp.id(21), pg_temp.id(alvo), 'outro', 'app', 'Relato sintético');
+  insert into privado.denuncia_detalhe (ocorrencia_id, separada_em, email_decisao_em) values (pg_temp.id(n), privado.agora(), privado.agora()) $$;
+select pg_temp.solto(320, 19);
+select is(pg_temp.marca(320, 'sem_indicio', 'foto'), 'campo_invalido aviso', 'H1');
+select is(pg_temp.marca(320, 'sem_indicio', 'dados'), 'ok', 'H2');
+select is(pg_temp.tenta(format('select ''ok'' from privado.operacao_decidir_aviso_menor(%L, %L, %L, %L)', pg_temp.id(320), 'nao_comunicar',
+                               'Sem comunicar no teste', pg_temp.id(3))), 'ok', 'H3');
+select is((select separada_em from privado.denuncia_detalhe where ocorrencia_id = pg_temp.id(320)), null, 'H4');
+select is((select count(*)::int from pgmq.q_email where message ->> 'tipo' = 'decisao_conteudo' and message ->> 'escondido_id' is null), 0, 'H5');
+
+-- ── I. O caso da foto sem ligação ────────────────────────────────────────────
+select pg_temp.retirada_de_foto(220, 83, 13);
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo, relato, resolvido_em, resultado, criada_em)
+values (pg_temp.id(321), 'denuncia', pg_temp.id(21), pg_temp.id(13), pg_temp.id(83), 'outro', 'Relato sintético', privado.agora(),
+        'Encerrada no teste', privado.agora() - interval '1 day');
+insert into privado.denuncia_detalhe (ocorrencia_id, email_decisao_em) values (pg_temp.id(321), privado.agora());
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.id(321), 'indicio', pg_temp.id(3), privado.agora(), 'Marca sintética do teste');
+select is(pg_temp.corrige(220, 'contato', 3), 'caso_com_indicio retirada', 'I1');
+
+-- ── J. O aviso depois da guarda, sem confirmação ─────────────────────────────
+select pg_temp.retirada(209, 14, 'crianca');
+select pg_temp.corrige(209, 'contato', 3) \g /dev/null
+select is(pg_temp.corrige(209, 'contato', 6), 'true', 'J1');
+select privado.vigiar_guarda_do_classificado() \g /dev/null
+select is((select count(*)::int from privado.aviso_pedido k join privado.guarda_do_classificado g on k.pendencia = 'guarda:' || g.soltura
+            where g.alvo = pg_temp.id(209)), 1, 'J2');
+create function pg_temp.na_lista() returns int language sql as $$
+  select count(*)::int from privado.operacao_listar_avisos_sem_confirmacao(pg_temp.id(6)) where protocolo = pg_temp.id(209) $$;
+select pg_temp.agora('2027-01-14 13:00:00');
+select is(pg_temp.na_lista(), 1, 'J3');
+create function pg_temp.a_mao() returns text language sql as $$
+  select pg_temp.tenta(format('select ''ok'' from privado.operacao_confirmar_aviso_a_mao(%L, %L, %L)', pg_temp.id(209),
+                              'Conferido no teste', pg_temp.id(6))) $$;
+select is(pg_temp.a_mao(), 'ainda_no_prazo', 'J4');
+select pg_temp.agora('2027-01-21 13:00:00');
+select is(pg_temp.a_mao(), 'ok', 'J5');
+select is((select aviso_confirmado_em is not null from privado.guarda_do_classificado where alvo = pg_temp.id(209)), true, 'J6');
+select is(pg_temp.na_lista(), 0, 'J7');
+select is(pg_temp.a_mao(), 'ja_confirmado', 'J8');
 
 -- Fica fora de `savepoint`, por causa da contagem do `finish()`.
 select is((select count(*)::int from privado.proposta_de_correcao where retirada in (pg_temp.id(204), pg_temp.id(208))), 0, 'G1');
