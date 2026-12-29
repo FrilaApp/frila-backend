@@ -35,6 +35,9 @@
 # varre só se denuncia por um total que não sobe, e um total que não se lê não denuncia
 # nada.
 #
+# Fora do GitHub Actions, informe o banco em DB_CONTAINER e use o Docker deste computador; sem isso o script recusa antes de
+# tocar no banco.
+#
 # Uso:  ./scripts/mutacao.sh                      modo rápido (mapa de matadores)
 #       ./scripts/mutacao.sh --completo           modo completo (suíte inteira por alvo)
 #       ./scripts/mutacao.sh --regravar-mapa      grava scripts/mutacao-matadores.tsv
@@ -56,7 +59,20 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || {
   exit "$codigo"
 }
 
+# Fora do GitHub Actions, quem roda diz o banco: o padrão é o contêiner que todas as cópias do repositório compartilham.
+if [ -z "${DB_CONTAINER:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "Sem DB_CONTAINER, este comando mexeria em supabase_db_frila-backend, o banco local compartilhado." >&2
+  echo "Diga o banco: DB_CONTAINER=<contêiner> $0 $*" >&2
+  exit 2
+fi
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ "${GITHUB_ACTIONS:-}" = true ] || echo "Banco: $DB" >&2
+. scripts/lib-banco-local.sh
+# Antes de qualquer acesso, inclusive a suíte de base. No GitHub Actions o banco é o da execução.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  banco_local || exit 2
+  banco_da_suite "$DB" || exit 2
+fi
 MAPA="$PWD/scripts/mutacao-matadores.tsv"
 
 modo_completo=0
