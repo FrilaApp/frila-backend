@@ -66,6 +66,7 @@ if [ -z "${DB_CONTAINER:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
 fi
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
 [ "${GITHUB_ACTIONS:-}" = true ] || echo "Banco: $DB" >&2
+. scripts/lib-banco-local.sh
 MAPA="$PWD/scripts/mutacao-matadores.tsv"
 
 modo_completo=0
@@ -276,6 +277,7 @@ finalizar() {
     fi
   fi
   rm -rf "$temporarios"
+  soltar_uso
   if [ -n "$mapa_temporario" ]; then
     rm -f "$mapa_temporario"
   fi
@@ -372,6 +374,13 @@ if ! rodar_etapa 'linha de base' "$limite_suite" '' supabase test db; then
   echo "Mutação não diz nada com a suíte quebrada: toda regra pareceria coberta."
   echo "Rode 'supabase test db' e conserte antes."
   exit "$codigo_etapa"
+fi
+
+# Daqui em diante o banco é alterado. Fora da CI: Docker deste computador, o mesmo banco da suíte e um uso de cada vez.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  docker_local || exit 2
+  banco_da_suite "$DB" || exit 2
+  travar_uso "$DB" || exit 2
 fi
 echo "verde ✓"
 echo

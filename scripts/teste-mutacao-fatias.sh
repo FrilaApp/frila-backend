@@ -28,9 +28,16 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 # O `docker` daqui é de mentira: o nome do contêiner só precisa estar dito.
-export DB_CONTAINER="${DB_CONTAINER:-banco-de-mentira}"
+export DB_CONTAINER=supabase_db_frila-backend
 
 PORTAO="$PWD/scripts/mutacao.sh"
+# A cópia leva a conferência do banco local; o `docker` de mentira responde pelo contexto e pela porta.
+banco_de_mentira() {  # banco_de_mentira <dir>
+  mkdir -p "$1/scripts" "$1/supabase"
+  cp "$(dirname "$PORTAO")/lib-banco-local.sh" "$1/scripts/"
+  cp "$(dirname "$PORTAO")/../supabase/config.toml" "$1/supabase/"
+}
+export FRILA_TRAVAS="${TMPDIR:-/tmp}/frila-travas-teste-$$"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -44,6 +51,7 @@ montar_dubles() {
   local dir="$1" vivo="$2" omitir_estrutural="${3:-0}"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
   echo "MUTADO=" > "$dir/estado.env"
 
   cat > "$dir/bin/psql" <<EOF
@@ -63,6 +71,10 @@ EOF
   # O estado do mutante vive em arquivo: o docker dublê o grava ao ver o drop e o apaga no add.
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "$args" =~ drop\ constraint\ ([a-z_]+) ]]; then

@@ -31,7 +31,11 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+docker_local || exit 1
+travar_uso "$DB" || exit 1
 RODADAS=${RODADAS:-10}
 PESSOAS=${PESSOAS:-6}      # de 2 a 6
 SEGUNDOS=${SEGUNDOS:-5}
@@ -47,10 +51,18 @@ DONO=$(id 1) CASA=$(id 2) VAGA=$(id 3) FOTO=$(id 4) PERFIL=$(id 5)   # quem denu
 EQUIPE1=$(id 17) EQUIPE2=$(id 18) TURNO=$(id 6)
 CONTEUDOS="'$FOTO', '$VAGA', '$PERFIL'"
 
-chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; exit 1; }
+# A chave como estava antes fica guardada fora do banco: se a execução anterior caiu sem devolvê-la, é a dela que vale.
+guardada="$TRAVAS/$DB.chave_urgente"
+if [ -f "$guardada" ]; then
+  chave_antes=$(cat "$guardada")
+  echo "▸ a execução anterior não devolveu a chave: o estado de antes ($chave_antes) é recuperado." >&2
+else
+  chave_antes=$(psql -c "select ligada from privado.denuncia_urgente_chave" </dev/null) || { echo "sem banco local em $DB" >&2; soltar_uso; exit 1; }
+  printf '%s\n' "$chave_antes" >"$guardada"
+fi
 
 limpar() {
-  psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
+  psql >/dev/null <<SQL && rm -f "$guardada" || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
 begin;
 set local session_replication_role = 'replica';
 create temp table denuncias on commit drop as select id from public.ocorrencia where estabelecimento_id = '$CASA' or usuario_id = '$(id 16)' or (tipo = 'denuncia' and usuario_id::text like 'de$(printf %06d "$RUN")-%');
@@ -90,7 +102,7 @@ commit;
 SQL
   rm -rf "$TMP"
 }
-trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar' EXIT
+trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar; soltar_uso' EXIT
 trap '' PIPE
 . scripts/lib-corrida-sessoes.sh
 

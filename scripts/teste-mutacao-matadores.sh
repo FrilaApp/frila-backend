@@ -19,9 +19,16 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 # O `docker` daqui é de mentira: o nome do contêiner só precisa estar dito.
-export DB_CONTAINER="${DB_CONTAINER:-banco-de-mentira}"
+export DB_CONTAINER=supabase_db_frila-backend
 
 PORTAO="$PWD/scripts/mutacao.sh"
+# A cópia leva a conferência do banco local; o `docker` de mentira responde pelo contexto e pela porta.
+banco_de_mentira() {  # banco_de_mentira <dir>
+  mkdir -p "$1/scripts" "$1/supabase"
+  cp "$(dirname "$PORTAO")/lib-banco-local.sh" "$1/scripts/"
+  cp "$(dirname "$PORTAO")/../supabase/config.toml" "$1/supabase/"
+}
+export FRILA_TRAVAS="${TMPDIR:-/tmp}/frila-travas-teste-$$"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -45,6 +52,7 @@ executar_caso() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests" "$dir/temporarios"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   if [ -n "$config_mapa" ]; then
     printf '%s\n' "$config_mapa" > "$dir/scripts/mutacao-matadores.tsv"
@@ -158,6 +166,10 @@ EOF
   # Dublê de docker para interceptar queda do mutante e atualizar estado
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then
@@ -296,6 +308,7 @@ testar_contraexemplo_caue() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   printf 'restrição\talvo_teste\tcand_a cand_b\n' > "$dir/scripts/mutacao-matadores.tsv"
   touch "$dir/supabase/tests/cand_a.sql" "$dir/supabase/tests/cand_b.sql"
@@ -352,6 +365,10 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then
@@ -389,6 +406,7 @@ testar_aviso_mapa_desatualizado_completo() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   printf 'restrição\talvo_teste\tcand_antigo\n' > "$dir/scripts/mutacao-matadores.tsv"
   touch "$dir/supabase/tests/cand_antigo.sql"
@@ -431,6 +449,10 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then
@@ -468,6 +490,7 @@ testar_decisor_codigo_erro_roda_mutacao() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   cat > "$dir/scripts/deve-rodar-mutacao.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -496,6 +519,10 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 exec psql "$@"
 EOF
   chmod +x "$dir/bin/docker"
@@ -524,6 +551,7 @@ testar_decisor_codigo_10_pula_mutacao() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   cat > "$dir/scripts/deve-rodar-mutacao.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -579,6 +607,7 @@ executar_caso_pr() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests" "$dir/supabase/migrations"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   if [ -n "$config_mapa" ]; then
     printf '%s\n' "$config_mapa" > "$dir/scripts/mutacao-matadores.tsv"
@@ -639,6 +668,10 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then

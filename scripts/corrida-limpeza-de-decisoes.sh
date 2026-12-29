@@ -11,7 +11,11 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+docker_local || exit 2
+travar_uso "$DB" || exit 2
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
 
 U=c0e1a059-0000-4000-8000-000000000001
@@ -33,7 +37,7 @@ delete from public.usuario where id in ('$U', '$O');
 delete from auth.users where id in ('$U', '$O');
 SQL
 }
-trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar; rm -rf "$TMP"' EXIT
+trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar; rm -rf "$TMP"; soltar_uso' EXIT
 trap '' PIPE
 . scripts/lib-corrida-sessoes.sh
 limpar || exit 2

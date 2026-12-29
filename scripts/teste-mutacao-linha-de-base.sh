@@ -14,9 +14,16 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 # O `docker` daqui é de mentira: o nome do contêiner só precisa estar dito.
-export DB_CONTAINER="${DB_CONTAINER:-banco-de-mentira}"
+export DB_CONTAINER=supabase_db_frila-backend
 
 PORTAO="$PWD/scripts/mutacao.sh"
+# A cópia leva a conferência do banco local; o `docker` de mentira responde pelo contexto e pela porta.
+banco_de_mentira() {  # banco_de_mentira <dir>
+  mkdir -p "$1/scripts" "$1/supabase"
+  cp "$(dirname "$PORTAO")/lib-banco-local.sh" "$1/scripts/"
+  cp "$(dirname "$PORTAO")/../supabase/config.toml" "$1/supabase/"
+}
+export FRILA_TRAVAS="${TMPDIR:-/tmp}/frila-travas-teste-$$"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -75,6 +82,7 @@ caso() {
   casos=$((casos + 1))
   mkdir -p "$dir/scripts" "$dir/bin"
   cp "$PORTAO" "$dir/scripts/"
+  banco_de_mentira "$dir"
 
   # O dublê: devolve a saída pedida e sai 1, como `supabase test db` faz com a suíte
   # vermelha. `mutacao.sh` sai na linha de base e nunca chama o `docker`.
