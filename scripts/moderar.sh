@@ -85,6 +85,7 @@
 #   ./scripts/moderar.sh <banco> ordem-marcar   <conta|casa|vaga|chamada|denuncia> <id ou protocolo> <operador> <AAAA-MM-DD|sem-data> "<ofício ou processo>" [peça,peça…]
 #   ./scripts/moderar.sh <banco> ordem-copiar-perfil <ordem> <operador> <perfil_de_hoje|prova_do_denunciado>   (cópia à mão do texto do perfil: mostra o tamanho e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> ordem-copiar-escondido <ordem> <protocolo da outra denúncia> <operador> <texto_escondido|prova_do_denunciado>   (pede o motivo, mostra o texto, pede os números e CONFIRMO)
+#   ./scripts/moderar.sh <banco> ordem-ler-retiradas <ordem> <operador>   (ordem sobre a conta: pede o motivo e mostra o texto retirado que ela segura)
 #   ./scripts/moderar.sh <banco> ordens         <operador>
 #   ./scripts/moderar.sh <banco> ordem-encerrar <ordem> <operador>   (mostra o que deixa de estar guardado e pede CONFIRMO)
 #
@@ -211,7 +212,7 @@ denuncias_abertas() {
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens contestacoes '
 MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
-MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido devolver contestacao-chegada '
+MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido ordem-ler-retiradas devolver contestacao-chegada '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
 ALVO=${1:-}
@@ -1432,6 +1433,19 @@ SQL
     saida=$(copiar "$2" "$3" "$motivo" "$codigo") || exit 1
     grep -q '"confirmada": true' <<<"$saida" || { echo "Nada foi feito: o perfil mudou. Rode de novo." >&2; exit 1; }
     echo "Texto do perfil copiado para a guarda."
+    ;;
+
+  ordem-ler-retiradas)
+    ordem="${2:?ordem}" operador="${3:?operador}"
+    [ $# -le 3 ] || { echo "O motivo é pedido na tela, não na linha de comando. Nada foi feito." >&2; exit 2; }
+    [ -t 0 ] && [ -t 1 ] || { echo "Este comando mostra o texto de uma pessoa: rode num terminal, sem redirecionar a entrada nem a saída." >&2; exit 2; }
+    printf 'Para ler o texto, digite o motivo, sem o texto retirado nem dado de quem denunciou: '
+    read -r motivo || motivo=""
+    # O texto vai do banco direto para a tela: não passa por variável, arquivo nem argumento.
+    psql -qtA -P pager=off -v ordem="$ordem" -v operador="$operador" -v motivo="$motivo" <<'SQL' || exit 1
+select privado.operacao_ler_retiradas_da_ordem(:'ordem'::uuid, :'motivo', :'operador'::uuid);
+SQL
+    printf '\nA leitura ficou anotada. Na resposta à autoridade, leve só o que o ofício pede.\n'
     ;;
 
   ordem-copiar-escondido)
