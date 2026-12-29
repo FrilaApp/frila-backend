@@ -464,19 +464,16 @@ done
 [ "$falha" = 0 ] && echo "✓ denunciar × decidir, sem impasse e sem denúncia esquecida${decisoes}"
 [ "$falha" = 0 ] && echo "✓ decidir × decidir: em $((RODADAS * 3)) disputas, uma decisão valeu e a outra foi recusada"
 [ "$falha" = 0 ] && echo "✓ denúncia urgente: $total denúncias em $PESSOAS conexões, todas tiraram o conteúdo do ar, um registro por conteúdo"
-# Liberar um caso separado pede a marca antes. Com retirada ligada, a marca fica e quem libera diz a regra.
-marcar() { psql -c "select privado.operacao_marcar_menor('$1', 'nao_menor', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null; }
-
 # J. Liberar × classificar, e liberar × liberar (20261224321000): duas pessoas da equipe sobre o mesmo caso separado, com a foto
 #    já retirada. A primeira libera e segura a transação; a segunda classifica a foto, ou libera com outra regra, e para nela.
 #    As duas liberações correm nas duas ordens. Fica uma classificação só, a de quem liberou primeiro, e a outra lê a recusa.
+#    Os casos de J e K não têm conteúdo escondido, então liberar não pede a marca de menor, e nenhum recebe "não é menor".
 nome="liberar × classificar"
 for rodada in $(seq 1 "$RODADAS"); do
   foto=$(psql -c "insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (gen_random_uuid(), '$(id 19)', 'profissional', 'foto_perfil', 'perfil/corrida-$RUN-j$rodada.jpg', 'image/jpeg', 1000, 'aprovada') returning id" </dev/null)
   psql -c "update privado.midia set estado = 'ocultada' where id = '$foto'" -c "update privado.midia set estado = 'recusada' where id = '$foto'" </dev/null >/dev/null
   denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
   psql -c "insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values ('$denuncia', now())" </dev/null >/dev/null
-  marcar "$denuncia" || falhou "$nome, rodada $rodada: a marca não entrou"
   liberar() { printf "select 'liberou' from privado.operacao_liberar_com_regra('%s', 'Caso sintético da corrida', '%s', '%s')" "$denuncia" "$1" "$2"; }
   retirada=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
   case $((rodada % 3)) in
@@ -504,7 +501,6 @@ for rodada in $(seq 1 "$RODADAS"); do
   primeira=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado' order by id limit 1" </dev/null)
   denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
   psql -c "insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values ('$denuncia', now())" </dev/null >/dev/null
-  marcar "$denuncia" || falhou "$nome, rodada $rodada: a marca não entrou"
   liberar="select 'liberou' from privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'crianca')"
   classificar="select 'classificou' from privado.operacao_classificar_retirada('$primeira', 'termos', '$EQUIPE2')"
   if (( rodada % 2 )); then em_fila "$liberar" "$classificar"; else em_fila "$classificar" "$liberar"; fi
