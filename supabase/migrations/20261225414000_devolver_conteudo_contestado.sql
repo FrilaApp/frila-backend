@@ -413,6 +413,16 @@ returns timestamptz language sql stable security definer set search_path to '' a
               else (privado.prazo_de_resposta(p_chegou) + 1)::timestamp at time zone 'America/Sao_Paulo' end
 $$;
 
+-- A casa da vaga, ou quem tem relação com uma denúncia que a alcança.
+create function privado.relacao_com_a_vaga(p_vaga uuid, p_usuario uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from public.vaga v join public.membro_estabelecimento m on m.estabelecimento_id = v.estabelecimento_id
+                  where v.id = p_vaga and m.usuario_id = p_usuario)
+      or exists (select 1 from public.ocorrencia o
+                  where o.tipo = 'denuncia' and exists (select 1 from privado.vagas_da_denuncia(o.id) x (id) where x.id = p_vaga)
+                    and privado.equipe_impedida(o.id, p_usuario))
+$$;
+
 -- Quem tem relação com qualquer das denúncias, com quem publicou ou com a vaga.
 create function privado.impedido_na_contestacao(p_protocolo uuid, p_escondido uuid, p_vaga uuid, p_usuario uuid)
 returns boolean language sql stable security definer set search_path to '' as $$
@@ -498,15 +508,6 @@ begin
 end $$;
 
 -- ── 5. Quem tem relação ──────────────────────────────────────────────────────
-
-create function privado.relacao_com_a_vaga(p_vaga uuid, p_usuario uuid)
-returns boolean language sql stable security definer set search_path to '' as $$
-  select exists (select 1 from public.vaga v join public.membro_estabelecimento m on m.estabelecimento_id = v.estabelecimento_id
-                  where v.id = p_vaga and m.usuario_id = p_usuario)
-      or exists (select 1 from public.ocorrencia o
-                  where o.tipo = 'denuncia' and exists (select 1 from privado.vagas_da_denuncia(o.id) x (id) where x.id = p_vaga)
-                    and privado.equipe_impedida(o.id, p_usuario))
-$$;
 
 -- A cópia vale enquanto alguma ordem pede o registro ou uma das vagas que a cópia guarda.
 create function privado.ordem_sobre_a_copia(p_escondido uuid)
