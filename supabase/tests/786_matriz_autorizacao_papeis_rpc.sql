@@ -28,7 +28,7 @@ set local frila.agendador_secret = 'segredo-de-teste';
 -- funcao levanta segredo_ausente, de proposito (RN14, cartao 86CC7PW3).
 select vault.create_secret('jwt-sintetico-da-matriz-786-com-mais-de-32-caracteres', 'storage_jwt_secret');
 
-select plan(305);
+select plan(311);
 
 -- 2. Censo rigoroso do catalogo de rotinas publicas
 select is(
@@ -36,8 +36,8 @@ select is(
    where p.pronamespace = 'public'::regnamespace
      and p.prosecdef = true
      and p.proname not in ('rls_auto_enable')),
-  85::bigint,
-  'censo de RPCs: schema public contem exatamente 85 RPCs expostas (inclui convites_do_estabelecimento e cancelar_convite_membro, 0.2.158)'
+  87::bigint,
+  'censo de RPCs: schema public contem exatamente 87 RPCs expostas (inclui convites_do_estabelecimento e cancelar_convite_membro, 0.2.158)'
 );
 
 -- 3. Fixtures e contas representativas da matriz
@@ -368,6 +368,12 @@ select is(pg_temp.testar_autorizacao('anon', null, $f2$select public.definir_reg
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', $f2$select public.definir_regioes_atendidas('{}',false)$f2$), 'AUTORIZADO', 'definir_regioes_atendidas: authenticated 78600000-0000-4000-8000-000000000003');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', $f2$select public.definir_regioes_atendidas('{}',false)$f2$), '422_PERFIL_INCOMPATIVEL', 'definir_regioes_atendidas: authenticated 78600000-0000-4000-8000-000000000002');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000001', $f2$select public.definir_regioes_atendidas('{}',false)$f2$), '422_PERFIL_INCOMPATIVEL', 'definir_regioes_atendidas: authenticated 78600000-0000-4000-8000-000000000001');
+select is(pg_temp.testar_autorizacao('anon', null, $f2$select public.definir_servicos('[]', 'x')$f2$), '42501_SEM_EXECUTE', 'definir_servicos com versão: anon ');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', $f2$select public.definir_servicos('[]', 'x')$f2$), 'AUTORIZADO', 'definir_servicos com versão: authenticated 3');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', $f2$select public.definir_servicos('[]', 'x')$f2$), '422_PERFIL_INCOMPATIVEL', 'definir_servicos com versão: authenticated 2');
+select is(pg_temp.testar_autorizacao('anon', null, $f2$select public.definir_regioes_atendidas('{}', false, 'x')$f2$), '42501_SEM_EXECUTE', 'definir_regioes_atendidas com versão: anon ');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', $f2$select public.definir_regioes_atendidas('{}', false, 'x')$f2$), 'AUTORIZADO', 'definir_regioes_atendidas com versão: authenticated 3');
+select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', $f2$select public.definir_regioes_atendidas('{}', false, 'x')$f2$), '422_PERFIL_INCOMPATIVEL', 'definir_regioes_atendidas com versão: authenticated 2');
 select is(pg_temp.testar_autorizacao('anon', null, $f2$select public.atualizar_apresentacao_profissional('{"apresentacao":"x"}')$f2$), '42501_SEM_EXECUTE', 'atualizar_apresentacao_profissional: anon sem sessão');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000003', $f2$select public.atualizar_apresentacao_profissional('{"apresentacao":"x"}')$f2$), 'AUTORIZADO', 'atualizar_apresentacao_profissional: profissional');
 select is(pg_temp.testar_autorizacao('authenticated', '78600000-0000-4000-8000-000000000002', $f2$select public.atualizar_apresentacao_profissional('{"apresentacao":"x"}')$f2$), '422_PERFIL_INCOMPATIVEL', 'atualizar_apresentacao_profissional: contratante');
