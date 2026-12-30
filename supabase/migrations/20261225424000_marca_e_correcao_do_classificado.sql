@@ -36,7 +36,7 @@ begin
   select * into v_p from privado.proposta_de_correcao p where p.alvo = p_alvo for update;
   v_pendente := found and v_p.proposto_por <> p_operador and v_p.proposto_em >= privado.agora() - interval '7 days';
   -- Quem usa o terminal diz qual proposta leu: se ela mudou enquanto esperava, nada vale.
-  if v_vista <> '' and v_vista <> case when v_pendente then privado.marca_da_proposta(v_p) else 'nenhuma' end then
+  if v_vista <> '' and v_vista <> (case when v_pendente then privado.marca_da_proposta(v_p) else 'nenhuma' end) then
     perform public.erro(409, 'proposta_mudou');
   end if;
   if not v_pendente or v_p.para <> p_para then
