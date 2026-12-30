@@ -405,6 +405,8 @@ create temp table cand_susp as
   select pg_temp.como('c3200000-0000-4000-8000-00000000001b',
     format($$ select public.candidatar(%L) $$, (select id from vaga_susp))) as r;
 
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) values ('c3200000-0000-4000-8000-0000000000d1') on conflict do nothing;
 -- Suspende a conta via serviço
 select privado.operacao_suspender_conta(
   'c3200000-0000-4000-8000-00000000001b',

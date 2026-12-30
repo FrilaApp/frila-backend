@@ -13,7 +13,7 @@
 
 - [ ] `supabase db reset` — as migrações aplicam do zero
 - [ ] `supabase test db` — pgTAP verde
-- [ ] `./scripts/mutacao.sh` — todas as regras cobertas
+- [ ] `DB_CONTAINER=<contêiner do banco> ./scripts/mutacao.sh` — todas as regras cobertas
 - [ ] `./scripts/ciclo-completo.sh` — fluxo por HTTP com status e código
 - [ ] `./scripts/lint-conhecido.sh` — sem achado novo
 - [ ] `./scripts/advisor-conhecido.sh` — sem alerta além dos declarados

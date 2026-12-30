@@ -11,7 +11,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 Release de correção e de estrutura, consolidada do tronco `develop` em `78a03f3`. São **40 commits** desde a `backend-v1.1.0`, com **7 migrações novas** e **6 suítes pgTAP novas**. Duas frentes dominam: a estrutura da verificação progressiva de identidade (RN14), que nasce completa no banco mas **desligada** por falta de parecer jurídico, e o envio de push no `frila-prod`, que **não acontecia** porque nenhum job chamava a Edge Function.
 
-> **Nota de operação.** Antes de publicar esta versão no `frila-prod`, dois segredos novos precisam existir no Vault: `documento_pepper` e `storage_jwt_secret`. Sem eles, as funções de verificação de identidade recusam com `pepper_ausente` e `segredo_ausente` — recusa por desenho, para não gravar hash inútil nem emitir URL que o Storage rejeita. Nenhuma operação existente depende deles.
+> **Nota de operação.** Antes de publicar esta versão no `frila-prod`, dois segredos novos precisam existir no Vault: `documento_pepper` e `storage_jwt_secret`. Sem eles, as funções de verificação de identidade recusam com `pepper_ausente` e `segredo_ausente` — recusa por desenho, para não gravar hash inútil nem emitir URL que o Storage rejeita. Nenhuma operação existente depende deles. **Não vale mais desde 19/11/2026:** a verificação de identidade não será feita, e `storage_jwt_secret` não deve ser criado (`docs/VerificacaoDeIdentidade.md`, seção 6).
 
 ### Adicionado
 - **Estrutura da verificação progressiva de identidade (RN14, cartão `aEqry9vB`, PR #398):**

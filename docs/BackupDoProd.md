@@ -77,6 +77,45 @@ Cauê deve conferir também os privilégios padrão do destino antes de restaura
 `ARQUIVO_CIFRADO`, `CHAVE_PRIVADA` e `CERTIFICADO_PUBLICO` abaixo são caminhos locais;
 `RESTORE_DB_URL` é a conexão do destino descartável carregada somente no ambiente.
 
+### Pacote atual (`.tar.age`): um comando
+
+```bash
+read -rsp 'Conexão do destino (postgresql://usuario:senha@host:porta/banco): ' RESTORE_DB_URL; echo; export RESTORE_DB_URL
+DESTINO_DESCARTAVEL=<referência do projeto de destino> ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
+```
+
+`DESTINO_DESCARTAVEL` tem de ser a referência que aparece na própria conexão (o `postgres.<referência>` do pooler ou o
+`db.<referência>.supabase.co`); num banco na própria máquina, `local`. O projeto do time e o de produção são recusados.
+
+Antes de escrever qualquer coisa, o roteiro exige o destino vazio: **nenhuma tabela com linha, em esquema nenhum**, fora as
+de controle listadas no próprio roteiro (`CONTROLE`), tiradas de um contêiner recém-criado da imagem oficial. **Num projeto
+Supabase de verdade isso ainda não foi provado.** Se um projeto novo for recusado, a mensagem diz o nome da tabela: confira o
+que há nela antes de decidir, e não a acrescente à lista sem saber.
+Depois restaura o banco e o suplemento e só então escreve
+`OK: restaurado`. Qualquer outra saída é falha: descarte o destino. Ele não mostra o texto dos erros, que pode trazer linhas
+da cópia, e apaga a cópia aberta ao sair.
+
+### Quando uma trava recusa uma linha da cópia
+
+Uma trava `check` é conferida de novo na restauração. Se ela depende do relógio (por exemplo, `data >= current_date`), uma
+linha que era válida quando foi gravada pode não passar mais, e **nada** é restaurado. O roteiro diz o nome da trava. Confirme
+que o problema é a trava e não o dado, e rode o mesmo comando com ela:
+
+```bash
+SEM_TRAVA="esquema.tabela:nome_da_trava" DESTINO_DESCARTAVEL=<referência> ARQUIVO_CIFRADO=<pacote.tar.age> CHAVE_PRIVADA=<identidade age> ./scripts/restaurar-em-destino.sh
+```
+
+Se uma segunda trava só aparecer na hora dos dados, a estrutura já estará no destino: o roteiro manda descartá-lo e mostra
+a lista com as duas para rodar num destino novo.
+
+A trava volta `not valid`: não confere as linhas que já vieram, mas vale para o que for gravado depois, **inclusive um
+`update` na linha antiga**. Se o banco restaurado for servir o app, conserte a trava por migração antes de liberar o acesso.
+No ensaio em contêiner, `scripts/restauracao-real.sh` aceita o mesmo `SEM_TRAVA`.
+
+### Formatos antigos (`.dump.age` e `.cms`)
+
+O roteiro acima não os abre. Seguem como antes, sem contorno pronto para trava.
+
 Execute em Bash. Decifre para temporário restrito e valide o código de saída antes
 de chamar `pg_restore`: uma cifra autenticada pode produzir bytes antes de detectar
 adulteração, por isso não use pipe direto para o banco.

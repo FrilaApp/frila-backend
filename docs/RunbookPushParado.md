@@ -2,7 +2,7 @@
 
 O push é o canal que leva a vaga ao profissional. Este runbook cobre o caso em que o aviso não sai, sai atrasado ou falha em série, e como separar "o backend não enviou" de "o backend enviou e o aparelho não mostrou".
 
-Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **DEDUZIDO** é raciocínio sobre o código; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (Caue)** é fato que só o Cauê sabe.
+Convenção (a mesma de `docs/RunbookRotacaoDeSegredos.md`): **LIDO** é texto do repositório com `arquivo:linha`; **DEDUZIDO** é raciocínio sobre o código; **EXECUTADO** marca o SQL rodado em banco local descartável, com data e base; **NAO EXECUTAVEL AQUI** marca o que depende de Prod ou de credencial; **A DEFINIR (um sócio)** é fato que um sócio precisa informar.
 
 **Execução do SQL (25/11/2026).** Os 9 blocos SQL deste documento foram executados em 25/11/2026 num Postgres local descartável (`supabase db start` sobre a `develop` em `6225a77`: migrações do zero, `seed.sql` e `cenarios.sql`), cada um dentro de `begin read only`; os 9 rodam sem erro, e o resultado de cada um está na marca que o antecede. **Não executável fora do Prod:** o conteúdo real do Vault (`agendador_secret`, `push_function_url`, `edge_function_url`), o histórico de `cron.job_run_details` e `net._http_response`, e as linhas reais de `public.notificacao` e `privado.falha_execucao`. O banco local roda as consultas, mas devolve vazio ou dado de semente nesses pontos.
 
@@ -166,14 +166,14 @@ select plataforma,
 | **B3.** `falhou` com `erro_transitorio: ...` repetido | FCM com instabilidade ou rede da função | Esperar e medir; ver status do Google. A tentativa é automática (5 vezes) |
 | **B4.** `falhou` com `UNREGISTERED`, `sem_dispositivo` | Normal: app desinstalado ou sem permissão | Nenhuma. Só preocupa se for a maioria |
 | **B5.** `falhou` com `vaga_ou_turno_ja_iniciado` ou `versao_nao_suportada` | Regra de produto funcionando | Nenhuma |
-| **C.** 2.1 mostra `enviada` e o usuário não vê o aviso | O backend entregou ao FCM; falha está no FCM-para-aparelho (permissão de notificação, chave APNs no Firebase, token velho) | Fora do backend. **A DEFINIR (Caue)**: quem tem acesso ao console do Firebase e à chave APNs |
+| **C.** 2.1 mostra `enviada` e o usuário não vê o aviso | O backend entregou ao FCM; falha está no FCM-para-aparelho (permissão de notificação, chave APNs no Firebase, token velho) | Fora do backend. **A DEFINIR (um sócio)**: quem tem acesso ao console do Firebase e à chave APNs |
 | **D.** Tudo verde em 2.1 a 2.8 e o relato persiste | Relato isolado | Pedir ao profissional a versão do app e confirmar a linha em `dispositivo` pela conta (consulta por `usuario_id` é do operador, em Prod, fora deste documento) |
 
 ---
 
 ## 3. Mitigação
 
-Do menos para o mais invasivo. Cada passo que escreve em Prod é de humano autorizado (`docs/ChecagemDiariaProd.md`, seção 1; `AGENTS.md`: "Mexer no Prod sem o sócio dono pedir" é proibido).
+Do menos para o mais invasivo. Cada passo que escreve em Prod é de humano autorizado (`docs/ChecagemDiariaProd.md`, seção 1; `AGENTS.md`: "Mexer no Prod sem um sócio pedir" é proibido).
 
 1. **Leia os logs da função** (leitura): `supabase functions logs enviar-push --project-ref <ref>` (padrão já usado em `docs/RUNBOOK-INCIDENTES.md`, seção 2). Retenção e acesso aos logs no painel: NAO MEDIDO.
 2. **Confira que os segredos existem por nome**: `supabase secrets list --project-ref <ref>` (DEDUZIDO que o comando só lista nomes e resumos, não valores; confirmar na primeira execução). Procure `AGENDADOR_SECRET` e `FCM_SERVICE_ACCOUNT`.
@@ -183,7 +183,7 @@ Do menos para o mais invasivo. Cada passo que escreve em Prod é de humano autor
 6. **Depois da correção**, as notificações `pendente` com tentativas restantes são reenviadas sozinhas pelo job de um minuto. Notificações já em `falhou` **não voltam sozinhas**. Não existe rotina de reenvio em lote no repositório (buscado em `scripts/`, `supabase/operacao/` e `supabase/migrations/`). Reenviar aviso de vaga velho tem pouco valor: a função recusa o que já passou do início da vaga ou do turno (`vaga_ou_turno_ja_iniciado`, `index.ts:834-840`). Recomendação (DEDUZIDO): não reenviar em lote; o profissional vê a vaga ao abrir o app. A decisão de reenviar é do Cauê.
 7. **Registre**: hora de início e fim, causa, quantas notificações afetadas (resultado de 2.1), e o que foi mudado, sem valor de segredo.
 
-Alvos de latência que o produto declara: push p95 ≤ 60 s e despacho p95 ≤ 30 s (RNF02 e RNF03). Esses números **não foram medidos em Prod** (`docs/PainelDoPiloto.md`, seção 3, "O que NÃO foi medido localmente"); este runbook não os usa para decidir se há incidente.
+Alvos de latência que o produto declara: push p95 ≤ 60 s e despacho p95 ≤ 30 s (RNF02 e RNF03). Esses números **não foram medidos em Prod** (`docs/PainelDeNumeros.md`, seção 3, "O que NÃO foi medido localmente"); este runbook não os usa para decidir se há incidente.
 
 ---
 
@@ -191,10 +191,10 @@ Alvos de latência que o produto declara: push p95 ≤ 60 s e despacho p95 ≤ 3
 
 - **Diagnóstico e correção técnica:** sócio de plantão (`docs/RunbookPlantao.md`) com acesso ao `frila-prod`. Consultas de leitura em Prod são de humano.
 - **Agente de IA:** pode ler este runbook, propor correção e abrir PR. Não conecta em Prod (`docs/ChecagemDiariaProd.md`, seção 1).
-- **Console do Firebase e chave APNs:** **A DEFINIR (Caue)**: quem tem acesso.
+- **Console do Firebase e chave APNs:** **A DEFINIR (um sócio)**: quem tem acesso.
 
 ## 5. Quem decide
 
-- Reativar job, rotacionar segredo, voltar função em Prod: Cauê, ou o sócio que ele delegar. **A DEFINIR (Caue)**: a regra de delegação.
-- Reenvio em lote de notificações `falhou`: Cauê.
-- Comunicar usuários sobre atraso de aviso: **A DEFINIR (Caue)**. Não há canal de status para usuários (buscado em `docs/`, `supabase/operacao/`).
+- Reativar job, rotacionar segredo, voltar função em Prod: o sócio que assumir o incidente.
+- Reenvio em lote de notificações `falhou`: o sócio que assumir o incidente.
+- Comunicar usuários sobre atraso de aviso: **A DEFINIR (um sócio)**. Não há canal de status para usuários (buscado em `docs/`, `supabase/operacao/`).

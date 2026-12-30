@@ -83,6 +83,12 @@ select ok(
 
 -- ── 2. Estado inicial saudável ────────────────────────────────────────────────
 
+-- Só este teste escreve nos sinais que a sonda lê, até o rollback. Sem isto, na virada do minuto o pg_cron grava a
+-- execução de verdade do job e o pg_net grava uma resposta no meio das asserções (mutação de 22/12/2026).
+-- A ordem é a das tarefas: filas, transporte, falhas e, por último, o histórico do pg_cron.
+lock table pgmq.q_email, pgmq.q_despacho, net._http_response, privado.falha_execucao, cron.job_run_details
+  in share row exclusive mode;
+
 do $$
 declare
   v_agora timestamptz := privado.agora();

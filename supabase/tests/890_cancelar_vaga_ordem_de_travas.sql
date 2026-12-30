@@ -126,13 +126,12 @@ select is(pg_temp.como('c8900000-0000-4000-8000-000000000001',
   jsonb_build_object('vaga_id', 'c8900000-0000-4000-8000-0000000000a1', 'estado', 'cancelada', 'posicoes_canceladas', 2),
   'reenvio: 200 com a mesma resposta');
 
--- 8-9. Vaga de publicação terminada, ainda não fechada.
-select is(pg_temp.como('c8900000-0000-4000-8000-000000000001',
+-- 8-9. Vaga de publicação começada e ainda não fechada: não se cancela mais (20261224245000).
+select is(pg_temp.r('c8900000-0000-4000-8000-000000000001',
   $$ select public.cancelar_vaga('c8900000-0000-4000-8000-0000000000a2', 'Evento desmarcado') $$),
-  jsonb_build_object('vaga_id', 'c8900000-0000-4000-8000-0000000000a2', 'estado', 'cancelada', 'posicoes_canceladas', 1),
-  'publicação terminada: cancelada, com a posição aberta');
-select is((select estado::text from public.posicao where vaga_id = 'c8900000-0000-4000-8000-0000000000a2'), 'cancelada',
-  'publicação terminada: a posição cancelada');
+  'vaga_encerrada', 'publicação começada: 409 vaga_encerrada');
+select is((select estado::text from public.posicao where vaga_id = 'c8900000-0000-4000-8000-0000000000a2'), 'aberta',
+  'publicação começada: a posição fica como estava');
 
 -- 10-11. Vaga de publicação terminada e já encerrada pelo fechamento.
 select privado.fechar_turnos_e_vagas();

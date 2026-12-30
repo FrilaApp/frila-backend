@@ -170,6 +170,13 @@ insert into privado.recurso_versao_minima (recurso, plataforma, versao_minima) v
 on conflict (recurso, plataforma) do update set versao_minima = excluded.versao_minima;
 
 -- ── aceita_chamadas nasce FALSE ───────────────────────────────────────────────
+-- As linhas acima são desta transação, e o autoanalyze não as vê. Sem analisar aqui, um banco com a estatística de
+-- "tabela vazia" (sobra de vacuum depois de testes desfeitos) dá à busca um plano de ~1 s por chamada, e este arquivo
+-- passa de segundos a minutos; a mutação roda a suíte inteira por alvo e paga isso em cada um.
+analyze public.usuario, public.estabelecimento, public.membro_estabelecimento, public.profissional, public.profissional_funcao,
+  public.profissional_servico, public.profissional_regiao, public.disponibilidade, public.profissional_preferencia_chamada,
+  public.dispositivo;
+
 select is((select aceita_chamadas from public.profissional_preferencia_chamada pc join public.profissional p on p.id = pc.profissional_id
             where p.usuario_id = pg_temp.conta(103)), false,
   'a linha criada sem o campo (como as que já existiam) fica com aceita_chamadas false');

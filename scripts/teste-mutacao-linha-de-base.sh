@@ -13,8 +13,20 @@
 #   ./scripts/teste-mutacao-linha-de-base.sh
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+# O `docker` daqui é de mentira: o nome do contêiner só precisa estar dito.
+export DB_CONTAINER=supabase_db_frila-backend
 
 PORTAO="$PWD/scripts/mutacao.sh"
+# A cópia leva a conferência do banco local; o `docker` de mentira responde pelo contexto e pela porta.
+banco_de_mentira() {  # banco_de_mentira <dir>
+  mkdir -p "$1/scripts" "$1/supabase"
+  cp "$(dirname "$PORTAO")/lib-banco-local.sh" "$1/scripts/"
+  cp "$(dirname "$PORTAO")/../supabase/config.toml" "$1/supabase/"
+  mkdir -p "$1/bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "$1 ${2:-}" in' '  "context inspect") echo "unix:///docker-de-mentira.sock" ;;' \
+    '  "port "*) echo "0.0.0.0:54322" ;;' 'esac' >"$1/bin/docker"
+  chmod +x "$1/bin/docker"
+}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -33,6 +45,9 @@ Dubious, test returned 3 (wstat 768, 0x300)
 Failed 29/66 subtests
 /home/runner/work/frila-backend/frila-backend/supabase/tests/420_excluir_conta_recolhe_confirmadas.sql ....... ok
 /home/runner/work/frila-backend/frila-backend/supabase/tests/430_emails_transacionais.sql ....................
+# Failed test 7: "F3: o aviso sai uma vez"
+#         have: 2
+#         want: 1
 Dubious, test returned 3 (wstat 768, 0x300)
 Failed 9/57 subtests
 /home/runner/work/frila-backend/frila-backend/supabase/tests/carga/gerar_df.sql .............................. ok
@@ -70,6 +85,7 @@ caso() {
   casos=$((casos + 1))
   mkdir -p "$dir/scripts" "$dir/bin"
   cp "$PORTAO" "$dir/scripts/"
+  banco_de_mentira "$dir"
 
   # O dublê: devolve a saída pedida e sai 1, como `supabase test db` faz com a suíte
   # vermelha. `mutacao.sh` sai na linha de base e nunca chama o `docker`.
@@ -86,7 +102,7 @@ caso() {
   codigo=$?
 
   local achou=1
-  printf '%s\n' "$saida" | grep -qF "$frase" || achou=0
+  grep -qF "$frase" <<<"$saida" || achou=0
   local esperado=1
   [ "$modo" = ausente ] && esperado=0
 
@@ -116,6 +132,12 @@ caso "teste verde antes do vermelho não é nomeado" saida_vermelha \
 
 caso "teste verde depois do vermelho não é nomeado" saida_vermelha \
   "420_excluir_conta_recolhe_confirmadas" ausente
+
+# O nome do arquivo não basta para achar um vermelho intermitente: a verificação, o obtido e o esperado saem da mesma rodada.
+caso "diz qual verificação caiu" saida_vermelha '# Failed test 7: "F3: o aviso sai uma vez"'
+caso "diz o que veio" saida_vermelha "#         have: 2"
+caso "diz o que era esperado" saida_vermelha "#         want: 1"
+caso "diz o erro que derrubou o arquivo" saida_vermelha "Configuração frila.agendador_secret ausente"
 
 # Suíte que morreu antes de rodar: sem nome, o portão mostra a cauda crua em vez de calar.
 caso "sem nome extraível, avisa que a suíte pode não ter rodado" saida_morta \

@@ -13,7 +13,9 @@ import postgres from "npm:postgres@3.4.4";
 import { segredoAgendadorValido } from "../_compartilhado/auth.ts";
 import {
   FcmServiceAccount,
-  getAccessToken,
+  invalidarTokenDeAcesso,
+  marcarUsoDaInstancia,
+  obterTokenDeAcesso,
   sendFcmMessage,
   FcmSendResult,
 } from "./fcm.ts";
@@ -63,6 +65,8 @@ export interface SqlClient {
    * método, nenhum aviso `chamada_*` sai (fechado por padrão).
    */
   aparelhosQueRecebemChamada?: (aparelhos: AparelhoParaVersao[]) => Promise<string[]>;
+  /** Dos aparelhos informados, os que NÃO devem receber porque a sessão que os registrou acabou. */
+  aparelhosDeSessaoEncerrada?: (ids: string[]) => Promise<string[]>;
 }
 
 export interface AparelhoParaVersao {
@@ -81,6 +85,13 @@ export interface Dependencias {
   fcmTokenUri?: string;
   dbUrl?: string;
   sqlClient?: SqlClient;
+  // Relógio injetável, só para o teste controlar a expiração do token em cache.
+  agoraMs?: () => number;
+  /** Prazo de cada leitura usada no texto do aviso. */
+  prazoLeituraMs?: number;
+  /** Prazos das idas ao Google (OAuth e envio FCM), em ms; injetáveis para teste. */
+  prazoFcmTokenMs?: number;
+  prazoFcmEnvioMs?: number;
 }
 
 const AGENDADOR_SECRET = Deno.env.get("AGENDADOR_SECRET");
@@ -174,8 +185,52 @@ export interface VariaveisDoTexto {
   reaberturaPorAtraso?: boolean;
   // Regra 4: falta da posição decide se o cancelamento por atraso conta ou não como falta.
   falta?: boolean;
+  // A pessoa chamada direto saiu do turno, e o lugar reabriu sem ser oferecido a ninguém (RN35).
+  saiuDaVagaDireta?: boolean;
+  // O turno foi cancelado pela equipe do Frila, com a retirada do texto da vaga: o texto leva o dia e o horário.
+  canceladoPelaEquipe?: boolean;
+  data?: string;
   // RN23: quantidade de vagas agrupadas
   quantidade?: number;
+  // Quem recebe é conta da casa. Só se lê nos tipos que chegam aos dois lados com o mesmo payload.
+  paraACasa?: boolean;
+  // Perfil explícito de quem recebe, para distinguir leitura bem-sucedida de falha/prazo.
+  lado?: "contratante" | "profissional";
+}
+
+// Confirmação, fim sem check-out e seleção encerrada vão à casa e ao profissional com o mesmo payload:
+// quem diz o lado é o perfil da conta. Os outros tipos dos dois lados têm texto que serve aos dois,
+// ou trazem o estabelecimento no payload.
+const TIPOS_QUE_DEPENDEM_DO_LADO = new Set(["confirmacao", "fim_sem_checkout", "selecao_encerrada"]);
+
+// Vencido, o aviso sai com o texto de sempre, como em qualquer falha de leitura.
+export const PRAZO_DE_LEITURA_MS = 5_000;
+
+// Só a coluna `perfil`. Sem leitura, null para distinguir profissional de falha/prazo.
+export async function perfilDaConta(
+  usuarioId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<"contratante" | "profissional" | null> {
+  try {
+    if (!UUID_REGEX.test(usuarioId)) return null;
+    const res = await consultar(`usuario?id=eq.${usuarioId}&select=perfil`);
+    if (!res.ok) return null;
+    const [conta] = await res.json();
+    if (conta?.perfil === "contratante" || conta?.perfil === "profissional") {
+      return conta.perfil;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// Só a coluna `perfil`. Sem leitura, falso: o push sai com o texto de sempre em vez de não sair.
+export async function contaDaCasa(
+  usuarioId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<boolean> {
+  return (await perfilDaConta(usuarioId, consultar)) === "contratante";
 }
 
 export type ContextoDoTexto = VariaveisDoTexto;
@@ -197,6 +252,53 @@ export function formatarHorario(iso: string): string | undefined {
     hourCycle: "h23",
     timeZone: "America/Sao_Paulo",
   }).format(d);
+}
+
+// Dia do turno em Brasília ("12/01").
+export function formatarDia(iso: string): string | undefined {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }).format(d);
+}
+
+// Cancelamento pela equipe: o motivo gravado é próprio, e o texto, um para cada lado. Sem leitura, nulo ou vazio: o push
+// sai com o texto genérico.
+async function canceladoPelaEquipe(
+  posicaoId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<VariaveisDoTexto | null> {
+  const ocoRes = await consultar(
+    `ocorrencia?posicao_id=eq.${posicaoId}&tipo=eq.cancelamento&motivo=eq.${
+      encodeURIComponent("vaga retirada pela equipe")
+    }&select=id&limit=1`,
+  );
+  if (!ocoRes.ok) return null;
+  const linhas = await ocoRes.json();
+  if (!Array.isArray(linhas) || linhas.length === 0) return null;
+  const posRes = await consultar(`posicao?id=eq.${posicaoId}&select=inicio_em`);
+  if (!posRes.ok) return {};
+  const [posicao] = await posRes.json();
+  const data = posicao?.inicio_em ? formatarDia(posicao.inicio_em) : undefined;
+  const horario = posicao?.inicio_em ? formatarHorario(posicao.inicio_em) : undefined;
+  return data && horario ? { canceladoPelaEquipe: true, data, horario } : {};
+}
+
+// O cancelamento avisa sempre a outra parte: quando quem cancelou foi a própria pessoa do turno, quem lê é a casa. Só a
+// ela serve "chame outra pessoa"; tirada pela casa, a pessoa recebe o texto genérico. Na dúvida ou sem leitura, falso.
+async function pessoaSaiuDaVagaDireta(
+  posicaoId: string,
+  consultar: (caminho: string) => Promise<Response>,
+): Promise<boolean> {
+  const ocoRes = await consultar(
+    `ocorrencia?posicao_id=eq.${posicaoId}&tipo=eq.cancelamento&select=autor_id,usuario_id&order=criada_em.desc&limit=1`,
+  );
+  if (!ocoRes.ok) return false;
+  const [ocorrencia] = await ocoRes.json();
+  if (!ocorrencia?.autor_id || ocorrencia.autor_id !== ocorrencia.usuario_id) return false;
+  const posRes = await consultar(`posicao?id=eq.${posicaoId}&select=vaga(origem)`);
+  if (!posRes.ok) return false;
+  const [posicao] = await posRes.json();
+  return posicao?.vaga?.origem === "chamada_direta";
 }
 
 // Lê as variáveis de que o texto do tipo precisa. Falha de leitura não segura o push:
@@ -262,7 +364,13 @@ export async function buscarVariaveisDoTexto(
       if (!ocoRes.ok) return {};
       const linhas = await ocoRes.json();
       if (!Array.isArray(linhas) || linhas.length === 0) {
-        return { reaberturaPorAtraso: false };
+        // A equipe nunca reabre o lugar que cancela.
+        if (payload?.reaberta === false) {
+          const pelaEquipe = await canceladoPelaEquipe(posicaoId, consultar);
+          if (pelaEquipe) return pelaEquipe;
+        }
+        const saiuDaVagaDireta = payload?.reaberta === true && await pessoaSaiuDaVagaDireta(posicaoId, consultar);
+        return saiuDaVagaDireta ? { reaberturaPorAtraso: false, saiuDaVagaDireta } : { reaberturaPorAtraso: false };
       }
       const posRes = await consultar(`posicao?id=eq.${posicaoId}&select=falta`);
       if (!posRes.ok) return {};
@@ -290,9 +398,16 @@ export function titulosECorposPorTipo(
   variaveis: VariaveisDoTexto = {},
 ): { title: string; body: string } {
   const ehContratante = Boolean(
-    payload?.estabelecimento_id ||
+    variaveis.paraACasa ||
+      variaveis.lado === "contratante" ||
+      payload?.estabelecimento_id ||
       payload?.destinatario === "contratante" ||
       payload?.papel === "contratante",
+  );
+  const ehProfissional = !ehContratante && (
+    variaveis.lado === "profissional" ||
+    payload?.destinatario === "profissional" ||
+    payload?.papel === "profissional"
   );
 
   switch (tipo) {
@@ -343,7 +458,37 @@ export function titulosECorposPorTipo(
         title: "Vaga preenchida",
         body: "A vaga foi preenchida com outro profissional. Você está livre para novas vagas.",
       };
+    case "selecao_encerrada":
+      if (ehContratante) {
+        return {
+          title: "Prazo de escolha encerrado",
+          body: "A vaga fechou sem todas as posições preenchidas. Toque para republicar em urgência.",
+        };
+      }
+      if (ehProfissional) {
+        // Sem "O prazo de escolha terminou" do contrato: também sai quando a casa para de procurar.
+        return {
+          title: "Vaga fechada sem escolha",
+          body: "Sua candidatura foi encerrada. Você está livre para outras vagas.",
+        };
+      }
+      return {
+        title: "Seleção encerrada",
+        body: "A seleção desta vaga terminou. Acesse os detalhes no app.",
+      };
+    case "vaga_sem_elegiveis":
+      return {
+        title: "Ninguém disponível por enquanto",
+        body: "Ainda não encontramos profissionais disponíveis para a sua vaga. Ela continua aberta.",
+      };
+    // À casa, com as palavras da tela dela: "Profissional confirmado".
     case "confirmacao":
+      if (ehContratante) {
+        return {
+          title: "Profissional confirmado",
+          body: "O profissional foi confirmado no turno. Acesse os detalhes no app.",
+        };
+      }
       return {
         title: "Turno confirmado",
         body: "O seu turno foi confirmado. Acesse os detalhes no app.",
@@ -407,7 +552,14 @@ export function titulosECorposPorTipo(
         title: "Check-in pendente há 15 min",
         body: "O profissional ainda não registrou presença. Você pode aguardar ou reabrir a vaga.",
       };
+    // A casa não registra a saída: só fica sabendo que falta.
     case "fim_sem_checkout":
+      if (ehContratante) {
+        return {
+          title: "Saída não registrada",
+          body: "O horário previsto do turno encerrou, e a saída ainda não foi registrada.",
+        };
+      }
       return {
         title: "Check-out pendente",
         body: "O horário previsto do turno encerrou. Registre o check-out.",
@@ -439,6 +591,24 @@ export function titulosECorposPorTipo(
           body: variaveis.falta
             ? "O estabelecimento cancelou a sua participação neste turno por atraso. Isso conta como falta."
             : "O estabelecimento cancelou a sua participação neste turno por atraso. Isso não conta como falta.",
+        };
+      }
+      if (variaveis.canceladoPelaEquipe && variaveis.lado) {
+        const turno = `turno de ${variaveis.data}, às ${variaveis.horario},`;
+        return {
+          title: "Turno cancelado",
+          body: variaveis.lado === "contratante"
+            ? `O ${turno} foi cancelado pela equipe do Frila, sem falta para ninguém. O profissional também recebe um aviso. ` +
+              "Se ainda precisar de alguém, publique uma nova vaga, de acordo com as Regras da Comunidade."
+            : `O seu ${turno} foi cancelado pela equipe do Frila. Você não precisa ir, e isso não conta como falta. ` +
+              "Se tiver dúvida, fale com o suporte.",
+        };
+      }
+      // Falta o desenho final do texto. Diz o que a casa não tem como adivinhar: a vaga reabriu, mas ninguém a vê.
+      if (variaveis.saiuDaVagaDireta === true) {
+        return {
+          title: "A pessoa saiu do turno",
+          body: "Ninguém está vendo esta vaga. Chame outra pessoa ou publique para todos.",
         };
       }
       return {
@@ -595,6 +765,20 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         await sql.end({ timeout: 2 });
       }
     },
+    async aparelhosDeSessaoEncerrada(ids: string[]): Promise<string[]> {
+      if (ids.length === 0) return [];
+      const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
+      try {
+        const res = await sql`
+          select x.id
+            from privado.aparelhos_de_sessao_encerrada(
+                   array(select v::uuid from jsonb_array_elements_text(${sql.json(ids)}) v)) as x(id)
+        `;
+        return res.map((r) => String(r.id));
+      } finally {
+        await sql.end({ timeout: 2 });
+      }
+    },
     async removerTokenFcm(token: string): Promise<number> {
       const sql = postgres(dbUrl, { max: 1, connect_timeout: 5 });
       try {
@@ -694,6 +878,7 @@ export async function processarEnvioPush(
     throw new Error("SUPABASE_SERVICE_ROLE_KEY é obrigatório e deve estar configurado no ambiente.");
   }
   const fetchFn = deps.fetchFn || fetch;
+  const prazoLeituraMs = deps.prazoLeituraMs ?? PRAZO_DE_LEITURA_MS;
 
   if (!segredoValido(req, deps.agendadorSecret)) {
     return new Response(JSON.stringify({ ok: false, erro: "nao_autorizado" }), {
@@ -734,6 +919,13 @@ export async function processarEnvioPush(
       { status: 500, headers: { "Content-Type": "application/json" } },
     );
   }
+
+  // Tempos por etapa (só números) e marca de instância fria, para medir a causa das rajadas lentas.
+  // Nunca o token, nem conta de serviço, nem dado de pessoa: só ms e a marca.
+  const agoraMs = deps.agoraMs ?? (() => Date.now());
+  const fria = marcarUsoDaInstancia();
+  const tInicioMs = performance.now();
+  let msToken = 0;
 
   // Headers de acesso ao PostgREST com service_role
   const dbHeaders: Record<string, string> = {
@@ -801,25 +993,47 @@ export async function processarEnvioPush(
 
   if (notificacoes.length === 0) {
     return new Response(
-      JSON.stringify({ ok: true, processadas: 0, mensagem: "nenhuma_notificacao_pendente" }),
+      JSON.stringify({
+        ok: true,
+        processadas: 0,
+        mensagem: "nenhuma_notificacao_pendente",
+        tempos: { token_ms: 0, laco_ms: 0, total_ms: Math.round(performance.now() - tInicioMs) },
+        fria,
+      }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
   }
 
-  // Obter token de acesso do Google OAuth
-  let accessToken = "";
-  try {
-    accessToken = await getAccessToken(sa, fetchFn);
-  } catch (err) {
-    const errMensagem = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    console.error("Erro ao autenticar no Google OAuth:", errMensagem);
-    return new Response(
-      JSON.stringify({ ok: false, erro: "falha_oauth_google" }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
-    );
+  // O token do FCM é buscado SÓ quando houver ao menos um aparelho capaz no lote (um lote 100%
+  // 'sem_dispositivo' ou 'versao_nao_suportada' nunca vai ao oauth2), e guardado em módulo entre
+  // invocações da mesma instância. Um erro ao obtê-lo é tratado como antes: 500 falha_oauth_google,
+  // e o lote volta pela fila. `foiToken` é 'falha' quando a obtenção falhou, para a resposta sair com os tempos.
+  const contaFcm: FcmServiceAccount = sa;
+  let accessToken: string | null = null;
+  let renovouToken = false;
+  // Quando a renovação falha, o token guardado está recusado e o Google está fora NESTA invocação:
+  // o resto do lote não deve sair com esse token (nem gravar falha permanente). A marca vale para
+  // todas as notificações seguintes da mesma invocação.
+  let renovacaoFalhou = false;
+  class FalhaOAuth extends Error {}
+  async function garantirToken(forcar = false): Promise<string> {
+    if (forcar) invalidarTokenDeAcesso();
+    if (accessToken !== null && !forcar) return accessToken;
+    const ini = performance.now();
+    try {
+      accessToken = await obterTokenDeAcesso(contaFcm, fetchFn, agoraMs(), undefined, deps.prazoFcmTokenMs);
+    } catch (err) {
+      const errMensagem = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      console.error("Erro ao autenticar no Google OAuth:", errMensagem);
+      throw new FalhaOAuth();
+    } finally {
+      msToken += performance.now() - ini;
+    }
+    return accessToken;
   }
 
   sqlClient = sqlClient ?? criarSqlClient(deps);
+  const loopInicioMs = performance.now();
 
   const relatorio: Array<{
     notificacao_id: string;
@@ -827,6 +1041,7 @@ export async function processarEnvioPush(
     detalhe?: string;
   }> = [];
 
+  try {
   for (const n of notificacoes) {
     // 0. Não reenvia antes do vencimento do backoff exponencial. O lote reivindicado já
     // passou por esse filtro no banco (proxima_tentativa_em <= agora) e a coluna agora guarda
@@ -866,7 +1081,8 @@ export async function processarEnvioPush(
     try {
       const dispRes = await fetchFn(
         `${supabaseUrl}/rest/v1/dispositivo?usuario_id=eq.${n.usuario_id}&select=id,token_fcm,plataforma,vinculo_id,versao_app`,
-        { headers: dbHeaders },
+        // Com prazo, inclusive o do corpo: pendurada, esta leitura seguraria o lote. Vencido, cai no catch e volta à fila.
+        { headers: dbHeaders, signal: AbortSignal.timeout(prazoLeituraMs) },
       );
       if (!dispRes.ok) throw new Error(`dispositivo_http_${dispRes.status}`);
       const lidos = await dispRes.json();
@@ -890,6 +1106,27 @@ export async function processarEnvioPush(
         detalhe: "erro_transitorio: leitura_de_aparelho",
       });
       continue;
+    }
+
+    // Aparelho cuja sessão acabou não recebe. Só sai quem o banco aponta: se a conferência falhar ou passar do prazo, o aviso
+    // sai para todos, porque perder um aviso de turno é pior que mandar um a mais.
+    if (aparelhos.length > 0 && sqlClient.aparelhosDeSessaoEncerrada) {
+      let prazo: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const fora = new Set(
+          await Promise.race([
+            sqlClient.aparelhosDeSessaoEncerrada(aparelhos.map((a) => a.id)),
+            new Promise<never>((_, falhar) => {
+              prazo = setTimeout(() => falhar(new Error("prazo")), prazoLeituraMs);
+            }),
+          ]),
+        );
+        aparelhos = aparelhos.filter((a) => !fora.has(a.id));
+      } catch (_e) {
+        console.warn("conferencia_de_sessao_falhou");
+      } finally {
+        clearTimeout(prazo);
+      }
     }
 
     // B5e / CD-RF13, revisto na 0.2.66 (portão (c) do corte por versão): o aviso de chamada direta só
@@ -947,11 +1184,15 @@ export async function processarEnvioPush(
       urgente: n.urgente || (n.payload?.urgente === true),
       referencia_id: n.referencia_id,
     };
-    const variaveis = await buscarVariaveisDoTexto(
-      n.tipo,
-      payloadCompleto,
-      (caminho) => fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders }),
-    );
+    // O lote sai um por vez: uma leitura sem prazo seguraria todos os avisos de trás. O sinal vale também para o corpo.
+    const consultar = (caminho: string) =>
+      fetchFn(`${supabaseUrl}/rest/v1/${caminho}`, { headers: dbHeaders, signal: AbortSignal.timeout(prazoLeituraMs) });
+    const variaveis = await buscarVariaveisDoTexto(n.tipo, payloadCompleto, consultar);
+    if (TIPOS_QUE_DEPENDEM_DO_LADO.has(n.tipo) || variaveis.canceladoPelaEquipe) {
+      const lado = await perfilDaConta(n.usuario_id, consultar);
+      variaveis.paraACasa = lado === "contratante";
+      if (lado) variaveis.lado = lado;
+    }
     if (n.urgente === true) {
       variaveis.urgente = true;
     }
@@ -1010,18 +1251,54 @@ export async function processarEnvioPush(
         dataParaDispositivo.titulo = title;
         dataParaDispositivo.corpo = body;
       }
-      const resultado: FcmSendResult = await sendFcmMessage(
-        sa.project_id,
-        accessToken,
-        {
-          token: disp.token_fcm,
-          title,
-          body,
-          data: dataParaDispositivo,
-          plataforma: disp.plataforma,
-        },
-        { apiUrl: deps.fcmApiUrl, fetchFn },
-      );
+      const enviarPara = (tok: string): Promise<FcmSendResult> =>
+        sendFcmMessage(
+          sa.project_id,
+          tok,
+          {
+            token: disp.token_fcm,
+            title,
+            body,
+            data: dataParaDispositivo,
+            plataforma: disp.plataforma,
+          },
+          { apiUrl: deps.fcmApiUrl, fetchFn, prazoEnvioMs: deps.prazoFcmEnvioMs },
+        );
+      // Busca o token só agora (há aparelho capaz). O FCM recusa com 401 um token vencido no meio do uso:
+      // descarta o do cache, renova UMA vez na invocação e tenta de novo (sem laço). Os cuidados, pensando
+      // no LOTE inteiro, não só no aparelho da vez:
+      //  - nem todo 401 é do token: THIRD_PARTY_AUTH_ERROR é a chave do iPhone errada no Firebase. É o único
+      //    401 que vira falha permanente por aparelho; não renova (renovar só jogaria fora um token bom).
+      //  - 401 de token (UNAUTHENTICATED) NUNCA vira falha permanente: ou a renovação resolve (resend 200),
+      //    ou é falha passageira e a notificação volta pela fila. Permanente aqui seria aviso perdido sem volta.
+      //  - se a renovação falhar, marca `renovacaoFalhou` e o resto do lote não sai mais ao FCM com o token
+      //    recusado: cada aparelho seguinte, nesta e nas próximas notificações da invocação, é falha passageira.
+      let resultado: FcmSendResult;
+      if (renovacaoFalhou) {
+        resultado = { ok: false, status: 0, transient: true, error: "renovacao_oauth_falhou" };
+      } else {
+        resultado = await enviarPara(await garantirToken());
+        if (resultado.status === 401 && resultado.error !== "THIRD_PARTY_AUTH_ERROR") {
+          if (!renovouToken) {
+            renovouToken = true;
+            try {
+              resultado = await enviarPara(await garantirToken(true));
+            } catch (err) {
+              if (err instanceof FalhaOAuth) {
+                renovacaoFalhou = true;
+                resultado = { ok: false, status: 0, transient: true, error: "renovacao_oauth_falhou" };
+              } else {
+                throw err;
+              }
+            }
+          }
+          // Sobrou um 401 de token (a renovação já foi usada nesta invocação, ou o token renovado também
+          // foi recusado): problema de token do lote inteiro, nunca permanente por aparelho — passageira.
+          if (resultado.status === 401 && resultado.error !== "THIRD_PARTY_AUTH_ERROR") {
+            resultado = { ok: false, status: 0, transient: true, error: "oauth_token_recusado" };
+          }
+        }
+      }
 
       if (resultado.ok) {
         algumAceite = true;
@@ -1099,12 +1376,37 @@ export async function processarEnvioPush(
       });
     }
   }
+  } catch (err) {
+    if (err instanceof FalhaOAuth) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          erro: "falha_oauth_google",
+          tempos: {
+            token_ms: Math.round(msToken),
+            laco_ms: Math.round(performance.now() - loopInicioMs),
+            total_ms: Math.round(performance.now() - tInicioMs),
+          },
+          fria,
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    throw err;
+  }
 
   return new Response(
     JSON.stringify({
       ok: true,
       processadas: notificacoes.length,
       relatorio,
+      // Só números e a marca de instância fria — nunca token, conta de serviço, aparelho ou dado de pessoa.
+      tempos: {
+        token_ms: Math.round(msToken),
+        laco_ms: Math.round(performance.now() - loopInicioMs),
+        total_ms: Math.round(performance.now() - tInicioMs),
+      },
+      fria,
     }),
     { status: 200, headers: { "Content-Type": "application/json" } },
   );
