@@ -1066,6 +1066,26 @@ STUB
   done
   echo "  ✓ moderar.sh reexibir: só promete a oferta na vaga publicada e futura"
 
+  # A mesma resposta nos comandos de vaga.
+  moderar_local ocultar-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar-texto antes da recusa falhou"
+  oc_equipe=$(psql_cmd -tAc "select ocorrencia_id from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA_ID'")
+  psql_cmd -c "update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = '$oc_equipe'" >/dev/null
+  recusa "reexibir-texto de retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
+  moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes da volta da vaga falhou"
+  moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir com outra retirada guardada falhou"
+  [ "$(psql_cmd -tAc "select privado.texto_da_vaga_oculto('$VAGA_ID'::uuid)")" = t ] \
+    || falhou "moderar.sh reexibir: o texto guardado voltou junto com a vaga"
+  moderar_local ocultar "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh ocultar antes da recusa falhou"
+  oc_equipe_vaga=$(psql_cmd -tAc "select ocorrencia_id from privado.vaga_ocultada where vaga_id = '$VAGA_ID'")
+  psql_cmd -c "update privado.regra_da_decisao set regra = 'crianca' where ocorrencia_id = '$oc_equipe_vaga'" >/dev/null
+  recusa "reexibir de vaga com retirada guardada" "Este conteúdo não volta por este comando" moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE"
+  psql_cmd -c "begin; set local frila.troca_de_classificacao = 'correcao';
+    update privado.regra_da_decisao set regra = 'pendente' where ocorrencia_id in ('$oc_equipe', '$oc_equipe_vaga');
+    delete from privado.guarda_do_classificado where alvo in ('$oc_equipe', '$oc_equipe_vaga'); commit" >/dev/null
+  moderar_local reexibir "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir depois da recusa falhou"
+  moderar_local reexibir-texto "$VAGA_ID" "$OPERADOR_ID" "$MOTIVO_LIVRE" >/dev/null 2>&1 || falhou "moderar.sh reexibir-texto depois da recusa falhou"
+  echo "  ✓ moderar.sh: reexibir e reexibir-texto respondem como o devolver"
+
   # ── Teste 6g: o documento de estabelecimento sem ninguém ────────────────────
   # Um antigo, sem ninguém e sem a marca de saída; e uma troca de verdade: o único membro sai de outro, e outra conta cadastra
   # o mesmo número.
@@ -1356,6 +1376,23 @@ SQL
     delete from privado.denuncia_detalhe where ocorrencia_id = '$oc_dev'; delete from public.ocorrencia where id = '$oc_dev';
     delete from privado.conteudo_escondido where id = '$esc_dev'; update public.profissional set apresentacao = null where id = '$PROF_ID'; commit" >/dev/null
   echo "  ✓ moderar.sh: mostra o prazo, devolve só com CONFIRMO e o conteúdo volta"
+
+  # ── A mesma resposta nos outros comandos que devolvem ──
+  oc_nome=$(uuid_gen) esc_nome=$(uuid_gen) oc_rea=$(uuid_gen) esc_rea=$(uuid_gen)
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
+      values ('$oc_nome', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste'),
+             ('$oc_rea', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste');
+    insert into privado.conteudo_escondido (id, conteudo, referencia, original, decisao, regra_aplicada, decisao_motivo, decidido_em, decidido_por, classificacao, classificada_por, reanalise_em)
+      values ('$esc_nome', 'nome', '$ALVO_ID', jsonb_build_object('nome', 'Nome Sintetico', 'ocorrencia_id', '$oc_nome'), 'retirar', 'ofensa', 'Motivo sintetico da decisao', now(), '$PUB_ID', 'crianca', '$PUB_ID', null),
+             ('$esc_rea', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto sintetico\"}', 'retirar', 'ofensa', 'Motivo sintetico da decisao', now(), '$PUB_ID', 'crianca', '$PUB_ID', now());
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em)
+      values ('$oc_nome', 'nome', null, now()), ('$oc_rea', 'texto_perfil', '$esc_rea', now())" >/dev/null
+  recusa "nome-devolver de conteudo que nao volta" "Este conteúdo não volta por este comando" moderar_local nome-devolver "$oc_nome" "$OPERADOR_ID" "motivo sintetico"
+  recusa "reanalise-desfeita de conteudo que nao volta" "Este conteúdo não volta por este comando" moderar_local reanalise-desfeita "${oc_rea:0:8}" "$OPERADOR_ID" "motivo sintetico"
+  psql_cmd -c "begin; set local privado.retencao = 'on';
+    delete from privado.denuncia_detalhe where ocorrencia_id in ('$oc_nome', '$oc_rea'); delete from public.ocorrencia where id in ('$oc_nome', '$oc_rea');
+    delete from privado.conteudo_escondido where id in ('$esc_nome', '$esc_rea'); delete from privado.guarda_do_classificado where alvo in ('$esc_nome', '$esc_rea'); commit" >/dev/null
+  echo "  ✓ moderar.sh: nome-devolver e reanalise-desfeita respondem como o devolver"
 
   # ── Teste 6i: validar um caso separado apaga, e pede o começo do protocolo ──
   caso_sep=$(uuid_gen)

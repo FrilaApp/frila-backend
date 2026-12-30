@@ -798,6 +798,33 @@ export function rotuloDoAmbiente(injetado?: string): string | null {
   return rotulo === "PROD" ? null : rotulo;
 }
 
+// Só o tipo, a quantidade, o prazo e o protocolo curto. Textos do Jurídico.
+function linhasDoClassificado(codigo: string, detalhes: Record<string, unknown>): string[] {
+  const um = codigo.match(/^classificado_sem_analise_([0-9a-f]{8})$/)?.[1];
+  const quantidade = codigo === "classificado_sem_analise_varios" &&
+      Number.isInteger(detalhes.quantidade)
+    ? detalhes.quantidade as number
+    : null;
+  if (!um && quantidade === null) return [];
+  const prazo = typeof detalhes.prazo === "string" && /^\d\d\/\d\d \d\d:\d\d$/.test(detalhes.prazo)
+    ? detalhes.prazo
+    : null;
+  const revisar = um
+    ? detalhes.revisar === true ? [um] : []
+    : (Array.isArray(detalhes.revisar) ? detalhes.revisar : [])
+      .filter((p): p is string => typeof p === "string" && /^[0-9a-f]{8}$/.test(p));
+  return [
+    um
+      ? `Protocolo ${um}: conteúdo classificado como de criança ou adolescente sem a análise registrada.`
+      : `${quantidade} conteúdos classificados como de criança ou adolescente sem a análise registrada.`,
+    ...(prazo ? [um ? `Prazo: ${prazo}.` : `Prazo mais curto: ${prazo}.`] : []),
+    ...revisar.map((p) =>
+      `Protocolo ${p}: a marca e a classificação não combinam. O conteúdo continua guardado. Revise as duas hoje.`
+    ),
+    ...(detalhes.chamar === true ? ["Chame também o Jurídico e o Maestro."] : []),
+  ];
+}
+
 export function alertaParaEquipe(
   codigo: string,
   valor?: number,
@@ -809,7 +836,13 @@ export function alertaParaEquipe(
     : null;
 
   // O código na fila leva o protocolo inteiro, que identifica o que se confirma. A equipe lê o começo dele.
-  const mostrado = codigo.replace(/^(apagamento_em_7_dias_(?:turno_)?[0-9a-f]{8})[0-9a-f]{24}$/, "$1");
+  // O da guarda leva no código o número da soltura; o protocolo vem nos detalhes.
+  const protocolo = typeof detalhes.protocolo === "string" && /^[0-9a-f]{8}$/.test(detalhes.protocolo)
+    ? detalhes.protocolo
+    : null;
+  const mostrado = codigo.startsWith("apagamento_em_7_dias_guarda_")
+    ? `apagamento_em_7_dias_guarda${protocolo ? `_${protocolo}` : ""}`
+    : codigo.replace(/^(apagamento_em_7_dias_(?:turno_)?[0-9a-f]{8})[0-9a-f]{24}$/, "$1");
 
   return {
     assunto: ambiente ? `[Frila ${ambiente}] Alerta: ${mostrado}` : `[Frila] Alerta: ${mostrado}`,
@@ -824,6 +857,7 @@ export function alertaParaEquipe(
         ? [`Caso separado esperando ${codigo.includes("_comunicar_") ? "comunicação" : "decisão"}. Prazo: ${detalhes.prazo}.`]
         : []),
       ...(codigo === "caso_separado_sem_marca" ? ["Há caso separado sem marca. Uma pessoa precisa olhar."] : []),
+      ...linhasDoClassificado(codigo, detalhes),
       ...(codigo.startsWith("caso_separado_baixado_") ? ["Caso separado: a marca de indício foi baixada. Confira."] : []),
       ...(codigo === "caso_separado_guarda_falhou" ? ["A guarda do caso separado falhou na rotina. Olhe hoje."] : []),
       ...(codigo.startsWith("caso_separado_arquivo_ficou_") ? ["Caso separado validado: o arquivo original ainda existe. Confira a fila de expurgo."] : []),
@@ -834,7 +868,12 @@ export function alertaParaEquipe(
       ...(codigo.startsWith("ordem_sem_juiz_") ? ["Pedido de autoridade sem ordem judicial há 60 dias. Confira."] : []),
       ...(codigo.startsWith("ordem_sem_data_") ? ["Pedido de autoridade sem data: hora da revisão de 6 meses."] : []),
       ...(codigo.startsWith("contestacao_vencida_") ? ["Contestação vencida sem resposta: o conteúdo não se apaga. Renove, ou marque como respondida."] : []),
-      ...(codigo.startsWith("apagamento_em_7_dias_") ? ["Um conteúdo retirado se apaga em até 7 dias. Há contestação sem resposta no e-mail? Se houver, marque a contestação."] : []),
+      ...(codigo.startsWith("apagamento_em_7_dias_") && !codigo.startsWith("apagamento_em_7_dias_guarda_")
+        ? ["Um conteúdo retirado se apaga em até 7 dias. Há contestação sem resposta no e-mail? Se houver, marque a contestação."]
+        : []),
+      ...(codigo.startsWith("apagamento_em_7_dias_guarda_")
+        ? ["Um conteúdo saiu da guarda e não se apaga antes de 7 dias deste aviso. Há contestação sem resposta no e-mail? Se houver, marque a contestação."]
+        : []),
       ...(codigo.startsWith("apagamento_em_7_dias_turno_")
         ? ["Há turno por terminar nesta vaga escondida: antes de apagar, avise quem tem o turno de quem recebe e do traje, se esse não for o trecho que violou as Regras."]
         : []),
