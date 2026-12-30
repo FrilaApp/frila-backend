@@ -10,8 +10,8 @@ name: Vigia da saúde do Prod
 #   - sem enxurrada: avisa na primeira confirmação, lembra a cada ~1 h e avisa a volta ao normal.
 #     O estado é a conclusão das execuções anteriores deste workflow (API do Actions, GITHUB_TOKEN):
 #     por isso a execução FICA VERMELHA quando a saúde está fora. É o registro do estado, não é bug;
-#   - vigia atrasado: se a última execução tiver mais de 45 min, avisa o Slack (o `schedule` do GitHub
-#     atrasa e pula execuções).
+#   - vigia atrasado: se a última execução tiver mais de 480 min (8 h), avisa o Slack (o `schedule` do GitHub
+#     atrasa 4–8 h e pula execuções; o vigia principal é o Worker do Cloudflare a cada 5 min).
 #
 # Variável de repositório (não é segredo, é a URL pública da função): FRILA_PROD_URL_SAUDE
 #   ex.: https://<project-ref>.supabase.co/functions/v1/saude

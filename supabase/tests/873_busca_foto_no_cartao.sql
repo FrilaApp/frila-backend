@@ -158,8 +158,8 @@ select ok(not (pg_temp.perfil(pg_temp.u(2), pg_temp.p(11)) ? 'apresentacao'),
 select ok(not (pg_temp.perfil(pg_temp.u(1), pg_temp.p(15)) ? 'foto_id'),
   'B5 fora da busca (não aceita chamadas): sem foto, mesmo aprovada');
 select ok(not (pg_temp.perfil(pg_temp.u(1), pg_temp.p(12)) ? 'foto_id'), 'B6 foto em análise: sem foto');
-select ok(not (pg_temp.perfil(pg_temp.u(1), pg_temp.p(16)) ? 'foto_id'),
-  'B7 a demonstração não vaza: contratante real não lê a foto do profissional de demonstração');
+select throws_like($$ select pg_temp.perfil(pg_temp.u(1), pg_temp.p(16)) $$, '%nao_encontrado%',
+  'B7 a demonstração não vaza: contratante real não lê o perfil nem a foto do profissional de demonstração');
 update privado.configuracao_app set foto_de_perfil = false;
 select ok(not (pg_temp.perfil(pg_temp.u(1), pg_temp.p(11)) ? 'foto_id'), 'B8 recurso foto_de_perfil desligado: sem foto');
 update privado.configuracao_app set foto_de_perfil = true;

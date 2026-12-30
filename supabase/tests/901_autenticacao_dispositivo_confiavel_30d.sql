@@ -375,7 +375,7 @@ select throws_ok(
 
 update privado.config_auth set cooldown_reenvio_otp_segundos = 60 where unica = true;
 
--- ── 15. Revogação imediata online (JWT já emitido com dispositivo_verificado=true é bloqueado) ─
+-- ── 15. Revogação imediata online (revogar_todos_dispositivos apaga auth.sessions) ─
 select set_config('request.jwt.claims', json_build_object(
   'sub', 'b2222222-2222-4222-8222-222222222222',
   'role', 'authenticated',
@@ -384,19 +384,20 @@ select set_config('request.jwt.claims', json_build_object(
 )::text, true);
 select set_config('request.path', '/rpc/meus_turnos', true);
 
--- Revoga todos os dispositivos/sessões da Conta B
+-- Revoga todos os dispositivos/sessões da Conta B (apaga sessoes_verificadas e auth.sessions)
 select is(
   privado.revogar_todos_dispositivos('b2222222-2222-4222-8222-222222222222'::uuid) >= 0,
   true,
   'revogar_todos_dispositivos executa limpeza imediata de sessoes_verificadas'
 );
 
--- Mesmo com JWT ainda carregando app_metadata.dispositivo_verificado=true, o guard online bloqueia imediatamente!
+-- Com auth.sessions removida, o corte imediato devolve 401 nao_autenticado para derrubar a sessão no cliente
+-- (o caso 6 acima preserva o controle de sessão viva em auth.sessions sem verificação -> dispositivo_nao_verificado)
 select throws_ok(
   $$ select requisicao.conferir_limite() $$,
   'PGRST',
-  '{"code" : "dispositivo_nao_verificado", "message" : "dispositivo_nao_verificado", "details" : null, "hint" : null}',
-  'revogação imediata: JWT já emitido é bloqueado instantaneamente após revogar_todos_dispositivos'
+  '{"code" : "nao_autenticado", "message" : "nao_autenticado", "details" : null, "hint" : null}',
+  'revogação imediata: após exclusão de auth.sessions por revogar_todos_dispositivos, JWT já emitido recebe 401 nao_autenticado'
 );
 
 -- Sessão pré-corte (Conta A) continua isenta no guard online mesmo sem linha em sessoes_verificadas

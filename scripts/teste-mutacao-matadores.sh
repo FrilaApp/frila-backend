@@ -18,8 +18,20 @@
 #   ./scripts/teste-mutacao-matadores.sh
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+# O `docker` daqui é de mentira: o nome do contêiner só precisa estar dito.
+export DB_CONTAINER=supabase_db_frila-backend
 
 PORTAO="$PWD/scripts/mutacao.sh"
+# A cópia leva a conferência do banco local; o `docker` de mentira responde pelo contexto e pela porta.
+banco_de_mentira() {  # banco_de_mentira <dir>
+  mkdir -p "$1/scripts" "$1/supabase"
+  cp "$(dirname "$PORTAO")/lib-banco-local.sh" "$1/scripts/"
+  cp "$(dirname "$PORTAO")/../supabase/config.toml" "$1/supabase/"
+  mkdir -p "$1/bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "$1 ${2:-}" in' '  "context inspect") echo "unix:///docker-de-mentira.sock" ;;' \
+    '  "port "*) echo "0.0.0.0:54322" ;;' 'esac' >"$1/bin/docker"
+  chmod +x "$1/bin/docker"
+}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -36,11 +48,14 @@ executar_caso() {
   local codigo_esperado="$7"
   local texto_esperado="$8"
   local texto_proibido="${9:-}"
+  local falha_simulada="${10:-}"
+  local estado_esperado="${11:-0}"
 
   casos=$((casos + 1))
   local dir="$TMP/caso$casos"
-  mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
+  mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests" "$dir/temporarios"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   if [ -n "$config_mapa" ]; then
     printf '%s\n' "$config_mapa" > "$dir/scripts/mutacao-matadores.tsv"
@@ -64,6 +79,10 @@ EOF
 args="$*"
 if [[ "$args" == *"contype in ('c','x')"* ]]; then
   echo "restrição|alvo_teste|alter table t drop constraint c|alter table t add constraint c check (true)"
+  if [ "$FALHA_SIMULADA" = catalogo ]; then
+    echo "conexão perdida após saída parcial" >&2
+    exit 42
+  fi
   echo "restrição|usuario_id_perfil|alter table t drop constraint c|alter table t add constraint c check (true)"
   echo "restrição|avaliacao_turno_id_autor_id_key|alter table t drop constraint c|alter table t add constraint c check (true)"
   exit 0
@@ -83,6 +102,22 @@ set -e
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
 source "$DIR_ESTADO/estado.env"
 
+if [ "$MUTANTE_DERRUBADO" -eq 1 ]; then
+  case "$FALHA_SIMULADA" in
+    processo|parcial|conexao|timeout|term)
+      # A primeira falha chegou, mas o relatório pode estar incompleto.
+      echo "/app/supabase/tests/999_suite_inteira.sql .. Dubious, test returned 3"
+      case "$FALHA_SIMULADA" in
+        processo) echo 'Result: FAIL'; exit 42 ;;
+        parcial) exit 1 ;;
+        conexao) echo 'psql: error: connection refused' >&2; echo 'Result: FAIL'; exit 1 ;;
+        timeout) trap '' TERM; exec sleep 30 ;;
+        term) kill -TERM "$PORTAO_TESTE_PID"; exec sleep 30 ;;
+      esac
+      ;;
+  esac
+fi
+
 # Chamada com argumento de arquivo(s): candidato
 if [ $# -gt 2 ] && [ "$1" = "test" ] && [ "$2" = "db" ] && [ -n "${3:-}" ]; then
   if [ "$MUTANTE_DERRUBADO" -eq 0 ]; then
@@ -91,8 +126,9 @@ if [ $# -gt 2 ] && [ "$1" = "test" ] && [ "$2" = "db" ] && [ -n "${3:-}" ]; then
       echo "supabase/tests/cand_teste.sql .. ok"
       exit 0
     else
-      echo "supabase/tests/cand_teste.sql .. Dubious"
+      echo "/app/supabase/tests/cand_teste.sql .. Dubious"
       echo "Failed 1/1 subtests"
+      echo "Result: FAIL"
       exit 1
     fi
   else
@@ -100,6 +136,7 @@ if [ $# -gt 2 ] && [ "$1" = "test" ] && [ "$2" = "db" ] && [ -n "${3:-}" ]; then
     if [ "$CAND_MATA_MUTANTE" -eq 1 ]; then
       echo "/app/supabase/tests/cand_teste.sql .. Dubious, test returned 3"
       echo "Failed 1/1 subtests"
+      echo "Result: FAIL"
       exit 1
     else
       echo "/app/supabase/tests/cand_teste.sql .. ok"
@@ -119,6 +156,7 @@ else
   if [ "$SUITE_MATA_MUTANTE" -eq 1 ]; then
     echo "/app/supabase/tests/999_suite_inteira.sql .. Dubious, test returned 3"
     echo "Failed 1/1 subtests"
+    echo "Result: FAIL"
     exit 1
   else
     echo "All tests successful."
@@ -131,12 +169,32 @@ EOF
   # Dublê de docker para interceptar queda do mutante e atualizar estado
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ "$args" == *"drop constraint"* ]]; then
+if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then
+  if [ "$FALHA_SIMULADA" = recusa_sql ]; then
+    echo 'ERROR:  restrição com dependência' >&2
+    exit 1
+  fi
   sed -i '' 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env"
-elif [[ "$args" == *"add constraint"* ]]; then
+  if [ "$FALHA_SIMULADA" = drop_sem_resposta ]; then
+    echo 'Docker perdeu a resposta após o DROP' >&2
+    exit 42
+  fi
+elif [[ "$args" == *"-q -c "* && "$args" == *"add constraint"* ]]; then
+  if [ "$FALHA_SIMULADA" = restauracao ]; then
+    echo 'não foi possível restaurar o objeto' >&2
+    exit 43
+  fi
+  if [ "$FALHA_SIMULADA" = term_restauracao ]; then
+    kill -TERM "$PORTAO_TESTE_PID"
+    sleep 0.2
+  fi
   sed -i '' 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env"
 fi
@@ -146,22 +204,27 @@ EOF
 
   local saida
   local codigo=0
+  local limite_suite=10
+  [ "$falha_simulada" != timeout ] || limite_suite=1
   saida=$(
     cd "$dir"
-    PATH="$dir/bin:$PATH" ./scripts/mutacao.sh --forcar alvo_teste 2>&1
+    FALHA_SIMULADA="$falha_simulada" TMPDIR="$dir/temporarios" MUTACAO_TIMEOUT_SUITE="$limite_suite" \
+      PATH="$dir/bin:$PATH" bash -c 'export PORTAO_TESTE_PID=$$; exec ./scripts/mutacao.sh --forcar alvo_teste' 2>&1
   ) || codigo=$?
 
   local contem=1
-  if [ -n "$texto_esperado" ] && ! printf '%s\n' "$saida" | grep -qF "$texto_esperado"; then
+  if [ -n "$texto_esperado" ] && ! grep -qF "$texto_esperado" <<< "$saida"; then
     contem=0
   fi
 
   local proibido_ok=1
-  if [ -n "$texto_proibido" ] && printf '%s\n' "$saida" | grep -qF "$texto_proibido"; then
+  if [ -n "$texto_proibido" ] && grep -qF "$texto_proibido" <<< "$saida"; then
     proibido_ok=0
   fi
 
-  if [ "$codigo" -eq "$codigo_esperado" ] && [ "$contem" -eq 1 ] && [ "$proibido_ok" -eq 1 ]; then
+  if [ "$codigo" -eq "$codigo_esperado" ] && [ "$contem" -eq 1 ] && [ "$proibido_ok" -eq 1 ] &&
+     grep -qx "MUTANTE_DERRUBADO=$estado_esperado" "$dir/estado.env" &&
+     [ -z "$(ls -A "$dir/temporarios")" ]; then
     echo "  ✓ $nome"
   else
     echo "  ✗ $nome — esperado exit $codigo_esperado contendo '$texto_esperado', veio exit $codigo:"
@@ -215,6 +278,32 @@ executar_caso \
   0 "morreu ✓  (cand_teste)" \
   "Alvos que caíram na suíte inteira"
 
+echo "▸ Falhas de execução em etapas da mutação"
+
+executar_caso "processo falho mesmo com relatório: devolve o alvo" "" 0 1 0 1 \
+  42 "etapa=suíte completa alvo=alvo_teste status=falha código=42" "morreu ✓" processo
+executar_caso "processo falho no candidato: inclui o arquivo e devolve o alvo" \
+  "restrição	alvo_teste	cand_teste" 1 1 0 1 \
+  42 "etapa=candidato alvo=alvo_teste (supabase/tests/cand_teste.sql) status=falha código=42" "morreu ✓" processo
+executar_caso "saída pgTAP parcial com exit 1: devolve o alvo" "" 0 1 0 1 \
+  1 "etapa=suíte completa alvo=alvo_teste status=falha código=1" "morreu ✓" parcial
+executar_caso "conexão perdida mesmo com relatório: devolve o alvo" "" 0 1 0 1 \
+  1 "etapa=suíte completa alvo=alvo_teste status=falha código=1" "morreu ✓" conexao
+executar_caso "processo que ignora TERM: expira e devolve o alvo" "" 0 1 0 1 \
+  137 "etapa=suíte completa alvo=alvo_teste status=timeout código=137 limite=1s" "morreu ✓" timeout
+executar_caso "TERM no portão durante a suíte: devolve o alvo" "" 0 1 0 1 \
+  143 "etapa=suíte completa alvo=alvo_teste status=interrompida código=143" "morreu ✓" term
+executar_caso "TERM durante a restauração: deixa a devolução concluir" "" 0 1 0 1 \
+  143 "etapa=restauração alvo=alvo_teste status=interrompida código=143" "morreu ✓" term_restauracao
+executar_caso "catálogo falho mesmo com alvo parcial: aborta" "" 0 1 0 1 \
+  42 "etapa=catálogo (restrições) status=falha código=42" "Alvos montados" catalogo
+executar_caso "recusa SQL do DROP: permanece não medido" "" 0 1 0 1 \
+  1 "não medidas: 1" "morreu ✓" recusa_sql
+executar_caso "resposta perdida após o DROP: tenta devolver o alvo" "" 0 1 0 1 \
+  42 "etapa=mutação alvo=alvo_teste status=falha código=42" "morreu ✓" drop_sem_resposta
+executar_caso "restauração falha: não pontua e mantém código" "" 0 1 0 1 \
+  43 "etapa=restauração alvo=alvo_teste status=falha código=43" "morreu ✓" restauracao 1
+
 # 7. Contraexemplo do Cauê: candidatos avaliados individualmente nos dois lados
 testar_contraexemplo_caue() {
   local nome="contraexemplo do Cauê: 2 candidatos verdes sozinhos que falhariam juntos são avaliados individualmente (exit 1 SOBREVIVEU)"
@@ -222,6 +311,7 @@ testar_contraexemplo_caue() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   printf 'restrição\talvo_teste\tcand_a cand_b\n' > "$dir/scripts/mutacao-matadores.tsv"
   touch "$dir/supabase/tests/cand_a.sql" "$dir/supabase/tests/cand_b.sql"
@@ -258,6 +348,7 @@ if [ $# -gt 2 ] && [ "$1" = "test" ] && [ "$2" = "db" ] && [ -n "${3:-}" ]; then
     # a execução conjunta acusa falha atribuída a cand_a (o que faria o alvo parecer morto)
     echo "supabase/tests/cand_a.sql .. Dubious"
     echo "Failed 1/1 subtests"
+    echo "Result: FAIL"
     exit 1
   fi
   echo "$3 .. ok"
@@ -277,12 +368,16 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ "$args" == *"drop constraint"* ]]; then
+if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then
   sed -i '' 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env"
-elif [[ "$args" == *"add constraint"* ]]; then
+elif [[ "$args" == *"-q -c "* && "$args" == *"add constraint"* ]]; then
   sed -i '' 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env"
 fi
@@ -314,6 +409,7 @@ testar_aviso_mapa_desatualizado_completo() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   printf 'restrição\talvo_teste\tcand_antigo\n' > "$dir/scripts/mutacao-matadores.tsv"
   touch "$dir/supabase/tests/cand_antigo.sql"
@@ -348,6 +444,7 @@ if [ "$MUTANTE_DERRUBADO" -eq 0 ]; then
 else
   echo "/app/supabase/tests/999_novo_matador.sql .. Dubious, test returned 3"
   echo "Failed 1/1 subtests"
+  echo "Result: FAIL"
   exit 1
 fi
 EOF
@@ -355,12 +452,16 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ "$args" == *"drop constraint"* ]]; then
+if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then
   sed -i '' 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env"
-elif [[ "$args" == *"add constraint"* ]]; then
+elif [[ "$args" == *"-q -c "* && "$args" == *"add constraint"* ]]; then
   sed -i '' 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env"
 fi
@@ -392,6 +493,7 @@ testar_decisor_codigo_erro_roda_mutacao() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   cat > "$dir/scripts/deve-rodar-mutacao.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -420,6 +522,10 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 exec psql "$@"
 EOF
   chmod +x "$dir/bin/docker"
@@ -448,6 +554,7 @@ testar_decisor_codigo_10_pula_mutacao() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   cat > "$dir/scripts/deve-rodar-mutacao.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -503,6 +610,7 @@ executar_caso_pr() {
   local dir="$TMP/caso$casos"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests" "$dir/supabase/migrations"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
 
   if [ -n "$config_mapa" ]; then
     printf '%s\n' "$config_mapa" > "$dir/scripts/mutacao-matadores.tsv"
@@ -542,6 +650,7 @@ if [ $# -gt 2 ] && [ "$1" = "test" ] && [ "$2" = "db" ] && [ -n "${3:-}" ]; then
   fi
   echo "/app/supabase/tests/cand_teste.sql .. Dubious, test returned 3"
   echo "Failed 1/1 subtests"
+  echo "Result: FAIL"
   exit 1
 fi
 
@@ -552,6 +661,7 @@ fi
 if [ "$SUITE_MATA_MUTANTE" -eq 1 ]; then
   echo "/app/supabase/tests/999_suite_inteira.sql .. Dubious, test returned 3"
   echo "Failed 1/1 subtests"
+  echo "Result: FAIL"
   exit 1
 fi
 echo "All tests successful."
@@ -561,12 +671,16 @@ EOF
 
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ "$args" == *"drop constraint"* ]]; then
+if [[ "$args" == *"-q -c "* && "$args" == *"drop constraint"* ]]; then
   sed -i '' 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=0/MUTANTE_DERRUBADO=1/' "$DIR_ESTADO/estado.env"
-elif [[ "$args" == *"add constraint"* ]]; then
+elif [[ "$args" == *"-q -c "* && "$args" == *"add constraint"* ]]; then
   sed -i '' 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env" 2>/dev/null || \
   sed -i 's/MUTANTE_DERRUBADO=1/MUTANTE_DERRUBADO=0/' "$DIR_ESTADO/estado.env"
 fi

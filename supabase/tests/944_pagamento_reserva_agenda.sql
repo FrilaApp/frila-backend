@@ -1,5 +1,5 @@
 begin;
-select plan(18);
+select plan(21);
 insert into privado.ambiente(id,eh_teste) values(true,true) on conflict(id) do update set eh_teste=true;
 -- Dados sintéticos compartilhados com a prova em várias conexões.
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
@@ -76,6 +76,9 @@ select pg_temp.cobrar(1);
 update public.usuario set demonstracao=true where id=pg_temp.chave(2);
 select is((select count(*) from privado.pagamento_cobranca where cobranca_estado='aguardando_pix'),0::bigint,
   'troca de conta retira a reserva');
+select throws_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
+  select id,100 from privado.pagamento_cobranca where posicao_id=pg_temp.chave(21) and cobranca_estado='revisao_manual'$$,
+  '23514',null,'reserva não paga de conta marcada como demonstração em revisao_manual recusa intenção de estorno');
 select is((select count(*) from privado.pagamento_intencao_estorno),0::bigint,'sem estorno automático');
 select ok(not has_function_privilege('authenticated','privado.travar_agenda_pagamento(uuid)','execute'),
   'sem acesso direto à trava');
@@ -102,5 +105,16 @@ select is((select cobranca_estado from privado.pagamento_cobranca where provedor
   'expirada','3. expira a reserva do outro profissional');
 select is((select favorecido_profissional_id from privado.pagamento_cobranca
   where posicao_id=pg_temp.chave(23) and cobranca_estado='aguardando_pix'),pg_temp.chave(6),'3. só B ocupa a posição');
+-- Suspensão real da conta (estado='suspensa') retira reserva não paga para revisao_manual sem liberar estorno.
+insert into public.posicao(id,vaga_id,inicio_em,fim_em)
+select pg_temp.chave(24),id,inicio_em,fim_em from public.vaga where id=pg_temp.chave(12);
+select pg_temp.cotar(4);
+select pg_temp.cobrar(4,'pix-susp');
+update public.usuario set estado='suspensa' where id=pg_temp.chave(2);
+select is((select cobranca_estado from privado.pagamento_cobranca where provedor_cobranca_id='pix-susp'),
+  'revisao_manual','suspensão real da conta retira reserva não paga para revisao_manual');
+select throws_ok($$insert into privado.pagamento_intencao_estorno(cobranca_id,valor_centavos)
+  select id,100 from privado.pagamento_cobranca where provedor_cobranca_id='pix-susp'$$,
+  '23514',null,'reserva não paga de conta suspensa em revisao_manual recusa intenção de estorno');
 select * from finish();
 rollback;

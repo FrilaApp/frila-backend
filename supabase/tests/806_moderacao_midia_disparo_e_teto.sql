@@ -31,6 +31,10 @@ select ok(has_table_privilege('service_role', 'privado.moderacao_chamada', 'inse
 select ok(has_function_privilege('service_role', 'privado.disparar_moderar_midia()', 'execute'), 'service_role executa disparar_moderar_midia');
 select ok(not has_function_privilege('authenticated', 'privado.disparar_moderar_midia()', 'execute'), 'authenticated não executa disparar_moderar_midia');
 
+-- A chave e a fila são conferidas antes (20261223100000, teste 970): aqui, moderação ligada e uma foto na fila.
+update privado.moderacao_controle set parada = false;
+select pgmq.send('moderacao_midia', '{"midia_id":"80600000-0000-4000-8000-000000000001"}'::jsonb);
+
 -- 4. Disparo sem segredo emite warning
 set local frila.agendador_secret = '';
 select is(privado.disparar_moderar_midia(), null, 'sem agendador_secret retorna null');

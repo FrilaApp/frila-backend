@@ -147,10 +147,18 @@ select set_eq(
     'apagar_registros_de_aparelho_vencidos',
     -- Apaga a entrada não terminada depois de 1 dia, uma vez por dia (LGPD, 20261220110500).
     'apagar_entradas_nao_terminadas',
+    -- Apaga avisos de pagamento após 180 dias de retenção, uma vez por dia (PR-09a, 20261222150000).
+    'limpar_avisos_pagamento_vencidos',
     -- Varre reservas de pagamento vencidas (1 agenda por transação, sem tocar em envio incerto, PR-08a).
-    'varrer_reservas_pagamento_vencidas'
+    'varrer_reservas_pagamento_vencidas',
+    -- Tira o código da foto escondida por denúncia, com a chave ligada e pedido na fila (20261225388500).
+    'calcular_codigo_da_foto',
+    -- Com a denúncia urgente ligada, repete o que ela precisa para continuar valendo (20261225388500).
+    'vigiar_denuncia_urgente',
+    -- Pede o e-mail que junta as denúncias de uma conta à equipe, a cada minuto (20261225403000).
+    'pedir_emails_juntos'
   ],
-  'Os jobs agendados são exatamente os trinta conhecidos: job novo entra aqui junto com a migração');
+  'Os jobs agendados são exatamente os trinta e quatro conhecidos: job novo entra aqui junto com a migração');
 
 select * from finish();
 rollback;

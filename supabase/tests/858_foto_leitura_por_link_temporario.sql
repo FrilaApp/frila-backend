@@ -68,7 +68,7 @@ select pg_temp.como('c8580000-0000-4000-8000-000000000003',
     true, false, false, 'Gerente Marcos', 'selecao', %L::uuid, 'preto completo', false, null, 180,
     'Plano Piloto')$$, gen_random_uuid()));
 select pg_temp.como(('c8580000-0000-4000-8000-00000000000' || n)::uuid,
-  $$select public.candidatar((select id from public.vaga where local = 'CLS 8580 Link'))$$)
+  format('select public.candidatar(%L)', (select id from public.vaga where local = 'CLS 8580 Link')))
   from (values (1),(2)) t(n);
 
 insert into privado.midia (id, dono_usuario_id, estabelecimento_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values

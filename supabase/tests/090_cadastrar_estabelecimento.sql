@@ -137,12 +137,24 @@ select is(
   'e continua havendo uma linha só');
 
 -- ── Documento repetido por outra conta ─────────────────────────────────────────
-select throws_ok(
-  $$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
-       $x$ select public.cadastrar_estabelecimento('Outro Bar','11222333000181','food_service',
-             'Outro endereço','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
-  'PGRST',
-  '{"code" : "documento_ja_cadastrado", "message" : "documento_ja_cadastrado", "details" : null, "hint" : null}',
+
+-- A recusa por documento não levanta exceção (20261225300000): sai o status de response.status e o corpo de sempre.
+create function pg_temp.recusa_de_documento(conta uuid, comando text) returns text language plpgsql as $f$
+declare r jsonb;
+begin
+  perform set_config('response.status', '', true);
+  r := pg_temp.como(conta, comando);
+  return coalesce(nullif(current_setting('response.status', true), ''), '200') || ' ' || r::text;
+end $f$;
+create function pg_temp.corpo_409() returns text language sql as $f$
+  select '409 ' || '{"code":"documento_ja_cadastrado","message":"documento_ja_cadastrado","details":null,"hint":null}'::jsonb::text
+$f$;
+
+select is(
+  pg_temp.recusa_de_documento('e0000000-0000-4000-8000-0000000000a2',
+    $x$ select public.cadastrar_estabelecimento('Outro Bar','11222333000181','food_service',
+             'Outro endereço','{"latitude":-15.78,"longitude":-47.88}') $x$),
+  pg_temp.corpo_409(),
   'documento já cadastrado por outra conta é 409 documento_ja_cadastrado');
 
 select is(
@@ -185,12 +197,11 @@ select throws_ok(
 
 -- A máscara é normalizada antes da deduplicação: o documento pertence ao a1.
 -- O a2 recebe o mesmo conflito da forma canônica, sem expor a linha alheia.
-select throws_ok(
-  $$ select pg_temp.como('e0000000-0000-4000-8000-0000000000a2',
-       $x$ select public.cadastrar_estabelecimento('Teste','11.222.333/0001-81','outro',
-             'Algum lugar','{"latitude":-15.78,"longitude":-47.88}') $x$) $$,
-  'PGRST',
-  '{"code" : "documento_ja_cadastrado", "message" : "documento_ja_cadastrado", "details" : null, "hint" : null}',
+select is(
+  pg_temp.recusa_de_documento('e0000000-0000-4000-8000-0000000000a2',
+    $x$ select public.cadastrar_estabelecimento('Teste','11.222.333/0001-81','outro',
+             'Algum lugar','{"latitude":-15.78,"longitude":-47.88}') $x$),
+  pg_temp.corpo_409(),
   'RF02: documento com máscara conflita com o cadastro canônico de outra conta');
 
 -- O outro lado do dígito verificador: CPF certo entra. Serviço doméstico também

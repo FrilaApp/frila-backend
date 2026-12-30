@@ -2,10 +2,17 @@
 
 Como subir, o que aparece dentro depois do `db reset`, e para que serve cada cenário.
 
+> **Conferido em 24/12/2026:** só o que este arquivo diz sobre a entrada (a seção "Como entrar
+> com uma conta de teste" e as duas menções nas contas de revisão), contra as Edge Functions,
+> o contrato e o Auth da pilha local. A CI roda a cada PR os três comandos abaixo (o `start`
+> com menos serviços) e o `ciclo-completo.sh`; os demais comandos do arquivo **não foram
+> conferidos**. As outras seções (contas, casas, vagas, turnos e contagens) também não foram
+> reconferidas.
+
 ```bash
 supabase start      # sobe Postgres 17, PostgREST, Auth e a caixa de e-mail
 supabase db reset   # aplica as migrações, o catálogo e os cenários
-supabase test db    # 232 asserções pgTAP
+supabase test db    # a suíte pgTAP inteira
 ```
 
 | | |
@@ -30,11 +37,12 @@ no `frila-dev` é dívida que alguém descobre no pior momento.
 
 ### A exceção: as contas de revisão em produção
 
-As duas contas de demonstração do cartão `7gpPBgTH` são a **única** exceção à frase
-acima, e elas vão para o `frila-prod` de propósito. A App Store exige que o revisor use o
-app inteiro (diretriz 2.1), o Frila entra por código no e-mail e o revisor não tem a
-caixa de entrada de ninguém. São duas porque RN25 dá um perfil por conta e a revisão
-precisa dos dois lados.
+As duas contas de demonstração
+são a **única** exceção à frase acima, e elas vão para o `frila-prod` de propósito. A App
+Store exige que o revisor use o app inteiro (diretriz 2.1). A entrada do Frila é por e-mail
+e senha e, em aparelho novo, pede um código que chega por e-mail; o revisor não tem a caixa
+de entrada de ninguém. São duas porque RN25 dá um perfil por conta e a revisão precisa dos
+dois lados.
 
 O que o `seed.sql` semeia para elas: a conta contratante, a conta profissional, uma casa,
 uma vaga aberta e um turno confirmado com o contato já liberado — sem isso o revisor veria
@@ -96,8 +104,8 @@ e é a primeira coisa que o script mede.
 **`cenarios.sql` deixa as colunas de token do GoTrue em NULL**, e com NULL o
 `POST /auth/v1/admin/generate_link` responde `500 Database error finding user` — o GoTrue
 lê essas colunas em campos que não aceitam nulo. As contas de revisão no `seed.sql` vão
-com string vazia por causa disso. As do `cenarios.sql` continuam como estão: elas entram
-pelo código do e-mail, que não passa por esse caminho.
+com string vazia por causa disso. As do `cenarios.sql` continuam com NULL, e por isso também
+não abrem sessão pelo Auth (seção "Como entrar com uma conta de teste").
 
 Os dois entram no `db reset` por `config.toml → db.seed.sql_paths`. Só o primeiro é
 lido por `aplicar-remoto.sh`.
@@ -112,20 +120,40 @@ Quem a escreve é o teste, dentro da transação, e o `rollback` a leva junto.
 
 ## Como entrar com uma conta de teste
 
-Não há senha. O fluxo é o mesmo do aplicativo: pedir o código e lê-lo na caixa local.
+**No app** (iPhone, Android e web), a entrada é por e-mail e senha, pela Edge Function
+`autenticar-senha`. Em aparelho que não está lembrado (novo, sem a opção de lembrar,
+revogado ou vencido depois de 30 dias), ela responde `desafio_otp` e um código de 6 dígitos
+sai por e-mail; o app o confirma em `confirmar-dispositivo-otp`. A mesma função confirma o
+código de quem cria a conta e de quem recupera a senha, e `definir-senha` grava a senha. As
+rotas estão em [`contrato/openapi.yaml`](../contrato/openapi.yaml).
+
+**As contas deste cenário não abrem sessão pelo Auth.** Elas não têm senha (o
+`cenarios.sql` não grava nenhuma), e o código pedido direto ao Auth também não sai. Medido
+em 24/12/2026 na pilha local (GoTrue 2.197.0): `POST /auth/v1/otp` com `marta@frila.test`
+responde `500 Database error finding user`, pelas colunas de token em NULL descritas acima.
+
+**Para ter uma sessão por HTTP no local, use um e-mail novo.** O Auth local cria a conta
+ao receber o pedido do código:
 
 ```bash
 curl -s -X POST 'http://127.0.0.1:54321/auth/v1/otp' \
   -H "apikey: $(supabase status -o env | sed -n 's/^ANON_KEY="\(.*\)"$/\1/p')" \
   -H 'Content-Type: application/json' \
-  -d '{"email":"ana@frila.test"}'
+  -d '{"email":"conta-nova@frila.test"}'
 ```
 
 O código de 6 dígitos chega em http://127.0.0.1:54324. Troque-o por sessão em
-`POST /auth/v1/verify` com `{"email":…,"token":…,"type":"email"}`.
+`POST /auth/v1/verify` com `{"email":…,"token":…,"type":"email"}`. Medido em 24/12/2026
+com um e-mail novo: `200` no pedido e sessão no `verify`. A conta nasce só no Auth, sem
+cadastro no produto. `scripts/ciclo-completo.sh` faz o caminho inteiro por HTTP, cadastro
+incluído, com uma conta nova a cada execução, e roda na CI.
 
-`scripts/ciclo-completo.sh` faz esse caminho inteiro por HTTP, com uma conta nova a
-cada execução.
+Esse atalho não é o caminho que o app faz. Ele vale enquanto
+`privado.config_auth.exigir_dispositivo_verificado` estiver em `false`, que é como ela
+nasce no `db reset` (migração `20261124235000_autenticacao_dispositivo_confiavel_30d`). Com
+ela em `true`, o servidor recusa com `401 dispositivo_nao_verificado` a sessão tirada
+direto do Auth. A entrada por senha no local, pelas Edge Functions, não tem roteiro neste
+arquivo e não foi conferida aqui.
 
 ---
 
@@ -249,7 +277,7 @@ transação) antes de chamar a regra.
 | Ana na `d…07` | geolocalizado, 45 m | `verificado` | O caminho feliz. Guarda a **distância**, nunca a coordenada |
 | João na `d…03` | geolocalizado, 80 m | `verificado` | Check-out a 120 m: sai do local e encerra assim mesmo |
 | Heitor na `d…03` | manual, confirmado pelo contratante | `verificado` | Sem GPS, com prova |
-| Carla na `d…03` | manual, sem confirmação | `nao_verificado` | O contratante não respondeu até o fim. Não vira presença por decurso de prazo: vira `nao_verificado` (decisão 8zLfn0mt, critério 1) |
+| Carla na `d…03` | manual, sem confirmação | `nao_verificado` | O contratante não respondeu até o fim. Não vira presença por decurso de prazo: vira `nao_verificado` |
 | Heitor na `d…08` | manual, sem confirmação | `pendente` | O turno está acontecendo e a casa ainda pode confirmar |
 | Bruno na `d…03` | nenhum | `nao_verificado` | **O turno que aconteceu e não tem prova.** É o que costuma faltar num cenário montado às pressas |
 | Léo na `d…03` | — | — | Posição cancelada com `falta = true`. Sem turno |
@@ -284,7 +312,6 @@ A suspensão da Elisa **não tem ocorrência**, e não é esquecimento:
 `ocorrencia.autor_id` é `not null` e referencia `usuario`, e não existe conta de
 plataforma para assinar uma suspensão decidida pela Equipe Frila. Ou o modelo ganha
 essa conta, ou `autor_id` passa a aceitar nulo para os tipos decididos pela plataforma.
-Está comentado no cartão `Cc2XYCi0`.
 
 ---
 
@@ -293,7 +320,7 @@ Está comentado no cartão `Cc2XYCi0`.
 `tests/090_cenarios.sql` mede este arquivo e falha alto quando ele deixa de bater.
 Rode `supabase db reset && supabase test db` antes de abrir o PR.
 
-Os outros dez arquivos de teste criam os próprios dados e os desfazem no fim, mas
+Os outros arquivos de teste criam os próprios dados e os desfazem no fim, mas
 compartilham o banco com o cenário: consulta sem filtro em `public.turno` ou
 `public.vaga` não significa mais "o que este teste criou". Três asserções já precisaram
 de escopo por causa disso.

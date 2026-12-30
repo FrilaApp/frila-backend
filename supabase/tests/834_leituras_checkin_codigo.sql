@@ -37,7 +37,7 @@ select is((select string_agg(k, ',' order by k) from jsonb_object_keys(public.co
 select is(pg_temp.r('ios', '9.9'), 'true', 'como nasce (chave ligada, mínimo 1.2.0 no iOS, 20261112230000): "9.9" é true');
 select is((select string_agg(plataforma::text || ':' || versao_minima, ',' order by plataforma::text)
              from privado.recurso_versao_minima where recurso = 'checkin_por_codigo'), 'ios:1.2.0',
-  'a migração põe o mínimo só no iOS (1.2.0); o Android fica fora até ordem nova');
+  'a migração põe o mínimo só no iOS (1.2.0); o Android liga à mão (20261224244000)');
 
 -- A mecânica da versão mínima abaixo parte do zero: sem mínimo, com a chave ligada.
 delete from privado.recurso_versao_minima where recurso = 'checkin_por_codigo';

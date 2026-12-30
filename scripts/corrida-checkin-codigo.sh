@@ -15,6 +15,8 @@
 #      gravado. Sem a trava do turno no gerar, B lia o turno ainda pendente e sorteava um código.
 #   6. e 7. Disputa: RODADAS rodadas de validar x validar e de validar x confirmar disparados juntos;
 #      em todas, um só vence, e o estado final combina com quem venceu.
+#   8. Dois toques de chegada: o bom (A segura, 30 m) x o longe (B, 400 m), num turno cuja chegada gravada
+#      é longe. B espera e não troca a chegada boa. Sem a trava, B lia a gravada antes de A e a sobrescrevia.
 #
 # O relógio é o real: privado.ambiente.eh_teste não é gravado fora de teste, e o turno de cada mundo
 # começa 30 minutos antes de agora.
@@ -280,5 +282,15 @@ for i in $(seq 1 "$RODADAS"); do
 done
 [ "$erradas" = 0 ] && ok "em $RODADAS de $RODADAS rodadas, um caminho venceu e o turno combina com ele" \
   || falhou "$erradas de $RODADAS rodadas terminaram com dois vencedores ou turno incoerente"
+
+echo "▸ 8. Toque bom (A segura) x toque longe (B), ao mesmo tempo"
+montar_mundo 8 sem_codigo
+psql >/dev/null -c "update public.turno set checkin_distancia_m = 400 where id = '$(id 8 40)';"
+sql_chegar() { echo "select public.fazer_checkin('$(id "$1" 40)'::uuid, $2, now())"; }
+duelo 8 "$(id 8 2)" "$(sql_chegar 8 30)" "$(id 8 2)" "$(sql_chegar 8 400)"
+[ "$A" = 200:manual ] && [ "$B" = 200:manual ] && ok "os dois toques foram aceitos (200)" || falhou "os dois toques deveriam dar 200 (A '$A', B '$B')"
+[ "$ESPEROU" -ge 1 ] && ok "B esperou a trava de A ($ESPEROU s)" || falhou "B não esperou a trava de A: a corrida não aconteceu"
+d=$(psql -c "select checkin_distancia_m from public.turno where id = '$(id 8 40)';")
+[ "$d" = 30 ] && ok "a chegada a 30 m ficou" || falhou "o toque longe trocou a chegada boa: $d m"
 
 exit "$falha"

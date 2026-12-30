@@ -72,7 +72,7 @@ select pg_temp.como('c8250000-0000-4000-8000-000000000003',
     true, false, false, 'Gerente Marcos', 'selecao', %L::uuid, 'preto completo', false, null, 180,
     'Plano Piloto')$$, gen_random_uuid()));
 select pg_temp.como(('c8250000-0000-4000-8000-00000000000' || n)::uuid,
-  $$select public.candidatar((select id from public.vaga where local = 'CLS 4250 Foto'))$$)
+  format('select public.candidatar(%L)', (select id from public.vaga where local = 'CLS 4250 Foto')))
   from (values (1),(2),(7)) t(n);
 
 -- Fotos. A e C têm foto aprovada; B tem foto em análise; a casa X tem logo aprovada.
@@ -219,11 +219,11 @@ select ok((select not ((e -> 'profissional') ?| array['foto_url','foto_id']) fro
             where e -> 'profissional' ->> 'id' = 'c8250000-0000-4000-8000-000000000012'),
   'candidatos_da_vaga: candidato com foto em análise não traz as chaves');
 update public.usuario set estado = 'suspensa' where id = 'c8250000-0000-4000-8000-000000000007';
-select ok((select not ((e -> 'profissional') ?| array['foto_url','foto_id'])
+select is((select count(*)::int
              from jsonb_array_elements(pg_temp.como('c8250000-0000-4000-8000-000000000003',
                format('select public.candidatos_da_vaga(%L::uuid)', pg_temp.vaga_x()))) e
-            where e -> 'profissional' ->> 'id' = 'c8250000-0000-4000-8000-000000000017'),
-  'candidatos_da_vaga: candidato suspenso com foto aprovada não traz as chaves');
+            where e -> 'profissional' ->> 'id' = 'c8250000-0000-4000-8000-000000000017'), 0,
+  'candidatos_da_vaga: candidato suspenso não aparece, nem com a foto');
 update public.usuario set estado = 'ativa' where id = 'c8250000-0000-4000-8000-000000000007';
 
 -- ── 6. detalhe_chamada ────────────────────────────────────────────────────────
@@ -252,8 +252,8 @@ select has_function('public', 'candidatos_da_vaga', array['uuid'], 'candidatos_d
 select has_function('public', 'detalhe_chamada', array['uuid'], 'detalhe_chamada mantém a assinatura');
 select ok(not has_function_privilege('authenticated', 'privado.foto_de_perfil_projecao(uuid,uuid,uuid)', 'execute'),
   'o app não chama a projeção direto');
-select ok(not has_function_privilege('anon', 'privado.token_de_leitura_storage(text,text,integer)', 'execute'),
-  'o app não emite token de leitura direto');
+select hasnt_function('privado', 'token_de_leitura_storage', array['text', 'text', 'integer'],
+  'a assinatura de leitura do Storage, sem uso, não existe mais');
 select ok(has_function_privilege('authenticated', 'public.perfil_publico(uuid)', 'execute'),
   'perfil_publico segue executável por authenticated');
 
