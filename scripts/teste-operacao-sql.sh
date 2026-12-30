@@ -777,6 +777,16 @@ EOF
   grep -qxF 'antiga|t' <<<"$saida" || falhou "a anotação antiga sem vaga escondida ficou sem vaga ligada" "$saida"
   grep -qxF 'ficou436|t|resposta_sobre_a_vaga|t' <<<"$saida" || falhou "a volta do prazo da resposta tirou o que a anotação gravada precisa" "$saida"
   echo "  ✓ voltas: a da 429 espera a da confirmação de presença, e o que já foi confirmado continua valendo"
+  # A volta da guarda de acesso tira o passo da rotina e a função, e a ida põe os dois de novo.
+  VOLTA_437=supabase/operacao/voltar-guarda-de-acesso-sai-em-5-anos.sql
+  MIGRACAO_437=supabase/migrations/20261225437000_guarda_de_acesso_sai_em_5_anos.sql
+  DA_GUARDA="select concat_ws('|', 'ficou437', to_regprocedure('privado.apagar_guardas_de_acesso_vencidas(integer)') is null,
+       (select prosrc !~ 'guardas_de_acesso_vencidas' from pg_proc where oid = 'privado.executar_retencao_diaria()'::regprocedure));"
+  saida=$({ cat "$VOLTA_437"; echo "$DA_GUARDA"; cat "$MIGRACAO_437"; echo "$DA_GUARDA"; } | ensaia_volta) \
+    || falhou "volta da guarda de acesso e a ida de novo" "$saida"
+  grep -qxF 'ficou437|t|t' <<<"$saida" || falhou "a volta da guarda de acesso deixou o passo ou a função" "$saida"
+  grep -qxF 'ficou437|f|f' <<<"$saida" || falhou "a ida depois da volta não repôs o passo e a função" "$saida"
+  echo "  ✓ volta da guarda de acesso: sai e volta a entrar"
 
   psql_cmd -c "insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
     values ('$SUSP_ID', 'profissional', 'Conta sintética a suspender', 'susp-$RAND_SFX@frila.test', '1990-01-01', '2026-09-22', now())" >/dev/null
