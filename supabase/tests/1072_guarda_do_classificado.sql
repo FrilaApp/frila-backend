@@ -494,11 +494,15 @@ select is(pg_temp.vaga_fica(404), false, 'P10');
 select is(privado.por_que_fica(pg_temp.eq(401)), 'guarda_do_classificado', 'P11');
 select privado.operacao_corrigir_classificacao(retirada => pg_temp.eq(401), regra => 'contato', motivo => 'Correção sintética do teste',
   operador_id => pg_temp.id(6)) \g /dev/null
+select privado.operacao_corrigir_classificacao(retirada => pg_temp.eq(401), regra => 'contato', motivo => 'Correção sintética do teste',
+  operador_id => pg_temp.id(3)) \g /dev/null
 select privado.apagar_texto_escondido_vencido() \g /dev/null
 select is(pg_temp.texto_fica(401), true, 'P12');
 select is(pg_temp.reexibe('operacao_moderar_texto', 401), 'caso_separado', 'P19');
 select privado.operacao_corrigir_classificacao(retirada => pg_temp.eq(405), regra => 'contato', motivo => 'Correção sintética do teste',
   operador_id => pg_temp.id(6)) \g /dev/null
+select privado.operacao_corrigir_classificacao(retirada => pg_temp.eq(405), regra => 'contato', motivo => 'Correção sintética do teste',
+  operador_id => pg_temp.id(3)) \g /dev/null
 select pg_temp.avisa_e_confirma() \g /dev/null
 select pg_temp.agora('2028-04-10 12:00:00');
 select privado.apagar_texto_escondido_vencido() \g /dev/null
@@ -527,9 +531,12 @@ select is(pg_temp.vale(240), true, 'Q5');
 select pg_temp.retirada(241, 13, 'crianca');
 select pg_temp.caso(342, 241, 13);
 update privado.denuncia_detalhe set vista_em = privado.agora(), separada_em = null where ocorrencia_id = pg_temp.id(342);
+-- Quem sai de uma classificação pede duas pessoas.
 create function pg_temp.corrige(regra text) returns void language sql as $$
   select privado.operacao_corrigir_classificacao(retirada => pg_temp.id(241), regra => corrige.regra,
-    motivo => 'Correção sintética do teste', operador_id => pg_temp.id(6)) $$;
+    motivo => 'Correção sintética do teste', operador_id => pg_temp.id(6));
+  select privado.operacao_corrigir_classificacao(retirada => pg_temp.id(241), regra => corrige.regra,
+    motivo => 'Correção sintética do teste', operador_id => pg_temp.id(3)) $$;
 create temp table avisos (vez int, codigo text);
 create function pg_temp.avisa(vez int) returns void language sql as $$
   select privado.vigiar_guarda_do_classificado();
@@ -626,6 +633,8 @@ select is(pg_temp.texto(411), 'Recebe 411|Traje 411|Observação 411', 'U1');
 select is(pg_temp.texto(412), '[removido por exclusão de conta]|-|-', 'U2');
 select privado.operacao_corrigir_classificacao(retirada => pg_temp.retirada_da_vaga(411), regra => 'contato',
   motivo => 'Correção sintética do teste', operador_id => pg_temp.id(6)) \g /dev/null
+select privado.operacao_corrigir_classificacao(retirada => pg_temp.retirada_da_vaga(411), regra => 'contato',
+  motivo => 'Correção sintética do teste', operador_id => pg_temp.id(3)) \g /dev/null
 select pg_temp.avisa_e_confirma() \g /dev/null
 select pg_temp.agora('2029-04-01 12:00:00');
 update privado.vaga_ocultada set aviso_de_apagamento_em = privado.agora() - interval '8 days' where vaga_id = pg_temp.id(411);
