@@ -122,12 +122,17 @@ esperar() {  # esperar <pid aberto aqui> <segundos>
     sleep 0.1
   done
   kill "$1" 2>/dev/null
+  for ((i = 0; i < 20; i++)); do
+    kill -0 "$1" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null
   wait "$1" 2>/dev/null
-  return 1
+  return 124
 }
 # montar <denúncia> <texto durante a montagem>: imprime o número de linhas, se o texto A aparece e se a versão é a do texto de antes.
 montar() {
-  local prof=$2 meio=$3 antes saida escritora leitora pronta= falhou=0
+  local prof=$2 meio=$3 antes saida escritora leitora pronta= falhou=0 sonda=0
   local nome_e="c431-e-$$-$RANDOM" nome_l="c431-l-$$-$RANDOM"
   antes=$(psql -c "select privado.versao_do_texto_do_perfil('$1')") || return 1
   saida=$(mktemp) || return 1
@@ -159,12 +164,17 @@ commit;
 SQL
   escritora=$!
   for _ in $(seq 200); do
-    [ "$(psql -c "select count(*) from pg_locks l join pg_stat_activity a on a.pid = l.pid
-                   where a.application_name = '$nome_e' and l.locktype = 'advisory' and l.objid = 431 and l.granted")" = 1 ] && { pronta=1; break; }
+    "${SESSAO[@]}" -c "select count(*) from pg_locks l join pg_stat_activity a on a.pid = l.pid
+                      where a.application_name = '$nome_e' and l.locktype = 'advisory' and l.objid = 431 and l.granted" >"$saida" &
+    sonda=0
+    esperar "$!" 10 || sonda=$?
+    [ "$sonda" = 124 ] && break
+    [ "$(cat "$saida")" = 1 ] && { pronta=1; break; }
     kill -0 "$escritora" 2>/dev/null || break
     sleep 0.05
   done
   if [ -z "$pronta" ]; then
+    { [ "$sonda" = 124 ] || kill -0 "$escritora" 2>/dev/null; } && echo "  prazo: T1" >&2
     esperar "$escritora" 1
     rm -f "$saida"
     return 1
@@ -175,8 +185,8 @@ select count(*), count(*) filter (where linha like '%Texto A sintético%') from 
 select current_setting('frila.versao_lida', true) = '$antes';
 SQL
   leitora=$!
-  esperar "$leitora" 60 || falhou=1
-  esperar "$escritora" 60 || falhou=1
+  esperar "$leitora" 60 || { [ $? = 124 ] && echo "  prazo: T2" >&2; falhou=1; }
+  esperar "$escritora" 60 || { [ $? = 124 ] && echo "  prazo: T3" >&2; falhou=1; }
   [ "$falhou" = 1 ] || tr '\n' '|' <"$saida"
   rm -f "$saida"
   return "$falhou"
