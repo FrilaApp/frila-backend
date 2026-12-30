@@ -121,6 +121,17 @@ select o.id as ocorrencia_id, upper(left(replace(o.id::text, '-', ''), 8)) as pr
 
 > 🔒 **Sigilo e LGPD (RN15):** Os relatos dos usuários contêm dados pessoais e confidenciais. É expressamente vedado compartilhar prints ou textos de relatos fora do ambiente operacional seguro.
 
+### Texto de perfil denunciado
+
+Vale para qualquer motivo, com a chave da denúncia urgente ligada. Decida em até 24 horas quando for assédio ou discriminação.
+
+1. A denúncia chegou sem dizer o conteúdo e é sobre o que a pessoa escreveu no perfil: `./scripts/moderar.sh <banco> texto-do-perfil <protocolo> <uuid-do-operador>`. Mostra o texto no ar e pede `CONFIRMO`. Nada sai e ninguém é avisado.
+2. Rode `retirar`, como na foto. O comando mostra o texto no ar em pedaços numerados. **Escolha só os pedaços que descumprem a regra**, e a regra pelo que você leu, não pelo motivo da denúncia. Depois marque os campos que não podem ser escritos de novo.
+   Vale também para o texto que saiu do ar na separação e foi liberado: o comando mostra o que saiu, e o que você não escolher volta ao perfil.
+3. **Nenhuma regra couber:** não retire. Por este caminho ainda não se usa `manter`: fale com o Maestro.
+4. **Criança ou adolescente:** `separar` e o roteiro próprio, mesmo que a denúncia tenha outro motivo.
+5. Imagem ou texto íntimo e violência contra a mulher seguem o fluxo e os prazos deles, abaixo.
+
 ### Decidir uma denúncia de imagem íntima, de violência contra a mulher ou de foto de perfil
 
 Uma pessoa da equipe, sem relação com o caso, decide em até 24 horas: `retirar` ou `manter`. Com o esconder ligado, vale também para a foto de perfil denunciada por qualquer motivo.

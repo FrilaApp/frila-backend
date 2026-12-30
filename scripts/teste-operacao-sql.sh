@@ -179,6 +179,8 @@ limpar() {
 
   psql_cmd -c "drop trigger if exists fx_aviso_de_teste on public.usuario; drop function if exists public.fx_aviso_de_teste()" >/dev/null 2>&1 || erro_limpeza=1
   [ -z "$PASTA_DO_BANCO" ] || rm -rf "$PASTA_DO_BANCO"
+  # A chave que um passo ligou volta ao que era, também quando ele não chega ao fim.
+  [ -z "${chave_antes:-}" ] || psql_cmd -c "update privado.denuncia_urgente_chave set ligada = '$chave_antes' where unica" >/dev/null || erro_limpeza=1
   if [ "$POS_MARCA_DE_TESTE" -eq 1 ] && ! psql_cmd -c "delete from privado.ambiente" >/dev/null; then
     echo "✗ Falha ao tirar a marca de teste do banco: delete from privado.ambiente;" >&2
     erro_limpeza=1
@@ -194,6 +196,9 @@ limpar() {
          or usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID')
          or estabelecimento_id = '$ESTAB_ID'
          or id in ('$OC_SUPORTE_1', '$OC_SUPORTE_2', '$OC_DENUNCIA');
+      -- O texto de perfil retirado não sai com o perfil: apaga-se aqui, também quando o roteiro cai no meio.
+      delete from privado.conteudo_escondido where conteudo = 'texto_perfil'
+         and referencia in (select id from public.profissional where usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID'));
       delete from public.chamada where id = '$CHAMADA_ID';
       delete from public.despacho where vaga_id = '$VAGA_ID';
       delete from public.turno where posicao_id in (select id from public.posicao where vaga_id = '$VAGA_ID');
@@ -1443,6 +1448,43 @@ SQL
     delete from privado.denuncia_detalhe where ocorrencia_id = '$oc_dev'; delete from public.ocorrencia where id = '$oc_dev';
     delete from privado.conteudo_escondido where id = '$esc_dev'; update public.profissional set apresentacao = null where id = '$PROF_ID'; commit" >/dev/null
   echo "  ✓ moderar.sh: mostra o prazo, devolve só com CONFIRMO e o conteúdo volta"
+
+  # ── Texto do perfil: anotar e retirar só o pedaço escolhido ──
+  chave_antes=$(psql_cmd -tAc "select ligada from privado.denuncia_urgente_chave where unica")
+  oc_texto=$(uuid_gen)
+  psql_cmd -c "update privado.denuncia_urgente_chave set ligada = true where unica;
+    update public.profissional set apresentacao = 'Apresentacao sintetica do pedaco', onde_trabalhei = 'Casa sintetica do pedaco', cursos = null where usuario_id = '$ALVO_ID';
+    update public.profissional_servico set descricao_pacote = null, inclui = null where profissional_id = (select id from public.profissional where usuario_id = '$ALVO_ID');
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, relato, origem) values ('$oc_texto', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'relato sintetico', 'app')" >/dev/null
+  texto_dito() { psql_cmd -tAc "select coalesce((select conteudo from privado.denuncia_detalhe where ocorrencia_id = '$oc_texto'), '-')"; }
+  saida=$(echo | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local texto-do-perfil "$oc_texto" "$OPERADOR_ID" 2>&1) && falhou "texto-do-perfil sem CONFIRMO: passou" "$saida"
+  [ "$(texto_dito)" = - ] || falhou "texto-do-perfil sem CONFIRMO: gravou" "$saida"
+  grep -qF "1. Apresentação: Apresentacao sintetica do pedaco" <<<"$saida" || falhou "texto-do-perfil: não mostrou o texto" "$saida"
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local texto-do-perfil "$oc_texto" "$OPERADOR_ID" 2>&1) || falhou "moderar.sh texto-do-perfil" "$saida"
+  [ "$(texto_dito)" = texto_perfil ] || falhou "moderar.sh texto-do-perfil: não anotou" "$saida"
+  saida=$(printf '9\n' | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local retirar "$oc_texto" "$OPERADOR_ID" "As regras permitem outro texto" 2>&1) \
+    && falhou "retirar com número fora da lista: passou" "$saida"
+  grep -qF "escolha números da lista" <<<"$saida" || falhou "retirar com número fora da lista: resposta" "$saida"
+  saida=$(printf '1,1\n' | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local retirar "$oc_texto" "$OPERADOR_ID" "As regras permitem outro texto" 2>&1) \
+    && falhou "retirar com número repetido: passou" "$saida"
+  grep -qF "sem repetir" <<<"$saida" || falhou "retirar com número repetido: resposta" "$saida"
+  # Sem deno neste passo, a lista de regras também vem do substituto: uma regra basta.
+  mkdir "$PASTA_DO_BANCO/regras_de_teste"
+  cat > "$PASTA_DO_BANCO/regras_de_teste/deno" <<'STUB'
+#!/bin/sh
+case "$*" in *' regras') echo 'ofensa Frase sintetica da regra'; exit 0 ;; esac
+exec python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin), ensure_ascii=False))'
+STUB
+  chmod +x "$PASTA_DO_BANCO/regras_de_teste/deno"
+  saida=$(printf '1\n1\n\n\nCONFIRMO\n' | PATH="$PASTA_DO_BANCO/regras_de_teste:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local retirar "$oc_texto" "$OPERADOR_ID" "As regras nao permitem este texto" 2>&1) \
+    || falhou "moderar.sh retirar por pedaço" "$saida"
+  grep -qF '"apresentacao": true' <<<"$saida" || falhou "moderar.sh retirar por pedaço: e-mail" "$saida"
+  [ "$(psql_cmd -tAc "select concat_ws('|', apresentacao is null, onde_trabalhei) from public.profissional where usuario_id = '$ALVO_ID'")" = 't|Casa sintetica do pedaco' ] \
+    || falhou "moderar.sh retirar por pedaço: saiu outra coisa" "$saida"
+  psql_cmd -c "delete from pgmq.q_email where message->>'ocorrencia_id' = '$oc_texto'
+      or message->>'escondido_id' = (select escondido_id::text from privado.denuncia_detalhe where ocorrencia_id = '$oc_texto');
+    update privado.denuncia_urgente_chave set ligada = '$chave_antes' where unica" >/dev/null
+  echo "  ✓ moderar.sh texto-do-perfil e retirar: só o pedaço escolhido sai"
 
   # ── A mesma resposta nos outros comandos que devolvem ──
   oc_nome=$(uuid_gen) esc_nome=$(uuid_gen) oc_rea=$(uuid_gen) esc_rea=$(uuid_gen)
