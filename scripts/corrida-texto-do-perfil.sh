@@ -116,24 +116,36 @@ SQL
 }
 # montar <denúncia> <texto durante a montagem>: imprime o número de linhas, se o texto A aparece e se a versão é a do texto de antes.
 montar() {
-  local prof=$2 meio=$3 antes saida
-  antes=$(psql -c "select privado.versao_do_texto_do_perfil('$1')")
+  local prof=$2 meio=$3 antes saida outra leu
+  antes=$(psql -c "select privado.versao_do_texto_do_perfil('$1')") || return 1
   ( psql >/dev/null <<SQL
 begin;
 select pg_advisory_xact_lock(431);
-select pg_sleep(3);
+do \$\$
+begin
+  for i in 1..600 loop
+    if exists (select 1 from pg_locks l where not l.granted and pg_backend_pid() = any (pg_blocking_pids(l.pid))) then return; end if;
+    perform pg_sleep(0.05);
+  end loop;
+  raise exception 'E1';
+end \$\$;
 update public.profissional set apresentacao = $meio where id = '$(u "$prof")';
 commit;
 SQL
   ) &
-  local outra=$!
-  sleep 1
+  outra=$!
+  for _ in $(seq 200); do
+    [ "$(psql -c "select count(*) from pg_locks where locktype = 'advisory' and objid = 431 and granted")" = 1 ] && break
+    sleep 0.05
+  done
   saida=$(psql -F'|' <<SQL
 select count(*), count(*) filter (where linha like '%Texto A sintético%') from privado.operacao_ver_texto_do_perfil('$1', '$(u 1)');
 select current_setting('frila.versao_lida', true) = '$antes';
 SQL
   )
-  wait "$outra"
+  leu=$?
+  wait "$outra" || return 1
+  [ "$leu" = 0 ] || return 1
   tr '\n' '|' <<<"$saida"
 }
 oa=$(denunciar 25 113) || exit 1

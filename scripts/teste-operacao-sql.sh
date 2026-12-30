@@ -172,6 +172,8 @@ CHAMADA_ID=""
 OC_SUPORTE_1=""
 OC_SUPORTE_2=""
 OC_DENUNCIA=""
+com_falta=""
+chave_antes=""
 
 limpar() {
   local code=$?
