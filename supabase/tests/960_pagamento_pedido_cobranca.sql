@@ -4,7 +4,7 @@
 -- varredura periódica (1 agenda por transação) e barreira anti-demo.
 
 begin;
-select plan(49);
+select plan(50);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -93,6 +93,13 @@ select throws_ok(
   'PGRST',
   null,
   'repetição com parâmetros divergentes é recusada'
+);
+
+select throws_ok(
+  $$ select privado.registrar_pedido_cobranca(pg_temp.chave(41), 'cus_casa_1', 'wal_divergente', date '2026-12-25') $$,
+  'PGRST',
+  null,
+  'carteira destino divergente da conta_recebedora_id congelada é recusada'
 );
 
 -- ── 3. Reivindicação (pendente -> enviando) e ciclo incerto +15/+45/+120 s -> revisao_manual ──
