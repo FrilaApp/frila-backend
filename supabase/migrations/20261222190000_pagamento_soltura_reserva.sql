@@ -45,10 +45,85 @@ alter table privado.pagamento_cobranca
   add column reserva_ate timestamptz,
   add column reserva_limite_em timestamptz;
 
+-- Exceção estritamente restrita à migração para popular prazos em linhas antigas
+-- (somente enquanto reserva_ate/reserva_limite_em forem ambos nulos); o gatilho
+-- estrito sem exceção é restaurado logo após o backfill.
+create or replace function privado.validar_mudanca_cobranca()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then raise exception 'cobrança permanente' using errcode = '23514'; end if;
+  if current_setting('frila.backfill_prazos_reserva', true) = 'on'
+     and old.reserva_ate is null
+     and old.reserva_limite_em is null
+     and new.reserva_ate is not null
+     and new.reserva_limite_em is not null
+     and (to_jsonb(new) - array['reserva_ate', 'reserva_limite_em'])
+         is not distinct from (to_jsonb(old) - array['reserva_ate', 'reserva_limite_em']) then
+    return new;
+  end if;
+  raise exception 'mudança de cobrança inválida' using errcode = '23514';
+end $$;
+
+select set_config('frila.backfill_prazos_reserva', 'on', true);
+
 update privado.pagamento_cobranca
    set reserva_ate = pix_expira_em + interval '5 minutes',
        reserva_limite_em = pix_expira_em + interval '10 minutes'
  where reserva_ate is null or reserva_limite_em is null;
+
+select set_config('frila.backfill_prazos_reserva', '', true);
+
+create or replace function privado.validar_mudanca_cobranca()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then raise exception 'cobrança permanente' using errcode = '23514'; end if;
+  if (to_jsonb(new) - array[
+       'cobranca_estado',
+       'conta_emissora_id',
+       'provedor_cobranca_id',
+       'numero_fatura_provedor',
+       'recebimento_gravado',
+       'recebimento_valor_centavos',
+       'recebimento_provedor_precisao',
+       'recebimento_provedor_em',
+       'recebimento_provedor_data',
+       'recebimento_conhecido_em'
+     ])
+     is distinct from (to_jsonb(old) - array[
+       'cobranca_estado',
+       'conta_emissora_id',
+       'provedor_cobranca_id',
+       'numero_fatura_provedor',
+       'recebimento_gravado',
+       'recebimento_valor_centavos',
+       'recebimento_provedor_precisao',
+       'recebimento_provedor_em',
+       'recebimento_provedor_data',
+       'recebimento_conhecido_em'
+     ])
+     or (old.conta_emissora_id is not null and old.conta_emissora_id is distinct from new.conta_emissora_id)
+     or (old.provedor_cobranca_id is not null and old.provedor_cobranca_id is distinct from new.provedor_cobranca_id)
+     or (old.numero_fatura_provedor is not null and old.numero_fatura_provedor is distinct from new.numero_fatura_provedor)
+     or (old.recebimento_gravado and (
+       new.recebimento_gravado is distinct from old.recebimento_gravado
+       or new.recebimento_valor_centavos is distinct from old.recebimento_valor_centavos
+       or new.recebimento_provedor_precisao is distinct from old.recebimento_provedor_precisao
+       or new.recebimento_provedor_em is distinct from old.recebimento_provedor_em
+       or new.recebimento_provedor_data is distinct from old.recebimento_provedor_data
+       or new.recebimento_conhecido_em is distinct from old.recebimento_conhecido_em
+     ))
+     or not (new.cobranca_estado = old.cobranca_estado
+       or (old.cobranca_estado = 'aguardando_pix' and new.cobranca_estado in
+           ('recebida','expirada','falha_fechada_conciliacao','revisao_manual'))
+       or (old.cobranca_estado in ('expirada','falha_fechada_conciliacao') and new.cobranca_estado = 'revisao_manual')
+       or (old.cobranca_estado = 'falha_fechada_conciliacao' and new.cobranca_estado = 'recebida')) then
+    raise exception 'mudança de cobrança inválida' using errcode = '23514';
+  end if;
+  if old.cobranca_estado = 'expirada' and new.cobranca_estado = 'revisao_manual' then
+    new.revisao_tardia := true;
+  end if;
+  return new;
+end $$;
 
 alter table privado.pagamento_cobranca
   alter column reserva_ate set not null,
@@ -1038,8 +1113,8 @@ begin
     return 'consulta_falhou';
   end if;
 
-  -- Ordem canônica de travas:
-  -- agenda -> usuario (order by id) -> pagamento_cobranca -> pagamento_pedido_cobranca ->
+  -- Ordem canônica de travas (alinhada ao #754/#755):
+  -- usuario (order by id) -> agenda -> pagamento_cobranca -> pagamento_pedido_cobranca ->
   -- aviso_processamento -> pagamento_reconciliacao -> pagamento_reconciliacao_estado.
   select c.favorecido_profissional_id, q.contratante_id, pr.usuario_id
     into strict v_prof_id, v_contratante_id, v_prof_uid
@@ -1048,18 +1123,21 @@ begin
     join public.profissional pr on pr.id = c.favorecido_profissional_id
    where c.id = v_cob_id;
 
-  perform privado.travar_agenda_pagamento(v_prof_id);
-
   perform 1
     from public.usuario u
    where u.id in (v_contratante_id, v_prof_uid)
    order by u.id
      for share;
 
+  perform privado.travar_agenda_pagamento(v_prof_id);
+
   select * into strict v_c
     from privado.pagamento_cobranca
    where id = v_cob_id
      for update;
+
+  -- Relógio reavaliado somente depois de adquirir as travas.
+  v_agora := privado.agora();
 
   select * into strict v_q
     from privado.pagamento_cotacao
@@ -1113,12 +1191,21 @@ begin
           and v_rec.consulta_marca = p_consulta_marca
           and v_rec.consulta_iniciada_em is not null
         );
+        v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
         v_pode_soltar_nao_paga := (
           v_marca_valida
           and v_rec.consulta_iniciada_em >= v_c.reserva_ate
           and not v_c.recebimento_gravado
           and (
-            p_status_provedor in ('PENDING', 'OVERDUE')
+            (
+              p_status_provedor in ('PENDING', 'OVERDUE')
+              and nullif(btrim(p_conta_emissora_id), '') is not null
+              and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
+              and nullif(btrim(p_recurso_id), '') is not null
+              and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id)
+              and nullif(btrim(p_referencia_externa), '') is not null
+              and p_referencia_externa = v_ref_esperada
+            )
             or (
               p_status_provedor = 'NAO_ENCONTRADA'
               and v_c.provedor_cobranca_id is null
@@ -1435,11 +1522,13 @@ begin
 
   else
     -- p_status_provedor = 'RECEIVED'
-    v_carteira_esperada := coalesce(v_ped.carteira_destino_id, v_c.conta_recebedora_id);
+    v_carteira_esperada := v_c.conta_recebedora_id;
     v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
 
     v_identidade_ok :=
-      p_referencia_externa = v_ref_esperada
+      nullif(btrim(p_conta_emissora_id), '') is not null
+      and nullif(btrim(p_recurso_id), '') is not null
+      and p_referencia_externa = v_ref_esperada
       and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
       and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id);
 
@@ -1449,6 +1538,7 @@ begin
        or (p_recurso_id is null or btrim(p_recurso_id) = '')
        or (v_c.provedor_cobranca_id is not null and p_recurso_id is distinct from v_c.provedor_cobranca_id)
        or (p_referencia_externa is distinct from v_ref_esperada)
+       or (v_ped.id is not null and v_ped.carteira_destino_id is distinct from v_carteira_esperada)
        or (p_split_carteira_id is distinct from v_carteira_esperada)
        or (p_split_valor_centavos is distinct from v_q.repasse_centavos) then
       v_divergente := true;

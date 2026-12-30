@@ -794,16 +794,20 @@ begin
 end $$;
 select pass('constraint pagamento_config_prazos_reserva_validos impede tolerância negativa');
 
--- 11b) pagamento_cobranca_prazos_reserva_validos (cobertura estrutural da constraint de tabela,
---      pois preparar_pagamento e validar_mudanca_cobranca já impedem valores inválidos no gatilho)
+-- 11b) pagamento_cobranca_prazos_reserva_validos: verifica o predicado real da constraint
+--      (não apenas a existência em pg_constraint)
 select ok(
   exists (
     select 1
       from pg_constraint
      where conname = 'pagamento_cobranca_prazos_reserva_validos'
        and conrelid = 'privado.pagamento_cobranca'::regclass
+       and pg_get_constraintdef(oid) like '%isfinite(reserva_ate)%'
+       and pg_get_constraintdef(oid) like '%isfinite(reserva_limite_em)%'
+       and pg_get_constraintdef(oid) like '%pix_expira_em <= reserva_ate%'
+       and pg_get_constraintdef(oid) like '%reserva_limite_em%'
   ),
-  'constraint pagamento_cobranca_prazos_reserva_validos presente em privado.pagamento_cobranca'
+  'constraint pagamento_cobranca_prazos_reserva_validos impõe finitude, ordem e prazo mínimo'
 );
 
 -- 11c) pagamento_reconciliacao_marca_coerente
