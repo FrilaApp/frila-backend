@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.162
+  version: 0.2.163
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -129,6 +129,12 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.163, de 30/12/2026.** Um campo novo nas respostas, opcional e nulo. Nenhuma função e nenhum código de
+    erro novo, e o app que não conhece o campo não precisa mudar.
+    - **`checkin_confirmado_por`** em `Turno` e `PosicaoNoPainel`: quem confirmou a presença. `estabelecimento`: a casa,
+      à mão ou pelo código. `equipe_frila`: uma pessoa da Equipe Frila, com a casa sem ninguém na equipe. A tela diz
+      "confirmada pela equipe do Frila" e nunca atribui essa confirmação à casa. Nulo quando não houve confirmação.
 
     **Versão 0.2.162, de 30/12/2026.** Nenhuma função, nenhum campo e nenhum código de erro novo, e nenhuma resposta
     muda de formato.
@@ -12731,6 +12737,15 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Instante'
             - type: 'null'
+        checkin_confirmado_por:
+          description: |
+            Quem confirmou a presença (0.2.163): `estabelecimento`, ou `equipe_frila` quando foi uma pessoa da Equipe
+            Frila, com a casa sem ninguém na equipe. A tela nunca atribui à casa a confirmação da equipe. Nulo sem
+            confirmação.
+          oneOf:
+            - type: string
+              enum: [estabelecimento, equipe_frila]
+            - type: 'null'
         checkout_em:
           oneOf:
             - $ref: '#/components/schemas/Instante'
@@ -12969,6 +12984,13 @@ components:
             hora em que o código foi validado. Opcional.
           oneOf:
             - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        checkin_confirmado_por:
+          description: |
+            O mesmo `Turno.checkin_confirmado_por` (0.2.163).
+          oneOf:
+            - type: string
+              enum: [estabelecimento, equipe_frila]
             - type: 'null'
         cancelamento:
           description: |

@@ -714,7 +714,7 @@ EOF
   fi
 
   # ── Teste 6c: recusa não sai como sucesso, e o dia a dia passa pelo moderar.sh ──
-  for sql in anular-falta conta-do-documento encerrar-denuncia fechar-chamado-sem-email moderar-conteudo reativar-conta \
+  for sql in anular-falta confirmar-presenca conta-do-documento encerrar-denuncia fechar-chamado-sem-email moderar-conteudo reativar-conta \
              retirar-documento-da-conta suspender-conta desfazer-troca-de-documento marcar-suspensao-na-casa; do
     # Sem ON_ERROR_STOP na linha, de propósito: é o próprio arquivo que tem de sair com erro.
     if saida=$(docker exec -i "$DB" psql -U postgres -d postgres -X -q < "supabase/operacao/$sql.sql" 2>&1); then
@@ -723,6 +723,39 @@ EOF
     grep -qE 'ERROR: +(variável|Falta|informe) ' <<<"$saida" || falhou "$sql.sql sem variável: a recusa não disse o que falta" "$saida"
   done
   echo "  ✓ os .sql de operação: variável faltando sai com erro"
+
+  # ── Voltas da confirmação de presença: cada ensaio numa transação desfeita no fim ──
+  VOLTA_435=supabase/operacao/voltar-confirmar-presenca.sql
+  VOLTA_429=supabase/operacao/voltar-vaga-guardada-sem-casa.sql
+  ensaia_volta() { { echo 'begin;'; cat; echo 'rollback;'; } | psql_cmd -tA 2>&1; }
+  if saida=$(ensaia_volta < "$VOLTA_429"); then
+    falhou "volta da 429 antes da volta da confirmação de presença: rodou" "$saida"
+  fi
+  grep -qF 'rode antes supabase/operacao/voltar-confirmar-presenca.sql' <<<"$saida" \
+    || falhou "volta da 429 antes da volta da confirmação de presença: recusou por outro motivo" "$saida"
+  O_QUE_FICOU="select concat_ws('|', 'ficou', to_regclass('privado.presenca_confirmada_pela_equipe') is not null,
+       to_regprocedure('privado.operacao_confirmar_presenca(uuid,text,uuid)') is null,
+       (select string_agg(privado.ato_da_equipe(o.motivo, o.resultado), ',') from public.ocorrencia o where o.motivo = 'Confirmação de presença pela Equipe Frila: ensaio'),
+       (select prosrc ~ 'quem_confirmou_o_checkin' from pg_proc where oid = 'privado.turno_em_json(uuid,uuid)'::regprocedure),
+       (select prosrc ~ 'for no key update' from pg_proc where oid = 'privado.recalcular_comparecimento(uuid)'::regprocedure));"
+  MIGRACAO_435=supabase/migrations/20261225435000_confirmar_presenca.sql
+  saida=$({
+    echo "with o as (insert into public.ocorrencia (tipo, usuario_id, autor_id, motivo, criada_em, resolvido_em, resultado)
+      values ('suporte', '$ALVO_ID', '$OPERADOR_ID', 'Confirmação de presença pela Equipe Frila: ensaio', now(), now(), 'Presença confirmada pela Equipe Frila.') returning id)
+      insert into privado.presenca_confirmada_pela_equipe select id, gen_random_uuid(), now(), '$OPERADOR_ID', now(), 'ensaio' from o;"
+    cat "$VOLTA_435"; echo "$O_QUE_FICOU"; cat "$MIGRACAO_435"; echo "$O_QUE_FICOU"
+    cat "$VOLTA_435"; cat "$VOLTA_429"; echo "$O_QUE_FICOU"
+  } | ensaia_volta) || falhou "volta, ida reaplicada e volta da confirmação de presença, com confirmação gravada" "$saida"
+  [ "$(grep -cxF 'ficou|t|t|presenca_confirmada|t|t' <<<"$saida")" = 2 ] || falhou "uma das voltas tirou o que a confirmação gravada precisa" "$saida"
+  grep -qxF 'ficou|t|f|presenca_confirmada|t|t' <<<"$saida" || falhou "a ida reaplicada depois da volta não trouxe o comando" "$saida"
+  # Sem nenhuma gravada, desfaz tudo, e a volta da 429 roda em seguida.
+  saida=$({
+    echo "set local privado.retencao = 'on';
+      delete from public.ocorrencia o where o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'presenca_confirmada';"
+    cat "$VOLTA_435"; echo "$O_QUE_FICOU"; cat "$VOLTA_429"
+  } | ensaia_volta) || falhou "volta da confirmação de presença e, depois, a da 429" "$saida"
+  grep -qxF 'ficou|f|t|f|f' <<<"$saida" || falhou "a volta sem confirmação gravada deixou sobra" "$saida"
+  echo "  ✓ voltas: a da 429 espera a da confirmação de presença, e o que já foi confirmado continua valendo"
 
   psql_cmd -c "insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
     values ('$SUSP_ID', 'profissional', 'Conta sintética a suspender', 'susp-$RAND_SFX@frila.test', '1990-01-01', '2026-09-22', now())" >/dev/null

@@ -841,6 +841,51 @@ Antes de conferir, veja se houve suspensão de quem era da equipe (a coluna `alg
 
 A pessoa suspensa que procurar o suporte precisa saber da suspensão e de como contestar (Termos). Nunca diga quem denunciou.
 
+### 5.7.1. Confirmar a presença em casa sem ninguém na equipe
+
+Quem trabalhou num turno registrou a chegada, o turno fechou como **não verificado** e a casa ficou sem ninguém na equipe: a pessoa pede a revisão, e uma pessoa da Equipe Frila decide.
+
+Antes, confira: o pedido é de quem trabalhou no turno; a casa está mesmo sem ninguém, e **desde quando**; há chegada registrada; há ou não denúncia sobre o turno; e você não tem relação com a vaga (casa, publicação, turno, candidatura, chamada ou denúncia). Junte o que mostra que a pessoa trabalhou.
+
+A posição sai do turno do pedido, junto com o que se sabe da chegada:
+```sql
+select p.id as posicao_id, p.estado, p.falta, t.verificacao, t.checkin_tipo, t.checkin_distancia_m, t.checkin_recebido_em,
+       t.checkin_em, t.checkout_em
+  from public.turno t join public.posicao p on p.id = t.posicao_id where t.id = '<turno_id>';
+```
+Desde quando a casa está sem ninguém (a última saída registrada; sem linha, confira por outro caminho):
+```sql
+select max(s.saiu_em) as sem_ninguem_desde
+  from public.turno t join public.posicao p on p.id = t.posicao_id join public.vaga v on v.id = p.vaga_id
+  join privado.casa_saida s on s.estabelecimento_id = v.estabelecimento_id
+ where t.id = '<turno_id>';
+```
+Denúncia sobre o turno (aberta ou já decidida):
+```sql
+select o.id, o.motivo, o.criada_em, o.resolvido_em
+  from public.ocorrencia o left join public.turno t on t.id = '<turno_id>'
+ where o.tipo = 'denuncia' and (o.turno_id = t.id or o.posicao_id = t.posicao_id);
+```
+
+Confirmada a presença, rode:
+```bash
+psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v posicao_id="<uuid>" -v motivo="<o que se conferiu>" -v operador_id="<operador>" -f supabase/operacao/confirmar-presenca.sql
+```
+O turno passa a verificado, a taxa de comparecimento e os turnos realizados são refeitos, e o turno passa a informar aos apps que a confirmação foi **da equipe do Frila**, nunca da casa. A confirmação corrige a presença, não o endereço: sem presença verificada ele pode já ter sido apagado, e isso não volta. Não prometa o endereço. Repetir não muda nada.
+
+Fica o registro de quem confirmou, quando e por quê, por 5 anos depois do fim do turno. A pessoa vê a confirmação e a data; o motivo é entregue se ela pedir ao suporte. Por isso, não escreva nele o nome de ninguém, nem o de quem trabalhou, e não ponha endereço, contato nem documento.
+```sql
+select confirmada_em, confirmada_por, motivo from privado.presenca_confirmada_pela_equipe where turno_id = '<turno_id>';
+```
+
+| Recusa | O que quer dizer |
+|---|---|
+| `casa_com_equipe` | Há alguém na casa: a confirmação é dela, no prazo dela |
+| `checkin_pendente` | Não há chegada registrada. Se ficou falta e ela não se sustenta, é o `anular-falta.sql` |
+| `turno_nao_fechado` | O turno ainda não fechou como não verificado, ou a posição não foi cumprida |
+| `checkin_ja_confirmado` | A presença já estava confirmada por outro caminho |
+| `sem_permissao` | Você não é da equipe ou tem relação com a vaga: outra pessoa decide |
+
 ### O alerta que toca no celular
 
 Enquanto houver denúncia urgente sem decisão, ou caso separado, sem ninguém cuidando, o Slack recebe uma mensagem a cada 10
