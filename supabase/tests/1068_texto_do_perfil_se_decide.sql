@@ -82,6 +82,7 @@ language plpgsql as $$
 declare r jsonb;
 begin
   perform set_config('frila.pedacos_do_perfil', coalesce(pedacos, ''), true);
+  perform set_config('frila.versao_do_texto', coalesce(privado.versao_do_texto_do_perfil(pg_temp.oc(k)), ''), true);
   r := privado.operacao_decidir_denuncia(ocorrencia_id => pg_temp.oc(k), decisao => decisao, motivo => 'As regras não permitem este conteúdo',
          operador_id => pg_temp.id(3), regra => case when decisao = 'retirar' then regra end, campos => campos);
   if r ->> 'confirmada' = 'false' then
@@ -148,8 +149,8 @@ select is((select count(*)::int from privado.impressao_do_perfil i where i.ocorr
           'C2');
 select is(pg_temp.perfil(12), (select texto from antes where n = 12), 'C3');
 select is(pg_temp.lista('a'),
-          (select format(E'1. Apresentação: Apresentação sintética 12\n2. Onde já trabalhei: Casa sintética 12\n3. Curso: Curso dois sintético\n4. Curso: Curso um sintético\n'
-                         '5. Serviço %s: descrição: Pacote sintético 1 | o que inclui: Inclui sintético 1\n6. Serviço %s: descrição: Pacote sintético 2 | o que inclui: Inclui sintético 2',
+          (select format(E'1. Apresentação: Apresentação sintética 12 | não dá para saber se mudou\n2. Onde já trabalhei: Casa sintética 12 | não dá para saber se mudou\n3. Curso: Curso dois sintético | não dá para saber se mudou\n4. Curso: Curso um sintético | não dá para saber se mudou\n'
+                         '5. Serviço %s: descrição: Pacote sintético 1 | o que inclui: Inclui sintético 1 | não dá para saber se mudou\n6. Serviço %s: descrição: Pacote sintético 2 | o que inclui: Inclui sintético 2 | não dá para saber se mudou',
                          (select nome from funcoes where n = 1), (select nome from funcoes where n = 2))),
           'C4');
 select is(pg_temp.lista('chave'), null, 'C5');
@@ -160,7 +161,6 @@ select is(pg_temp.recusa(pg_temp.sql_decide('jovem', 'retirar', pg_temp.escolhe(
           'C6');
 
 -- ── D ──
-select is(pg_temp.recusa(pg_temp.sql_decide('a', 'manter')), 'campo_invalido decisao', 'D1');
 select is(pg_temp.recusa(pg_temp.sql_decide('a', 'retirar')), 'campo_obrigatorio pedacos', 'D2');
 create temp table velha as select pg_temp.escolhe('a', 'Apresentação sintética') as chave;
 update public.profissional set apresentacao = 'Apresentação sintética trocada' where id = pg_temp.id(112);
@@ -236,7 +236,11 @@ select pg_temp.denuncia('prazo', 44, 20, 'conteudo_intimo', 'texto_perfil');
 select pg_temp.denuncia('junto', 45, 20, 'assedio', 'texto_perfil');
 select is(pg_temp.lista('junto'), null, 'I8');
 update privado.denuncia_detalhe set escondido_id = pg_temp.esc('prazo') where ocorrencia_id = pg_temp.oc('junto');
-select is(pg_temp.lista('junto'), null, 'I9');
+select is((select string_agg(v.chave, '') || E'\n' || string_agg(v.linha, E'\n' order by v.n) from privado.operacao_ver_texto_do_perfil(pg_temp.oc('junto'), pg_temp.id(3)) v),
+          E'\n1. Apresentação: Apresentação sintética 20 | não dá para saber se mudou\n2. Onde já trabalhei: Casa sintética 20 | não dá para saber se mudou\n3. Curso: Curso dois sintético | não dá para saber se mudou\n4. Curso: Curso um sintético | não dá para saber se mudou\n5. Serviço auxiliar de bar: descrição: Pacote sintético 1 | o que inclui: Inclui sintético 1 | não dá para saber se mudou\n6. Serviço auxiliar de cozinha: descrição: Pacote sintético 2 | o que inclui: Inclui sintético 2 | não dá para saber se mudou\nNesta denúncia não se escolhe pedaço.', 'I9');
+insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values (pg_temp.oc('prazo'), pg_temp.id(3), 'conheco');
+select is(pg_temp.recusa(format('select count(*)::text from privado.operacao_ver_texto_do_perfil(%L, %L)', pg_temp.oc('junto'), pg_temp.id(3))), 'sem_permissao operador_id', 'I12');
+delete from privado.equipe_passagem where ocorrencia_id = pg_temp.oc('prazo') and usuario_id = pg_temp.id(3);
 
 select pg_temp.denuncia('tudo', 46, 21, 'assedio', 'texto_perfil');
 select pg_temp.decide('tudo', 'retirar', pg_temp.escolhe('tudo', ': '));
