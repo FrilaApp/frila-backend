@@ -161,7 +161,7 @@ values (pg_temp.id(401), pg_temp.id(41), (select id from public.funcao where nom
 select privado.operacao_moderar_texto(pg_temp.id(401), 'ocultar', 'Motivo sintético do teste', pg_temp.id(3)) \g /dev/null
 insert into public.ocorrencia (id, tipo, autor_id, estabelecimento_id, motivo, relato, origem)
 values (pg_temp.id(322), 'denuncia', pg_temp.id(21), pg_temp.id(41), 'outro', 'Relato sintético', 'app');
-insert into privado.denuncia_detalhe (ocorrencia_id, vaga_id, separada_em, email_decisao_em) values (pg_temp.id(322), pg_temp.id(401), privado.agora(), privado.agora());
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, vaga_id, separada_em, email_decisao_em) values (pg_temp.id(322), 'texto_vaga', pg_temp.id(401), privado.agora(), privado.agora());
 select is(pg_temp.marca(322, 'sem_indicio', 'dados'), 'ok', 'H6');
 select is((select r.regra from privado.regra_da_decisao r join privado.texto_da_vaga_ocultado x on x.ocorrencia_id = r.ocorrencia_id
             where x.vaga_id = pg_temp.id(401)), 'crianca', 'H7');

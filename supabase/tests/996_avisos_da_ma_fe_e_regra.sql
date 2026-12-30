@@ -159,14 +159,16 @@ select ok(pg_temp.separar('antiga', true) like '%"separada": true%', 'A6 separa'
 select is(pg_temp.regra(pg_temp.oc('antiga'), 'crianca'), 'falta_liberar_o_caso regra', 'A7 separado: recusa');
 select is(pg_temp.arquivo(31), '[]', 'A8 e, enquanto está separado, o arquivo não traz a retirada');
 -- Desde 20261225372500, o "liberar" só solta caso separado que alguém marcou.
-create function pg_temp.olhar(oc uuid) returns void language sql as $$
-  insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
-  select c.id, 'nao_menor', pg_temp.id(8), privado.agora(), 'Olhada por uma pessoa, caso sintético'
+create function pg_temp.olhar(oc uuid, r text) returns void language sql as $$
+  insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, aviso_decisao, aviso_decidido_em, aviso_decidido_por)
+  select c.id, case when r = 'crianca' then 'sem_indicio' else 'nao_menor' end, pg_temp.id(8), privado.agora(), 'Olhada por uma pessoa, caso sintético',
+         case when r = 'crianca' then 'nao_comunicar' end, case when r = 'crianca' then privado.agora() end, case when r = 'crianca' then pg_temp.id(8) end
     from privado.casos_do_conteudo(oc) c (id) join privado.denuncia_detalhe d on d.ocorrencia_id = c.id
    where d.separada_em is not null
-  on conflict on constraint guarda_menor_pkey do update set marcado_em = excluded.marcado_em $$;
+  on conflict on constraint guarda_menor_pkey do update set marca = excluded.marca, marcado_em = excluded.marcado_em,
+    aviso_decisao = excluded.aviso_decisao, aviso_decidido_em = excluded.aviso_decidido_em, aviso_decidido_por = excluded.aviso_decidido_por $$;
 create function pg_temp.liberar(k text, r text) returns text language sql as
-  $$ select pg_temp.olhar(pg_temp.oc(k));
+  $$ select pg_temp.olhar(pg_temp.oc(k), r);
      select pg_temp.tenta(format('select privado.operacao_liberar_com_regra(%L, %L, %L, %L)', pg_temp.oc(k), 'Olhada por uma pessoa, caso sintético', pg_temp.id(8), r)) $$;
 select is(pg_temp.separar('antiga', false), 'falta_a_regra regra', 'A9 a foto já saiu: liberar sem dizer a regra é recusado');
 select is(array[privado.denuncia_separada(pg_temp.oc('antiga'))::text, pg_temp.arquivo(31)], array['true', '[]'], 'A9b o caso segue separado, e nada vai ao arquivo');

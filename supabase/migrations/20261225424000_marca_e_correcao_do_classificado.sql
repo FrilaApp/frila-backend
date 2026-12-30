@@ -110,6 +110,18 @@ begin
       if privado.conteudo_ja_fora(v_id) then
         perform privado.classificar_sem_refazer(v_id, v_op);
       end if;
+      -- O aviso novo sobre o que já tem decisão se encerra com ela, sem refazê-la.
+      if v_e.decisao = 'retirar' and v_e.devolvido_em is null
+         and exists (select 1 from public.ocorrencia o where o.id = v_id and o.resolvido_em is null) then
+        perform set_config('privado.guarda_menor', 'on', true);
+        perform privado.aplicar_decisao(v_id, 'retirar',
+          case v_aviso when 'foto' then 'aparece na foto uma criança ou um adolescente'
+                       when 'dados' then 'o texto traz dados de uma criança ou de um adolescente'
+                       else 'o texto fala de uma pessoa com menos de 18 anos trabalhando' end, v_op,
+          array(select o.id from privado.denuncia_detalhe d join public.ocorrencia o on o.id = d.ocorrencia_id
+                 where d.escondido_id = v_e.id and o.resolvido_em is null and o.id <> v_id), false, 'crianca');
+        perform set_config('privado.guarda_menor', '', true);
+      end if;
     else
     if v_e.id is null or v_e.devolvido_em is not null or v_e.conteudo not in$b$),
     ('privado.operacao_marcar_menor(uuid,text,text,uuid,text)',
