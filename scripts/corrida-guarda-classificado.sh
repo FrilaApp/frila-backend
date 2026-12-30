@@ -5,7 +5,8 @@
 # duas ordens; 6. a limpeza e uma classificação gravada sem passar pela conferência da denúncia; 7 e 8. a limpeza e o comando
 # `regra`, nas duas ordens; 9 a 11. a decisão de dois avisos do mesmo conteúdo ao mesmo tempo, as duas sem comunicar e
 # uma comunicando, nas duas ordens; 12 e 13. o registro da comunicação e a confirmação da baixa, nas duas ordens
-# (20261225424000). Grava dado sintético no banco LOCAL e apaga no fim.
+# (20261225424000); 14. cada comando que grava marca, retirada ou classificação trava o conteúdo antes. Grava dado sintético no
+# banco LOCAL e apaga no fim.
 # Rode num banco recriado: a volta não pode encontrar conteúdo de outro teste.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -447,5 +448,40 @@ baixa_proposta || exit 1
 em_disputa confirmar comunicar
 wait "$dois"; exigir "$?" 0 "a comunicação já feita é registrada, sem impasse"
 exigir "$(no_fim)" "indicio true true 0" "indício, comunicado, separado e sem proposta"
+
+echo "14. com o conteúdo preso por outra sessão, cada comando espera por ele:"
+dois_avisos || exit 1
+: >"$primeira"; psql >"$primeira" 2>&1 <<SQL &
+select 'PID ' || pg_backend_pid();
+begin;
+select privado.travar_conteudo_de('$D');
+select pg_sleep(120);
+rollback;
+SQL
+um=$!
+esperar_a_primeira || exit 1
+hoje="(now() at time zone 'America/Sao_Paulo')::date"
+por_que="'Motivo sintético do ensaio'"
+espera() {  # espera <comando do moderar.sh> <chamada>
+  local saida
+  saida=$(psql -c "set lock_timeout = '700ms'" -c "select $2" 2>&1 </dev/null)
+  exigir "$(grep -m1 -c 'lock timeout' <<<"$saida")" 1 "$1"
+}
+espera marca                   "privado.operacao_marcar_menor('$D', 'indicio', $por_que, '$O')"
+espera decidir-aviso           "privado.operacao_decidir_aviso_menor('$D', 'comunicar', $por_que, '$O')"
+espera comunicado              "privado.operacao_registrar_comunicacao('$D', $hoje, 'canal sintético', '$O')"
+espera corrigir-comunicado     "privado.operacao_corrigir_comunicacao('$D', $hoje, 'canal sintético', $por_que, '$O')"
+espera validado                "privado.operacao_registrar_validacao('$D', $hoje, '$O')"
+espera encerrar-repetido       "privado.operacao_encerrar_repetido('$D2', '$D', $por_que, '$O')"
+espera corrigir-classificacao  "privado.operacao_corrigir_classificacao('$R', 'contato', $por_que, '$O')"
+espera separar                 "privado.operacao_separar_denuncia('$D', $por_que, '$O', true)"
+espera liberar                 "privado.operacao_liberar_com_regra('$D', $por_que, '$O', 'sem-retirada')"
+espera regra                   "privado.operacao_gravar_regra('$D', 'contato', '$O')"
+espera classificar             "privado.operacao_classificar_retirada('$R', 'contato', '$O')"
+espera contestacao-aceita      "privado.operacao_aceitar_contestacao('$D', 'ofensa', $por_que, '$O')"
+espera reanalise-desfeita      "privado.operacao_desfazer_reanalise('$D', $por_que, '$O')"
+exigir "$(dormindo "$um_pid")" sim "e tudo isso com o conteúdo ainda preso (PID $um_pid)"
+psql -c "select pg_cancel_backend($um_pid)" </dev/null >/dev/null
+wait "$um" 2>/dev/null
 
 exit $falha

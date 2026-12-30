@@ -10,6 +10,16 @@ declare
   v_def    text;
 begin
   for r in select * from (values
+    ('privado.aceitar_contestacao(uuid,text,text,uuid)',
+     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
+  perform privado.travar_conteudo_de(p_ocorrencia);
+  select e.* into v_e from privado.denuncia_detalhe d join$b$,
+     $a$  select e.* into v_e from privado.denuncia_detalhe d join$a$),
+    ('privado.desfazer_reanalise(uuid,text,uuid,text)',
+     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
+  perform privado.travar_conteudo_de(p_ocorrencia);
+  -- A linha fica presa:$b$,
+     $a$  -- A linha fica presa:$a$),
     ('privado.conferir_original_apagado()',
      $b$and privado.conteudo_validado(d.escondido_id) order by g.ocorrencia_id loop$b$,
      $a$and privado.conteudo_validado(d.escondido_id) loop$a$),

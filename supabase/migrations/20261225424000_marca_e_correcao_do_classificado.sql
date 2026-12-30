@@ -347,7 +347,18 @@ begin
   perform 1 from public.ocorrencia o where o.id = v_id and o.tipo = 'denuncia' for no key update;$b$),
     ('privado.conferir_original_apagado()',
      $a$and privado.conteudo_validado(d.escondido_id) loop$a$,
-     $b$and privado.conteudo_validado(d.escondido_id) order by g.ocorrencia_id loop$b$)
+     $b$and privado.conteudo_validado(d.escondido_id) order by g.ocorrencia_id loop$b$),
+    -- Os dois que gravam a retirada ou a classificação a partir do registro: o conteúdo antes dele.
+    ('privado.aceitar_contestacao(uuid,text,text,uuid)',
+     $a$  select e.* into v_e from privado.denuncia_detalhe d join$a$,
+     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
+  perform privado.travar_conteudo_de(p_ocorrencia);
+  select e.* into v_e from privado.denuncia_detalhe d join$b$),
+    ('privado.desfazer_reanalise(uuid,text,uuid,text)',
+     $a$  -- A linha fica presa:$a$,
+     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
+  perform privado.travar_conteudo_de(p_ocorrencia);
+  -- A linha fica presa:$b$)
   ) x (funcao, antes, depois) loop
     -- Os trechos de uma função vêm juntos, e ela é recriada uma vez, já inteira.
     if r.funcao is distinct from v_funcao then
