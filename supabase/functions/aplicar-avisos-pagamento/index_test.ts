@@ -53,6 +53,7 @@ function cobrancaAsaasJson(overrides: Record<string, unknown> = {}) {
     id: "pay_000099",
     externalReference: "98000000-0000-4000-8000-000000000041",
     customer: "cus_000001",
+    billingType: "PIX",
     dueDate: "2026-12-25",
     originalDueDate: "2026-12-25",
     invoiceNumber: "554433",
@@ -433,4 +434,46 @@ Deno.test("falha, falha, sucesso, falha não para a rodada (resposta boa zera a 
   assertEquals(body.avisos_processados, 4);
   assertEquals(body.reconciliadas, 1);
   assertEquals(mock.getListagens(), 1);
+});
+
+Deno.test("IDs > 64 chars (webhook aceita 128) viram CONSULTA_FALHOU id_invalido sem derrubar o lote", async () => {
+  const a1 = avisoBase({ aviso_id: 1, recurso_id: "pay_" + "a".repeat(80), cobranca_provedor_id: null });
+  const a2 = avisoBase({ aviso_id: 2 });
+  const mock = mockSql([a1, a2]);
+  const res = await handler(reqPost({ limite: 2 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson())),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes.length, 2);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(mock.aplicacoes[0].motivo, "id_invalido");
+  assertEquals(mock.aplicacoes[1].statusProvedor, "RECEIVED");
+});
+
+Deno.test("erro isolado em um aviso não interrompe processamento do próximo aviso do lote", async () => {
+  const a1 = avisoBase({ aviso_id: 10 });
+  const a2 = avisoBase({ aviso_id: 11 });
+  const fila = [a1, a2];
+  const resultados: number[] = [];
+  const client: SqlClient = {
+    reivindicarAviso: () => Promise.resolve(fila.shift() ?? null),
+    listarCobrancasParaReconciliacao: () => Promise.resolve([]),
+    aplicarConsulta: (params) => {
+      if (params.avisoId === 10) return Promise.reject(new Error("falha_transitoria"));
+      resultados.push(params.avisoId ?? -1);
+      return Promise.resolve("received");
+    },
+  };
+  const res = await handler(reqPost({ limite: 2 }), {
+    lerEnv: envLigado(),
+    sqlClient: client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson())),
+  });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.avisos_processados, 2);
+  assertEquals(body.resultados_avisos.erro_interno, 1);
+  assertEquals(resultados, [11]);
 });
