@@ -481,6 +481,22 @@ rodar() {
   resposta=$(grep '^=> ' <<<"$saida") || { echo "O banco não respondeu o que era esperado. Confira antes de repetir." >&2; return 1; }
   sed 's/^=> //' <<<"$resposta"
 }
+
+# Proposta de outra pessoa à espera: quem vai confirmar lê quem propôs, quando e o motivo antes de valer.
+ver_proposta() {  # ver_proposta <item> <operador>
+  local previa resposta
+  previa=$(psql -qtA -v item="$1" -v operador="$2" <<'SQL'
+select 'Há uma proposta de ' || u.nome || ' (' || u.id || '), de '
+       || to_char(p.proposto_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') || ', para ' || p.para || ': ' || p.motivo
+  from privado.proposta_de_correcao p join public.usuario u on u.id = p.proposto_por
+ where p.alvo = :'item'::uuid and p.proposto_por <> :'operador'::uuid and p.proposto_em >= privado.agora() - interval '7 days';
+SQL
+  ) || return 1
+  [ -n "$previa" ] || return 0
+  printf '%s\nNada mudou ainda. Se o seu comando pedir a mesma coisa, ele confirma essa proposta. Para seguir, digite CONFIRMO: ' "$previa"
+  read -r resposta || resposta=""
+  [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; return 1; }
+}
 # Conteúdo que não volta tem uma resposta só, seja qual for o comando e a causa (Jurídico).
 NAO_VOLTA="Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje."
 recusa_de_volta() {
@@ -767,6 +783,7 @@ SQL
     ;;
 
   corrigir-classificacao)
+    ver_proposta "${2:?retirada}" "${3:?operador}" || exit 1
     psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
 select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid) as gravou \gset
 select '=> nada mudou ainda: falta outra pessoa rodar o mesmo comando.' where not :'gravou'::boolean;
@@ -837,6 +854,7 @@ SQL
       sem-indicio) case "${5:?foto, dados ou trabalho}" in foto|dados|trabalho) aviso="$5"; inicio=6 ;; *) echo "Diga foto, dados ou trabalho." >&2; exit 2 ;; esac ;;
       *) echo "Diga nao-menor, sem-indicio ou indicio." >&2; exit 2 ;;
     esac
+    ver_proposta "${2:?protocolo}" "${3:?operador}" || exit 1
     # A marca nao-menor pode desfazer a separação, agora ou quando o último caso do conteúdo for marcado: pede sempre CONFIRMO.
     if [ "$4" = nao-menor ]; then
       printf 'Marcar nao-menor pode DESFAZER A SEPARAÇÃO, agora ou quando o último caso do conteúdo for marcado: o aviso e o conteúdo que ela segurava seguem o caminho comum.\nNada mudou ainda. Para registrar, digite CONFIRMO: '

@@ -13,16 +13,21 @@ comment on table privado.proposta_de_correcao is 'Correção de classificação 
 alter table privado.proposta_de_correcao enable row level security;
 revoke all on privado.proposta_de_correcao from public, anon, authenticated, service_role;
 
--- Verdadeiro quando outra pessoa propôs a mesma coisa. Quem propõe e quem confirma não têm relação com nenhum dos casos.
+-- Verdadeiro quando outra pessoa propôs a mesma coisa nos últimos 7 dias. Quem propõe e quem confirma não têm relação com
+-- nenhum dos casos.
 create function privado.confirmar_por_outra_pessoa(p_alvo uuid, p_para text, p_motivo text, p_operador uuid, p_casos uuid[])
 returns boolean language plpgsql security definer set search_path to '' as $$
 declare
-  v_p   privado.proposta_de_correcao%rowtype;
-  v_sem integer;
+  v_p      privado.proposta_de_correcao%rowtype;
+  v_sem    integer;
+  v_quando text;
 begin
   perform privado.exigir_equipe_sem_relacao(p_operador, x.id) from unnest(p_casos) x (id);
+  select count(*) into v_sem from unnest(p_casos) x (id)
+   where not exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = x.id);
   select * into v_p from privado.proposta_de_correcao p where p.alvo = p_alvo for update;
-  if not found or v_p.proposto_por = p_operador or v_p.para <> p_para then
+  if not found or v_p.proposto_por = p_operador or v_p.para <> p_para
+     or v_p.proposto_em < privado.agora() - interval '7 days' then
     insert into privado.proposta_de_correcao as p (alvo, para, motivo, proposto_por, proposto_em)
     values (p_alvo, p_para, p_motivo, p_operador, privado.agora())
     on conflict (alvo) do update
@@ -30,17 +35,17 @@ begin
     insert into public.ocorrencia (tipo, autor_id, motivo, criada_em, resolvido_em, resultado)
     values ('suporte', p_operador, 'Correção proposta para ' || p_para || ', item ' || p_alvo || ': ' || p_motivo,
             privado.agora(), privado.agora(), 'Registro interno da Equipe Frila.');
-    raise notice 'Proposta registrada. Nada muda até outra pessoa, sem relação com o caso, rodar o mesmo comando com o motivo dela.';
+    raise notice 'Proposta registrada, vale 7 dias. Nada muda até outra pessoa, sem relação com o caso, rodar o mesmo comando com o motivo dela. Denúncias deste conteúdo sem marca: %.', v_sem;
     return false;
   end if;
   perform privado.exigir_equipe_sem_relacao(v_p.proposto_por, x.id) from unnest(p_casos) x (id);
   delete from privado.proposta_de_correcao p where p.alvo = p_alvo;
-  select count(*) into v_sem from unnest(p_casos) x (id)
-   where not exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = x.id);
+  v_quando := to_char(v_p.proposto_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI');
   insert into public.ocorrencia (tipo, autor_id, motivo, criada_em, resolvido_em, resultado)
-  values ('suporte', p_operador, 'Correção confirmada para ' || p_para || ', item ' || p_alvo || '. Denúncias do conteúdo sem marca: ' || v_sem || '.',
+  values ('suporte', p_operador, 'Correção confirmada para ' || p_para || ', item ' || p_alvo || '. Proposta por ' || v_p.proposto_por
+            || ' em ' || v_quando || ': ' || v_p.motivo || '. Denúncias do conteúdo sem marca: ' || v_sem || '.',
           privado.agora(), privado.agora(), 'Registro interno da Equipe Frila.');
-  raise notice 'Denúncias deste conteúdo sem marca: %.', v_sem;
+  raise notice 'Confirmada a proposta de %, de %: %. Denúncias deste conteúdo sem marca: %.', v_p.proposto_por, v_quando, v_p.motivo, v_sem;
   return true;
 end $$;
 
@@ -172,6 +177,30 @@ begin
   return true;
 end $$;
 
+-- Uma marca "há indício", venha de onde vier, desfaz o que estava proposto sobre o mesmo conteúdo.
+create function privado.derrubar_propostas_do_conteudo()
+returns trigger language plpgsql security definer set search_path to '' as $$
+declare
+  v_casos     uuid[];
+  v_conteudos text[];
+begin
+  v_casos := array(select privado.casos_ligados(new.ocorrencia_id));
+  v_conteudos := array(
+    select c.conteudo || ' ' || c.referencia from unnest(v_casos) x (id) cross join lateral privado.conteudo_da_denuncia(x.id) c
+    union
+    select t.conteudo || ' ' || t.referencia from unnest(v_casos) x (id)
+      cross join lateral privado.retiradas_por_tras_do_caso(x.id) r (id)
+      join privado.retiradas() t on t.retirada = r.id);
+  delete from privado.proposta_de_correcao p
+   where p.alvo = any (v_casos)
+      or exists (select 1 from privado.casos_da_retirada(p.alvo) c (id) where c.id = any (v_casos))
+      or exists (select 1 from privado.retiradas() t where t.retirada = p.alvo and t.conteudo || ' ' || t.referencia = any (v_conteudos))
+      or exists (select 1 from privado.conteudo_da_denuncia(p.alvo) a where a.conteudo || ' ' || a.referencia = any (v_conteudos));
+  return null;
+end $$;
+create trigger marca_desfaz_proposta after insert or update of marca, comunicado_em on privado.guarda_menor
+  for each row when (new.marca = 'indicio') execute function privado.derrubar_propostas_do_conteudo();
+
 -- ── 4. Os comandos ───────────────────────────────────────────────────────────
 do $marca$
 declare
@@ -252,6 +281,8 @@ declare
   v_texto  text;
   v_fora   boolean;
   v_nada   boolean := false;
+  v_outro  boolean;
+  v_grupo  uuid[];
 begin
   perform privado.exigir_equipe_sem_relacao(v_op, v_id);
   if v_marca is null or v_marca not in ('nao_menor', 'sem_indicio', 'indicio') then
@@ -275,18 +306,21 @@ begin
   end if;
   select * into v_antes from privado.guarda_menor g where g.ocorrencia_id = v_id;
   select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = v_id;
-  if v_marca <> 'indicio' then
-    perform privado.ligar_denuncia(v_id);
-  end if;
+  perform privado.ligar_denuncia(v_id);
   -- Comunicado: daí só se sobe para "há indício". Já decidido ou fora como de criança ou adolescente: "não é menor" não vale.
   if v_marca <> 'indicio' and (v_antes.comunicado_em is not null
        or v_marca = 'nao_menor' and privado.caso_de_crianca_ja_decidido(v_id)) then
     perform public.erro(409, 'conteudo_ja_decidido');
   end if;
-  -- Há indício em outro caso do mesmo conteúdo: o conteúdo é de indício.
-  if v_marca <> 'indicio' and exists (select 1 from privado.guarda_menor g
-                                       where g.marca = 'indicio' and g.ocorrencia_id <> v_id
-                                         and g.ocorrencia_id in (select c.id from privado.casos_que_soltam_juntos(v_id) c (id))) then
+  -- Há indício em outro caso do mesmo conteúdo: o conteúdo é de indício. Só a marca que já é "há indício" se baixa, e não
+  -- depois de outro caso do conteúdo ter sido comunicado.
+  v_grupo := array(select privado.casos_que_soltam_juntos(v_id));
+  v_outro := exists (select 1 from privado.guarda_menor g
+                      where g.marca = 'indicio' and g.ocorrencia_id <> v_id and g.ocorrencia_id = any (v_grupo));
+  if v_marca <> 'indicio' and v_outro
+     and (v_antes.marca is distinct from 'indicio'
+          or exists (select 1 from privado.guarda_menor g
+                      where g.ocorrencia_id <> v_id and g.ocorrencia_id = any (v_grupo) and g.comunicado_em is not null)) then
     perform public.erro(409, 'use_indicio');
   end if;
   v_fora := privado.conteudo_ja_fora(v_id);
@@ -303,8 +337,8 @@ begin
       perform public.erro(422, 'campo_invalido', 'aviso');
     end if;
   end if;
-  -- Baixar "há indício" do que já foi decidido ou já saiu do ar nunca é ato de uma pessoa só.
-  if v_antes.marca = 'indicio' and v_marca <> 'indicio' and (v_e.decisao is not null or v_fora) then
+  -- Baixar "há indício" do que já foi decidido, já saiu do ar ou tem outro indício nunca é ato de uma pessoa só.
+  if v_antes.marca = 'indicio' and v_marca <> 'indicio' and (v_e.decisao is not null or v_fora or v_outro) then
     if not privado.confirmar_por_outra_pessoa(v_id, concat_ws(' ', v_marca, v_aviso), v_motivo, v_op,
                                               array(select privado.casos_ligados(v_id))) then
       return jsonb_build_object('ocorrencia_id', v_id, 'marca', 'indicio', 'falta_outra_pessoa', true);
@@ -548,4 +582,5 @@ revoke all on function privado.guardar_pedido_da_guarda(), privado.exigir_sem_re
 revoke all on function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid, uuid[]), privado.casos_da_retirada(uuid),
   privado.retiradas_por_tras_do_caso(uuid), privado.casos_ligados(uuid), privado.casos_que_soltam_juntos(uuid),
   privado.caso_de_crianca_ja_decidido(uuid), privado.sem_regra_violada(uuid), privado.confirmar_a_correcao(uuid, text, text, uuid),
-  privado.conteudo_ja_fora(uuid), privado.classificar_sem_refazer(uuid, uuid) from public, anon, authenticated;
+  privado.conteudo_ja_fora(uuid), privado.classificar_sem_refazer(uuid, uuid), privado.derrubar_propostas_do_conteudo()
+  from public, anon, authenticated;

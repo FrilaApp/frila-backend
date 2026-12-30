@@ -3,7 +3,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1073';
-select plan(79);
+select plan(115);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1073' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -22,14 +22,14 @@ select pg_temp.agora('2027-01-11 12:00:00');
 
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', pg_temp.id(n), 'authenticated', 'authenticated', 'p' || n || '@t1073.invalid', now(), now(), false, false
-  from unnest(array[3, 6, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28]) n;
+  from unnest(array[3, 6, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 51, 52, 53, 54, 55, 56, 57, 58]) n;
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
 select pg_temp.id(n), 'profissional', 'Conta Sintética ' || chr(64 + n), 'p' || n || '@t1073.invalid',
        '+5561999073' || lpad(n::text, 3, '0'), '1990-01-01', '2026-11-13', now()
-  from unnest(array[3, 6, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28]) n;
+  from unnest(array[3, 6, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 51, 52, 53, 54, 55, 56, 57, 58]) n;
 insert into privado.conta_equipe (usuario_id) select pg_temp.id(n) from unnest(array[3, 6]) n;
 insert into public.profissional (id, usuario_id, ponto_base, apresentacao)
-select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', null from unnest(array[12, 13, 14, 15, 16, 17, 18, 19, 22, 23, 24, 25, 26, 27, 28]) n;
+select pg_temp.id(100 + n), pg_temp.id(n), 'POINT(-47.8822 -15.7852)', null from unnest(array[12, 13, 14, 15, 16, 17, 18, 19, 22, 23, 24, 25, 26, 27, 28, 51, 52, 53, 54, 55, 56, 57, 58]) n;
 
 create function pg_temp.retirada(n int, alvo int, classe text) returns void language sql as $$
   insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
@@ -288,7 +288,7 @@ select is(pg_temp.corrige(250, 'contato', 6), 'sem_permissao operador_id', 'M2')
 rollback to savepoint relacao_na_confirmacao;
 select is(pg_temp.corrige(250, 'contato', 6), 'true', 'M3');
 select is((select count(*)::int from public.ocorrencia where tipo = 'suporte'
-            and motivo like '%item ' || pg_temp.id(250) || '. Denúncias do conteúdo sem marca: 1.'), 1, 'M4');
+            and motivo like '%item ' || pg_temp.id(250) || '. %Denúncias do conteúdo sem marca: 1.'), 1, 'M4');
 
 -- ── N. A saída quando o conteúdo já saiu como de criança ou adolescente ──────
 create function pg_temp.classifica(n uuid, regra text, quem int) returns text language sql as $$
@@ -327,6 +327,98 @@ select pg_temp.retirada(242, 19, 'crianca');
 select pg_temp.caso(342, 242, 19);
 select is((privado.operacao_marcar_menor(pg_temp.id(342), 'sem_indicio', 'Marca sintética do teste', pg_temp.id(3), 'dados')
              ->> 'nada_foi_retirado'), null, 'P2');
+
+-- ── Q. A proposta que deixa de valer ─────────────────────────────────────────
+create function pg_temp.proposta(n int) returns int language sql as
+  $$ select count(*)::int from privado.proposta_de_correcao where alvo = pg_temp.id(n) $$;
+select pg_temp.retirada(260, 51, 'contato');
+select pg_temp.caso(390, 260, 51);
+select pg_temp.indicio(390);
+select pg_temp.baixa(390, 'nao_menor', 3) \g /dev/null
+select is(pg_temp.baixa(390, 'indicio', 6), 'feito', 'Q1');
+select is(pg_temp.proposta(390), 0, 'Q2');
+select is(pg_temp.baixa(390, 'nao_menor', 6), 'falta', 'Q3: depois disso, só proposta nova');
+-- O indício que vem da decisão do aviso, em outro caso do mesmo conteúdo.
+select pg_temp.retirada(261, 52, 'crianca');
+select pg_temp.caso(391, 261, 52);
+select pg_temp.caso(392, 261, 52);
+select pg_temp.indicio(391);
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values (pg_temp.id(392), 'sem_indicio', pg_temp.id(3), privado.agora(), 'Marca sintética do teste');
+select is(pg_temp.baixa(391, 'sem_indicio', 3, 'dados'), 'falta', 'Q4');
+select is(pg_temp.decide(392, 'comunicar'), 'indicio', 'Q5');
+select is(pg_temp.proposta(391), 0, 'Q6');
+-- A correção de classificação proposta antes de uma marca de indício.
+select pg_temp.retirada(262, 53, 'crianca');
+select pg_temp.caso(393, 262, 53);
+select pg_temp.corrige(262, 'contato', 3) \g /dev/null
+select is(pg_temp.baixa(393, 'indicio', 6), 'feito', 'Q7');
+select is(pg_temp.proposta(262), 0, 'Q8');
+select pg_temp.baixa(393, 'sem_indicio', 3, 'dados') \g /dev/null
+select is(pg_temp.baixa(393, 'sem_indicio', 6, 'dados'), 'feito', 'Q9');
+select is(pg_temp.corrige(262, 'contato', 6), 'false', 'Q10');
+-- A proposta vence em 7 dias.
+select pg_temp.retirada(263, 54, 'crianca');
+select pg_temp.corrige(263, 'contato', 3) \g /dev/null
+select pg_temp.agora('2027-02-01 12:00:00');
+select is(pg_temp.corrige(263, 'contato', 6), 'false', 'Q11');
+select pg_temp.agora('2027-02-08 11:00:00');
+select is(pg_temp.corrige(263, 'contato', 3), 'true', 'Q12');
+select is((select count(*)::int from public.ocorrencia where tipo = 'suporte'
+            and motivo like '%item ' || pg_temp.id(263) || '. Proposta por ' || pg_temp.id(6)
+                            || ' em 01/02/2027 09:00: Correção sintética do teste.%'), 1, 'Q13');
+
+-- ── R. Duas marcas de indício no mesmo conteúdo, sem comunicação ─────────────
+create function pg_temp.dois_indicios(retirada int, alvo int, um int, outro int) returns void language sql as $$
+  select pg_temp.retirada(retirada, alvo, 'crianca');
+  select pg_temp.caso(um, retirada, alvo);
+  select pg_temp.caso(outro, retirada, alvo);
+  select pg_temp.indicio(um);
+  select pg_temp.indicio(outro) $$;
+select pg_temp.dois_indicios(264, 55, 394, 395) \g /dev/null
+select is(pg_temp.baixa(394, 'sem_indicio', 3, 'dados'), 'falta', 'R1');
+select is(pg_temp.baixa(394, 'sem_indicio', 6, 'dados'), 'feito', 'R2');
+select is(pg_temp.decide(394), 'outro_caso_no_conteudo', 'R3: a primeira não solta nada');
+select is(pg_temp.separados(array[394, 395]) || ' ' || pg_temp.enviados(array[394, 395], 264), '2 0,0 e 0', 'R4');
+select is(pg_temp.baixa(395, 'sem_indicio', 3, 'dados'), 'falta', 'R5');
+select is(pg_temp.baixa(395, 'sem_indicio', 6, 'dados'), 'feito', 'R6');
+select is(pg_temp.decide(395), 'esperando', 'R7');
+select is(pg_temp.decide(394), 'solto', 'R8');
+select is(pg_temp.separados(array[394, 395]) || ' ' || pg_temp.enviados(array[394, 395], 264), '0 1,1 e 1', 'R9');
+
+select pg_temp.dois_indicios(265, 56, 396, 397) \g /dev/null
+select pg_temp.baixa(397, 'sem_indicio', 3, 'dados') \g /dev/null
+select is(pg_temp.baixa(397, 'sem_indicio', 6, 'dados'), 'feito', 'R10: na outra ordem');
+select is(pg_temp.decide(397), 'outro_caso_no_conteudo', 'R11');
+select pg_temp.baixa(396, 'sem_indicio', 3, 'dados') \g /dev/null
+select pg_temp.baixa(396, 'sem_indicio', 6, 'dados') \g /dev/null
+select is(pg_temp.decide(396), 'esperando', 'R12');
+select is(pg_temp.decide(397), 'solto', 'R13');
+select is(pg_temp.separados(array[396, 397]) || ' ' || pg_temp.enviados(array[396, 397], 265), '0 1,1 e 1', 'R14');
+
+-- Um deles já comunicado: os dois continuam como estão.
+select pg_temp.dois_indicios(266, 57, 398, 399) \g /dev/null
+update privado.guarda_menor set comunicado_em = (privado.agora() at time zone 'America/Sao_Paulo')::date, canal = 'canal sintético'
+ where ocorrencia_id = pg_temp.id(398);
+select is(pg_temp.baixa(398, 'sem_indicio', 3, 'dados'), 'conteudo_ja_decidido', 'S1');
+select is(pg_temp.baixa(399, 'sem_indicio', 3, 'dados'), 'use_indicio', 'S2');
+
+-- A foto sem texto escondido: os dois casos se juntam pela mídia.
+insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado, criado_em)
+values (pg_temp.id(87), pg_temp.id(58), 'profissional', 'foto_perfil', 'perfil/1073-87.jpg', 'image/jpeg', 1000, 'aprovada', privado.agora());
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, midia_id, motivo, relato, resolvido_em, resultado)
+select pg_temp.id(n), 'denuncia', pg_temp.id(21), pg_temp.id(58), pg_temp.id(87), 'outro', 'Relato sintético', privado.agora(),
+       'Encerrada no teste' from unnest(array[410, 411]) n;
+insert into privado.denuncia_detalhe (ocorrencia_id, separada_em, email_decisao_em)
+select pg_temp.id(n), privado.agora(), privado.agora() from unnest(array[410, 411]) n;
+select pg_temp.indicio(410), pg_temp.indicio(411) \g /dev/null
+select is(pg_temp.baixa(410, 'sem_indicio', 3, 'foto'), 'falta', 'T1');
+select is(pg_temp.baixa(410, 'sem_indicio', 6, 'foto'), 'feito', 'T2');
+select is(pg_temp.decide(410), 'outro_caso_no_conteudo', 'T3');
+select is(pg_temp.baixa(411, 'sem_indicio', 3, 'foto'), 'feito', 'T4');
+select is(pg_temp.decide(411), 'esperando', 'T5');
+select is(pg_temp.decide(410), 'solto', 'T6');
+select is(pg_temp.separados(array[410, 411]), 0, 'T7');
 
 -- Fica fora de `savepoint`, por causa da contagem do `finish()`.
 select is((select count(*)::int from privado.proposta_de_correcao where alvo in (pg_temp.id(204), pg_temp.id(208))), 0, 'G1');

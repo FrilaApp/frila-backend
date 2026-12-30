@@ -258,6 +258,8 @@ drop trigger alerta_pedido_da_guarda on privado.alerta_emitido;
 delete from privado.aviso_pedido where pendencia like 'guarda:%';
 drop function privado.guardar_pedido_da_guarda(), privado.exigir_sem_relacao_com_a_guarda(uuid, uuid);
 
+drop trigger marca_desfaz_proposta on privado.guarda_menor;
+drop function privado.derrubar_propostas_do_conteudo();
 drop function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid, uuid[]), privado.confirmar_a_correcao(uuid, text, text, uuid),
   privado.sem_regra_violada(uuid), privado.caso_de_crianca_ja_decidido(uuid), privado.casos_que_soltam_juntos(uuid),
   privado.casos_ligados(uuid), privado.retiradas_por_tras_do_caso(uuid), privado.casos_da_retirada(uuid),

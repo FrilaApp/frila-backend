@@ -3,8 +3,8 @@
 # 1. a classificação demora a fechar enquanto a rotina diária passa; 2. a vigia demora a fechar enquanto a equipe grava;
 # 3. a classificação demora a fechar enquanto a volta roda; 4 e 5. a limpeza de denúncias e a correção da classificação, nas
 # duas ordens; 6. a limpeza e uma classificação gravada sem passar pela conferência da denúncia; 7 e 8. a limpeza e o comando
-# `regra`, nas duas ordens; 9. a decisão de dois avisos do mesmo conteúdo ao mesmo tempo (20261225424000). Grava dado sintético
-# no banco LOCAL e apaga no fim.
+# `regra`, nas duas ordens; 9 a 11. a decisão de dois avisos do mesmo conteúdo ao mesmo tempo, as duas sem comunicar e
+# uma comunicando, nas duas ordens (20261225424000). Grava dado sintético no banco LOCAL e apaga no fim.
 # Rode num banco recriado: a volta não pode encontrar conteúdo de outro teste.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -308,9 +308,10 @@ exigir "$(pendencia)" 1 "e a pendência"
 limpeza 0 | psql >/dev/null 2>&1
 exigir "$(denuncia)" 1 "a limpeza seguinte não a apaga"
 
-echo "9. dois avisos do mesmo conteúdo decididos ao mesmo tempo:"
-apagar_o_caso
-psql >/dev/null <<SQL || exit 1
+# Dois casos separados do mesmo texto retirado, cada um com o aviso "sem indício" esperando decisão.
+dois_avisos() {
+  apagar_o_caso
+  psql >/dev/null <<SQL
 insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
   decidido_em, decidido_por, classificacao, classificada_por, email_decisao_em)
 values ('$R', 'texto_perfil', '$P', '{"apresentacao": "Texto sintético retirado"}', now(), 'retirar', 'ofensa',
@@ -322,30 +323,56 @@ select x.id::uuid, 'texto_perfil', '$R', now(), now() from (values ('$D'), ('$D2
 insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
 select x.id::uuid, 'sem_indicio', '$O', now(), 'Marca sintética do ensaio' from (values ('$D'), ('$D2')) x (id);
 SQL
-decidir() {  # decidir <denúncia> <segundos com a transação aberta>
+}
+decidir() {  # decidir <denúncia> <nao_comunicar|comunicar> <segundos com a transação aberta>
   cat <<SQL
 select 'PID ' || pg_backend_pid();
 begin;
-select privado.operacao_decidir_aviso_menor('$1', 'nao_comunicar', 'Decisão sintética do ensaio', '$O');
-select pg_sleep($2);
+select privado.operacao_decidir_aviso_menor('$1', '$2', 'Decisão sintética do ensaio', '$O');
+select pg_sleep($3);
 commit;
 SQL
 }
 separados() { psql -c "select count(*) from privado.denuncia_detalhe where ocorrencia_id in ('$D', '$D2') and separada_em is not null" </dev/null; }
-: >"$primeira"; decidir "$D" 3 | psql >"$primeira" 2>&1 & um=$!
-esperar_a_primeira || exit 1
-: >"$segunda"; decidir "$D2" 0 | psql >"$segunda" 2>&1 & dois=$!
-segura=
-for _ in $(seq 1 40); do
-  dois_pid=$(pid_de "$segunda")
-  [ -n "$dois_pid" ] && segura=$(quem_segura "$dois_pid")
-  [ -n "$segura" ] && break
-  sleep 0.05
-done
-exigir "$segura" "$um_pid" "a segunda decisão (PID ${dois_pid:-?}) espera a primeira (PID $um_pid)"
-wait "$um"; exigir "$?" 0 "a primeira fecha"
+enviados() { psql -c "select count(*) from pgmq.q_email where message ->> 'ocorrencia_id' in ('$D', '$D2')" </dev/null; }
+marcas() { psql -c "select string_agg(marca || ':' || coalesce(aviso_decisao, '-'), ' ' order by ocorrencia_id) from privado.guarda_menor where ocorrencia_id in ('$D', '$D2')" </dev/null; }
+disputar() {  # disputar <denúncia> <decisão> <denúncia> <decisão>: a segunda parte com a primeira ainda aberta
+  : >"$primeira"; decidir "$1" "$2" 3 | psql >"$primeira" 2>&1 & um=$!
+  esperar_a_primeira || exit 1
+  : >"$segunda"; decidir "$3" "$4" 0 | psql >"$segunda" 2>&1 & dois=$!
+  segura=
+  for _ in $(seq 1 40); do
+    dois_pid=$(pid_de "$segunda")
+    [ -n "$dois_pid" ] && segura=$(quem_segura "$dois_pid")
+    [ -n "$segura" ] && break
+    sleep 0.05
+  done
+  exigir "$segura" "$um_pid" "a segunda decisão (PID ${dois_pid:-?}) espera a primeira (PID $um_pid)"
+  wait "$um"; exigir "$?" 0 "a primeira fecha"
+}
+
+echo "9. dois avisos do mesmo conteúdo decididos ao mesmo tempo:"
+dois_avisos || exit 1
+disputar "$D" nao_comunicar "$D2" nao_comunicar
 wait "$dois"; exigir "$?" 0 "a segunda fecha"
 exigir "$(separados)" 0 "e o aviso dos dois foi solto"
-exigir "$(psql -c "select count(*) from pgmq.q_email where message ->> 'ocorrencia_id' in ('$D', '$D2')" </dev/null)" 2 "um e-mail para cada denúncia"
+exigir "$(enviados)" 2 "um e-mail para cada denúncia"
+
+echo "10. comunicar aberto e não comunicar:"
+dois_avisos || exit 1
+disputar "$D" comunicar "$D2" nao_comunicar
+wait "$dois"; exigir "$([ $? -ne 0 ] && echo recusou || echo gravou)" recusou "o não comunicar é recusado"
+exigir "$(grep -c 'outro_caso_no_conteudo' "$segunda")" 1 "por haver outro caso no conteúdo"
+exigir "$(marcas)" "indicio:comunicar sem_indicio:-" "um é indício e o outro segue esperando"
+exigir "$(separados)" 2 "nada foi solto"
+exigir "$(enviados)" 0 "e nenhum e-mail saiu"
+
+echo "11. não comunicar aberto e comunicar:"
+dois_avisos || exit 1
+disputar "$D2" nao_comunicar "$D" comunicar
+wait "$dois"; exigir "$?" 0 "o comunicar fecha depois"
+exigir "$(marcas)" "indicio:comunicar sem_indicio:nao_comunicar" "um é indício e o outro fica decidido"
+exigir "$(separados)" 2 "nada foi solto"
+exigir "$(enviados)" 0 "e nenhum e-mail saiu"
 
 exit $falha
