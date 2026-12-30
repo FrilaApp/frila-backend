@@ -128,7 +128,7 @@ Vale para qualquer motivo, com a chave da denúncia urgente ligada. Decida em at
 1. A denúncia chegou sem dizer o conteúdo e é sobre o que a pessoa escreveu no perfil: `./scripts/moderar.sh <banco> texto-do-perfil <protocolo> <uuid-do-operador>`. Mostra o texto no ar e pede `CONFIRMO`. Nada sai e ninguém é avisado.
 2. Rode `retirar`, como na foto. O comando mostra o texto no ar em pedaços numerados. **Escolha só os pedaços que descumprem a regra**, e a regra pelo que você leu, não pelo motivo da denúncia. Depois marque os campos que não podem ser escritos de novo.
    Vale também para o texto que saiu do ar na separação e foi liberado: o comando mostra o que saiu, e o que você não escolher volta ao perfil.
-3. **Nenhuma regra couber:** não retire. Por este caminho ainda não se usa `manter`: fale com o Maestro.
+3. **Nenhuma regra couber:** `manter`. A lista diz, pedaço por pedaço, se ele é o da denúncia: decida pelo que está no ar hoje. O e-mail a quem denunciou sai conforme o que a análise encontrou.
 4. **Criança ou adolescente:** `separar` e o roteiro próprio, mesmo que a denúncia tenha outro motivo.
 5. Imagem ou texto íntimo e violência contra a mulher seguem o fluxo e os prazos deles, abaixo.
 
@@ -243,6 +243,8 @@ Antes de responder qualquer coisa, siga o roteiro interno. Aqui ficam só as dua
 - **Já analisado:** a denúncia que repete a de um conteúdo mantido, sem fato novo, não esconde nada e fica na fila por 24 horas. O e-mail da equipe diz se quem denunciou já recebeu o motivo da decisão anterior. **Recebeu:** leia; se houver fato novo, decida, e o motivo novo vai por e-mail; se não houver, encerre. **Não recebeu:** decida, para a pessoa ter resposta.
 - **O motivo pode ser reaproveitado?** Ao manter, o comando pergunta se ele cita alguém, ou algo que só aquela denúncia contou. Na dúvida, responda `s`: quem repetir recebe só o recebimento.
 - **Quem publicou apagou ou trocou antes:** `manter` vale do mesmo jeito. Cada lado recebe o texto próprio para esse caso, sem dizer quem apagou.
+- **Contestação de um texto mantido:** use `contestacao`; havendo recusa, siga o roteiro interno.
+- **Recusa inesperada ao decidir:** siga o roteiro interno.
 - **Não está no Frila:** `./scripts/moderar.sh <banco> fora <protocolo> <operador> "<justificativa>"`. Quem denunciou recebe o caminho a seguir. O servidor recusa se houver conteúdo para esconder, e na foto denunciada por motivo comum: se ela já saiu do perfil, use `encerrar`.
 - **O aviso a quem publicou pode estar segurado.** Ele só sai na hora quando quem denunciou disse que a pessoa do conteúdo não parece ter menos de 18 anos. Nos outros casos, olhe o conteúdo e decida, ou rode `./scripts/moderar.sh <banco> liberar <protocolo> <operador> sem-retirada "<justificativa>"`.
 - **Alertas `denuncia_20_horas_<protocolo>` e `denuncia_23_horas_<protocolo>`:** faltam 4 horas e 1 hora para o fim do prazo.
