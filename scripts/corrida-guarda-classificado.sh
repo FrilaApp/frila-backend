@@ -362,7 +362,7 @@ echo "10. comunicar aberto e não comunicar:"
 dois_avisos || exit 1
 disputar "$D" comunicar "$D2" nao_comunicar
 wait "$dois"; exigir "$([ $? -ne 0 ] && echo recusou || echo gravou)" recusou "o não comunicar é recusado"
-exigir "$(grep -c 'outro_caso_no_conteudo' "$segunda")" 1 "por haver outro caso no conteúdo"
+exigir "$(grep -m1 -c 'outro_caso_no_conteudo' "$segunda")" 1 "por haver outro caso no conteúdo"
 exigir "$(marcas)" "indicio:comunicar sem_indicio:-" "um é indício e o outro segue esperando"
 exigir "$(separados)" 2 "nada foi solto"
 exigir "$(enviados)" 0 "e nenhum e-mail saiu"
