@@ -84,4 +84,64 @@ psql -c "insert into privado.conteudo_escondido (conteudo, referencia, original,
 recusa=$(docker exec -i "$DB" psql -U postgres -d postgres -X -q -1 -v ON_ERROR_STOP=1 < supabase/operacao/voltar-texto-do-perfil-se-decide.sql 2>&1)
 exigir "$(grep -c 'há [0-9][0-9]* registro(s) com texto guardado por vencer' <<<"$recusa")" 1 "a volta recusa e diz quantos"
 psql -c "delete from privado.conteudo_escondido where referencia = '$(u 999)'" >/dev/null
+# A pessoa edita o perfil enquanto a lista é montada: as linhas e a versão saem do mesmo texto, também quando ele fica vazio.
+# A conferência de relação, que roda no meio da montagem, espera aqui uma tranca que a outra sessão segura.
+psql >/dev/null <<SQL || exit 1
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
+select '00000000-0000-0000-0000-000000000000', ('c0e1a431-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'authenticated', 'authenticated',
+       'p' || n || '@corrida431.invalid', now(), now(), false, false from unnest(array[13, 14, 25, 26]) n;
+insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
+select id, 'profissional', 'Conta Sintética', email, '+55619994310' || right(id::text, 2), '1990-01-01', '2026-11-13', now()
+  from auth.users where id in ('$(u 13)', '$(u 14)', '$(u 25)', '$(u 26)');
+insert into public.profissional (id, usuario_id, ponto_base, apresentacao)
+values ('$(u 113)', '$(u 13)', 'POINT(-47.88 -15.78)', 'Texto A sintético'), ('$(u 114)', '$(u 14)', 'POINT(-47.88 -15.78)', null);
+SQL
+original=$(psql -c "select pg_get_functiondef('privado.exigir_equipe_sem_relacao(uuid,uuid)'::regprocedure)")
+repor() { psql -c "$original" >/dev/null; }
+trap 'repor; psql -c "update privado.denuncia_urgente_chave set ligada = '"'"'$chave'"'"' where unica" >/dev/null' EXIT
+psql -c "$(awk '!f && /^begin$/ {print; print "  perform pg_advisory_xact_lock(431);"; f=1; next} {print}' <<<"$original")" >/dev/null
+exigir "$(psql -c "select count(*) from pg_proc where prosrc like '%pg_advisory_xact_lock(431)%'")" 1 "a pausa no meio da montagem está posta"
+
+# denunciar <denunciante> <profissional>: imprime a denúncia do texto, sem separar.
+denunciar() {
+  psql <<SQL
+update privado.denuncia_urgente_chave set ligada = true where unica;
+begin;
+select set_config('request.jwt.claims', json_build_object('sub', '$(u "$1")', 'role', 'authenticated')::text, true) \g /dev/null
+set local role authenticated;
+select public.denunciar(alvo_tipo => 'profissional', alvo_id => '$(u "$2")', motivo => 'assedio', relato => 'Relato sintético da corrida',
+  chave => gen_random_uuid(), conteudo => 'texto_perfil', parece_menor => 'nao') ->> 'ocorrencia_id';
+commit;
+SQL
+}
+# montar <denúncia> <texto durante a montagem>: imprime o número de linhas, se o texto A aparece e se a versão é a do texto de antes.
+montar() {
+  local prof=$2 meio=$3 antes saida
+  antes=$(psql -c "select privado.versao_do_texto_do_perfil('$1')")
+  ( psql >/dev/null <<SQL
+begin;
+select pg_advisory_xact_lock(431);
+select pg_sleep(3);
+update public.profissional set apresentacao = $meio where id = '$(u "$prof")';
+commit;
+SQL
+  ) &
+  local outra=$!
+  sleep 1
+  saida=$(psql -F'|' <<SQL
+select count(*), count(*) filter (where linha like '%Texto A sintético%') from privado.operacao_ver_texto_do_perfil('$1', '$(u 1)');
+select current_setting('frila.versao_lida', true) = '$antes';
+SQL
+  )
+  wait "$outra"
+  tr '\n' '|' <<<"$saida"
+}
+oa=$(denunciar 25 113) || exit 1
+exigir "$(montar "$oa" 113 null)" '1|1|t|' "o texto some no meio: a lista mostra o que foi lido, e a versão é a dele"
+psql -c "update public.profissional set apresentacao = 'Texto A sintético' where id = '$(u 113)'" >/dev/null
+exigir "$(montar "$oa" 113 "'Texto B sintético'")" '1|1|t|' "o texto muda no meio: a lista mostra o que foi lido"
+ob=$(denunciar 26 114) || exit 1
+exigir "$(montar "$ob" 114 "'Texto A sintético'")" '0|0|t|' "o texto aparece no meio: a lista vazia vale a versão do vazio"
+repor
+
 [ "$falha" = 0 ] && echo "corrida do texto do perfil: ok" || exit 1
