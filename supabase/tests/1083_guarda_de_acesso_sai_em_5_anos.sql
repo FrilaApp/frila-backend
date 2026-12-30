@@ -1,7 +1,7 @@
 -- A linha da guarda de registros de acesso sai 5 anos depois do fim do período (20261225437000). Só dados sintéticos.
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(15);
+select plan(19);
 select set_config('frila.agora', '2033-06-01 12:00:00+00', true) \g /dev/null
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
@@ -60,6 +60,42 @@ select pg_temp.guarda('j', privado.agora() - interval '7 years', privado.agora()
 select is(privado.apagar_guardas_de_acesso_vencidas(1), 1, 'G6');
 select is(pg_temp.ficaram(), 'a b c g j', 'G7');
 rollback to savepoint limite;
+
+-- O limite vale também quando o banco refaz a busca a cada linha.
+savepoint lote;
+-- O plano que passa do limite pede a estatística de uma tabela esvaziada. O truncate antes faz o rollback devolver a anterior.
+truncate privado.registro_acesso_guarda;
+insert into privado.registro_acesso_guarda (usuario_id, desde, ate, referencia)
+select pg_temp.id(1), privado.agora() - interval '9 years', privado.agora() - interval '6 years', 'x' || n from generate_series(1, 200) n;
+delete from privado.registro_acesso_guarda;
+analyze privado.registro_acesso_guarda;
+insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por)
+values ('conta', pg_temp.id(1), 't1083 lote presa', array['nome'], pg_temp.id(3));
+insert into privado.registro_acesso_guarda (usuario_id, desde, ate, referencia)
+select pg_temp.id(1), privado.agora() - interval '9 years', privado.agora() - v, r
+  from (values (1, 't1083 lote nova', interval '5 years' - interval '1 day'), (2, 't1083 lote presa', interval '6 years'),
+               (3, 't1083 lote sai 1', interval '6 years'), (4, 't1083 lote sai 2', interval '6 years'),
+               (5, 't1083 lote sai 3', interval '6 years')) x (o, r, v) order by o;
+create function pg_temp.lote() returns text language sql volatile as
+  $$ select string_agg(substr(referencia, 12), ';' order by referencia) from privado.registro_acesso_guarda where referencia like 't1083 lote %' $$;
+set local enable_hashjoin = off;
+set local enable_mergejoin = off;
+set local enable_hashagg = off;
+set local enable_sort = off;
+set local enable_material = off;
+discard plans;
+select is(privado.apagar_guardas_de_acesso_vencidas(1), 1, 'G8');
+select is((select count(*)::int from privado.registro_acesso_guarda where referencia like 't1083 lote sai%'), 2, 'G9');
+select is(privado.apagar_guardas_de_acesso_vencidas(1), 1, 'G10');
+select privado.apagar_guardas_de_acesso_vencidas() \g /dev/null
+select is(pg_temp.lote(), 'nova;presa', 'G11');
+rollback to savepoint lote;
+reset enable_hashjoin;
+reset enable_mergejoin;
+reset enable_hashagg;
+reset enable_sort;
+reset enable_material;
+discard plans;
 
 -- Pedido encerrado ou com a data vencida não segura mais; o que vale até hoje ainda segura.
 insert into privado.ordem_de_autoridade (alvo, alvo_id, referencia, pecas, criada_por, vale_ate, encerrada_por, encerrada_em)
