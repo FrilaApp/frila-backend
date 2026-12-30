@@ -192,8 +192,8 @@ select is(
     null, null, null, true, false,
     (select consulta_marca from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(42))
   ),
-  'consulta_falhou',
-  '401/403 em consulta retorna consulta_falhou'
+  'reagendado_falha_provedor',
+  '401/403 em consulta com aviso real reagenda sem perder o aviso'
 );
 
 select is(
@@ -869,7 +869,7 @@ select is(
     'RECEIVED', 13500, 'wal_prof_a', 13000, 'received', null,
     'instante', timestamptz '2026-12-22 10:05:00+00', null, false, false
   ),
-  'revisao_manual',
+  'revisao_manual_divergente',
   'valor recebido maior que a cotação vai para revisao_manual'
 );
 
@@ -898,7 +898,7 @@ select is(
     'RECEIVED', 13400, 'wal_prof_a', 13000, 'received', null,
     'instante', timestamptz '2026-12-22 10:05:00+00', null, false, false
   ),
-  'revisao_manual',
+  'revisao_manual_divergente',
   'valor recebido menor que a cotação vai para revisao_manual'
 );
 
