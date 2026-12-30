@@ -293,7 +293,7 @@ select is(
 select is(
   (select array_agg(k order by k) from p,
           jsonb_object_keys(pg_temp.posicao_de(j,'d6000000-0000-4000-8000-0000000003a0')) k),
-  array['a_caminho_em','cancelamento','checkin_confirmado_em','checkin_em','checkin_tipo',
+  array['a_caminho_em','cancelamento','checkin_confirmado_em','checkin_confirmado_por','checkin_em','checkin_tipo',
         'em_atraso','estado','id','profissional','turno_id','verificacao'],
   'cada posição traz exatamente os campos de PosicaoNoPainel');
 
