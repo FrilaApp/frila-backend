@@ -5,7 +5,8 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
-psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
+SESSAO=(docker exec -i -e PGOPTIONS='-c lock_timeout=10s -c statement_timeout=45s' "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1)
+psql() { "${SESSAO[@]}" "$@"; }
 falha=0
 exigir() {  # exigir <obtido> <esperado> <o quê>
   if [ "$1" = "$2" ]; then printf '  ✓ %s\n' "$3"; else printf '  ✗ %s: esperado %s, veio %s\n' "$3" "$2" "$1" >&2; falha=1; fi
@@ -114,39 +115,71 @@ select public.denunciar(alvo_tipo => 'profissional', alvo_id => '$(u "$2")', mot
 commit;
 SQL
 }
+esperar() {  # esperar <pid aberto aqui> <segundos>
+  local i
+  for ((i = 0; i < $2 * 10; i++)); do
+    kill -0 "$1" 2>/dev/null || { wait "$1"; return; }
+    sleep 0.1
+  done
+  kill "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+  return 1
+}
 # montar <denúncia> <texto durante a montagem>: imprime o número de linhas, se o texto A aparece e se a versão é a do texto de antes.
 montar() {
-  local prof=$2 meio=$3 antes saida outra leu
+  local prof=$2 meio=$3 antes saida escritora leitora pronta= falhou=0
+  local nome_e="c431-e-$$-$RANDOM" nome_l="c431-l-$$-$RANDOM"
   antes=$(psql -c "select privado.versao_do_texto_do_perfil('$1')") || return 1
-  ( psql >/dev/null <<SQL
+  saida=$(mktemp) || return 1
+  "${SESSAO[@]}" >/dev/null <<SQL &
+set application_name = '$nome_e';
 begin;
 select pg_advisory_xact_lock(431);
 do \$\$
+declare
+  v_linhas integer;
 begin
   for i in 1..600 loop
-    if exists (select 1 from pg_locks l where not l.granted and pg_backend_pid() = any (pg_blocking_pids(l.pid))) then return; end if;
+    perform pg_stat_clear_snapshot();
+    if exists (select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
+                where a.application_name = '$nome_l' and l.locktype = 'advisory' and l.objid = 431 and not l.granted
+                  and pg_backend_pid() = any (pg_blocking_pids(l.pid))) then
+      update public.profissional set apresentacao = $meio where id = '$(u "$prof")';
+      get diagnostics v_linhas = row_count;
+      if v_linhas <> 1 then
+        raise exception 'E2';
+      end if;
+      return;
+    end if;
     perform pg_sleep(0.05);
   end loop;
   raise exception 'E1';
 end \$\$;
-update public.profissional set apresentacao = $meio where id = '$(u "$prof")';
 commit;
 SQL
-  ) &
-  outra=$!
+  escritora=$!
   for _ in $(seq 200); do
-    [ "$(psql -c "select count(*) from pg_locks where locktype = 'advisory' and objid = 431 and granted")" = 1 ] && break
+    [ "$(psql -c "select count(*) from pg_locks l join pg_stat_activity a on a.pid = l.pid
+                   where a.application_name = '$nome_e' and l.locktype = 'advisory' and l.objid = 431 and l.granted")" = 1 ] && { pronta=1; break; }
+    kill -0 "$escritora" 2>/dev/null || break
     sleep 0.05
   done
-  saida=$(psql -F'|' <<SQL
+  if [ -z "$pronta" ]; then
+    esperar "$escritora" 1
+    rm -f "$saida"
+    return 1
+  fi
+  "${SESSAO[@]}" -F'|' >"$saida" <<SQL &
+set application_name = '$nome_l';
 select count(*), count(*) filter (where linha like '%Texto A sintético%') from privado.operacao_ver_texto_do_perfil('$1', '$(u 1)');
 select current_setting('frila.versao_lida', true) = '$antes';
 SQL
-  )
-  leu=$?
-  wait "$outra" || return 1
-  [ "$leu" = 0 ] || return 1
-  tr '\n' '|' <<<"$saida"
+  leitora=$!
+  esperar "$leitora" 60 || falhou=1
+  esperar "$escritora" 60 || falhou=1
+  [ "$falhou" = 1 ] || tr '\n' '|' <"$saida"
+  rm -f "$saida"
+  return "$falhou"
 }
 oa=$(denunciar 25 113) || exit 1
 exigir "$(montar "$oa" 113 null)" '1|1|t|' "o texto some no meio: a lista mostra o que foi lido, e a versão é a dele"
