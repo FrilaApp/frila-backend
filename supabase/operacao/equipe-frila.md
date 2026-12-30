@@ -965,6 +965,7 @@ Chegou ofício ou pedido de autoridade sobre uma denúncia: marque no mesmo dia,
 - **Não segura:** nome, e-mail e foto das partes que não sejam o conteúdo denunciado, os registros de acesso nem outras vagas. Se o ofício pedir algum deles, marque também a conta, a casa, a vaga ou a chamada, dizendo as peças (`vaga,chamada,ocorrencia,estabelecimento,nome,email,foto`). Registro de acesso tem guarda própria, que exige data final.
 - O comando mostra, em número, o que fica guardado só por aquela ordem. O que já estava apagado não volta, e o que está escondido continua escondido: guardar não é devolver ao ar.
 - `ordens <uuid-do-operador>` lista as ordens em vigor. `ordem-encerrar <ordem> <uuid-do-operador>` mostra o que deixa de estar guardado e pede `CONFIRMO`: fale com o Jurídico antes, porque o que sair na limpeza seguinte não volta. **Encerrou por engano: marque de novo na hora**, sobre a mesma denúncia; a fila de arquivos pode apagar a foto antes da limpeza diária. Quem tem relação com o caso recebe, para a ordem, a resposta de ordem inexistente.
+- **O registro da ordem** sai na rotina diária 5 anos depois do fim dela (o encerramento ou a data final, o que vier primeiro), e só quando nada mais o cita: peça guardada, registro de cópia ou registro de leitura. Ordem em vigor não vence.
 
 ---
 
