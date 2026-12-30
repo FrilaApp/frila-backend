@@ -380,7 +380,9 @@ select is(array[pg_temp.classificar(pg_temp.ret(550), 'termos'), pg_temp.classif
 select is(array[pg_temp.classificar(pg_temp.ret(550, 2), 'ofensa'), pg_temp.classificar(pg_temp.ret(550, 2), 'fora')], array['so_por_correcao regra', 'true'], 'Ta4 crianca não se troca');
 select throws_like(format('update privado.decisao_da_foto set classificacao = %L where retirada_id = %L', 'ofensa', pg_temp.ret(550, 2)), '%so_por_correcao%', 'Ta5 nem na tabela');
 select throws_like(format('select privado.operacao_corrigir_classificacao(%L, %L, %L, %L)', pg_temp.ret(550, 2), 'ofensa', 'curto', pg_temp.id(8)), '%justificativa_insuficiente%', 'Ta6 a correção pede motivo');
-select ok(privado.operacao_corrigir_classificacao(pg_temp.ret(550, 2), 'violencia', 'Engano na leitura, caso sintético', pg_temp.id(8)), 'Ta7 a correção daquela retirada troca');
+-- Quem sai de uma classificação pede duas pessoas (20261225424000).
+select privado.operacao_corrigir_classificacao(pg_temp.ret(550, 2), 'violencia', 'Engano na leitura, caso sintético', pg_temp.id(8)) \g /dev/null
+select ok(privado.operacao_corrigir_classificacao(pg_temp.ret(550, 2), 'violencia', 'Engano na leitura, caso sintético', pg_temp.id(9)), 'Ta7 a correção daquela retirada troca');
 select is((select count(*)::int from public.ocorrencia where tipo = 'suporte'
             and motivo like 'Classificação corrigida de % para violencia, retirada ' || pg_temp.ret(550, 2) || ': Engano na leitura, caso sintético'), 1, 'Ta8 e deixa registro');
 
@@ -425,6 +427,8 @@ select pg_temp.classificar(pg_temp.ret(534, 2), 'contato');
 create temp table antes_t11 as select pg_temp.linhas(34) as l;
 -- A classificação da foto é corrigida antes da limpeza (20261225422000).
 select privado.operacao_corrigir_classificacao(f.retirada_id, 'contato', 'Correção sintética do teste', pg_temp.id(8))
+  from privado.decisao_da_foto f where f.midia_id = pg_temp.id(534) and f.situacao = 'retirado' and f.classificacao = 'crianca' \g /dev/null
+select privado.operacao_corrigir_classificacao(f.retirada_id, 'contato', 'Correção sintética do teste', pg_temp.id(9))
   from privado.decisao_da_foto f where f.midia_id = pg_temp.id(534) and f.situacao = 'retirado' and f.classificacao = 'crianca' \g /dev/null
 -- O aviso de apagamento, confirmado (20261225422000).
 select privado.vigiar_guarda_do_classificado() \g /dev/null

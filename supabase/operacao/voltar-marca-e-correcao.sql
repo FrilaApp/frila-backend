@@ -106,7 +106,7 @@ begin
     ('privado.operacao_confirmar_aviso_a_mao(text,text,uuid)',
      '  perform privado.confirmar_aviso_de_apagamento(''apagamento_em_7_dias_guarda_''',
      '  perform privado.confirmar_aviso_de_apagamento(''apagamento_em_7_dias_'' ||', '  perform privado.confirmar_aviso_de_apagamento(''apagamento_em_7_dias_'' ||'),
-    ('privado.operacao_confirmar_aviso_a_mao(text,text,uuid)', E'\n                          when ''guarda'' then', E'\n                        end', E'\n                        end')
+    ('privado.operacao_confirmar_aviso_a_mao(text,text,uuid)', E'\n                          when ''guarda'' then', 'and g.aviso_confirmado_em is not null)', '')
   ) x (funcao, inicio, fim, fica) loop
     -- Tira do começo do acréscimo até o começo do trecho original, que volta.
     v_def := pg_get_functiondef(r.funcao::regprocedure);
