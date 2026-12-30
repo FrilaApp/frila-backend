@@ -393,10 +393,18 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   // Um pedido por vez: reivindica imediatamente antes de cada chamada externa,
   // para que 401/403 nunca deixe outros pedidos já reivindicados em `enviando`/`incerto`.
   let processados = 0;
+  let errosInternos = 0;
   for (let i = 0; i < limite; i++) {
     const pedido = await sqlClient.reivindicarProximoPedido();
     if (!pedido) break;
-    const r = await processarUmPedido(pedido, asaas, sqlClient, contaEmissoraId);
+    let r: { resultado: ResultadoConclusao; pausouEnvios: boolean };
+    try {
+      r = await processarUmPedido(pedido, asaas, sqlClient, contaEmissoraId);
+    } catch {
+      errosInternos++;
+      processados++;
+      continue;
+    }
     resumo[r.resultado]++;
     processados++;
     if (r.pausouEnvios) break;
@@ -407,6 +415,7 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     desligado: false,
     processados,
     resumo,
+    ...(errosInternos > 0 ? { erros_internos: errosInternos } : {}),
   });
 }
 
