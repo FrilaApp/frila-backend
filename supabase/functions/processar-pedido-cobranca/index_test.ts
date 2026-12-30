@@ -56,6 +56,7 @@ function cobrancaAsaasJson(p: PedidoReivindicado, overrides: Record<string, unkn
     id: "pay_000001",
     externalReference: p.referencia_externa,
     customer: p.cliente_externo_id,
+    billingType: "PIX",
     dueDate: p.vencimento,
     originalDueDate: p.vencimento,
     invoiceNumber: "123456",
@@ -426,4 +427,57 @@ Deno.test("interruptor de geração (ASAAS_GERACAO_LIGADA) nasce desligado mesmo
   assertEquals(await res.json(), { ok: true, desligado: true, processados: 0 });
   assertEquals(chamadasFetch, 0);
   assertEquals(mock.getReivindicacoes(), 0);
+});
+
+Deno.test("divergente: cobrança com billingType diferente de PIX vai para revisao_manual na consulta e no criar", async () => {
+  const pConsulta = pedidoBase({ acao: "consultar" });
+  const m1 = mockSql([pConsulta]);
+  const r1 = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: m1.client,
+    fetch: () => Promise.resolve(respostaJson(200, { hasMore: false, data: [cobrancaAsaasJson(pConsulta, { billingType: "BOLETO" })] })),
+  });
+  assertEquals(r1.status, 200);
+  assertEquals(m1.conclusoes[0].resultado, "revisao_manual");
+  assertEquals(m1.conclusoes[0].dados.motivo, "divergente_consulta");
+
+  const pCriar = pedidoBase({ acao: "criar" });
+  const m2 = mockSql([pCriar]);
+  const r2 = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: m2.client,
+    fetch: (_input, init) =>
+      Promise.resolve(
+        (init?.method ?? "GET") === "POST"
+          ? respostaJson(200, cobrancaAsaasJson(pCriar, { billingType: "CREDIT_CARD" }))
+          : respostaJson(200, { hasMore: false, data: [] }),
+      ),
+  });
+  assertEquals(r2.status, 200);
+  assertEquals(m2.conclusoes[0].resultado, "revisao_manual");
+  assertEquals(m2.conclusoes[0].dados.motivo, "divergente");
+});
+
+Deno.test("401 no GET pré-POST para a fila sem enviar POST", async () => {
+  const p1 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000021" });
+  const p2 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000022" });
+  const mock = mockSql([p1, p2]);
+  let posts = 0;
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: (_input, init) => {
+      if ((init?.method ?? "GET") === "POST") {
+        posts++;
+        return Promise.resolve(respostaJson(200, cobrancaAsaasJson(p1)));
+      }
+      return Promise.resolve(respostaJson(401, { errors: [{ code: "unauthorized" }] }));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(posts, 0);
+  assertEquals(mock.getReivindicacoes(), 1);
+  assertEquals(mock.restantesPendentes(), 1);
+  assertEquals(mock.conclusoes[0].resultado, "credencial_recusada");
+  assertEquals(mock.conclusoes[0].dados.pausarEnvios, true);
 });

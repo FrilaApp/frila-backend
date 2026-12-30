@@ -321,7 +321,12 @@ async function consultarNoAsaas(
   | { tipo: "falhou"; motivo: string; credencialRecusada: boolean; falhaProvedor: boolean }
 > {
   if (recursoId) {
-    const r = await asaas.consultarCobranca(recursoId);
+    let r;
+    try {
+      r = await asaas.consultarCobranca(recursoId);
+    } catch {
+      return { tipo: "falhou", motivo: "id_invalido", credencialRecusada: false, falhaProvedor: false };
+    }
     if (r.tipo === "ok") return { tipo: "encontrada", cobranca: r.valor };
     if (r.tipo === "recusado" && r.http === 404) return { tipo: "nao_encontrada" };
     if (r.tipo === "recusado" && (r.http === 401 || r.http === 403)) {
@@ -333,7 +338,12 @@ async function consultarNoAsaas(
     return { tipo: "falhou", motivo: r.motivo, credencialRecusada: false, falhaProvedor: false };
   }
   if (referencia) {
-    const r = await asaas.consultarPorReferencia(referencia);
+    let r;
+    try {
+      r = await asaas.consultarPorReferencia(referencia);
+    } catch {
+      return { tipo: "falhou", motivo: "referencia_invalida", credencialRecusada: false, falhaProvedor: false };
+    }
     if (r.tipo !== "ok") {
       if (r.tipo === "recusado" && (r.http === 401 || r.http === 403)) {
         return { tipo: "falhou", motivo: "credencial_recusada", credencialRecusada: true, falhaProvedor: true };
@@ -608,7 +618,14 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     if (pararRodada) break;
     const aviso = await sqlClient.reivindicarAviso();
     if (!aviso) break;
-    const r = await processarUmAviso(aviso, asaas, sqlClient, contaEmissoraId);
+    let r: ResultadoProcessamento;
+    try {
+      r = await processarUmAviso(aviso, asaas, sqlClient, contaEmissoraId);
+    } catch {
+      resultadosAvisos["erro_interno"] = (resultadosAvisos["erro_interno"] ?? 0) + 1;
+      avisosProcessados++;
+      continue;
+    }
     resultadosAvisos[r.resultado] = (resultadosAvisos[r.resultado] ?? 0) + 1;
     avisosProcessados++;
     if (r.credencialRecusada) {
