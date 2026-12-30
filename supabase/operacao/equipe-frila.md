@@ -702,7 +702,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
 - **Foto denunciada, com a chave ligada:** a regra entra por `retirar`, depois de `separar` e `liberar`.
 - **Foto denunciada que já saiu do ar sem essa decisão:**
   1. Olhe a foto. Se há qualquer sinal de crime, ou se você ficou na dúvida, rode `separar` e pare: enquanto o caso está separado, nada vai ao arquivo. Nesse caso, quem libera depois é outra pessoa.
-  2. É foto comum? Rode `./scripts/moderar.sh <banco> separar <denúncia> <operador> "<o que você viu>"` e, em seguida, `./scripts/moderar.sh <banco> liberar <denúncia> <operador> crianca "Olhei: é foto comum, sem sinal de crime"`. Liberar sem escolher é recusado (`falta_a_regra`).
+  2. É foto comum? Rode `./scripts/moderar.sh <banco> separar <denúncia> <operador> "<o que você viu>"`, depois `./scripts/moderar.sh <banco> marca <denúncia> <operador> sem-indicio foto "Olhei: é foto comum, sem sinal de crime"` e, por fim, `./scripts/moderar.sh <banco> decidir-aviso <denúncia> <operador> nao-comunicar "<motivo>"`.
   3. Se é a própria pessoa da conta que parece ter menos de 18 anos, não é esta regra: é a dos 18 anos.
 - **Vaga ou texto, sem denúncia:** o servidor recusa `crianca`.
   1. Oculte com `ocultar` ou `ocultar-texto` e anote a `ocorrencia_id` da resposta. Enquanto não for classificada, a retirada não aparece no arquivo.

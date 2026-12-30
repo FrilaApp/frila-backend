@@ -769,6 +769,7 @@ SQL
   corrigir-classificacao)
     psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
 select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid) as gravou \gset
+select '=> nada mudou ainda: falta outra pessoa rodar o mesmo comando.' where not :'gravou'::boolean;
 select privado.como_ficou_no_arquivo(:'retirada'::uuid);
 SQL
     ;;
@@ -844,10 +845,12 @@ SQL
     fi
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v marca="${4//-/_}" -v aviso="$aviso" -v motivo="${*:$inicio}" <<'SQL'
 select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid, nullif(:'aviso', '')) as r \gset
-select '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
+select case when :'r'::jsonb ? 'falta_outra_pessoa' then '=> nada mudou ainda: falta outra pessoa rodar o mesmo comando.' else
+       '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
        || case when :'r'::jsonb ? 'esperando_outro_caso' then '. Há outro caso do mesmo conteúdo sem marca: nada foi solto ainda.' else '' end
        || case when :'r'::jsonb ? 'decisao_anterior' then '. A decisão que já havia sobre o conteúdo continua valendo.' else '' end
-       || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end;
+       || case when :'r'::jsonb ? 'falta_liberar_com_regra' then '. Há retirada ligada ao caso: agora rode liberar com a regra. Nada foi solto ainda.' else '' end end;
+select '=> NADA FOI RETIRADO. Confira o que está no ar e, se preciso, tire à mão.' where :'r'::jsonb ? 'nada_foi_retirado';
 -- Solta a separação e o conteúdo ainda espera decisão: liberar e encerrar recusariam, então diga o comando que vale.
 select '=> A separação acabou, e o conteúdo ainda espera a decisão. Rode: manter (ou retirar) '
        || string_agg(o.id::text, ',' order by privado.denuncia_se_decide(o.id) desc, o.criada_em, o.id) || ' <operador> "<motivo>"'
@@ -866,7 +869,9 @@ SQL
     case "${4:?nao-comunicar ou comunicar}" in nao-comunicar|comunicar) ;; *) echo "Diga nao-comunicar ou comunicar." >&2; exit 2 ;; esac
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v decisao="${4//-/_}" -v motivo="${*:5}" <<'SQL'
 select privado.operacao_decidir_aviso_menor(:'denuncia'::uuid, :'decisao', :'motivo', :'operador'::uuid) as r \gset
-select '=> decisão registrada. ' || case when :'r'::jsonb ->> 'aviso' = 'solto' then 'O aviso da retirada vai aos dois lados.' else 'O caso segue como indício; ninguém é avisado.' end;
+select '=> decisão registrada. ' || case when :'r'::jsonb ? 'esperando_outro_caso' then 'Há outro aviso deste conteúdo esperando decisão: nada foi solto ainda.'
+                                       when :'r'::jsonb ->> 'aviso' = 'solto' then 'O aviso da retirada vai aos dois lados.'
+                                       else 'O caso segue como indício; ninguém é avisado.' end;
 SQL
     ;;
 

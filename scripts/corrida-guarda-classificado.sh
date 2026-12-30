@@ -3,7 +3,8 @@
 # 1. a classificação demora a fechar enquanto a rotina diária passa; 2. a vigia demora a fechar enquanto a equipe grava;
 # 3. a classificação demora a fechar enquanto a volta roda; 4 e 5. a limpeza de denúncias e a correção da classificação, nas
 # duas ordens; 6. a limpeza e uma classificação gravada sem passar pela conferência da denúncia; 7 e 8. a limpeza e o comando
-# `regra`, nas duas ordens. Grava dado sintético no banco LOCAL e apaga no fim.
+# `regra`, nas duas ordens; 9. a decisão de dois avisos do mesmo conteúdo ao mesmo tempo (20261225424000). Grava dado sintético
+# no banco LOCAL e apaga no fim.
 # Rode num banco recriado: a volta não pode encontrar conteúdo de outro teste.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -16,6 +17,7 @@ P=c0e1a072-0000-4000-8000-000000000002
 R=c0e1a072-0000-4000-8000-000000000003
 O=c0e1a072-0000-4000-8000-000000000004
 D=c0e1a072-0000-4000-8000-000000000005
+D2=c0e1a072-0000-4000-8000-000000000006
 falha=0
 exigir() {  # exigir <obtido> <esperado> <o quê>
   if [ "$1" = "$2" ]; then printf '  ✓ %s\n' "$3"; else printf '  ✗ %s: esperado %s, veio %s\n' "$3" "$2" "$1" >&2; falha=1; fi
@@ -25,7 +27,8 @@ segunda=$(mktemp)
 apagar_o_caso() {
   psql >/dev/null <<SQL
 set privado.retencao = 'on';
-delete from public.ocorrencia where id = '$D';
+delete from public.ocorrencia where id in ('$D', '$D2');
+delete from pgmq.q_email where message ->> 'escondido_id' = '$R' or message ->> 'ocorrencia_id' in ('$D', '$D2');
 delete from privado.conteudo_escondido where id = '$R';
 delete from privado.guarda_do_classificado where alvo = '$R';
 delete from privado.pendencia_do_classificado where alvo = '$R';
@@ -304,5 +307,45 @@ exigir "$(classificada)" 1 "com a classificação"
 exigir "$(pendencia)" 1 "e a pendência"
 limpeza 0 | psql >/dev/null 2>&1
 exigir "$(denuncia)" 1 "a limpeza seguinte não a apaga"
+
+echo "9. dois avisos do mesmo conteúdo decididos ao mesmo tempo:"
+apagar_o_caso
+psql >/dev/null <<SQL || exit 1
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
+  decidido_em, decidido_por, classificacao, classificada_por, email_decisao_em)
+values ('$R', 'texto_perfil', '$P', '{"apresentacao": "Texto sintético retirado"}', now(), 'retirar', 'ofensa',
+  'Motivo sintético da decisão', now(), '$O', 'crianca', '$O', now());
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
+select x.id::uuid, 'denuncia', '$U', '$U', 'assedio', 'app', now(), 'Encerrada no teste' from (values ('$D'), ('$D2')) x (id);
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em, separada_em)
+select x.id::uuid, 'texto_perfil', '$R', now(), now() from (values ('$D'), ('$D2')) x (id);
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+select x.id::uuid, 'sem_indicio', '$O', now(), 'Marca sintética do ensaio' from (values ('$D'), ('$D2')) x (id);
+SQL
+decidir() {  # decidir <denúncia> <segundos com a transação aberta>
+  cat <<SQL
+select 'PID ' || pg_backend_pid();
+begin;
+select privado.operacao_decidir_aviso_menor('$1', 'nao_comunicar', 'Decisão sintética do ensaio', '$O');
+select pg_sleep($2);
+commit;
+SQL
+}
+separados() { psql -c "select count(*) from privado.denuncia_detalhe where ocorrencia_id in ('$D', '$D2') and separada_em is not null" </dev/null; }
+: >"$primeira"; decidir "$D" 3 | psql >"$primeira" 2>&1 & um=$!
+esperar_a_primeira || exit 1
+: >"$segunda"; decidir "$D2" 0 | psql >"$segunda" 2>&1 & dois=$!
+segura=
+for _ in $(seq 1 40); do
+  dois_pid=$(pid_de "$segunda")
+  [ -n "$dois_pid" ] && segura=$(quem_segura "$dois_pid")
+  [ -n "$segura" ] && break
+  sleep 0.05
+done
+exigir "$segura" "$um_pid" "a segunda decisão (PID ${dois_pid:-?}) espera a primeira (PID $um_pid)"
+wait "$um"; exigir "$?" 0 "a primeira fecha"
+wait "$dois"; exigir "$?" 0 "a segunda fecha"
+exigir "$(separados)" 0 "e o aviso dos dois foi solto"
+exigir "$(psql -c "select count(*) from pgmq.q_email where message ->> 'ocorrencia_id' in ('$D', '$D2')" </dev/null)" 2 "um e-mail para cada denúncia"
 
 exit $falha
