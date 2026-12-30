@@ -2,11 +2,14 @@
 -- As respostas se perdem; o registro delas fica. Depois, apague a linha da migração em supabase_migrations.schema_migrations.
 set local lock_timeout = '5s';
 
--- A confirmação de presença (20261225435000) usa o que esta volta tira: a volta dela roda antes.
+-- A confirmação de presença (20261225435000) e o prazo da resposta (20261225436000) usam o que esta volta tira.
 do $ordem$
 begin
   if to_regprocedure('privado.operacao_confirmar_presenca(uuid,text,uuid)') is not null then
     raise exception 'voltar vaga guardada: rode antes supabase/operacao/voltar-confirmar-presenca.sql.';
+  end if;
+  if to_regprocedure('privado.apagar_respostas_sobre_a_vaga_vencidas()') is not null then
+    raise exception 'voltar vaga guardada: rode antes supabase/operacao/voltar-prazo-da-resposta.sql.';
   end if;
 end $ordem$;
 
