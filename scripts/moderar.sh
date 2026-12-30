@@ -33,6 +33,7 @@
 #   ./scripts/moderar.sh <banco> dizer-o-perfil <protocolo do aviso sem conta> <operador> <usuario|casa|nenhum> <id|-> <foto|texto|-> <motivo…>
 #   ./scripts/moderar.sh <banco> a-responder
 #   ./scripts/moderar.sh <banco> respondida     <protocolo da denúncia> <operador> <F1|F2|F3|automatico_a_mao|sem_resposta_conta_excluida>
+#   ./scripts/moderar.sh <banco> texto-do-perfil <protocolo> <operador>   (anota que a denúncia é sobre o texto do perfil: mostra o texto e pede CONFIRMO)
 #   ./scripts/moderar.sh <banco> retirar        <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh <banco> manter         <protocolo[,outros do mesmo conteúdo]> <operador> <motivo que vai aos dois lados…>
 #   ./scripts/moderar.sh <banco> fora           <protocolo da denúncia> <operador> <justificativa…>
@@ -216,7 +217,7 @@ denuncias_abertas() {
 }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens ordem-resumo contestacoes avisos-sem-confirmacao '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil texto-do-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido ordem-ler-retiradas ordem-judicial devolver contestacao-chegada confirmar-aviso '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -416,7 +417,7 @@ protocolo_na() { # <posição em args>
   args[$1]=$achado
 }
 case "$1" in
-  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita|devolver|contestacao-chegada) protocolo_na 1 ;;
+  encerrar|separar|liberar|ma-fe|desfazer-ma-fe|marca|decidir-aviso|comunicado|corrigir-comunicado|validado|pedir-dado|dizer-o-perfil|texto-do-perfil|respondida|assumir|denuncia-foto|original|contestacao|contestacao-respondida|contestacao-aceita|reanalise-desfeita|devolver|contestacao-chegada) protocolo_na 1 ;;
   encerrar-repetido) protocolo_na 1; protocolo_na 3 ;;
   ordem-marcar) [ "${2:-}" != denuncia ] || protocolo_na 2 ;;
   ordem-copiar-escondido) protocolo_na 2 ;;
@@ -554,6 +555,9 @@ recusa_do_banco() {
       porque='é um caso separado: siga o roteiro próprio dele.' ;;
     marca_nao_menor/*) porque='o caso está marcado "não é menor": essa regra não se aplica.' ;;
     caso_com_indicio/*) porque='há indício ou comunicação neste conteúdo: siga o roteiro interno.' ;;
+    campo_invalido/pedacos) porque='o texto mudou desde a lista: rode de novo e escolha outra vez.' ;;
+    campo_invalido/decisao) porque='esta decisão ainda não se toma por aqui.' ;;
+    denuncia_urgente_desligada/*) porque='a chave da denúncia urgente está desligada neste banco.' ;;
     */modelo) porque='o modelo é F1, F2, F3, automatico_a_mao ou sem_resposta_conta_excluida.' ;;
     */vaga_nao_ocultada) porque='a vaga não foi ocultada pela equipe: não há o que reexibir.' ;;
     */texto_nao_ocultado) porque='o texto não foi ocultado pela equipe: não há o que reexibir.' ;;
@@ -561,6 +565,7 @@ recusa_do_banco() {
     denuncia_confirmada/*) porque='a equipe agiu por causa desta denúncia (retirou o conteúdo, ocultou ou anulou a falta): ela se confirmou.' ;;
     denuncia_aberta/*) porque='a denúncia ainda está aberta: isto só vale depois de encerrada.' ;;
     */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
+    marque_antes/pedacos) porque='há suspeita de menor sem análise sobre este texto: registre a análise (marca) antes de devolver qualquer parte; retirar tudo continua possível.' ;;
     marque_antes/*) porque='marque o caso antes (marca <protocolo> <operador> …).' ;;
     conteudo_em_denuncia/*) porque='há uma denúncia ainda sem decisão ligada a este conteúdo: ele não volta ao ar antes dela.' ;;
     proposta_mudou/*) porque='a proposta mudou enquanto o terminal esperava (proposta_mudou).' ;;
@@ -859,6 +864,24 @@ select '=> pedido do dado na fila de e-mail. O caso continua aberto, com o mesmo
 SQL
     ;;
 
+  texto-do-perfil)
+    anotar() { # <commit|rollback>
+      rodar -v denuncia="$denuncia" -v operador="$operador" -v fim="$1" <<'SQL'
+begin;
+select privado.operacao_dizer_que_e_o_texto(:'denuncia'::uuid, :'operador'::uuid) \g /dev/null
+select '=> ' || linha from privado.operacao_ver_texto_do_perfil(:'denuncia'::uuid, :'operador'::uuid) order by n;
+:fim;
+SQL
+    }
+    denuncia="${2:?protocolo}" operador="${3:?operador}"
+    previa=$(anotar rollback) || exit 1
+    printf '%s\nNada mudou ainda. Para anotar que a denúncia é sobre o texto do perfil, digite CONFIRMO: ' "$previa"
+    read -r resposta || resposta=""
+    [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    anotar commit >/dev/null
+    echo "=> anotado no caso. Nada saiu do ar e ninguém foi avisado. Para tirar do ar o que descumpre a regra, rode retirar."
+    ;;
+
   dizer-o-perfil)
     usuario='' casa='' conteudo=''
     case "${4:?usuario, casa ou nenhum}" in usuario) usuario="${5:?id}" ;; casa) casa="${5:?id}" ;; nenhum) ;; *) echo "Diga usuario, casa ou nenhum." >&2; exit 2 ;; esac
@@ -1006,13 +1029,33 @@ SQL
   retirar|manter|fora)
     decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
     decidir() {
-      psql -tA -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" -v endereco="$endereco" <<'SQL'
+      psql -tA -v pedacos="${pedacos:-}" -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" -v endereco="$endereco" <<'SQL'
 select set_config('frila.problema_no_endereco', :'endereco', false) \gset
+select set_config('frila.pedacos_do_perfil', :'pedacos', false) \gset
 select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', ''), string_to_array(nullif(replace(:'campos', ' ', ''), ''), ',')));
 SQL
     }
     publico=false regra="" campos="" endereco=""
+    exigir_o_deno() { command -v deno >/dev/null || { echo "Nada foi feito: falta o deno nesta máquina, e é ele que monta o texto do e-mail." >&2; exit 1; }; }
+    # Denúncia de texto do perfil: os pedaços no ar, para escolher os que descumprem a regra. Nas outras, não escreve nada.
+    pedacos=""
+    if ! visto=$(psql -qtA -F $'\t' -v denuncia="${2%%,*}" -v operador="${3:?operador}" 2>&1 <<'SQL'
+select chave, linha from privado.operacao_ver_texto_do_perfil(:'denuncia'::uuid, :'operador'::uuid) order by n;
+SQL
+    ); then recusa_do_banco "$visto"; exit 1; fi
+    if [ -n "$visto" ] && [ "$decisao" = retirar ]; then
+      cut -f2- <<<"$visto"
+      printf 'Quais pedaços descumprem a regra? Escolha só esses: números separados por vírgula. '
+      read -r numeros
+      for numero in ${numeros//,/ }; do
+        [[ "$numero" =~ ^[0-9]+$ ]] && chave=$(sed -n "${numero}p" <<<"$visto" | cut -f1) && [ -n "$chave" ] && [[ ",$pedacos," != *",$chave,"* ]] \
+          || { echo "Nada foi feito: escolha números da lista, sem repetir." >&2; exit 1; }
+        pedacos="$pedacos${pedacos:+,}$chave"
+      done
+      [ -n "$pedacos" ] || { echo "Nada foi feito: escolha ao menos um pedaço." >&2; exit 1; }
+    fi
     if [ "$decisao" = retirar ]; then
+      exigir_o_deno
       lista=$(deno run --no-remote scripts/previa-da-decisao.ts regras </dev/null)
       printf 'Qual regra o conteúdo descumpre? Quem publicou vai ler esta frase. Escolha pelo que você viu, e não pelo motivo da denúncia.\nAs Regras da Comunidade...\n'
       sed 's/^[a-z_]* //' <<<"$lista" | cat -n
@@ -1035,6 +1078,7 @@ SQL
     previa=$(decidir "${2:-}" "${3:-}" "${*:4}" "")
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
+    exigir_o_deno
     deno run --no-remote scripts/previa-da-decisao.ts <<<"$previa"
     printf '\nLeia os textos acima. Nada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
     read -r resposta

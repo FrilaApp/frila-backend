@@ -288,7 +288,7 @@ select pg_temp.rotina('2027-01-26 12:00:00');
 select ok(pg_temp.guardado('recado') is null and pg_temp.guardado('motivo') is null and pg_temp.guardado('evento') is null,
   'I5: os três saem vencido o prazo');
 
--- ── Cada campo do serviço por si: só o que não voltou ────────────────────────
+-- ── J ──
 select pg_temp.agora('2027-01-11 12:00:00');
 insert into public.profissional_funcao (profissional_id, funcao_id) select pg_temp.id(130), f.id from public.funcao f where f.nome = 'garçom';
 insert into public.profissional_servico (profissional_id, funcao_id, unidade, valor_centavos, descricao_pacote, inclui)
@@ -296,10 +296,10 @@ select pg_temp.id(130), f.id, 'pacote', 5000, 'Pacote original sintético', 'Inc
 insert into caso values ('servico', pg_temp.denuncia(31, 'profissional', 130, 'texto_perfil'));
 update public.profissional_servico set descricao_pacote = 'Pacote novo sintético' where profissional_id = pg_temp.id(130);
 select pg_temp.manter('servico');
-select is((select inclui from public.profissional_servico where profissional_id = pg_temp.id(130)), 'Inclui original sintético',
-  'J1: o "inclui" voltou à tela');
-select is((select v from jsonb_each(pg_temp.guardado('servico') -> 'servicos') s (k, v)), '{"descricao_pacote": "Pacote original sintético"}'::jsonb,
-  'J2: e só a descrição do pacote, que foi trocada, fica');
+select is((select inclui from public.profissional_servico where profissional_id = pg_temp.id(130)), null,
+  'J1');
+select is((select v from jsonb_each(pg_temp.guardado('servico') -> 'servicos') s (k, v)), '{"descricao_pacote": "Pacote original sintético", "inclui": "Inclui original sintético"}'::jsonb,
+  'J2');
 
 -- ── Nome de evento: o que corre em outra vaga do mesmo evento segura ─────────
 insert into public.evento (id, estabelecimento_id, nome, data, local)

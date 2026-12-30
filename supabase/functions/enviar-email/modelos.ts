@@ -379,6 +379,10 @@ export function denunciaParaAutor(d: DadosDaOcorrencia): Mensagem {
 export interface DadosDaDecisao {
   modelo: string;
   para: string;
+  // Só na retirada de texto do perfil por pedaço: o que saiu.
+  pedacos?: PedacosDoPerfil;
+  // Só nos dados de quem denunciou.
+  parte?: boolean;
   // Só a quem publicou: o conteúdo, a chave da regra e, no texto da vaga, o início dela.
   conteudo?: string;
   regra?: string | null;
@@ -464,6 +468,23 @@ function conteudoRevisto(d: DadosDaDecisao): string | null {
     default:
       return null;
   }
+}
+
+const RESTO_DO_PERFIL_IGUAL = "O resto do seu perfil não mudou.";
+const RESTO_DO_TEXTO_VOLTOU = "O resto do texto voltou a aparecer no seu perfil, menos o que você já tinha trocado ou apagado.";
+
+// O que saiu do perfil, com o nome que aparece na tela.
+export type PedacosDoPerfil = { apresentacao?: boolean; onde_trabalhei?: boolean; cursos?: number; servicos?: string[]; voltou_o_resto?: boolean };
+
+function nomesDoQueSaiu(p: PedacosDoPerfil): string | null {
+  const nomes = [
+    ...(p.apresentacao ? ["a apresentação"] : []),
+    ...(p.onde_trabalhei ? ["o texto de “Onde já trabalhei”"] : []),
+    ...(p.cursos ? [p.cursos === 1 ? "um curso" : `${p.cursos} cursos`] : []),
+    ...(p.servicos ?? []).map((funcao) => `a descrição do serviço de ${funcao}`),
+  ];
+  if (!nomes.length) return null;
+  return nomes.length === 1 ? nomes[0] : `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}`;
 }
 
 const CONTESTE = "conteste em até 5 dias úteis, respondendo a este e-mail.";
@@ -592,7 +613,8 @@ function decisaoParaQuemDenunciou(d: DadosDaDecisao): Mensagem | null {
   const curto = protocoloCurto(d.protocolo);
   const corpos: Record<string, string[]> = {
     denuncia_retirado: [
-      `A equipe analisou a denúncia de protocolo ${curto} e retirou o conteúdo do ar. Motivo: ${d.motivo}. Se você discorda de algo nesta decisão, ${CONTESTE}`,
+      `A equipe analisou a denúncia de protocolo ${curto} e ${d.parte ? "retirou do ar a parte do texto que descumpre as Regras da Comunidade" : "retirou o conteúdo do ar"}. ` +
+      `Motivo: ${d.motivo}. Se você discorda de algo nesta decisão, ${CONTESTE}`,
     ],
     denuncia_mantido: [`A equipe analisou a denúncia de protocolo ${curto} e manteve o conteúdo no ar. Motivo: ${d.motivo}. Se você discorda, ${CONTESTE}`],
     denuncia_apagado: [
@@ -637,6 +659,15 @@ function avisoParaQuemPublicou(d: DadosDaDecisao): Mensagem | null {
       );
     case "retirado":
       if (!regra || !d.motivo) return null;
+      if (d.pedacos) {
+        const saiu = nomesDoQueSaiu(d.pedacos);
+        if (!saiu) return null;
+        return decisao(
+          `A equipe analisou e retirou do ar ${saiu} do seu perfil. Motivo: ${d.motivo}. ` +
+            `Pelas Regras da Comunidade, é proibido ${regra.replace(/^proíbem /, "")}. ` +
+            `${d.pedacos.voltou_o_resto ? RESTO_DO_TEXTO_VOLTOU : RESTO_DO_PERFIL_IGUAL} Se você discorda, ${CONTESTE}`,
+        );
+      }
       // As regras são escritas como "proíbem X": aqui a frase é "é proibido X".
       return decisao(
         `A equipe analisou e retirou do ar ${conteudo}. Motivo: ${d.motivo}. ` +
