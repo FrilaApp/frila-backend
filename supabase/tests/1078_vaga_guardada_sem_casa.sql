@@ -3,7 +3,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1078';
-select plan(104);
+select plan(106);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1078' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -248,6 +248,23 @@ create function pg_temp.alcanca() returns text language sql as $$
   select coalesce(string_agg(right(profissional_id::text, 3), ' ' order by 1), '') from privado.elegiveis(pg_temp.id(463))
    where profissional_id in (pg_temp.id(122), pg_temp.id(123)) $$;
 select is(pg_temp.alcanca(), right(pg_temp.id(122)::text, 3) || ' ' || right(pg_temp.id(123)::text, 3), 'T0');
+-- O nome da regra que recusa a gravação. O que passar é desfeito.
+create function pg_temp.regra(comando text) returns text language plpgsql as $$
+declare nome text;
+begin
+  execute comando;
+  raise exception using errcode = 'P9999';
+exception
+  when sqlstate 'P9999' then return 'ok';
+  when check_violation or unique_violation then
+    get stacked diagnostics nome = constraint_name;
+    return nome;
+end $$;
+create function pg_temp.responde_com(endereco text, quem_recebe text) returns text language sql as $$
+  select format('insert into privado.resposta_sobre_a_vaga (vaga_id, sobre_o_endereco, sobre_quem_recebe, respondida_por, respondida_em) values (%L, %L, %L, %L, privado.agora())',
+                pg_temp.id(461), endereco, quem_recebe, pg_temp.id(3)) $$;
+select is(pg_temp.regra(pg_temp.responde_com('outro', 'nao')), 'resposta_sobre_a_vaga_sobre_o_endereco_check', 'K1');
+select is(pg_temp.regra(pg_temp.responde_com('nao', 'outro')), 'resposta_sobre_a_vaga_sobre_quem_recebe_check', 'K2');
 -- Uma resposta antiga, de antes da classificação.
 insert into privado.resposta_sobre_a_vaga (vaga_id, sobre_o_endereco, sobre_quem_recebe, respondida_por, respondida_em)
 values (pg_temp.id(463), 'nao', 'nao', pg_temp.id(3), privado.agora() - interval '1 day');
