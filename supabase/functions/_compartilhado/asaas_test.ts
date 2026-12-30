@@ -751,7 +751,11 @@ Deno.test("asaas: mutação do pedido durante GET assíncrono não altera confer
       pedidoMutavel.splits[0].valorCentavos = 13100;
       return responder({
         hasMore: false,
-        data: [cobranca({ externalReference: "ref_mut", value: 144, split: [{ walletId: "w-pf", fixedValue: 131 }] })],
+        data: [cobranca({
+          externalReference: "ref_mut",
+          value: 144,
+          split: [{ id: "s1", walletId: "w-pf", status: "PENDING", fixedValue: 131, totalValue: 131 }],
+        })],
       });
     },
   });
