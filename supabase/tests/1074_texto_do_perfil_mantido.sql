@@ -5,7 +5,7 @@ set local frila.agendador_secret = 'segredo-de-teste-1074';
 set local frila.ler_midia_function_url = 'http://funcoes.invalid/functions/v1/ler-midia';
 update privado.denuncia_urgente_chave set ligada = true where unica;
 alter table public.ocorrencia alter column criada_em set default privado.agora();
-select plan(59);
+select plan(60);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('10740000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -328,6 +328,21 @@ select is(pg_temp.linhas('lb'), E'1##(o perfil está sem texto) / 2##Há trecho 
 select pg_temp.denuncia('lc', 61, 54, 'assedio', 'texto_perfil');
 select pg_temp.liga('lc', pg_temp.guarda(154, '{"cursos": "Curso solto sintético", "por_pedaco": true}'));
 select is(pg_temp.linhas('lc'), '1##{"cursos": "Curso solto sintético"} / 2##Há trecho da denúncia que não está mais no perfil como estava. / 3##Nesta denúncia não se escolhe pedaço.', 'L4');
+
+-- O nome da regra que recusa a gravação. O que passar é desfeito.
+create function pg_temp.regra(comando text) returns text language plpgsql as $$
+declare nome text;
+begin
+  execute comando;
+  raise exception using errcode = 'P9999';
+exception
+  when sqlstate 'P9999' then return 'ok';
+  when check_violation then
+    get stacked diagnostics nome = constraint_name;
+    return nome;
+end $$;
+select is(pg_temp.regra(format('update privado.denuncia_detalhe set texto_na_decisao = %L where ocorrencia_id = %L', 'outro', pg_temp.oc('v'))),
+          'denuncia_detalhe_texto_na_decisao', 'K1');
 
 select is(has_function_privilege('authenticated', 'privado.anotar_texto_na_decisao(uuid[], text)', 'execute')
           or has_function_privilege('service_role', 'privado.comparacao_com_a_denuncia(uuid, jsonb)', 'execute'), false, 'G1');
