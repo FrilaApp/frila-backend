@@ -260,6 +260,6 @@ drop function privado.guardar_pedido_da_guarda(), privado.exigir_sem_relacao_com
 
 drop function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid, uuid[]), privado.confirmar_a_correcao(uuid, text, text, uuid),
   privado.sem_regra_violada(uuid), privado.caso_de_crianca_ja_decidido(uuid), privado.casos_que_soltam_juntos(uuid),
-  privado.casos_ligados(uuid), privado.retiradas_do_caso(uuid), privado.casos_da_retirada(uuid),
+  privado.casos_ligados(uuid), privado.retiradas_por_tras_do_caso(uuid), privado.casos_da_retirada(uuid),
   privado.conteudo_ja_fora(uuid), privado.classificar_sem_refazer(uuid, uuid);
 drop table privado.proposta_de_correcao;

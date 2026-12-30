@@ -56,7 +56,7 @@ returns setof uuid language sql stable security definer set search_path to '' as
    where x.retirada = p_retirada
 $$;
 
-create function privado.retiradas_do_caso(p_ocorrencia uuid)
+create function privado.retiradas_por_tras_do_caso(p_ocorrencia uuid)
 returns setof uuid language sql stable security definer set search_path to '' as $$
   select d.escondido_id from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id and e.decisao = 'retirar'
    where d.ocorrencia_id = p_ocorrencia
@@ -72,7 +72,7 @@ create function privado.casos_ligados(p_ocorrencia uuid)
 returns setof uuid language sql stable security definer set search_path to '' as $$
   select c.id from privado.casos_do_conteudo(p_ocorrencia) c (id)
   union
-  select c.id from privado.retiradas_do_caso(p_ocorrencia) r (retirada) cross join lateral privado.casos_da_retirada(r.retirada) c (id)
+  select c.id from privado.retiradas_por_tras_do_caso(p_ocorrencia) r (retirada) cross join lateral privado.casos_da_retirada(r.retirada) c (id)
   union
   select irmao.id from public.ocorrencia o join public.ocorrencia irmao on irmao.midia_id = o.midia_id and irmao.tipo = 'denuncia'
    where o.id = p_ocorrencia
@@ -138,7 +138,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
                          or e.classificacao is null and e.decisao = 'retirar' and e.regra_aplicada = 'crianca'))
       or privado.conteudo_ja_fora(p_ocorrencia)
          and exists (select 1 from privado.retiradas() t
-                      where t.retirada in (select privado.retiradas_do_caso(p_ocorrencia)) and t.classificacao = 'crianca')
+                      where t.retirada in (select privado.retiradas_por_tras_do_caso(p_ocorrencia)) and t.classificacao = 'crianca')
 $$;
 
 create function privado.sem_regra_violada(p_retirada uuid)
@@ -546,6 +546,6 @@ end $aviso$;
 revoke all on function privado.guardar_pedido_da_guarda(), privado.exigir_sem_relacao_com_a_guarda(uuid, uuid)
   from public, anon, authenticated;
 revoke all on function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid, uuid[]), privado.casos_da_retirada(uuid),
-  privado.retiradas_do_caso(uuid), privado.casos_ligados(uuid), privado.casos_que_soltam_juntos(uuid),
+  privado.retiradas_por_tras_do_caso(uuid), privado.casos_ligados(uuid), privado.casos_que_soltam_juntos(uuid),
   privado.caso_de_crianca_ja_decidido(uuid), privado.sem_regra_violada(uuid), privado.confirmar_a_correcao(uuid, text, text, uuid),
   privado.conteudo_ja_fora(uuid), privado.classificar_sem_refazer(uuid, uuid) from public, anon, authenticated;
