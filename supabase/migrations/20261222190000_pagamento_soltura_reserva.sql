@@ -1113,8 +1113,8 @@ begin
     return 'consulta_falhou';
   end if;
 
-  -- Ordem canônica de travas (alinhada ao #754/#755):
-  -- usuario (order by id) -> agenda -> pagamento_cobranca -> pagamento_pedido_cobranca ->
+  -- Ordem canônica de travas (briefing aprovado 2026-12-21):
+  -- agenda -> usuario (order by id) -> pagamento_cobranca -> pagamento_pedido_cobranca ->
   -- aviso_processamento -> pagamento_reconciliacao -> pagamento_reconciliacao_estado.
   select c.favorecido_profissional_id, q.contratante_id, pr.usuario_id
     into strict v_prof_id, v_contratante_id, v_prof_uid
@@ -1123,13 +1123,13 @@ begin
     join public.profissional pr on pr.id = c.favorecido_profissional_id
    where c.id = v_cob_id;
 
+  perform privado.travar_agenda_pagamento(v_prof_id);
+
   perform 1
     from public.usuario u
    where u.id in (v_contratante_id, v_prof_uid)
    order by u.id
      for share;
-
-  perform privado.travar_agenda_pagamento(v_prof_id);
 
   select * into strict v_c
     from privado.pagamento_cobranca
