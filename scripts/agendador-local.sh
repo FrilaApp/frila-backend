@@ -7,16 +7,31 @@
 #
 # `parar` só desliga o disparo: os agendamentos continuam cadastrados e ativos, e os testes que os conferem não mudam.
 #
-# Uso:  ./scripts/agendador-local.sh parar|ligar
+# Quem para religa ao sair (EXIT, INT e TERM). Se o processo cair sem isso, o disparo fica desligado: rode `ligar`.
+# Fora do GitHub Actions, o banco é dito em DB_CONTAINER e o Docker tem de ser deste computador. No GitHub Actions
+# (GITHUB_ACTIONS=true) o banco é o da execução, e o nome padrão vale sem a variável.
+#
+# Uso:  DB_CONTAINER=<contêiner> ./scripts/agendador-local.sh parar|ligar   (na CI, sem a variável)
 # Saída: 0 feito e conferido; 1 não consegui; 2 uso errado.
 set -euo pipefail
 
-DB="${DB_CONTAINER:-supabase_db_frila-backend}"
 case "${1:-}" in
   parar) valor=off ;;
   ligar) valor=on ;;
   *) echo "uso: $0 parar|ligar" >&2; exit 2 ;;
 esac
+# Fora do GitHub Actions, quem roda diz o banco: o padrão é o contêiner que todas as cópias do repositório compartilham.
+if [ -z "${DB_CONTAINER:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "Sem DB_CONTAINER, este comando mexeria em supabase_db_frila-backend, o banco local compartilhado." >&2
+  echo "Diga o banco: DB_CONTAINER=<contêiner> $0 $*" >&2
+  exit 2
+fi
+DB="${DB_CONTAINER:-supabase_db_frila-backend}"
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "Banco: $DB" >&2
+  . "$(dirname "${BASH_SOURCE[0]}")/lib-banco-local.sh"
+  banco_local || exit 1
+fi
 
 sql() { docker exec -e PGPASSWORD=postgres "$DB" psql -U supabase_admin -d postgres -XqAt -v ON_ERROR_STOP=1 "$@"; }
 

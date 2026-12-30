@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# Corrida da limpeza de 5 anos (20261225409000). O pgTAP roda numa sessão só.
-# A equipe grava uma guarda e demora a fechar a transação enquanto a rotina, que ainda não a vê, escolhe o registro:
-# 1. uma contestação, que trava o conteúdo; 2. uma ordem de autoridade, que não toca nele. Nos dois a rotina espera, confere
-# de novo e deixa o registro. Grava dado sintético no banco LOCAL e apaga no fim.
-# A ordem fica no banco, encerrada: rode num banco que será recriado.
+# Corrida da limpeza de 5 anos (20261225409000 e 20261225415000). O pgTAP roda numa sessão só.
+# Duas guardas, cada uma nas duas ordens, com quem chega primeiro segurando a transação até o outro parar nele ou terminar:
+# 1. contestação, que trava o conteúdo. Com a equipe na frente, a rotina não espera, deixa o registro e o conta em
+#    `decisoes_para_depois`; com a rotina na frente, a equipe espera e já não acha o registro.
+# 2. ordem de autoridade, que não toca no conteúdo. Com a equipe na frente, a rotina espera, confere de novo e deixa o
+#    registro; com a rotina na frente, a equipe espera e a ordem entra depois.
+# Grava dado sintético no banco LOCAL e apaga no fim.
+# A ordem fica no banco, encerrada: rode num banco que será recriado. A contagem da rotina é do banco inteiro: a base tem de
+# estar sem outro registro vencido.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+banco_local || exit 2
 psql() { docker exec -i "$DB" psql -U postgres -d postgres -X -q -t -A -v ON_ERROR_STOP=1 "$@"; }
 
 U=c0e1a059-0000-4000-8000-000000000001
@@ -18,7 +25,7 @@ falha=0
 exigir() {  # exigir <obtido> <esperado> <o quê>
   if [ "$1" = "$2" ]; then printf '  ✓ %s\n' "$3"; else printf '  ✗ %s: esperado %s, veio %s\n' "$3" "$2" "$1" >&2; falha=1; fi
 }
-saida=$(mktemp)
+TMP=$(mktemp -d)
 limpar() {
   psql >/dev/null <<SQL
 delete from privado.conteudo_escondido where id = '$R';
@@ -29,7 +36,9 @@ delete from public.usuario where id in ('$U', '$O');
 delete from auth.users where id in ('$U', '$O');
 SQL
 }
-trap 'limpar; rm -f "$saida"' EXIT
+trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar; rm -rf "$TMP"' EXIT
+trap '' PIPE
+. scripts/lib-corrida-sessoes.sh
 limpar || exit 2
 
 psql >/dev/null <<SQL || exit 1
@@ -53,55 +62,69 @@ values ('$R', 'texto_perfil', '$P', '{}', now() - interval '6 years', 'manter', 
 SQL
 }
 resta() { psql -c "select count(*) from privado.conteudo_escondido where id = '$R'" </dev/null; }
-# A rotina só parte depois de a equipe já ter gravado, sem ter fechado a transação.
-esperar_a_equipe() {
-  for _ in $(seq 1 100); do
-    [ "$(psql -c "select count(*) from pg_stat_activity where wait_event = 'PgSleep'" </dev/null)" != 0 ] && return 0
-    sleep 0.05
-  done
-  echo "a equipe não chegou a gravar" >&2; return 1
+# O que cada lado faz dentro da transação dele. A rotina diz quantos apagou e quantos deixou para depois.
+ROTINA="select 'apagou:' || privado.apagar_decisoes_vencidas(); select 'depois:' || current_setting('frila.decisoes_para_depois'); select 'fim';"
+CONTESTACAO="select privado.travar_conteudo('texto_perfil', '$P'); insert into privado.contestacao_da_retirada (escondido_id, ate, marcada_em, marcada_por, motivo) values ('$R', now() + interval '30 days', now(), '$U', 'Contestação sintética'); select 'fim';"
+ORDEM="select privado.operacao_marcar_ordem('conta', '$U', 'oficio sintetico da corrida', null, '$O', array['vaga']); select 'fim';"
+encerrar_ordens() {
+  psql -c "update privado.ordem_de_autoridade set encerrada_em = now(), encerrada_por = '$O' where criada_por = '$O' and encerrada_em is null" </dev/null >/dev/null
 }
-rotina() {  # rotina <o que a equipe gravou>
-  local t0 t1
-  esperar_a_equipe || exit 1
-  t0=$(date +%s)
-  psql -c "select privado.apagar_decisoes_vencidas()" </dev/null >"$saida" 2>&1
-  t1=$(date +%s)
-  wait "$pid"
-  echo "$1:"
-  exigir "$(cat "$saida")" 0 "a rotina não apaga nada"
-  exigir "$([ $((t1 - t0)) -ge 1 ] && echo sim || echo não)" sim "e esperou a equipe"
+mostrar() { printf -- '    equipe: %s\n    rotina: %s\n' "$(sessao_saida "$1" | grep -v '^pid:' | tr '\n' ' ')" "$(sessao_saida "$2" | grep -v '^pid:' | tr '\n' ' ')"; }
+
+# A equipe na frente (sessão a); a rotina (sessão b) chega com a transação dela aberta.
+equipe_na_frente() {  # equipe_na_frente <o que grava> <como a rotina fica: passou|parada> <deixados para depois> <o quê>
+  echo "$4, a equipe na frente:"
+  registro || exit 1
+  sessao_abre a || exit 1; sessao_abre b || exit 1
+  sessao_manda a 'begin;'; sessao_manda a "$1"
+  sessao_ate a '^fim$' || { echo "a equipe não gravou: $(sessao_saida a)" >&2; exit 1; }
+  sessao_manda b 'begin;'; sessao_manda b "$ROTINA"
+  sessao_parou_em b a '^fim$'
+  exigir "$PAROU" "$2" "a rotina $([ "$2" = parada ] && echo 'para na equipe' || echo 'termina sem esperar')"
+  exigir "$(sessao_aberta a && echo aberta || echo fechada)" aberta "com a equipe ainda dentro da transação dela"
+  sessao_manda a 'commit;'; sessao_fecha a; exigir "$SAIDA" 0 "a equipe grava"
+  sessao_ate b '^fim$'; sessao_manda b 'commit;'; sessao_fecha b; exigir "$SAIDA" 0 "a rotina termina"
+  exigir "$(sed -n 's/^apagou://p' "$TMP/b.out")" 0 "a rotina não apaga nada"
+  exigir "$(sed -n 's/^depois://p' "$TMP/b.out")" "$3" "e deixa $3 para depois"
   exigir "$(resta)" 1 "o registro continua"
+  mostrar a b
+}
+# A rotina na frente (sessão b); a equipe (sessão a) chega com a guarda.
+rotina_na_frente() {  # rotina_na_frente <o que a equipe grava> <o que a equipe lê: gravou|sem_registro> <o quê>
+  echo "$3, a rotina na frente:"
+  registro || exit 1
+  sessao_abre b || exit 1; sessao_abre a || exit 1
+  sessao_manda b 'begin;'; sessao_manda b "$ROTINA"
+  sessao_ate b '^fim$' || { echo "a rotina não terminou: $(sessao_saida b)" >&2; exit 1; }
+  sessao_manda a 'begin;'; sessao_manda a "$1"
+  sessao_parou_em a b '^fim$'
+  exigir "$PAROU" parada "a equipe para na rotina"
+  exigir "$(sessao_aberta b && echo aberta || echo fechada)" aberta "com a rotina ainda dentro da transação dela"
+  sessao_manda b 'commit;'; sessao_fecha b; exigir "$SAIDA" 0 "a rotina termina"
+  if [ "$2" = gravou ]; then
+    sessao_ate a '^fim$'; sessao_manda a 'commit;'; sessao_fecha a; exigir "$SAIDA" 0 "a equipe grava depois"
+  else
+    sessao_fecha a
+    exigir "$(grep -c 'violates foreign key constraint' "$TMP/a.out")" 1 "a equipe já não acha o registro"
+    exigir "$([ "$SAIDA" != 0 ] && echo recusada || echo aceita)" recusada "e o comando dela é recusado"
+  fi
+  exigir "$(sed -n 's/^apagou://p' "$TMP/b.out")" 1 "a rotina apaga o registro"
+  exigir "$(resta)" 0 "e ele já não está"
+  mostrar a b
 }
 
-registro || exit 1
-
-# A equipe: trava o conteúdo, marca a contestação e demora a fechar.
-psql >/dev/null <<SQL &
-begin;
-select privado.travar_conteudo('texto_perfil', '$P');
-insert into privado.contestacao_da_retirada (escondido_id, ate, marcada_em, marcada_por, motivo)
-values ('$R', now() + interval '30 days', now(), '$U', 'Contestação sintética');
-select pg_sleep(2);
-commit;
-SQL
-pid=$!
-rotina "contestação"
-psql -c "update privado.contestacao_da_retirada set respondida_em = now(), respondida_por = '$U' where escondido_id = '$R'" </dev/null >/dev/null
+equipe_na_frente "$CONTESTACAO" passou 1 contestação
+# A resposta é antiga: resposta recente pode segurar o registro por conta própria.
+psql -c "update privado.contestacao_da_retirada set respondida_em = now() - interval '5 years 1 day', respondida_por = '$U' where escondido_id = '$R'" </dev/null >/dev/null
 exigir "$(psql -c "select privado.apagar_decisoes_vencidas()" </dev/null)" 1 "respondida a contestação, sai"
 exigir "$(resta)" 0 "e o registro já não está"
+rotina_na_frente "$CONTESTACAO" sem_registro contestação
 
-registro || exit 1
-psql >/dev/null <<SQL &
-begin;
-select privado.operacao_marcar_ordem('conta', '$U', 'oficio sintetico da corrida', null, '$O', array['vaga']);
-select pg_sleep(2);
-commit;
-SQL
-pid=$!
-rotina "ordem de autoridade"
-psql -c "update privado.ordem_de_autoridade set encerrada_em = now(), encerrada_por = '$O' where criada_por = '$O'" </dev/null >/dev/null
+equipe_na_frente "$ORDEM" parada 0 "ordem de autoridade"
+encerrar_ordens
 exigir "$(psql -c "select privado.apagar_decisoes_vencidas()" </dev/null)" 1 "encerrada a ordem, sai"
+rotina_na_frente "$ORDEM" gravou "ordem de autoridade"
+encerrar_ordens
 
 [ "$falha" = 0 ] && echo "corrida da limpeza: ok" || echo "corrida da limpeza: FALHOU" >&2
 exit "$falha"

@@ -31,7 +31,10 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-DB=${DB_CONTAINER:-supabase_db_frila-backend}
+[ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+DB=$DB_CONTAINER
+. scripts/lib-banco-local.sh
+banco_local || exit 2
 RODADAS=${RODADAS:-10}
 PESSOAS=${PESSOAS:-6}      # de 2 a 6
 SEGUNDOS=${SEGUNDOS:-5}
@@ -57,6 +60,7 @@ create temp table denuncias on commit drop as select id from public.ocorrencia w
 create temp table fotos on commit drop as select id from privado.midia where dono_usuario_id::text like 'de$(printf %06d "$RUN")-%';
 insert into denuncias select id from public.ocorrencia where tipo = 'suporte' and autor_id in ('$EQUIPE1', '$EQUIPE2');
 delete from pgmq.q_email where message ->> 'escondido_id' in (select id::text from privado.conteudo_escondido where referencia in ($CONTEUDOS) or referencia in (select id from fotos));
+delete from privado.guarda_menor where ocorrencia_id in (select id from denuncias);
 delete from privado.denuncia_detalhe where ocorrencia_id in (select id from denuncias);
 delete from privado.conta_equipe where usuario_id in ('$EQUIPE1', '$EQUIPE2');
 delete from privado.conteudo_escondido where referencia in ($CONTEUDOS) or referencia in (select id from fotos);
@@ -89,7 +93,22 @@ commit;
 SQL
   rm -rf "$TMP"
 }
-trap limpar EXIT
+trap '{ exec 6>&- 7>&-; } 2>/dev/null; limpar' EXIT
+trap '' PIPE
+. scripts/lib-corrida-sessoes.sh
+
+# Duas pessoas, uma atrás da outra: a primeira ($1) fica com a transação aberta até a segunda ($2) aparecer parada nela. Nada
+# se decide por relógio. Deixa em PAROU o que houve com a segunda, e em SAIDA_A e SAIDA_B o código de cada sessão.
+em_fila() {
+  sessao_abre a || exit 1
+  sessao_abre b || exit 1
+  sessao_manda a 'begin;'; sessao_manda a "$1;"; sessao_manda a "select 'fim';"
+  sessao_ate a '^fim$' || { falhou "$nome, rodada $rodada: a primeira não passou: $(sessao_saida a)"; }
+  sessao_manda b "$2;"; sessao_manda b "select 'fim';"
+  sessao_parou_em b a '^fim$'
+  sessao_manda a 'commit;'; sessao_fecha a; SAIDA_A=$SAIDA
+  sessao_ate b '^fim$'; sessao_fecha b; SAIDA_B=$SAIDA
+}
 
 psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }
 insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
@@ -301,7 +320,8 @@ for rodada in $(seq 1 "$RODADAS"); do
   fim=$(psql -c "select resolvido_em is null, privado.denuncia_separada(id) from public.ocorrencia where id = '$denuncia'" </dev/null)
   oculto=$(psql -c "select privado.texto_da_vaga_oculto('$VAGA')" </dev/null)
   if [ "$fim" != "t|t" ] || [ "$oculto" != t ] || ! grep -q '^ocultou$' "$TMP/ocultar"; then falhou "separar × ocultar, rodada $rodada: aberta|separada = $fim, texto oculto: $oculto"; cat "$TMP/separar" "$TMP/ocultar" >&2; fi
-  psql -c "select privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'sem-retirada')" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
+  # O caso separado só se libera depois de marcado; sem retirada ligada, a própria marca libera.
+  psql -c "select privado.operacao_marcar_menor('$denuncia', 'nao_menor', 'Caso sintético da corrida', '$EQUIPE1')" -c "select privado.operacao_encerrar_denuncia('$denuncia', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null
   psql -c "select privado.operacao_moderar_texto('$VAGA', 'reexibir', 'Caso sintético da corrida', '$EQUIPE2')" </dev/null >/dev/null 2>"$TMP/reexibir" \
     || { falhou "separar × ocultar, rodada $rodada: não reexibiu depois de liberado e encerrado"; cat "$TMP/reexibir" >&2; }
 done
@@ -436,51 +456,64 @@ done
 [ "$falha" = 0 ] && echo "✓ decidir × decidir: em $((RODADAS * 3)) disputas, uma decisão valeu e a outra foi recusada"
 [ "$falha" = 0 ] && echo "✓ denúncia urgente: $total denúncias em $PESSOAS conexões, todas tiraram o conteúdo do ar, um registro por conteúdo"
 # J. Liberar × classificar, e liberar × liberar (20261224321000): duas pessoas da equipe sobre o mesmo caso separado, com a foto
-#    já retirada. Nas rodadas ímpares, uma libera como `crianca` e a outra classifica a foto como `termos`; nas pares, as duas
-#    liberam com regras diferentes. Fica uma classificação só, a de quem liberou primeiro, e a outra pessoa lê a recusa.
+#    já retirada. A primeira libera e segura a transação; a segunda classifica a foto, ou libera com outra regra, e para nela.
+#    As duas liberações correm nas duas ordens. Fica uma classificação só, a de quem liberou primeiro, e a outra lê a recusa.
+#    Liberar um caso separado pede a marca antes: aqui é "não é menor", e por isso nenhuma liberação é com `crianca`.
+# Com retirada ligada, a marca fica e quem libera diz a regra.
+marcar() { psql -c "select privado.operacao_marcar_menor('$1', 'nao_menor', 'Caso sintético da corrida', '$EQUIPE1')" </dev/null >/dev/null; }
+# Três rodadas no mínimo, com qualquer RODADAS: os três casos de J e as duas ordens de K.
+RODADAS_JK=$((RODADAS < 3 ? 3 : RODADAS))
 nome="liberar × classificar"
-for rodada in $(seq 1 "$RODADAS"); do
+for rodada in $(seq 1 "$RODADAS_JK"); do
   foto=$(psql -c "insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (gen_random_uuid(), '$(id 19)', 'profissional', 'foto_perfil', 'perfil/corrida-$RUN-j$rodada.jpg', 'image/jpeg', 1000, 'aprovada') returning id" </dev/null)
   psql -c "update privado.midia set estado = 'ocultada' where id = '$foto'" -c "update privado.midia set estado = 'recusada' where id = '$foto'" </dev/null >/dev/null
   denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
   psql -c "insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values ('$denuncia', now())" </dev/null >/dev/null
-  largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
-  psql -c "begin" -c "select pg_sleep_until('$largada')" -c "select 'liberou' from privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'crianca')" \
-       -c "select pg_sleep(1)" -c "commit" </dev/null > "$TMP/um" 2>&1 &
-  if (( rodada % 2 )); then
-    retirada=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
-    outro="select privado.operacao_classificar_retirada('$retirada', 'termos', '$EQUIPE2')"; recusa='"code" : "so_por_correcao"'
-  else
-    outro="select privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE2', 'termos')"; recusa='"code" : "caso_nao_separado"'
-  fi
-  psql -c "select pg_sleep_until(timestamptz '$largada' + interval '0.5 seconds')" -c "$outro" </dev/null > "$TMP/dois" 2>&1 &
-  wait
+  marcar "$denuncia" || falhou "$nome, rodada $rodada: a marca não entrou"
+  liberar() { printf "select 'liberou' from privado.operacao_liberar_com_regra('%s', 'Caso sintético da corrida', '%s', '%s')" "$denuncia" "$1" "$2"; }
+  retirada=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
+  case $((rodada % 3)) in
+    1) primeira=$(liberar "$EQUIPE1" termos) fica=termos recusa='"code" : "so_por_correcao"'
+       segunda="select privado.operacao_classificar_retirada('$retirada', 'ofensa', '$EQUIPE2')" ;;
+    2) primeira=$(liberar "$EQUIPE1" ofensa) segunda=$(liberar "$EQUIPE2" termos) fica=ofensa recusa='"code" : "caso_nao_separado"' ;;
+    0) primeira=$(liberar "$EQUIPE2" termos) segunda=$(liberar "$EQUIPE1" ofensa) fica=termos recusa='"code" : "caso_nao_separado"' ;;
+  esac
+  em_fila "$primeira" "$segunda"
   fim=$(psql -c "select classificacao from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
-  if [ "$fim" != crianca ] || ! grep -q "$recusa" "$TMP/dois"; then falhou "$nome, rodada $rodada: ficou $fim, esperava crianca e $recusa"; cat "$TMP/um" "$TMP/dois" >&2; fi
+  if [ "$PAROU" != parada ] || [ "$SAIDA_A" != 0 ] || [ "$SAIDA_B" = 0 ] || [ "$fim" != "$fica" ] || ! sessao_disse b "$recusa"; then
+    falhou "$nome, rodada $rodada: segunda $PAROU, saídas $SAIDA_A/$SAIDA_B, ficou $fim, esperava $fica e $recusa"
+    sessao_saida a >&2; sessao_saida b >&2
+  fi
 done
-[ "$falha" = 0 ] && echo "✓ $nome: em $RODADAS disputas, valeu a classificação de quem liberou, e a outra foi recusada"
+[ "$falha" = 0 ] && echo "✓ $nome: em $RODADAS_JK disputas, a segunda parou na primeira, valeu a de quem liberou, e a outra foi recusada"
 
-# K. A primeira a chegar segura a transação aberta por um segundo; a outra larga meio segundo depois.
+# K. Retiradas diferentes da mesma foto, nas duas ordens: a primeira segura a transação até a segunda parar nela. A `crianca` é
+#    gravada na segunda retirada, cuja denúncia já foi liberada, e o `termos` na primeira.
 nome="termos × crianca em retiradas diferentes"
 antes_k=$falha
-for rodada in $(seq 1 "$RODADAS"); do
+for rodada in $(seq 1 "$RODADAS_JK"); do
   foto=$(psql -c "insert into privado.midia (id, dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado) values (gen_random_uuid(), '$(id 19)', 'profissional', 'foto_perfil', 'perfil/corrida-$RUN-k$rodada.jpg', 'image/jpeg', 1000, 'aprovada') returning id" </dev/null)
-  # Duas retiradas da mesma foto, com a volta no meio; a denúncia é da segunda, e está separada.
+  # Duas retiradas da mesma foto, com a volta no meio; a denúncia é da segunda, e já foi liberada.
   for estado in ocultada recusada aprovada ocultada recusada; do psql -c "update privado.midia set estado = '$estado' where id = '$foto'" </dev/null >/dev/null; done
   primeira=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado' order by id limit 1" </dev/null)
+  segunda=$(psql -c "select retirada_id from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado' order by id desc limit 1" </dev/null)
   denuncia=$(psql -c "insert into public.ocorrencia (tipo, autor_id, usuario_id, midia_id, motivo, relato) values ('denuncia', '$(id 12)', '$(id 19)', '$foto', 'outro', 'Relato sintético') returning id" </dev/null)
   psql -c "insert into privado.denuncia_detalhe (ocorrencia_id, separada_em) values ('$denuncia', now())" </dev/null >/dev/null
-  liberar="select 'liberou' from privado.operacao_liberar_com_regra('$denuncia', 'Caso sintético da corrida', '$EQUIPE1', 'crianca')"
+  psql -c "update privado.denuncia_detalhe set separada_em = null, vista_em = now() where ocorrencia_id = '$denuncia'" </dev/null >/dev/null
+  crianca="select 'gravou' from privado.operacao_classificar_retirada('$segunda', 'crianca', '$EQUIPE1')"
   classificar="select 'classificou' from privado.operacao_classificar_retirada('$primeira', 'termos', '$EQUIPE2')"
-  if (( rodada % 2 )); then antes="$liberar" depois="$classificar"; else antes="$classificar" depois="$liberar"; fi
-  largada=$(psql -c "select clock_timestamp() + interval '0.5 seconds'" </dev/null)
-  psql -c "begin" -c "select pg_sleep_until('$largada')" -c "$antes" -c "select pg_sleep(1)" -c "commit" </dev/null > "$TMP/um" 2>&1 &
-  psql -c "select pg_sleep_until(timestamptz '$largada' + interval '0.5 seconds')" -c "$depois" </dev/null > "$TMP/dois" 2>&1 &
-  wait
+  if (( rodada % 2 )); then em_fila "$crianca" "$classificar"; else em_fila "$classificar" "$crianca"; fi
   fim=$(psql -c "select string_agg(classificacao, ',' order by id) from privado.decisao_da_foto where midia_id = '$foto' and situacao = 'retirado'" </dev/null)
   # Quem chega depois espera: ou lê que há crianca e é recusado, ou grava crianca e devolve o termos a pendente.
-  if (( rodada % 2 )); then esperado=$(grep -c '"code" : "foto_com_crianca"' "$TMP/dois"); else esperado=$(grep -c '^liberou' "$TMP/dois"); fi
-  if [ "$fim" != "pendente,crianca" ] || [ "$esperado" != 1 ]; then falhou "$nome, rodada $rodada: ficou $fim"; cat "$TMP/um" "$TMP/dois" >&2; fi
+  if (( rodada % 2 )); then
+    [ "$SAIDA_B" != 0 ] && sessao_disse b '"code" : "foto_com_crianca"'; esperado=$?
+  else
+    [ "$SAIDA_B" = 0 ] && sessao_disse b '^gravou$'; esperado=$?
+  fi
+  if [ "$PAROU" != parada ] || [ "$SAIDA_A" != 0 ] || [ "$fim" != "pendente,crianca" ] || [ "$esperado" != 0 ]; then
+    falhou "$nome, rodada $rodada: segunda $PAROU, saídas $SAIDA_A/$SAIDA_B, ficou $fim"
+    sessao_saida a >&2; sessao_saida b >&2
+  fi
 done
-[ "$falha" = "$antes_k" ] && echo "✓ $nome: em $RODADAS disputas, nas duas ordens, a segunda esperou e as duas não ficaram juntas"
+[ "$falha" = "$antes_k" ] && echo "✓ $nome: em $RODADAS_JK disputas, nas duas ordens, a segunda parou na primeira e as duas não ficaram juntas"
 exit "$falha"
