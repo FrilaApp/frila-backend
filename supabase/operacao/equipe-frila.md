@@ -665,6 +665,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
   ./scripts/moderar.sh <banco> endereco-no-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
   ./scripts/moderar.sh <banco> endereco-sem-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
   ```
+  **No motivo, não escreva o endereço nem o nome de ninguém.** A resposta sobre a vaga e a anotação dela saem 5 anos depois ou, se vier depois, quando o endereço e o nome saírem da vaga. Denúncia, contestação, apuração e pedido de autoridade seguram, e a marca de problema no endereço não sai por essa rotina.
 - **Segura:** denúncia aberta ou caso em apuração, contestação marcada, outra retirada do mesmo texto ainda no prazo e pedido de autoridade. Vale em toda rotina que apaga, inclusive a de 5 anos, que também espera o prazo desta vaga.
 - **Quem publicou contestou:** `contestacao <protocolo>`, com a `ocorrencia_id` do `ocultar` ou o protocolo da denúncia sobre a vaga; ao responder, `contestacao-respondida` no mesmo protocolo. Cada protocolo é uma contestação, e a vaga só se solta com todas respondidas. Depois de apagado não há o que contestar.
 - Depois de apagado, `reexibir` recusa (`409 conteudo_apagado`).

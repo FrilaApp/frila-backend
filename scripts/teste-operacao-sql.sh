@@ -727,6 +727,7 @@ EOF
   # ── Voltas da confirmação de presença: cada ensaio numa transação desfeita no fim ──
   VOLTA_435=supabase/operacao/voltar-confirmar-presenca.sql
   VOLTA_429=supabase/operacao/voltar-vaga-guardada-sem-casa.sql
+  VOLTA_436=supabase/operacao/voltar-prazo-da-resposta.sql
   ensaia_volta() { { echo 'begin;'; cat; echo 'rollback;'; } | psql_cmd -tA 2>&1; }
   if saida=$(ensaia_volta < "$VOLTA_429"); then
     falhou "volta da 429 antes da volta da confirmação de presença: rodou" "$saida"
@@ -744,7 +745,7 @@ EOF
       values ('suporte', '$ALVO_ID', '$OPERADOR_ID', 'Confirmação de presença pela Equipe Frila: ensaio', now(), now(), 'Presença confirmada pela Equipe Frila.') returning id)
       insert into privado.presenca_confirmada_pela_equipe select id, gen_random_uuid(), now(), '$OPERADOR_ID', now(), 'ensaio' from o;"
     cat "$VOLTA_435"; echo "$O_QUE_FICOU"; cat "$MIGRACAO_435"; echo "$O_QUE_FICOU"
-    cat "$VOLTA_435"; cat "$VOLTA_429"; echo "$O_QUE_FICOU"
+    cat "$VOLTA_435"; cat "$VOLTA_436"; cat "$VOLTA_429"; echo "$O_QUE_FICOU"
   } | ensaia_volta) || falhou "volta, ida reaplicada e volta da confirmação de presença, com confirmação gravada" "$saida"
   [ "$(grep -cxF 'ficou|t|t|presenca_confirmada|t|t' <<<"$saida")" = 2 ] || falhou "uma das voltas tirou o que a confirmação gravada precisa" "$saida"
   grep -qxF 'ficou|t|f|presenca_confirmada|t|t' <<<"$saida" || falhou "a ida reaplicada depois da volta não trouxe o comando" "$saida"
@@ -752,9 +753,32 @@ EOF
   saida=$({
     echo "set local privado.retencao = 'on';
       delete from public.ocorrencia o where o.tipo = 'suporte' and privado.ato_da_equipe(o.motivo, o.resultado) = 'presenca_confirmada';"
-    cat "$VOLTA_435"; echo "$O_QUE_FICOU"; cat "$VOLTA_429"
+    cat "$VOLTA_435"; echo "$O_QUE_FICOU"; cat "$VOLTA_436"; cat "$VOLTA_429"
   } | ensaia_volta) || falhou "volta da confirmação de presença e, depois, a da 429" "$saida"
   grep -qxF 'ficou|f|t|f|f' <<<"$saida" || falhou "a volta sem confirmação gravada deixou sobra" "$saida"
+  if saida=$({ cat "$VOLTA_435"; cat "$VOLTA_429"; } | ensaia_volta); then
+    falhou "volta da 429 antes da volta do prazo da resposta: rodou" "$saida"
+  fi
+  grep -qF 'rode antes supabase/operacao/voltar-prazo-da-resposta.sql' <<<"$saida" \
+    || falhou "volta da 429 antes da volta do prazo da resposta: recusou por outro motivo" "$saida"
+  # A anotação antiga sem vaga escondida: a ida a liga às vagas que quem publicou tinha na casa, e a volta guarda a ligação.
+  MIGRACAO_436=supabase/migrations/20261225436000_prazo_da_resposta_sobre_a_vaga.sql
+  DA_ANTIGA="from public.ocorrencia o join privado.ocorrencia_de_resposta x on x.ocorrencia_id = o.id where o.motivo = 'Moderação Endereço fora do problema: ensaio'"
+  saida=$({
+    echo "set local privado.retencao = 'on';
+      delete from privado.vaga_ocultada x using public.vaga v where v.id = x.vaga_id and v.estabelecimento_id = '$ESTAB_ID';
+      insert into public.ocorrencia (tipo, usuario_id, estabelecimento_id, autor_id, motivo, criada_em, resolvido_em, resultado)
+      select 'suporte', v.publicado_por, v.estabelecimento_id, '$OPERADOR_ID', 'Moderação Endereço fora do problema: ensaio', now(), now(),
+             'Endereço conferido pela Equipe Frila na vaga escondida.' from public.vaga v where v.id = '$VAGA_ID';
+      set local privado.retencao = 'off';"
+    cat "$MIGRACAO_436"; echo "select concat_ws('|', 'antiga', count(*) > 0) $DA_ANTIGA;"
+    cat "$VOLTA_436"
+    echo "select concat_ws('|', 'ficou436', count(*) > 0, min(p.classe), to_regprocedure('privado.apagar_respostas_sobre_a_vaga_vencidas()') is null)
+            from public.ocorrencia o join privado.ocorrencia_de_resposta x on x.ocorrencia_id = o.id
+            cross join lateral privado.prazo_da_ocorrencia(o.id) p where o.motivo = 'Moderação Endereço fora do problema: ensaio';"
+  } | ensaia_volta) || falhou "prazo da resposta: ida de novo sobre uma anotação antiga, e a volta dela" "$saida"
+  grep -qxF 'antiga|t' <<<"$saida" || falhou "a anotação antiga sem vaga escondida ficou sem vaga ligada" "$saida"
+  grep -qxF 'ficou436|t|resposta_sobre_a_vaga|t' <<<"$saida" || falhou "a volta do prazo da resposta tirou o que a anotação gravada precisa" "$saida"
   echo "  ✓ voltas: a da 429 espera a da confirmação de presença, e o que já foi confirmado continua valendo"
 
   psql_cmd -c "insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
