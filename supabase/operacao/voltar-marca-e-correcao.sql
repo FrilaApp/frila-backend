@@ -11,13 +11,11 @@ declare
 begin
   for r in select * from (values
     ('privado.aceitar_contestacao(uuid,text,text,uuid)',
-     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
-  perform privado.travar_conteudo_de(p_ocorrencia);
+     $b$  perform privado.travar_o_conteudo_do_caso(p_ocorrencia);
   select e.* into v_e from privado.denuncia_detalhe d join$b$,
      $a$  select e.* into v_e from privado.denuncia_detalhe d join$a$),
     ('privado.desfazer_reanalise(uuid,text,uuid,text)',
-     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
-  perform privado.travar_conteudo_de(p_ocorrencia);
+     $b$  perform privado.travar_o_conteudo_do_caso(p_ocorrencia);
   -- A linha fica presa:$b$,
      $a$  -- A linha fica presa:$a$),
     ('privado.conferir_original_apagado()',
@@ -293,7 +291,8 @@ drop function privado.guardar_pedido_da_guarda(), privado.exigir_sem_relacao_com
 
 drop trigger marca_desfaz_proposta on privado.guarda_menor;
 drop function privado.derrubar_propostas_do_conteudo(), privado.ver_proposta_de_correcao(uuid, uuid),
-  privado.refazer_o_indicio(uuid, uuid), privado.travar_o_caso(uuid), privado.travar_as_marcas(uuid),
+  privado.refazer_o_indicio(uuid, uuid), privado.travar_o_caso(uuid), privado.travar_o_conteudo_do_caso(uuid),
+  privado.travar_as_marcas(uuid),
   privado.marca_da_proposta(privado.proposta_de_correcao);
 drop function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid, uuid[]), privado.confirmar_a_correcao(uuid, text, text, uuid),
   privado.sem_regra_violada(uuid), privado.caso_de_crianca_ja_decidido(uuid), privado.casos_que_soltam_juntos(uuid),

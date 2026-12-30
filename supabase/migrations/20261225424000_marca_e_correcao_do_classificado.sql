@@ -201,11 +201,31 @@ begin
    order by g.ocorrencia_id for no key update;
 end $$;
 
+-- O conteúdo do caso. O nome é da conta ou da casa: a trava é a da linha dela, como em quem troca o nome.
+create function privado.travar_o_conteudo_do_caso(p_ocorrencia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_nome   uuid;
+  v_e_nome boolean := exists (select 1 from privado.conteudo_da_denuncia(p_ocorrencia) c where c.conteudo = 'nome');
+begin
+  select coalesce((select c.referencia from privado.conteudo_da_denuncia(p_ocorrencia) c where c.conteudo = 'nome'),
+                  (select e.referencia from privado.conteudo_escondido e
+                    where e.conteudo = 'nome' and e.original ->> 'ocorrencia_id' = p_ocorrencia::text
+                    order by e.escondido_em desc limit 1)) into v_nome;
+  if v_nome is not null then
+    perform 1 from public.usuario u where u.id = v_nome for no key update;
+    perform 1 from public.estabelecimento c where c.id = v_nome for no key update;
+  end if;
+  if not v_e_nome then
+    perform privado.travar_vagas_da_denuncia(p_ocorrencia);
+    perform privado.travar_conteudo_de(p_ocorrencia);
+  end if;
+end $$;
+
 create function privado.travar_o_caso(p_ocorrencia uuid)
 returns void language plpgsql security definer set search_path to '' as $$
 begin
-  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
-  perform privado.travar_conteudo_de(p_ocorrencia);
+  perform privado.travar_o_conteudo_do_caso(p_ocorrencia);
   perform 1 from public.ocorrencia o where o.id = p_ocorrencia for no key update;
   perform privado.travar_as_marcas(p_ocorrencia);
 end $$;
@@ -351,13 +371,11 @@ begin
     -- Os dois que gravam a retirada ou a classificação a partir do registro: o conteúdo antes dele.
     ('privado.aceitar_contestacao(uuid,text,text,uuid)',
      $a$  select e.* into v_e from privado.denuncia_detalhe d join$a$,
-     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
-  perform privado.travar_conteudo_de(p_ocorrencia);
+     $b$  perform privado.travar_o_conteudo_do_caso(p_ocorrencia);
   select e.* into v_e from privado.denuncia_detalhe d join$b$),
     ('privado.desfazer_reanalise(uuid,text,uuid,text)',
      $a$  -- A linha fica presa:$a$,
-     $b$  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
-  perform privado.travar_conteudo_de(p_ocorrencia);
+     $b$  perform privado.travar_o_conteudo_do_caso(p_ocorrencia);
   -- A linha fica presa:$b$)
   ) x (funcao, antes, depois) loop
     -- Os trechos de uma função vêm juntos, e ela é recriada uma vez, já inteira.
@@ -408,8 +426,7 @@ begin
     perform public.erro(422, 'campo_invalido', 'aviso');
   end if;
   -- O conteúdo antes da denúncia, na ordem de quem separa e decide.
-  perform privado.travar_vagas_da_denuncia(v_id);
-  perform privado.travar_conteudo_de(v_id);
+  perform privado.travar_o_conteudo_do_caso(v_id);
   perform 1 from public.ocorrencia o where o.id = v_id and o.tipo = 'denuncia' for no key update;
   if not found then
     perform public.erro(404, 'nao_encontrado', 'ocorrencia_id');
@@ -697,5 +714,6 @@ revoke all on function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid
   privado.caso_de_crianca_ja_decidido(uuid), privado.sem_regra_violada(uuid), privado.confirmar_a_correcao(uuid, text, text, uuid),
   privado.conteudo_ja_fora(uuid), privado.classificar_sem_refazer(uuid, uuid), privado.derrubar_propostas_do_conteudo(),
   privado.marca_da_proposta(privado.proposta_de_correcao), privado.travar_as_marcas(uuid), privado.travar_o_caso(uuid),
+  privado.travar_o_conteudo_do_caso(uuid),
   privado.refazer_o_indicio(uuid, uuid), privado.ver_proposta_de_correcao(uuid, uuid)
   from public, anon, authenticated;
