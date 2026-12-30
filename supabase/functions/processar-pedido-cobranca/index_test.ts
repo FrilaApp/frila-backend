@@ -478,6 +478,9 @@ Deno.test("401 no GET pré-POST para a fila sem enviar POST", async () => {
   assertEquals(posts, 0);
   assertEquals(mock.getReivindicacoes(), 1);
   assertEquals(mock.restantesPendentes(), 1);
-  assertEquals(mock.conclusoes[0].resultado, "credencial_recusada");
+  // Sem prova do GET de confirmação (que também devolve 401), o pedido fica `incerto`
+  // com `pausarEnvios: true` para parar a fila sem liberar a reserva sem evidência.
+  assertEquals(mock.conclusoes[0].resultado, "incerto");
+  assertEquals(mock.conclusoes[0].dados.motivo, "consulta_pos_recusa_falhou");
   assertEquals(mock.conclusoes[0].dados.pausarEnvios, true);
 });

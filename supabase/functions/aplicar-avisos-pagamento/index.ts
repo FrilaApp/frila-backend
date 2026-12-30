@@ -650,7 +650,14 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   if (reconciliar && !pararRodada) {
     const candidatas = await sqlClient.listarCobrancasParaReconciliacao(limiteReconciliacao);
     for (const cob of candidatas) {
-      const r = await reconciliarUmaCobranca(cob, asaas, sqlClient, contaEmissoraId);
+      let r: ResultadoProcessamento;
+      try {
+        r = await reconciliarUmaCobranca(cob, asaas, sqlClient, contaEmissoraId);
+      } catch {
+        resultadosReconciliacao["erro_interno"] = (resultadosReconciliacao["erro_interno"] ?? 0) + 1;
+        reconciliadas++;
+        continue;
+      }
       resultadosReconciliacao[r.resultado] = (resultadosReconciliacao[r.resultado] ?? 0) + 1;
       reconciliadas++;
       if (r.credencialRecusada) {
