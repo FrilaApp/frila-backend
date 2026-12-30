@@ -190,6 +190,7 @@
 # tratar, e marca o que já venceu. A RN13 continua inteira — a resposta ao denunciante
 # segue em até 5 dias úteis, e este prazo é sobre agir no conteúdo, não sobre responder.
 set -euo pipefail
+erros_da_previa=''
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 qual_banco() {
@@ -557,6 +558,9 @@ recusa_do_banco() {
     marca_nao_menor/*) porque='o caso está marcado "não é menor": essa regra não se aplica.' ;;
     caso_com_indicio/*) porque='há indício ou comunicação neste conteúdo: siga o roteiro interno.' ;;
     campo_invalido/pedacos) porque='o texto mudou desde a lista: rode de novo e escolha outra vez.' ;;
+    texto_mudou/*) porque='o texto mudou desde a lista: nada foi gravado. Leia a lista abaixo e rode de novo.' ;;
+    decida_antes/*)
+      porque="há texto deste perfil fora do ar: decida antes a denúncia $(sed -n 's/.*ERROR: .*"details" : "\([0-9a-f-]*\)".*/\1/p' <<<"$1" | head -1)." ;;
     campo_invalido/decisao) porque='esta decisão ainda não se toma por aqui.' ;;
     denuncia_urgente_desligada/*) porque='a chave da denúncia urgente está desligada neste banco.' ;;
     */modelo) porque='o modelo é F1, F2, F3, automatico_a_mao ou sem_resposta_conta_excluida.' ;;
@@ -1064,9 +1068,10 @@ SQL
   retirar|manter|fora)
     decisao="$1"; [ "$1" != fora ] || decisao=fora_do_frila
     decidir() {
-      psql -tA -v pedacos="${pedacos:-}" -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" -v endereco="$endereco" <<'SQL'
+      psql -tA -v pedacos="${pedacos:-}" -v versao="${versao:-}" -v denuncias="{${1:?protocolo}}" -v decisao="$decisao" -v operador="${2:?operador}" -v motivo="$3" -v codigo="$4" -v publico="$publico" -v regra="$regra" -v campos="$campos" -v endereco="$endereco" <<'SQL'
 select set_config('frila.problema_no_endereco', :'endereco', false) \gset
 select set_config('frila.pedacos_do_perfil', :'pedacos', false) \gset
+select set_config('frila.versao_do_texto', :'versao', false) \gset
 select jsonb_pretty(privado.operacao_decidir_denuncia((:'denuncias'::uuid[])[1], :'decisao', :'motivo', :'operador'::uuid, (:'denuncias'::uuid[])[2:], nullif(:'codigo', ''), :'publico'::boolean, nullif(:'regra', ''), string_to_array(nullif(replace(:'campos', ' ', ''), ''), ',')));
 SQL
     }
@@ -1074,12 +1079,34 @@ SQL
     exigir_o_deno() { command -v deno >/dev/null || { echo "Nada foi feito: falta o deno nesta máquina, e é ele que monta o texto do e-mail." >&2; exit 1; }; }
     # Denúncia de texto do perfil: os pedaços no ar, para escolher os que descumprem a regra. Nas outras, não escreve nada.
     pedacos=""
-    if ! visto=$(psql -qtA -F $'\t' -v denuncia="${2%%,*}" -v operador="${3:?operador}" 2>&1 <<'SQL'
+    ler_o_texto() {
+      psql -qtA -F $'\t' -v denuncia="${1%%,*}" -v operador="${2:?operador}" <<'SQL'
 select chave, linha from privado.operacao_ver_texto_do_perfil(:'denuncia'::uuid, :'operador'::uuid) order by n;
+select 'versao', current_setting('frila.versao_lida', true);
 SQL
-    ); then recusa_do_banco "$visto"; exit 1; fi
-    if [ -n "$visto" ] && [ "$decisao" = retirar ]; then
-      cut -f2- <<<"$visto"
+    }
+    # Recusada pelo banco: diz por quê e, se o texto mudou, mostra a lista de novo.
+    recusada() {
+      printf '%s\n' "$1" >&2
+      recusa_do_banco "$1"
+      case "$1" in *'"texto_mudou"'*) ler_o_texto "$2" "$3" | awk -F'\t' '$1!="versao"' | cut -f2- ;; esac
+      exit 1
+    }
+    erros_da_previa=$(mktemp)
+    # O temporário sai em qualquer saída daqui em diante, também na interrupção.
+    trap 'rm -f "$erros_da_previa"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if ! lido=$(ler_o_texto "${2:-}" "${3:?operador}" 2>"$erros_da_previa"); then
+      recusada "$(cat "$erros_da_previa")" "${2:-}" "${3:-}"
+    fi
+    cat "$erros_da_previa" >&2
+    versao=$(awk -F'\t' '$1=="versao"{print $2; exit}' <<<"$lido")
+    visto=$(awk -F'\t' '$1!="versao"' <<<"$lido")
+    [ -z "$visto" ] || cut -f2- <<<"$visto"
+    # Pede a escolha só quando há linha que se escolha.
+    if [ "$decisao" = retirar ] && [ -n "$(awk -F'\t' '$1!=""' <<<"$visto")" ]; then
       printf 'Quais pedaços descumprem a regra? Escolha só esses: números separados por vírgula. '
       read -r numeros
       for numero in ${numeros//,/ }; do
@@ -1110,7 +1137,10 @@ SQL
       read -r cita
       [ "$cita" != n ] || publico=true
     fi
-    previa=$(decidir "${2:-}" "${3:-}" "${*:4}" "")
+    # O erro do banco vai para um arquivo: a prévia é só o que o banco respondeu.
+    
+    if ! previa=$(decidir "${2:-}" "${3:-}" "${*:4}" "" 2>"$erros_da_previa"); then recusada "$(cat "$erros_da_previa")" "${2:-}" "${3:-}"; fi
+    cat "$erros_da_previa" >&2
     codigo=$(sed -n 's/.*"confirmacao": "\([0-9a-f]*\)".*/\1/p' <<<"$previa")
     [ -n "$codigo" ] || { printf '%s\n' "$previa"; exit 0; }
     exigir_o_deno
@@ -1118,7 +1148,9 @@ SQL
     printf '\nLeia os textos acima. Nada mudou ainda. Para decidir e enviar, digite CONFIRMO: '
     read -r resposta
     [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
-    decidir "$2" "$3" "${*:4}" "$codigo"
+    if ! feito=$(decidir "$2" "$3" "${*:4}" "$codigo" 2>"$erros_da_previa"); then recusada "$(cat "$erros_da_previa")" "$2" "$3"; fi
+    cat "$erros_da_previa" >&2
+    printf '%s\n' "$feito"
     ;;
 
   textos-para-marcar)
