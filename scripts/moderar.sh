@@ -509,7 +509,7 @@ com_proposta() {  # com_proposta <item> <operador> <comando…>
   shift 2
   while :; do
     ver_proposta "$item" "$operador" || return 1
-    { erros=$("$@" 2>&1 1>&3); rc=$?; } 3>&1
+    { erros=$("$@" 2>&1 1>&3) && rc=0 || rc=$?; } 3>&1
     if [ "$rc" != 0 ] && grep -q proposta_mudou <<<"$erros"; then
       echo "A proposta mudou enquanto o terminal esperava. Leia de novo." >&2
       continue
