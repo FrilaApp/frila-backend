@@ -113,6 +113,7 @@ export interface Cobranca {
   id: string;
   referencia: string | null;
   clienteId: string;
+  billingType: string;
   venceEm: string;
   /** Vencimento na criação. Igual a `venceEm` quando o Asaas não o devolve à parte. */
   venciaEm: string;
@@ -229,6 +230,7 @@ function lerCobranca(v: unknown): Cobranca {
     id: texto(o.id),
     referencia: textoOuNulo(o.externalReference),
     clienteId: texto(o.customer),
+    billingType: texto(o.billingType),
     venceEm: texto(o.dueDate),
     venciaEm: textoOuNulo(o.originalDueDate) ?? texto(o.dueDate),
     fatura: textoOuNulo(typeof o.invoiceNumber === "number" ? String(o.invoiceNumber) : o.invoiceNumber),
@@ -520,7 +522,8 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     };
     exigirSplits(n.splits, n.splits.map((s) => s.carteiraId), n.valorCentavos);
     const bate = (c: Cobranca) =>
-      c.referencia === referencia && !c.removida && c.valorCentavos === n.valorCentavos &&
+      c.referencia === referencia && !c.removida && c.billingType === "PIX" &&
+      c.valorCentavos === n.valorCentavos &&
       c.clienteId === n.clienteId && c.venciaEm === n.vencimento &&
       c.splits.length === n.splits.length &&
       n.splits.every((s) => c.splits.some((x) => x.carteiraId === s.carteiraId && x.valorCentavos === s.valorCentavos));
@@ -571,13 +574,26 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
         : {}),
     };
     exigirSplits(n.splits, n.splits.map((s) => s.splitId), n.valorCentavos);
-    let iguaisAntes = 0;
-    const iguais = (c: Cobranca) => c.estornos.filter((e) => e.valorCentavos === n.valorCentavos).length;
-    // O Asaas não dá identificador ao estorno: a prova é haver exatamente um a mais, com este valor.
+    const assinaturaEstorno = (e: Estorno) =>
+      JSON.stringify([
+        e.valorCentavos,
+        e.splits.map((s): [string, number] => [s.splitId, s.valorCentavos]).sort(([a], [b]) => a.localeCompare(b)),
+      ]);
+    const estornoBate = (e: Estorno) =>
+      e.valorCentavos === n.valorCentavos &&
+      e.splits.length === n.splits.length &&
+      n.splits.every((s) => e.splits.some((x) => x.splitId === s.splitId && x.valorCentavos === s.valorCentavos));
+    let assinaturasAntes: string[] = [];
+    // O Asaas não dá identificador ao estorno: exige que os anteriores sigam na mesma ordem com mesmo valor e splits
+    // e que o único registro novo no fim corresponda exatamente ao pedido. Qualquer divergência ou reordenação vai
+    // para conferência e bloqueia novo POST.
     const julgar = (c: Cobranca): Escrita<Cobranca> | null => {
       if (c.id !== id) return { tipo: "conferencia", motivo: "divergente" };
       if (c.estornos.length === n.estornosConhecidos) return null;
-      return c.estornos.length === n.estornosConhecidos + 1 && iguais(c) === iguaisAntes + 1
+      if (c.estornos.length !== n.estornosConhecidos + 1) return { tipo: "conferencia", motivo: "estornos_mudaram" };
+      const anterioresIntactos = assinaturasAntes.every((a, i) => assinaturaEstorno(c.estornos[i]) === a);
+      const novo = c.estornos[n.estornosConhecidos];
+      return anterioresIntactos && estornoBate(novo)
         ? { tipo: "aceito", valor: c }
         : { tipo: "conferencia", motivo: "estornos_mudaram" };
     };
@@ -589,7 +605,7 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
         if (r.valor.estornos.length !== n.estornosConhecidos) {
           return { tipo: "conferencia", motivo: "estornos_mudaram" };
         }
-        iguaisAntes = iguais(r.valor);
+        assinaturasAntes = r.valor.estornos.map(assinaturaEstorno);
         return null;
       },
       enviar: () => chamar("emissora", "POST", `payments/${id}/refund`, corpo),

@@ -40,12 +40,19 @@ declare
   v_total bigint;
 begin
   if tg_op = 'INSERT' then
-    -- A devolução de dinheiro recebido independe das condições de emissão.
+    -- A devolução exige prova imutável de recebimento (evento 'recebida' da cobrança),
+    -- independente do estado atual de revisão, da chave ou das condições de emissão.
     -- Ler o estado sob a trava que serializa as intenções desta cobrança.
     select * into strict c from privado.pagamento_cobranca
       where id = new.cobranca_id for no key update;
-    if c.cobranca_estado not in ('recebida','revisao_manual') then
-      raise exception 'cobrança sem recebimento ou revisão' using errcode = '23514';
+    if not exists (
+      select 1
+        from privado.pagamento_evento e
+       where e.cobranca_id = c.id
+         and e.intencao_id is null
+         and e.estado_novo = 'recebida'
+    ) then
+      raise exception 'cobrança sem recebimento comprovado' using errcode = '23514';
     end if;
     select valor_total_centavos into strict v_total from privado.pagamento_cotacao where id = c.cotacao_id;
     if new.estado = 'registrada' and new.valor_centavos between 1 and v_total -

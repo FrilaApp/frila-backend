@@ -170,17 +170,15 @@ select is(
   0,
   'o contratante de outro estabelecimento não vê vaga nenhuma da casa do vizinho');
 
--- Filtrado pelas duas casas deste arquivo porque `supabase/cenarios.sql` povoa o banco
--- no `db reset`, e o profissional enxerga as vagas publicadas do cenário também — o
--- que é justamente a política funcionando. Sem o filtro, esta asserção mediria quantas
--- vagas o arquivo de cenários publicou.
+-- 0.2.131: a linha da vaga é da casa e de quem tem o turno confirmado nela. Quem procura
+-- turno lê por `vagas_abertas` e `detalhe_vaga` (120 e 950).
 select is(
   pg_temp.contar_como('11111111-0000-0000-0000-000000000002',
     $$ select count(*)::int from public.vaga
         where estabelecimento_id in ('33333333-0000-0000-0000-000000000001',
                                      '33333333-0000-0000-0000-000000000002') $$),
-  2,
-  'o profissional vê as vagas publicadas — as duas casas — e não a encerrada');
+  0,
+  'o profissional sem turno não lê a linha de vaga nenhuma, nem publicada');
 
 select is(
   pg_temp.contar_como('11111111-0000-0000-0000-000000000002',
@@ -200,8 +198,8 @@ select is(
   pg_temp.contar_como('11111111-0000-0000-0000-000000000003',
     $$ select count(*)::int from public.vaga
         where estabelecimento_id = '33333333-0000-0000-0000-000000000002' $$),
-  1,
-  'e continua enxergando as vagas do buffet, que não tem nada com isso');
+  0,
+  'nem a do buffet, em que ele também não tem turno');
 
 -- ── candidatura ────────────────────────────────────────────────────────────────
 select is(
@@ -289,7 +287,7 @@ select ana, '11111111-0000-0000-0000-000000000001', 'vaga', gen_random_uuid() fr
 
 insert into public.ocorrencia (tipo, autor_id, usuario_id, motivo)
 values ('suspensao','22222222-0000-0000-0000-000000000001',
-        '11111111-0000-0000-0000-000000000002','Denúncia grave confirmada');
+        '11111111-0000-0000-0000-000000000002','Agressão confirmada no turno');
 
 -- A posição confirmada vira turno, que os dois lados leem, e o turno vira avaliação.
 update public.posicao set estado = 'confirmada', confirmado_em = now(),
@@ -393,23 +391,20 @@ select is(
   0,
   'RN07: quem foi avaliado não vê quem respondeu o quê — vê o agregado, com o denominador');
 
-select is(
-  pg_temp.contar_como('22222222-0000-0000-0000-000000000001',
-    'select count(*)::int from public.ocorrencia'),
-  1,
-  'quem abriu a ocorrência a lê');
+select throws_ok(
+  $$ select pg_temp.contar_como('22222222-0000-0000-0000-000000000001', 'select count(*)::int from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
+  'nem quem abriu a ocorrência a lê pela tabela: a leitura é pela função (20261224293000)');
 
-select is(
-  pg_temp.contar_como('11111111-0000-0000-0000-000000000002',
-    'select count(*)::int from public.ocorrencia'),
-  1,
-  'RN13: e o suspenso lê a própria suspensão, com o motivo e o caminho para contestar');
+select throws_ok(
+  $$ select pg_temp.contar_como('11111111-0000-0000-0000-000000000002', 'select count(*)::int from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
+  'nem o suspenso: ele lê a suspensão por situacao_da_conta (520)');
 
-select is(
-  pg_temp.contar_como('11111111-0000-0000-0000-000000000003',
-    'select count(*)::int from public.ocorrencia'),
-  0,
-  'mas a ocorrência de outra pessoa não aparece');
+select throws_ok(
+  $$ select pg_temp.contar_como('11111111-0000-0000-0000-000000000003', 'select count(*)::int from public.ocorrencia') $$,
+  '42501', 'permission denied for table ocorrencia',
+  'nem quem não tem nada com ela');
 
 -- ── O que a mutação não enxerga: política frouxa demais ────────────────────────
 --
@@ -528,8 +523,8 @@ select is(
         where estado = 'publicada'
           and estabelecimento_id in ('33333333-0000-0000-0000-000000000001',
                                      '33333333-0000-0000-0000-000000000002') $$),
-  2,
-  'e continua vendo as vagas: a recusa é no ato de se candidatar, não na leitura');
+  0,
+  'e a suspensão não abre linha de vaga que ele já não lia');
 
 -- ── Diretriz 2.1: a marca de demonstração vale na política, não só na RPC ──────
 --
@@ -557,6 +552,10 @@ insert into public.membro_estabelecimento (usuario_id, estabelecimento_id, papel
 
 create temp table vd as
   select pg_temp.vaga('33333333-0000-0000-0000-0000000000dd','publicada') as demo;
+insert into public.posicao (vaga_id, inicio_em, fim_em, estado, profissional_id, confirmado_em)
+select g.id, g.inicio_em, g.fim_em, 'confirmada', p.id, now()
+  from vd join public.vaga g on g.id = vd.demo
+  join public.profissional p on p.usuario_id = '11111111-0000-0000-0000-0000000000ed';
 
 select is(
   pg_temp.contar_como('11111111-0000-0000-0000-000000000001',
@@ -570,7 +569,7 @@ select is(
     $$ select count(*)::int from public.vaga
         where estabelecimento_id = '33333333-0000-0000-0000-0000000000dd' $$),
   1,
-  'e a conta de demonstração alcança a dela, que é o ponto de existir');
+  'e a conta de demonstração, com o turno confirmado, alcança a dela');
 
 select is(
   pg_temp.contar_como('11111111-0000-0000-0000-0000000000ed',

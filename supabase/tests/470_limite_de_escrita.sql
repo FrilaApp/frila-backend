@@ -24,10 +24,18 @@ declare
   v_detalhe text;
   v_estado text;
 begin
+  if conta is not null and papel = 'authenticated' then
+    insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
+    values (conta, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', conta::text || '@frila.test', now(), now())
+    on conflict (id) do nothing;
+    insert into auth.sessions (id, user_id, created_at, updated_at)
+    values (conta, conta, now(), now())
+    on conflict (id) do nothing;
+  end if;
   execute format('set local role %I', papel);
   if conta is not null then
     perform set_config('request.jwt.claims',
-                       json_build_object('sub', conta, 'role', papel)::text, true);
+                       json_build_object('sub', conta, 'role', papel, 'session_id', conta)::text, true);
   else
     perform set_config('request.jwt.claims', json_build_object('role', papel)::text, true);
   end if;

@@ -32,9 +32,14 @@ create function pg_temp.como(conta uuid, sql text) returns jsonb
 language plpgsql as $$
 declare r jsonb;
 begin
+  -- A sessão que o registro de aparelho confere. O id dela é o da conta.
+  if sql like '%registrar_dispositivo%' then
+    insert into auth.sessions (id, user_id, created_at, updated_at)
+    select u.id, u.id, now(), now() from auth.users u where u.id = conta on conflict (id) do nothing;
+  end if;
   execute 'set local role authenticated';
   execute format('set local request.jwt.claims = %L',
-                 json_build_object('sub', conta, 'role', 'authenticated')::text);
+                 json_build_object('sub', conta, 'role', 'authenticated', 'session_id', conta)::text);
   execute sql into r;
   reset role;
   execute 'reset request.jwt.claims';
@@ -88,6 +93,8 @@ select pg_temp.como((select usuario_suspenso_id from ids), format(
   $$ select public.criar_perfil_profissional(array[%L]::uuid[], '{"latitude":-15.7900,"longitude":-47.8850}'::jsonb) $$,
   (select id from func)));
 
+-- O operador das ações abaixo é da lista da equipe (20261225230000).
+insert into privado.conta_equipe (usuario_id) select contratante_id from ids on conflict do nothing;
 select privado.suspender(
   (select usuario_suspenso_id from ids),
   'Suspensao para teste de contrato lote 10',

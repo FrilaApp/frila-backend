@@ -136,7 +136,7 @@ select is((select versao_minima from privado.recurso_versao_minima
           '1.3 migração: versão mínima do iOS é 1.2.0');
 select is((select count(*)::int from privado.recurso_versao_minima
             where recurso = 'checkin_por_codigo' and plataforma = 'android'), 0,
-          '1.4 migração: nenhuma linha de versão mínima no Android (fora até ordem nova)');
+          '1.4 migração: nenhuma linha de versão mínima no Android (liga à mão, 20261224244000)');
 
 -- ── 2. recurso_ligado_para olha só a chave global ─────────────────────────────
 

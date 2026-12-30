@@ -24,9 +24,14 @@ create function pg_temp.como(conta uuid, sql text) returns jsonb
 language plpgsql as $$
 declare r jsonb;
 begin
+  -- A sessão que o registro de aparelho confere. O id dela é o da conta.
+  if sql like '%registrar_dispositivo%' then
+    insert into auth.sessions (id, user_id, created_at, updated_at)
+    select u.id, u.id, now(), now() from auth.users u where u.id = conta on conflict (id) do nothing;
+  end if;
   execute 'set local role authenticated';
   execute format('set local request.jwt.claims = %L',
-                 json_build_object('sub', conta, 'role', 'authenticated')::text);
+                 json_build_object('sub', conta, 'role', 'authenticated', 'session_id', conta)::text);
   execute sql into r;
   reset role;
   execute 'reset request.jwt.claims';
@@ -463,6 +468,9 @@ update privado.recurso set ligado = true where chave in ('chamada_direta', 'busc
 select pg_temp.como('cc000000-0000-4000-8000-000000000003',
   $$ select public.definir_preferencia_chamadas(aceita_chamadas => true, versao_texto_busca => 'busca-2026-11') $$);
 update privado.recurso r set ligado = a.ligado from recurso_antes_da_exportacao a where a.chave = r.chave;
+-- Um aceite da regra do bloqueio, para o item de `aceites_do_bloqueio` não sair conferido sobre lista vazia.
+insert into privado.aceite_regra_bloqueio (usuario_id, versao, aceito_em)
+values ('cc000000-0000-4000-8000-000000000003', '2026-12-27', privado.agora());
 select pg_temp.guarda('exportarMeusDados', privado.meus_dados('cc000000-0000-4000-8000-000000000003'));
 
 -- ── Avaliar e o perfil público ────────────────────────────────────────────────
@@ -477,6 +485,12 @@ select pg_temp.guarda('perfilPublico', pg_temp.como('cc000000-0000-4000-8000-000
 
 -- ── Cancelar ──────────────────────────────────────────────────────────────────
 set local frila.agora = '2027-01-24 09:00:00+00';
+
+-- Com a presença confirmada o turno não se cancela (20261224240000): a colheita do cancelamento parte de quem ainda não chegou.
+update public.turno
+   set checkin_em = null, checkin_recebido_em = null, checkin_tipo = null, checkin_distancia_m = null, checkin_confirmado_em = null,
+       checkout_em = null, checkout_recebido_em = null, checkout_distancia_m = null, verificacao = 'pendente'
+ where id = ((select r from cand2)->>'turno_id')::uuid;
 
 select pg_temp.guarda('cancelarPosicao', pg_temp.como('cc000000-0000-4000-8000-000000000003', format(
   $$ select public.cancelar_posicao(%L::uuid, 'imprevisto') $$,
@@ -599,6 +613,12 @@ select pg_temp.guarda('denunciar', pg_temp.como('cc000000-0000-4000-8000-0000000
        'Relato do teste de contrato.', gen_random_uuid()) $$,
   (select p.id from public.profissional p
     where p.usuario_id = 'cc000000-0000-4000-8000-000000000002'))));
+-- Motivo com prazo em lei (0.2.139): o Protocolo ganha conteudo_oculto e decidir_ate.
+select pg_temp.guarda('denunciar', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.denunciar(alvo_tipo => 'profissional', alvo_id => %L::uuid, motivo => 'violencia_mulher',
+       relato => 'Relato do teste de contrato.', chave => gen_random_uuid(), conteudo => 'nenhum') $$,
+  (select p.id from public.profissional p
+    where p.usuario_id = 'cc000000-0000-4000-8000-000000000002'))));
 
 -- ── Suspensão e contestação (0.2.27) ─────────────────────────────────────────
 --
@@ -607,6 +627,10 @@ select pg_temp.guarda('denunciar', pg_temp.como('cc000000-0000-4000-8000-0000000
 select pg_temp.guarda('erro:sem_suspensao_ativa',
   pg_temp.recusa('cc000000-0000-4000-8000-000000000002',
     $$ select public.contestar_suspensao('Tentativa de contestacao por conta que nao esta suspensa.') $$));
+
+-- Os dois que agem como equipe nestas amostras estão na lista dela (20261225230000).
+insert into privado.conta_equipe (usuario_id)
+values ('cc000000-0000-4000-8000-000000000001'), ('cc000000-0000-4000-8000-000000000008') on conflict do nothing;
 
 select privado.suspender(
   'cc000000-0000-4000-8000-000000000004'::uuid,
@@ -947,6 +971,14 @@ select pg_temp.guarda('promete:cadastrarEstabelecimento:409',
   pg_temp.observado('ee000000-0000-4000-8000-000000000099',
     $$ select public.cadastrar_estabelecimento('Outra Casa','29979036000140','food_service',
          'CLN 109','{"latitude":-15.7905,"longitude":-47.8855}') $$));
+
+-- 29b. cadastrarEstabelecimento: 429 limite_excedido (mais uma depois de 5 recusas por documento na hora)
+insert into privado.recusa_de_cadastro select 'ee000000-0000-4000-8000-000000000099', privado.agora() from generate_series(1, 5);
+select pg_temp.guarda('promete:cadastrarEstabelecimento:429',
+  pg_temp.observado('ee000000-0000-4000-8000-000000000099',
+    $$ select public.cadastrar_estabelecimento('Outra Casa','29979036000140','food_service',
+         'CLN 109','{"latitude":-15.7905,"longitude":-47.8855}') $$));
+delete from privado.recusa_de_cadastro where usuario_id = 'ee000000-0000-4000-8000-000000000099';
 
 -- 30. cadastrarEstabelecimento: 403 sem_permissao (conta suspensa)
 update public.usuario set estado = 'suspensa' where id = 'ee000000-0000-4000-8000-000000000099';
@@ -1683,6 +1715,41 @@ select pg_temp.guarda('promete:abrirSuporte:429',
     ((select r from cand)->>'turno_id')::uuid)));
 
 
+-- ── A tabela para comparar ao publicar a vaga (contrato 0.2.142) ──
+-- Ligada só para estas duas chamadas; o relógio do roteiro fica antes de 30/04/2027, o último dia da tabela.
+update privado.recurso set ligado = true where chave = 'valor_sugerido';
+select pg_temp.guarda('valoresParaComparar', pg_temp.como('cc000000-0000-4000-8000-000000000001', $$ select public.valores_para_comparar() $$));
+select pg_temp.guarda('promete:valoresParaComparar:401', pg_temp.observado(null, $$ select public.valores_para_comparar() $$));
+update privado.recurso set ligado = false where chave = 'valor_sugerido';
+
+-- ── Parar de procurar gente para a vaga (contrato 0.2.138): a resposta e as 5 recusas vigiadas ──
+-- Uma vaga só para isto, igual à vaga1 e daqui a três dias, com um lugar vazio.
+create temp table vaga_parar as
+with nova as (
+  insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto, regiao_administrativa, valor_centavos, posicoes, inclui_refeicao,
+                           inclui_transporte, exige_material_proprio, responsavel_local, modo, chave_cliente, publicado_por, publicado_em, estado)
+  select gen_random_uuid(), g.estabelecimento_id, g.funcao_id, privado.agora() + interval '3 days', privado.agora() + interval '3 days 6 hours', g.local, g.ponto, g.regiao_administrativa,
+         g.valor_centavos, 1, g.inclui_refeicao, g.inclui_transporte, g.exige_material_proprio, g.responsavel_local, 'urgencia', gen_random_uuid(), g.publicado_por, privado.agora(), 'publicada'
+    from public.vaga g where g.id = ((select r from vaga1)->>'vaga_id')::uuid
+  returning id, inicio_em, fim_em)
+select id from nova;
+insert into public.posicao (vaga_id, inicio_em, fim_em) select g.id, g.inicio_em, g.fim_em from public.vaga g join vaga_parar n on n.id = g.id;
+
+select pg_temp.guarda('pararDeProcurar', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.parar_de_procurar(%L::uuid) $$, (select id from vaga_parar))));
+select pg_temp.guarda('promete:pararDeProcurar:401',
+  pg_temp.observado(null, $$ select public.parar_de_procurar(null) $$));
+update public.usuario set estado = 'suspensa' where id = 'cc000000-0000-4000-8000-000000000001';
+select pg_temp.guarda('promete:pararDeProcurar:403',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', format($$ select public.parar_de_procurar(%L::uuid) $$, (select id from vaga_parar))));
+update public.usuario set estado = 'ativa' where id = 'cc000000-0000-4000-8000-000000000001';
+select pg_temp.guarda('promete:pararDeProcurar:404',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', $$ select public.parar_de_procurar('c0000000-0000-4000-8000-000000000099'::uuid) $$));
+select pg_temp.guarda('promete:pararDeProcurar:409',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', format($$ select public.parar_de_procurar(%L::uuid) $$, ((select r from vaga2)->>'vaga_id')::uuid)));
+select pg_temp.guarda('promete:pararDeProcurar:422',
+  pg_temp.observado('cc000000-0000-4000-8000-000000000001', $$ select public.parar_de_procurar(null) $$));
+
 -- ── Republicar posições restantes do modo seleção (contrato 0.2.41): 4 recusas vigiadas ──
 
 -- 147. republicarPosicoesRestantes: 401 nao_autenticado (chamador sem sessão / anonimo)
@@ -1778,9 +1845,28 @@ values (
 
 -- Semeia mídia para exercitar a coleção midias em MeusDados (0.2.59)
 insert into privado.midia (dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
-values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02.jpg', 'image/jpeg', 1024, 'aprovada');
+values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02.jpg', 'image/jpeg', 1024, 'aprovada'),
+       ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02-antiga.jpg', 'image/jpeg', 1024, 'em_analise');
+-- A segunda é retirada, como no produto: é a mudança que anota o dia, e a coleção decisoes vem com item (0.2.140).
+update privado.midia set estado = 'ocultada' where storage_path = 'perfil/cc02-antiga.jpg';
+update privado.midia set estado = 'recusada' where storage_path = 'perfil/cc02-antiga.jpg';
+-- Retirada sem classificação não entra em `decisoes` (0.2.144). Uma segunda foto retirada, e a equipe classifica as duas, para a
+-- coleção vir com as duas frases de retirada: a das Regras da Comunidade e a da regra de conduta.
+insert into privado.midia (dono_usuario_id, dono_tipo, tipo, storage_path, mime, bytes, estado)
+values ('cc000000-0000-4000-8000-000000000002', 'profissional', 'foto_perfil', 'perfil/cc02-outra.jpg', 'image/jpeg', 1024, 'em_analise');
+update privado.midia set estado = 'ocultada' where storage_path = 'perfil/cc02-outra.jpg';
+update privado.midia set estado = 'recusada' where storage_path = 'perfil/cc02-outra.jpg';
+select privado.operacao_classificar_retirada(f.retirada_id, case m.storage_path when 'perfil/cc02-antiga.jpg' then 'ofensa' else 'termos' end,
+                                             'cc000000-0000-4000-8000-000000000008')
+  from privado.decisao_da_foto f
+  join privado.midia m on m.id = f.midia_id
+ where m.storage_path in ('perfil/cc02-antiga.jpg', 'perfil/cc02-outra.jpg') and f.situacao = 'retirado' \g /dev/null
 
 -- `eventos_app` (LGPD nUpPFCpM) já consta em MeusDados desde o contrato 0.2.45 (frila-docs#96).
+-- Uma recusa e uma aprovação publicada, para `revisoes_de_foto` vir com itens e os dois jeitos de `motivo` (0.2.147).
+insert into privado.revisao_de_foto (usuario_id, origem, pedida_em, decisao, motivo, decidida_em, publicada_em)
+values ('cc000000-0000-4000-8000-000000000002', 'nova_analise', privado.agora(), 'recusada', 'foto_inadequada', privado.agora(), null),
+       ('cc000000-0000-4000-8000-000000000002', 'suporte', privado.agora(), 'aprovada', 'sem_problema', privado.agora(), privado.agora());
 select pg_temp.guarda('exportarMeusDados',
   privado.meus_dados('cc000000-0000-4000-8000-000000000002'));
 
@@ -2173,6 +2259,43 @@ select pg_temp.guarda('promete:aceitarConviteMembro:403', pg_temp.observado('ee0
   $$ select public.aceitar_convite_membro(token => %L) $$, (select r->>'token' from convite_colhido))));
 select pg_temp.guarda('aceitarConviteMembro', pg_temp.como('ee000000-0000-4000-8000-0000000000a1', format(
   $$ select public.aceitar_convite_membro(token => %L) $$, (select r->>'token' from convite_colhido))));
+
+-- convites_do_estabelecimento e cancelar_convite_membro (0.2.158). A casa já tem o administrador (...0001), o operador (...00a1,
+-- que acabou de aceitar) e um convite pendente para cancelar; o segundo convite vence para dar o 409 do prazo.
+create temp table convite_pendente as
+  select pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+    $$ select public.convidar_membro(estabelecimento_id => %L::uuid, email => 'pendente@frila.test', papel => 'operador') $$,
+    (select casa_id from ids))) as r;
+create temp table convite_vencido as
+  select pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+    $$ select public.convidar_membro(estabelecimento_id => %L::uuid, email => 'vencido@frila.test', papel => 'operador') $$,
+    (select casa_id from ids))) as r;
+update privado.convite_membro set expira_em = privado.agora() - interval '1 second'
+ where id = (select (r->>'convite_id')::uuid from convite_vencido);
+
+select pg_temp.guarda('convitesDoEstabelecimento', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+select pg_temp.guarda('promete:convitesDoEstabelecimento:401', pg_temp.observado(null, format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+select pg_temp.guarda('promete:convitesDoEstabelecimento:403', pg_temp.observado('ee000000-0000-4000-8000-0000000000a1', format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+select pg_temp.guarda('promete:convitesDoEstabelecimento:422', pg_temp.observado('ee000000-0000-4000-8000-0000000000a2', format(
+  $$ select public.convites_do_estabelecimento(estabelecimento_id => %L::uuid) $$, (select casa_id from ids))));
+
+select pg_temp.guarda('promete:cancelarConviteMembro:401', pg_temp.observado(null, format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
+select pg_temp.guarda('promete:cancelarConviteMembro:422', pg_temp.observado('ee000000-0000-4000-8000-0000000000a2', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
+select pg_temp.guarda('promete:cancelarConviteMembro:403', pg_temp.observado('ee000000-0000-4000-8000-0000000000a1', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
+select pg_temp.guarda('promete:cancelarConviteMembro:404', pg_temp.observado('cc000000-0000-4000-8000-000000000001',
+  $$ select public.cancelar_convite_membro(convite_id => 'ee000000-0000-4000-8000-0000000000ff') $$));
+select pg_temp.guarda('promete:cancelarConviteMembro:409', pg_temp.observado('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_colhido))));
+select pg_temp.guarda('promete:cancelarConviteMembro:409', pg_temp.observado('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_vencido))));
+select pg_temp.guarda('cancelarConviteMembro', pg_temp.como('cc000000-0000-4000-8000-000000000001', format(
+  $$ select public.cancelar_convite_membro(convite_id => %L::uuid) $$, (select r->>'convite_id' from convite_pendente))));
 
 -- remover_membro e transferir_administracao (0.2.73, B-052), pelos nomes do contrato. Aqui a casa tem
 -- um administrador (...0001) e um operador (...00a1, que acabou de aceitar o convite).

@@ -10,7 +10,7 @@ enabled = true
 port = 54321
 # Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
 # endpoints. `public` and `graphql_public` schemas are included by default.
-schemas = ["public", "graphql_public"]
+schemas = ["public"]
 # Extra schemas to add to the search_path of every request.
 extra_search_path = ["public", "extensions"]
 # The maximum number of rows returns from a view, table, or stored procedure. Limits payload size
@@ -465,10 +465,15 @@ verify_jwt = false
 enabled = true
 verify_jwt = false
 
-# Expurgo das mídias de verificação de identidade (RN14 · cartão ZZ0WTtu4).
+# Expurgo de mídia: a foto de perfil e, enquanto existir, a mídia da verificação de identidade (dormente).
 # Invocada pelo agendador, que manda o segredo no cabeçalho x-agendador-secret (validado na
 # própria Edge Function). verify_jwt fica desligado porque quem chama é o Postgres, que não
 # tem sessão de usuário; com ele ligado, o gateway recusa a chamada antes de a função rodar.
+# Posta o alerta de casos urgentes. Quem chama é o banco, com o segredo do agendador: sem sessão de usuário.
+[functions.tocar-alerta]
+enabled = true
+verify_jwt = false
+
 [functions.expurgar-midias]
 enabled = true
 verify_jwt = false
@@ -542,4 +547,20 @@ s3_access_key = "env(S3_ACCESS_KEY)"
 s3_secret_key = "env(S3_SECRET_KEY)"
 
 [functions.autenticar-social]
+verify_jwt = false
+
+# A área da equipe, usada só pela web (contrato 0.2.152). verify_jwt fica desligado porque quem não está autorizado, com ou sem
+# sessão, tem de receber o 404 de uma função que não existe: o gateway responderia 401. O token é conferido na função.
+[functions.equipe]
+enabled = true
+verify_jwt = false
+
+# Aviso de quem não tem conta (contrato 0.2.155). Só a chave publicável: não há token de usuário para o gateway conferir. A origem
+# vem assinada pelo Worker da web e é conferida na função, que nunca recusa por isso.
+[functions.notificar-conteudo]
+enabled = true
+verify_jwt = false
+
+# O Asaas envia asaas-access-token, validado pelo handler antes de ler o corpo.
+[functions.webhook-asaas]
 verify_jwt = false

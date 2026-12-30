@@ -106,7 +106,7 @@ visível em PR).
    Não existe branch de hotfix saindo da `main`: o job de Prod recusa tag fora da
    `develop` (`entrega.yml:169-175`).
 5. **Gate local** (`AGENTS.md`, "Rodar e testar"): `supabase db reset`,
-   `supabase test db`, `./scripts/ciclo-completo.sh`, `./scripts/mutacao.sh`,
+   `supabase test db`, `./scripts/ciclo-completo.sh`, `DB_CONTAINER=<contêiner> ./scripts/mutacao.sh`,
    `./scripts/lint-conhecido.sh`, `./scripts/advisor-conhecido.sh`. Se tocou Edge Function,
    `deno test --allow-all --no-check`.
 6. **PR para `develop`** (`gh pr create --base develop`), com o que foi e o que não foi

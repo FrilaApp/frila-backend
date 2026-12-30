@@ -15,7 +15,8 @@
 #   5. Argumento inválido (0/3, 4/3, 1/0, texto, falta de valor) sai 1 sem mutar nada.
 #   6. `--fatia` com `--regravar-mapa` sai 1 (regravaria o mapa com 1/N dele).
 #   7. A matrix da CI lista exatamente as fatias 1..N de MUTACAO_FATIAS=N, o passo da
-#      mutação usa as duas, e o job tem `timeout-minutes` e `fail-fast: false`.
+#      mutação usa as duas, e o job tem `timeout-minutes`, `fail-fast: false` e `max-parallel`
+#      entre 1 e 8 (as fatias todas juntas ocupam as vagas da organização inteira).
 #   8. O passo do veredito (job mutacao-completa-veredito) executa de verdade: sai 0 só
 #      com o resultado `success` das fatias e diferente de zero com `failure`,
 #      `cancelled`, `skipped` e vazio. O passo é extraído do ci.yml e executado; a
@@ -26,8 +27,20 @@
 #   ./scripts/teste-mutacao-fatias.sh
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+# O `docker` daqui é de mentira: o nome do contêiner só precisa estar dito.
+export DB_CONTAINER=supabase_db_frila-backend
 
 PORTAO="$PWD/scripts/mutacao.sh"
+# A cópia leva a conferência do banco local; o `docker` de mentira responde pelo contexto e pela porta.
+banco_de_mentira() {  # banco_de_mentira <dir>
+  mkdir -p "$1/scripts" "$1/supabase"
+  cp "$(dirname "$PORTAO")/lib-banco-local.sh" "$1/scripts/"
+  cp "$(dirname "$PORTAO")/../supabase/config.toml" "$1/supabase/"
+  mkdir -p "$1/bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "$1 ${2:-}" in' '  "context inspect") echo "unix:///docker-de-mentira.sock" ;;' \
+    '  "port "*) echo "0.0.0.0:54322" ;;' 'esac' >"$1/bin/docker"
+  chmod +x "$1/bin/docker"
+}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -41,6 +54,7 @@ montar_dubles() {
   local dir="$1" vivo="$2" omitir_estrutural="${3:-0}"
   mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests"
   cp "$PORTAO" "$dir/scripts/mutacao.sh"
+  banco_de_mentira "$dir"
   echo "MUTADO=" > "$dir/estado.env"
 
   cat > "$dir/bin/psql" <<EOF
@@ -60,6 +74,10 @@ EOF
   # O estado do mutante vive em arquivo: o docker dublê o grava ao ver o drop e o apaga no add.
   cat > "$dir/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
 args="$*"
 DIR_ESTADO="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "$args" =~ drop\ constraint\ ([a-z_]+) ]]; then
@@ -81,6 +99,7 @@ if [ -z "\$MUTADO" ] || [ "\$MUTADO" = "$vivo" ]; then
 fi
 echo "/app/supabase/tests/999_suite_inteira.sql .. Dubious, test returned 3"
 echo "Failed 1/1 subtests"
+echo "Result: FAIL"
 exit 1
 EOF
   chmod +x "$dir/bin/supabase"
@@ -231,6 +250,14 @@ if printf '%s\n' "$bloco" | grep -q 'timeout-minutes: *[0-9]' && printf '%s\n' "
   registrar "o job das fatias tem timeout-minutes e fail-fast: false" 1
 else
   registrar "o job das fatias tem timeout-minutes e fail-fast: false" 0
+fi
+# A organização tem 20 jobs simultâneos no plano grátis: as fatias todas juntas param a CI dos
+# outros repositórios (24/12/2026). O limite fica entre 1 e 8, para sobrar mais da metade.
+paralelas=$(printf '%s\n' "$bloco" | sed -n 's/^ *max-parallel: *\([0-9][0-9]*\) *$/\1/p')
+if [ -n "$paralelas" ] && [ "$paralelas" -ge 1 ] && [ "$paralelas" -le 8 ]; then
+  registrar "o job das fatias roda no máximo $paralelas de cada vez (max-parallel entre 1 e 8)" 1
+else
+  registrar "o job das fatias limita quantas rodam juntas (max-parallel entre 1 e 8)" 0 "max-parallel='$paralelas'"
 fi
 
 # 8. O veredito das fatias. Ler o texto do passo não basta: trocar a comparação por `true`
