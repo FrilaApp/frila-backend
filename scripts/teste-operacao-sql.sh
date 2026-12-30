@@ -172,6 +172,8 @@ CHAMADA_ID=""
 OC_SUPORTE_1=""
 OC_SUPORTE_2=""
 OC_DENUNCIA=""
+com_falta=""
+chave_antes=""
 
 limpar() {
   local code=$?
@@ -179,6 +181,7 @@ limpar() {
 
   psql_cmd -c "drop trigger if exists fx_aviso_de_teste on public.usuario; drop function if exists public.fx_aviso_de_teste()" >/dev/null 2>&1 || erro_limpeza=1
   [ -z "$PASTA_DO_BANCO" ] || rm -rf "$PASTA_DO_BANCO"
+  [ -z "${com_falta:-}" ] || psql_cmd -c "delete from pgmq.q_email where message ->> 'tipo' = 'ma_fe' and message ->> 'ocorrencia_id' = '$com_falta'" >/dev/null || erro_limpeza=1
   # A chave que um passo ligou volta ao que era, também quando ele não chega ao fim.
   [ -z "${chave_antes:-}" ] || psql_cmd -c "update privado.denuncia_urgente_chave set ligada = '$chave_antes' where unica" >/dev/null || erro_limpeza=1
   if [ "$POS_MARCA_DE_TESTE" -eq 1 ] && ! psql_cmd -c "delete from privado.ambiente" >/dev/null; then
@@ -1053,6 +1056,14 @@ STUB
   grep -qF "O relato descreve um fato que nao aconteceu" <<<"$saida" && grep -qF "digite CONFIRMO" <<<"$saida" \
     && [ "$(psql_cmd -tAc "select count(*) from privado.denuncia_detalhe where ocorrencia_id = '$com_falta' and ma_fe_em is not null")" = 0 ] \
     || falhou "moderar.sh ma-fe: reexibida a vaga, não mostrou o texto para confirmar, ou gravou sem CONFIRMO" "$saida"
+  # Repetida sem mudança, mostra a resposta e sai 0; o arquivo que o ambiente chame de `erros` fica onde está.
+  saida=$(echo CONFIRMO | PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ma-fe "$com_falta" "$OPERADOR_ID" "O relato descreve um fato que nao aconteceu" 2>&1) \
+    || falhou "moderar.sh ma-fe confirmada" "$saida"
+  : > "$PASTA_DO_BANCO/arquivo_alheio"
+  saida=$(echo | erros="$PASTA_DO_BANCO/arquivo_alheio" PATH="$PASTA_DO_BANCO/sem_deno:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local ma-fe "$com_falta" "$OPERADOR_ID" "O relato descreve um fato que nao aconteceu" 2>&1) \
+    || falhou "moderar.sh ma-fe repetida: saiu com erro" "$saida"
+  [ -e "$PASTA_DO_BANCO/arquivo_alheio" ] || falhou "moderar.sh ma-fe repetida: apagou arquivo alheio" "$saida"
+  psql_cmd -c "delete from pgmq.q_email where message ->> 'tipo' = 'ma_fe' and message ->> 'ocorrencia_id' = '$com_falta'" >/dev/null
   psql_cmd -c "update privado.denuncia_urgente_chave set ligada = $ligada where unica;
     set privado.retencao = 'on';
     delete from public.ocorrencia where id = '$com_falta' or posicao_id = '$pos' or motivo like 'Encerramento da denúncia $com_falta%';
@@ -1476,6 +1487,47 @@ case "$*" in *' regras') echo 'ofensa Frase sintetica da regra'; exit 0 ;; esac
 exec python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin), ensure_ascii=False))'
 STUB
   chmod +x "$PASTA_DO_BANCO/regras_de_teste/deno"
+  # Quem tem relação com o caso vê a frase da recusa nos três comandos, sai com erro e não deixa temporário; o mesmo numa escolha inválida.
+  mkdir "$PASTA_DO_BANCO/tmp_previa" "$PASTA_DO_BANCO/mktemp_previa"
+  printf '#!/bin/sh\n: > "%s/mktemp_previa/usado"\nexec /usr/bin/mktemp "%s/tmp_previa/tmp.XXXXXX"\n' "$PASTA_DO_BANCO" "$PASTA_DO_BANCO" > "$PASTA_DO_BANCO/mktemp_previa/mktemp"
+  chmod +x "$PASTA_DO_BANCO/mktemp_previa/mktemp"
+  decidir_vigiado() {  # decidir_vigiado <comando> <entrada>
+    rm -f "$PASTA_DO_BANCO/mktemp_previa/usado"
+    printf "$2" | PATH="$PASTA_DO_BANCO/mktemp_previa:$PASTA_DO_BANCO/regras_de_teste:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local "$1" "$oc_texto" "$OPERADOR_ID" "As regras permitem outro texto" 2>&1
+  }
+  saida=$(decidir_vigiado retirar '9\n') && falhou "retirar com escolha inválida e temporário: passou" "$saida"
+  [ -f "$PASTA_DO_BANCO/mktemp_previa/usado" ] && [ -z "$(ls -A "$PASTA_DO_BANCO/tmp_previa")" ] || falhou "retirar com escolha inválida: o temporário" "$saida"
+  # Ctrl+C na pergunta: sai com o código da interrupção e não deixa temporário. O sinal vai só ao grupo aberto aqui.
+  cat > "$PASTA_DO_BANCO/interrompe.py" <<'PY'
+import os, select, signal, subprocess, sys, time
+p = subprocess.Popen(sys.argv[2:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                     start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+lido, fim = b'', time.time() + 120
+while b'Quais peda' not in lido and select.select([p.stdout], [], [], max(0, fim - time.time()))[0]:
+    parte = os.read(p.stdout.fileno(), 4096)
+    if not parte:
+        break
+    lido += parte
+havia = len(os.listdir(sys.argv[1]))
+if p.poll() is None:
+    os.killpg(p.pid, signal.SIGINT)
+try:
+    p.wait(timeout=30)
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+print(lido.decode(errors='replace'), 'temporarios antes:', havia, 'saida:', p.returncode)
+sys.exit(0 if b'Quais peda' in lido and havia == 1 and p.returncode == 130 else 1)
+PY
+  saida=$(PATH="$PASTA_DO_BANCO/mktemp_previa:$PASTA_DO_BANCO/regras_de_teste:$PATH" DB_CONTAINER="$DB" python3 -I "$PASTA_DO_BANCO/interrompe.py" "$PASTA_DO_BANCO/tmp_previa" \
+      ./scripts/moderar.sh local retirar "$oc_texto" "$OPERADOR_ID" "As regras permitem outro texto" 2>&1) || falhou "retirar interrompido na pergunta" "$saida"
+  [ -z "$(ls -A "$PASTA_DO_BANCO/tmp_previa")" ] || falhou "retirar interrompido: o temporário ficou" "$saida"
+  psql_cmd -c "insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values ('$oc_texto', '$OPERADOR_ID', 'conheco')" >/dev/null
+  for comando in manter retirar fora; do
+    saida=$(decidir_vigiado "$comando" 's\n') && falhou "moderar.sh $comando com relação: passou" "$saida"
+    grep -qF "O banco recusou" <<<"$saida" && ! grep -qF "command not found" <<<"$saida" || falhou "moderar.sh $comando com relação: a frase da recusa" "$saida"
+    [ -z "$(ls -A "$PASTA_DO_BANCO/tmp_previa")" ] || falhou "moderar.sh $comando com relação: o temporário ficou" "$saida"
+  done
+  psql_cmd -c "delete from privado.equipe_passagem where ocorrencia_id = '$oc_texto' and usuario_id = '$OPERADOR_ID'" >/dev/null
   saida=$(printf '1\n1\n\n\nCONFIRMO\n' | PATH="$PASTA_DO_BANCO/regras_de_teste:$PATH" vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local retirar "$oc_texto" "$OPERADOR_ID" "As regras nao permitem este texto" 2>&1) \
     || falhou "moderar.sh retirar por pedaço" "$saida"
   grep -qF '"apresentacao": true' <<<"$saida" || falhou "moderar.sh retirar por pedaço: e-mail" "$saida"

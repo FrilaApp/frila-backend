@@ -608,8 +608,14 @@ function decisaoSobreMaFe(d: DadosDaDecisao): Mensagem | null {
   return { assunto: `Decisão da equipe sobre o protocolo ${curto}`, texto: [aberturaDoProtocolo(d.protocolo), "", corpo, "", ASSINATURA].join("\n") };
 }
 
+function textoQueMudou(curto: string, verbo: string, motivo?: string | null): string {
+  return `A equipe analisou a denúncia de protocolo ${curto}. O texto do perfil ${verbo} depois da denúncia, e a análise foi feita sobre o que ` +
+    `está no ar hoje. Ele não descumpre as Regras da Comunidade e continua no ar. Motivo: ${motivo}. Se você discorda, ${CONTESTE} ` +
+    "Se o texto que você viu era outro, conte o que ele dizia.";
+}
+
 function decisaoParaQuemDenunciou(d: DadosDaDecisao): Mensagem | null {
-  if (!d.protocolo || (!d.motivo && d.modelo !== "denuncia_fora")) return null;
+  if (!d.protocolo || (!d.motivo && d.modelo !== "denuncia_fora" && d.modelo !== "denuncia_sem_texto")) return null;
   const curto = protocoloCurto(d.protocolo);
   const corpos: Record<string, string[]> = {
     denuncia_retirado: [
@@ -620,6 +626,12 @@ function decisaoParaQuemDenunciou(d: DadosDaDecisao): Mensagem | null {
     denuncia_apagado: [
       `A equipe terminou a análise do protocolo ${curto} e não encontrou descumprimento das Regras da Comunidade. Motivo: ${d.motivo}. ` +
       `O conteúdo que você apontou não está mais no Frila. Se você discorda, ${CONTESTE}`,
+    ],
+    denuncia_texto_mudou: [textoQueMudou(curto, "mudou", d.motivo)],
+    denuncia_texto_talvez: [textoQueMudou(curto, "pode ter mudado", d.motivo)],
+    denuncia_sem_texto: [
+      `A equipe analisou a denúncia de protocolo ${curto}. O texto que você apontou não está mais no perfil, por isso não há o que retirar. ` +
+      `Se ele voltar a aparecer, denuncie de novo. Se você discorda, ${CONTESTE}`,
     ],
     denuncia_fora: [
       `A equipe analisou o protocolo ${curto}. O conteúdo que você apontou não está no Frila, por isso não conseguimos tirá-lo do ar. O que fazer agora:`,

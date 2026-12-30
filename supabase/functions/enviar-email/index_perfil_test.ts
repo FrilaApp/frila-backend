@@ -53,3 +53,21 @@ Deno.test("retirada no perfil: a quem denunciou", () => {
   );
   assertStringIncludes(decisaoSobreConteudo(d)!.texto, "e retirou o conteúdo do ar. Motivo: Motivo sintético.");
 });
+
+Deno.test("manter texto do perfil: as respostas a quem denunciou", () => {
+  const d = { para: "x@frila.test", protocolo: "abcdef12-0000-4000-8000-000000000001", motivo: "Motivo sintético" };
+  const corpo = (modelo: string) => decisaoSobreConteudo({ ...d, modelo })!.texto;
+  for (const [modelo, verbo] of [["denuncia_texto_mudou", "mudou"], ["denuncia_texto_talvez", "pode ter mudado"]]) {
+    assertStringIncludes(
+      corpo(modelo),
+      `O texto do perfil ${verbo} depois da denúncia, e a análise foi feita sobre o que está no ar hoje. Ele não descumpre as Regras da Comunidade ` +
+        "e continua no ar. Motivo: Motivo sintético. Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail. " +
+        "Se o texto que você viu era outro, conte o que ele dizia.",
+    );
+  }
+  assertStringIncludes(
+    decisaoSobreConteudo({ ...d, motivo: undefined, modelo: "denuncia_sem_texto" })!.texto,
+    "O texto que você apontou não está mais no perfil, por isso não há o que retirar. Se ele voltar a aparecer, denuncie de novo. " +
+      "Se você discorda, conteste em até 5 dias úteis, respondendo a este e-mail.",
+  );
+});
