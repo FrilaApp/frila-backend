@@ -483,20 +483,40 @@ rodar() {
   sed 's/^=> //' <<<"$resposta"
 }
 
-# Proposta de outra pessoa à espera: quem vai confirmar lê quem propôs, quando e o motivo antes de valer.
+# Proposta de outra pessoa à espera: o banco confere quem pede antes de mostrar qualquer coisa, e quem vai confirmar lê
+# quem propôs, quando e o motivo. VISTA diz ao banco o que foi lido.
+VISTA=nenhuma
 ver_proposta() {  # ver_proposta <item> <operador>
   local previa resposta
-  previa=$(psql -qtA -v item="$1" -v operador="$2" <<'SQL'
-select 'Há uma proposta de ' || u.nome || ' (' || u.id || '), de '
-       || to_char(p.proposto_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') || ', para ' || p.para || ': ' || p.motivo
-  from privado.proposta_de_correcao p join public.usuario u on u.id = p.proposto_por
- where p.alvo = :'item'::uuid and p.proposto_por <> :'operador'::uuid and p.proposto_em >= privado.agora() - interval '7 days';
+  VISTA=nenhuma
+  if ! previa=$(psql -qtA -v item="$1" -v operador="$2" 2>&1 <<'SQL'
+select '=> ' || vista || ' ' || regexp_replace(texto, '[[:space:]]+', ' ', 'g')
+  from privado.ver_proposta_de_correcao(:'item'::uuid, :'operador'::uuid);
 SQL
-  ) || return 1
+  ); then recusa_do_banco "$previa"; return 1; fi
+  grep -v '^=> ' <<<"$previa" | grep . >&2 || true
+  previa=$(sed -n 's/^=> //p' <<<"$previa")
   [ -n "$previa" ] || return 0
-  printf '%s\nNada mudou ainda. Se o seu comando pedir a mesma coisa, ele confirma essa proposta. Para seguir, digite CONFIRMO: ' "$previa"
+  VISTA=${previa%% *}
+  printf '%s\nNada mudou ainda. Se o seu comando pedir a mesma coisa, ele confirma essa proposta. Para seguir, digite CONFIRMO: ' "${previa#* }"
   read -r resposta || resposta=""
   [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; return 1; }
+}
+
+# A confirmação vale só para a proposta que foi lida: se ela mudou enquanto o terminal esperava, mostra de novo.
+com_proposta() {  # com_proposta <item> <operador> <comando…>
+  local item=$1 operador=$2 erros rc
+  shift 2
+  while :; do
+    ver_proposta "$item" "$operador" || return 1
+    { erros=$("$@" 2>&1 1>&3); rc=$?; } 3>&1
+    if [ "$rc" != 0 ] && grep -q proposta_mudou <<<"$erros"; then
+      echo "A proposta mudou enquanto o terminal esperava. Leia de novo." >&2
+      continue
+    fi
+    [ -z "$erros" ] || printf '%s\n' "$erros" >&2
+    return "$rc"
+  done
 }
 # Conteúdo que não volta tem uma resposta só, seja qual for o comando e a causa (Jurídico).
 NAO_VOLTA="Este conteúdo não volta por este comando. Não responda à pessoa ainda: chame o Jurídico e o Maestro hoje."
@@ -543,6 +563,7 @@ recusa_do_banco() {
     */estado_da_vaga) porque='só se oculta vaga publicada ou preenchida.' ;;
     marque_antes/*) porque='marque o caso antes (marca <protocolo> <operador> …).' ;;
     conteudo_em_denuncia/*) porque='há uma denúncia ainda sem decisão ligada a este conteúdo: ele não volta ao ar antes dela.' ;;
+    proposta_mudou/*) porque='a proposta mudou enquanto o terminal esperava (proposta_mudou).' ;;
     conta_ja_anonimizada/*) porque='a conta já foi excluída.' ;;
     casa_com_equipe/*) porque='o estabelecimento tem gente na equipe: não há o que conferir.' ;;
     nao_espera_comparacao/*) porque='esta foto não espera comparação: veja a lista em parecidas.' ;;
@@ -784,12 +805,16 @@ SQL
     ;;
 
   corrigir-classificacao)
-    ver_proposta "${2:?retirada}" "${3:?operador}" || exit 1
-    psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v motivo="${*:5}" <<'SQL'
+    : "${2:?retirada}" "${3:?operador}" "${4:?regra}"
+    corrigir_no_banco() {
+      psql -qtA -v retirada="$2" -v operador="$3" -v regra="$4" -v motivo="${*:5}" -v vista="$VISTA" <<'SQL'
+select set_config('frila.proposta_vista', :'vista', false) \g /dev/null
 select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid) as gravou \gset
 select '=> nada mudou ainda: falta outra pessoa rodar o mesmo comando.' where not :'gravou'::boolean;
 select privado.como_ficou_no_arquivo(:'retirada'::uuid);
 SQL
+    }
+    com_proposta "$2" "$3" corrigir_no_banco "$@"
     ;;
 
   encerrar)
@@ -855,14 +880,15 @@ SQL
       sem-indicio) case "${5:?foto, dados ou trabalho}" in foto|dados|trabalho) aviso="$5"; inicio=6 ;; *) echo "Diga foto, dados ou trabalho." >&2; exit 2 ;; esac ;;
       *) echo "Diga nao-menor, sem-indicio ou indicio." >&2; exit 2 ;;
     esac
-    ver_proposta "${2:?protocolo}" "${3:?operador}" || exit 1
     # A marca nao-menor pode desfazer a separação, agora ou quando o último caso do conteúdo for marcado: pede sempre CONFIRMO.
     if [ "$4" = nao-menor ]; then
       printf 'Marcar nao-menor pode DESFAZER A SEPARAÇÃO, agora ou quando o último caso do conteúdo for marcado: o aviso e o conteúdo que ela segurava seguem o caminho comum.\nNada mudou ainda. Para registrar, digite CONFIRMO: '
       read -r resposta || resposta=""
       [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
     fi
-    rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v marca="${4//-/_}" -v aviso="$aviso" -v motivo="${*:$inicio}" <<'SQL'
+    marcar_no_banco() {
+      rodar -v denuncia="$2" -v operador="$3" -v marca="${4//-/_}" -v aviso="$aviso" -v motivo="${*:$inicio}" -v vista="$VISTA" <<'SQL'
+select set_config('frila.proposta_vista', :'vista', false) \g /dev/null
 select privado.operacao_marcar_menor(:'denuncia'::uuid, :'marca', :'motivo', :'operador'::uuid, nullif(:'aviso', '')) as r \gset
 select case when :'r'::jsonb ? 'falta_outra_pessoa' then '=> nada mudou ainda: falta outra pessoa rodar o mesmo comando.' else
        '=> marca registrada: ' || (:'r'::jsonb ->> 'marca')
@@ -881,6 +907,8 @@ select '=> A separação acabou, e o conteúdo ainda espera a decisão. Rode: ma
 having count(*) > 0;
 select '=> O caso deixa de ser separado.' where not privado.denuncia_separada(:'denuncia'::uuid);
 SQL
+    }
+    com_proposta "${2:?protocolo}" "${3:?operador}" marcar_no_banco "$@"
     ;;
 
   decidir-aviso)

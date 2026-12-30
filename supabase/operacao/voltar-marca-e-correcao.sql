@@ -10,6 +10,29 @@ declare
   v_def    text;
 begin
   for r in select * from (values
+    ('privado.conferir_original_apagado()',
+     $b$and privado.conteudo_validado(d.escondido_id) order by g.ocorrencia_id loop$b$,
+     $a$and privado.conteudo_validado(d.escondido_id) loop$a$),
+    ('privado.operacao_encerrar_repetido(uuid,uuid,text,uuid)',
+     $b$  perform privado.travar_o_caso(v_caso);
+  perform privado.travar_o_caso(v_id);
+  perform 1 from public.ocorrencia o where o.id = v_id and o.tipo = 'denuncia' for no key update;$b$,
+     $a$  perform 1 from public.ocorrencia o where o.id = v_id and o.tipo = 'denuncia' for no key update;$a$),
+    ('privado.operacao_registrar_validacao(uuid,date,uuid)',
+     $b$  perform privado.travar_o_caso(v_id);
+  update privado.guarda_menor g
+     set validado_em = v_em,$b$,
+     $a$  update privado.guarda_menor g
+     set validado_em = v_em,$a$),
+    ('privado.operacao_corrigir_comunicacao(uuid,date,text,text,uuid)',
+     $b$  perform privado.travar_o_caso(v_id);
+  select g.comunicado_em into v_antes from$b$,
+     $a$  select g.comunicado_em into v_antes from$a$),
+    ('privado.operacao_registrar_comunicacao(uuid,date,text,uuid)',
+     $b$  perform privado.travar_o_caso(v_id);
+  perform privado.refazer_o_indicio(v_id, v_op);
+  -- Uma vez. Data errada$b$,
+     $a$  -- Uma vez. Data errada$a$),
     ('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)',
      'privado.gravar_classificacao(v_id, case when operacao_corrigir_classificacao.regra = ''nenhuma'' then ''pendente'' else operacao_corrigir_classificacao.regra end,',
      'privado.gravar_classificacao(v_id, operacao_corrigir_classificacao.regra,'),
@@ -259,7 +282,9 @@ delete from privado.aviso_pedido where pendencia like 'guarda:%';
 drop function privado.guardar_pedido_da_guarda(), privado.exigir_sem_relacao_com_a_guarda(uuid, uuid);
 
 drop trigger marca_desfaz_proposta on privado.guarda_menor;
-drop function privado.derrubar_propostas_do_conteudo();
+drop function privado.derrubar_propostas_do_conteudo(), privado.ver_proposta_de_correcao(uuid, uuid),
+  privado.refazer_o_indicio(uuid, uuid), privado.travar_o_caso(uuid), privado.travar_as_marcas(uuid),
+  privado.marca_da_proposta(privado.proposta_de_correcao);
 drop function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid, uuid[]), privado.confirmar_a_correcao(uuid, text, text, uuid),
   privado.sem_regra_violada(uuid), privado.caso_de_crianca_ja_decidido(uuid), privado.casos_que_soltam_juntos(uuid),
   privado.casos_ligados(uuid), privado.retiradas_por_tras_do_caso(uuid), privado.casos_da_retirada(uuid),

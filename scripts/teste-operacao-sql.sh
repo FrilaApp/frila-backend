@@ -1185,6 +1185,71 @@ SQL
   psql_cmd -c "begin; set local privado.retencao = 'on'; delete from public.ocorrencia where id in ('$comum', '$intima'); delete from privado.conteudo_escondido where id = '$local_texto'; select pgmq.delete('email', msg_id) from pgmq.q_email where message->>'escondido_id' = '$local_texto'; commit" >/dev/null
   echo "  ✓ moderar.sh: solta a separação e diz o próximo comando, e o manter aceita qualquer ordem"
 
+  # A proposta à espera só é mostrada a quem pode confirmá-la, e a confirmação vale só para a que foi mostrada.
+  prop_quem=$(uuid_gen) prop_parte=$(uuid_gen) prop_item=$(uuid_gen) prop_caso=$(uuid_gen)
+  psql_cmd -c "insert into public.usuario (id, perfil, nome, telefone, email, nascimento, termos_versao, termos_aceite_em, estado) values
+      ('$prop_quem', 'contratante', 'Proponente Sintetica', '+5561999990191', 'prop-$RAND_SFX@frila.test', '1990-01-01', '2026-09-22', now(), 'ativa'),
+      ('$prop_parte', 'contratante', 'Parte Sintetica', '+5561999990192', 'parte-$RAND_SFX@frila.test', '1990-01-01', '2026-09-22', now(), 'ativa');
+    insert into privado.conta_equipe (usuario_id) values ('$prop_quem'), ('$prop_parte'), ('$OPERADOR_ID') on conflict do nothing;
+    insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
+      decidido_em, decidido_por, classificacao, classificada_por, email_decisao_em)
+    values ('$prop_item', 'texto_perfil', '$PROF_ID', '{\"apresentacao\": \"texto sintetico\"}', now(), 'retirar', 'ofensa',
+      'Motivo sintetico da decisao', now(), '$prop_quem', 'crianca', '$prop_quem', now());
+    insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
+      values ('$prop_caso', 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste');
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em, separada_em)
+      values ('$prop_caso', 'texto_perfil', '$prop_item', now(), now());
+    insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values ('$prop_caso', '$prop_parte', 'conheco');
+    insert into privado.proposta_de_correcao (alvo, para, motivo, proposto_por, proposto_em) values
+      ('$prop_item', 'contato', 'motivo reservado da proposta', '$prop_quem', privado.agora()),
+      ('$prop_caso', 'indicio', 'motivo reservado da marca', '$prop_quem', privado.agora())" >/dev/null
+  sem_a_proposta() {  # sem_a_proposta <nome> <comando…>: recusa, sem nome nem motivo de quem propôs
+    local nome=$1; shift
+    if saida=$(printf 'CONFIRMO\n' | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local "$@" 2>&1); then falhou "$nome: saiu como sucesso" "$saida"; fi
+    ! grep -qE 'motivo reservado|Proponente Sintetica|Há uma proposta' <<<"$saida" && ! grep -qF "$prop_quem" <<<"$saida" \
+      || falhou "$nome: a recusa mostrou a proposta" "$saida"
+    grep -qF "não pode fazer isto" <<<"$saida" || falhou "$nome: não explicou a recusa" "$saida"
+  }
+  sem_a_proposta "correção por quem tem relação" corrigir-classificacao "$prop_item" "$prop_parte" contato "Motivo sintetico do teste"
+  sem_a_proposta "correção por quem não é da equipe" corrigir-classificacao "$prop_item" "$PUB_ID" contato "Motivo sintetico do teste"
+  sem_a_proposta "marca por quem tem relação" marca "$prop_caso" "$prop_parte" indicio "Motivo sintetico do teste"
+  # Quem pode confirmar lê, e sem CONFIRMO nada muda.
+  saida=$(printf 'nao\n' | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local corrigir-classificacao "$prop_item" "$OPERADOR_ID" contato "Motivo sintetico do teste" 2>&1) \
+    && falhou "correção sem CONFIRMO: saiu como sucesso" "$saida"
+  grep -qF "Proponente Sintetica" <<<"$saida" && grep -qF "motivo reservado da proposta" <<<"$saida" || falhou "correção: não mostrou a proposta" "$saida"
+  [ "$(psql_cmd -tAc "select classificacao from privado.conteudo_escondido where id = '$prop_item'")" = crianca ] || falhou "correção sem CONFIRMO: gravou" ""
+  # A proposta muda enquanto o terminal espera: a confirmação não vale, e a nova é mostrada.
+  prop_tubo=$(mktemp -u) prop_saida=$(mktemp)
+  mkfifo "$prop_tubo"
+  vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local corrigir-classificacao "$prop_item" "$OPERADOR_ID" contato "Motivo sintetico do teste" \
+    <"$prop_tubo" >"$prop_saida" 2>&1 & prop_pid=$!
+  exec 9>"$prop_tubo"
+  for _ in $(seq 1 100); do grep -qF "digite CONFIRMO" "$prop_saida" && break; sleep 0.1; done
+  psql_cmd -c "update privado.proposta_de_correcao set motivo = 'outro motivo trocado' where alvo = '$prop_item'" >/dev/null
+  echo CONFIRMO >&9
+  for _ in $(seq 1 100); do grep -qF "outro motivo trocado" "$prop_saida" && break; sleep 0.1; done
+  echo nao >&9
+  exec 9>&-
+  wait "$prop_pid" && falhou "proposta trocada: saiu como sucesso" "$(cat "$prop_saida")"
+  grep -qF "A proposta mudou enquanto o terminal esperava" "$prop_saida" && grep -qF "outro motivo trocado" "$prop_saida" \
+    || falhou "proposta trocada: não mostrou de novo" "$(cat "$prop_saida")"
+  [ "$(psql_cmd -tAc "select classificacao from privado.conteudo_escondido where id = '$prop_item'")" = crianca ] || falhou "proposta trocada: gravou" ""
+  saida=$(echo CONFIRMO | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local corrigir-classificacao "$prop_item" "$OPERADOR_ID" contato "Motivo sintetico do teste" 2>&1) \
+    || falhou "correção com CONFIRMO" "$saida"
+  [ "$(psql_cmd -tAc "select classificacao from privado.conteudo_escondido where id = '$prop_item'")" = contato ] || falhou "correção com CONFIRMO: não gravou" "$saida"
+  rm -f "$prop_tubo" "$prop_saida"
+  psql_cmd -c "begin; set local privado.retencao = 'on';
+    delete from privado.proposta_de_correcao where alvo in ('$prop_item', '$prop_caso');
+    delete from public.ocorrencia where id = '$prop_caso' or autor_id in ('$prop_quem', '$prop_parte') or (autor_id = '$OPERADOR_ID' and motivo like '%$prop_item%');
+    delete from privado.conteudo_escondido where id = '$prop_item';
+    delete from privado.guarda_do_classificado where alvo = '$prop_item';
+    delete from privado.pendencia_do_classificado where alvo = '$prop_item';
+    delete from privado.conta_equipe where usuario_id in ('$prop_quem', '$prop_parte');
+    delete from public.usuario where id in ('$prop_quem', '$prop_parte');
+    select pgmq.delete('email', msg_id) from pgmq.q_email where message->>'escondido_id' = '$prop_item';
+    commit" >/dev/null
+  echo "  ✓ moderar.sh: a proposta só aparece para quem pode confirmar, e a confirmação vale só para a que foi mostrada"
+
   # ── Ordem de autoridade: marcar, listar e encerrar ──────────────────────────
   oc_ordem=$(uuid_gen) esc_ordem=$(uuid_gen)
   psql_cmd -c "insert into privado.conta_equipe (usuario_id) values ('$OPERADOR_ID') on conflict do nothing;

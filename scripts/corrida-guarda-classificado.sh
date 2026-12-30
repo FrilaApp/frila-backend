@@ -4,7 +4,8 @@
 # 3. a classificação demora a fechar enquanto a volta roda; 4 e 5. a limpeza de denúncias e a correção da classificação, nas
 # duas ordens; 6. a limpeza e uma classificação gravada sem passar pela conferência da denúncia; 7 e 8. a limpeza e o comando
 # `regra`, nas duas ordens; 9 a 11. a decisão de dois avisos do mesmo conteúdo ao mesmo tempo, as duas sem comunicar e
-# uma comunicando, nas duas ordens (20261225424000). Grava dado sintético no banco LOCAL e apaga no fim.
+# uma comunicando, nas duas ordens; 12 e 13. o registro da comunicação e a confirmação da baixa, nas duas ordens
+# (20261225424000). Grava dado sintético no banco LOCAL e apaga no fim.
 # Rode num banco recriado: a volta não pode encontrar conteúdo de outro teste.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -18,6 +19,7 @@ R=c0e1a072-0000-4000-8000-000000000003
 O=c0e1a072-0000-4000-8000-000000000004
 D=c0e1a072-0000-4000-8000-000000000005
 D2=c0e1a072-0000-4000-8000-000000000006
+O2=c0e1a072-0000-4000-8000-000000000007
 falha=0
 exigir() {  # exigir <obtido> <esperado> <o quê>
   if [ "$1" = "$2" ]; then printf '  ✓ %s\n' "$3"; else printf '  ✗ %s: esperado %s, veio %s\n' "$3" "$2" "$1" >&2; falha=1; fi
@@ -27,6 +29,7 @@ segunda=$(mktemp)
 apagar_o_caso() {
   psql >/dev/null <<SQL
 set privado.retencao = 'on';
+delete from privado.proposta_de_correcao where alvo in ('$D', '$D2', '$R');
 delete from public.ocorrencia where id in ('$D', '$D2');
 delete from pgmq.q_email where message ->> 'escondido_id' = '$R' or message ->> 'ocorrencia_id' in ('$D', '$D2');
 delete from privado.conteudo_escondido where id = '$R';
@@ -39,10 +42,11 @@ limpar() {
   psql >/dev/null <<SQL
 set privado.retencao = 'on';
 delete from public.ocorrencia where autor_id in ('$U', '$O');
-delete from privado.conta_equipe where usuario_id = '$O';
+delete from public.ocorrencia where autor_id = '$O2';
+delete from privado.conta_equipe where usuario_id in ('$O', '$O2');
 delete from public.profissional where id = '$P';
-delete from public.usuario where id in ('$U', '$O');
-delete from auth.users where id in ('$U', '$O');
+delete from public.usuario where id in ('$U', '$O', '$O2');
+delete from auth.users where id in ('$U', '$O', '$O2');
 SQL
 }
 trap 'limpar; rm -f "$primeira" "$segunda"' EXIT
@@ -51,12 +55,13 @@ limpar || exit 2
 psql >/dev/null <<SQL || exit 1
 insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at, is_sso_user, is_anonymous)
 select '00000000-0000-0000-0000-000000000000', x.id::uuid, 'authenticated', 'authenticated', x.email, now(), now(), false, false
-  from (values ('$U', 'prof@corrida1072.invalid'), ('$O', 'equipe@corrida1072.invalid')) x (id, email);
+  from (values ('$U', 'prof@corrida1072.invalid'), ('$O', 'equipe@corrida1072.invalid'), ('$O2', 'equipe2@corrida1072.invalid')) x (id, email);
 insert into public.usuario (id, perfil, nome, email, telefone, nascimento, termos_versao, termos_aceite_em)
 values ('$U', 'profissional', 'Conta Sintética', 'prof@corrida1072.invalid', '+5561999005901', '1990-01-01', '2026-11-13', now()),
-       ('$O', 'profissional', 'Conta Sintética', 'equipe@corrida1072.invalid', '+5561999005902', '1990-01-01', '2026-11-13', now());
+       ('$O', 'profissional', 'Conta Sintética', 'equipe@corrida1072.invalid', '+5561999005902', '1990-01-01', '2026-11-13', now()),
+       ('$O2', 'profissional', 'Conta Sintética', 'equipe2@corrida1072.invalid', '+5561999005903', '1990-01-01', '2026-11-13', now());
 insert into public.profissional (id, usuario_id, ponto_base) values ('$P', '$U', 'POINT(-47.8822 -15.7852)');
-insert into privado.conta_equipe (usuario_id) values ('$O');
+insert into privado.conta_equipe (usuario_id) values ('$O'), ('$O2');
 SQL
 # Uma retirada vencida, com o aviso antigo, e uma denúncia liberada sobre ela.
 caso() {  # caso [idade da denúncia]
@@ -374,5 +379,73 @@ wait "$dois"; exigir "$?" 0 "o comunicar fecha depois"
 exigir "$(marcas)" "indicio:comunicar sem_indicio:nao_comunicar" "um é indício e o outro fica decidido"
 exigir "$(separados)" 2 "nada foi solto"
 exigir "$(enviados)" 0 "e nenhum e-mail saiu"
+
+# Um indício sobre conteúdo já retirado, com a baixa proposta por uma pessoa.
+baixa_proposta() {
+  apagar_o_caso
+  psql >/dev/null <<SQL
+insert into privado.conteudo_escondido (id, conteudo, referencia, original, escondido_em, decisao, regra_aplicada, decisao_motivo,
+  decidido_em, decidido_por, email_decisao_em)
+values ('$R', 'texto_perfil', '$P', '{"apresentacao": "Texto sintético retirado"}', now(), 'retirar', 'ofensa',
+  'Motivo sintético da decisão', now(), '$O', now());
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
+values ('$D', 'denuncia', '$U', '$U', 'assedio', 'app', now(), 'Encerrada no teste');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em, separada_em)
+values ('$D', 'texto_perfil', '$R', now(), now());
+insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo)
+values ('$D', 'indicio', '$O', now(), 'Marca sintética do ensaio');
+select privado.operacao_marcar_menor('$D', 'nao_menor', 'Baixa sintética do ensaio', '$O');
+SQL
+}
+comunicar() {  # comunicar <segundos com a transação aberta>
+  cat <<SQL
+select 'PID ' || pg_backend_pid();
+begin;
+select privado.operacao_registrar_comunicacao('$D', (now() at time zone 'America/Sao_Paulo')::date, 'canal sintético', '$O');
+select pg_sleep($1);
+commit;
+SQL
+}
+confirmar() {  # confirmar <segundos com a transação aberta>
+  cat <<SQL
+select 'PID ' || pg_backend_pid();
+begin;
+select privado.operacao_marcar_menor('$D', 'nao_menor', 'Confirmação sintética do ensaio', '$O2');
+select pg_sleep($1);
+commit;
+SQL
+}
+no_fim() {  # no_fim: a marca, a comunicação, a separação e a proposta
+  psql -c "select g.marca || ' ' || (g.comunicado_em is not null) || ' ' || (d.separada_em is not null) || ' '
+             || (select count(*) from privado.proposta_de_correcao where alvo = '$D')
+             from privado.guarda_menor g join privado.denuncia_detalhe d using (ocorrencia_id) where g.ocorrencia_id = '$D'" </dev/null
+}
+em_disputa() {  # em_disputa <primeira> <segunda>: a segunda parte com a primeira ainda aberta
+  : >"$primeira"; "$1" 3 | psql >"$primeira" 2>&1 & um=$!
+  esperar_a_primeira || exit 1
+  : >"$segunda"; "$2" 0 | psql >"$segunda" 2>&1 & dois=$!
+  segura=
+  for _ in $(seq 1 40); do
+    dois_pid=$(pid_de "$segunda")
+    [ -n "$dois_pid" ] && segura=$(quem_segura "$dois_pid")
+    [ -n "$segura" ] && break
+    sleep 0.05
+  done
+  exigir "$segura" "$um_pid" "o segundo comando (PID ${dois_pid:-?}) espera o primeiro (PID $um_pid)"
+  wait "$um"; exigir "$?" 0 "o primeiro fecha"
+}
+
+echo "12. o registro da comunicação aberto e a confirmação da baixa:"
+baixa_proposta || exit 1
+em_disputa comunicar confirmar
+wait "$dois"; exigir "$([ $? -ne 0 ] && echo recusou || echo gravou)" recusou "a confirmação é recusada"
+exigir "$(grep -m1 -c 'conteudo_ja_decidido' "$segunda")" 1 "pelo caso já comunicado"
+exigir "$(no_fim)" "indicio true true 0" "indício, comunicado, separado e sem proposta"
+
+echo "13. a confirmação da baixa aberta e o registro da comunicação:"
+baixa_proposta || exit 1
+em_disputa confirmar comunicar
+wait "$dois"; exigir "$?" 0 "a comunicação já feita é registrada, sem impasse"
+exigir "$(no_fim)" "indicio true true 0" "indício, comunicado, separado e sem proposta"
 
 exit $falha

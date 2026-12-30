@@ -13,21 +13,33 @@ comment on table privado.proposta_de_correcao is 'Correção de classificação 
 alter table privado.proposta_de_correcao enable row level security;
 revoke all on privado.proposta_de_correcao from public, anon, authenticated, service_role;
 
+create function privado.marca_da_proposta(p_proposta privado.proposta_de_correcao)
+returns text language sql immutable set search_path to '' as $$
+  select md5(concat_ws('|', (p_proposta).alvo, (p_proposta).para, (p_proposta).motivo, (p_proposta).proposto_por,
+                       extract(epoch from (p_proposta).proposto_em)))
+$$;
+
 -- Verdadeiro quando outra pessoa propôs a mesma coisa nos últimos 7 dias. Quem propõe e quem confirma não têm relação com
 -- nenhum dos casos.
 create function privado.confirmar_por_outra_pessoa(p_alvo uuid, p_para text, p_motivo text, p_operador uuid, p_casos uuid[])
 returns boolean language plpgsql security definer set search_path to '' as $$
 declare
-  v_p      privado.proposta_de_correcao%rowtype;
-  v_sem    integer;
-  v_quando text;
+  v_p        privado.proposta_de_correcao%rowtype;
+  v_sem      integer;
+  v_quando   text;
+  v_pendente boolean;
+  v_vista    text := coalesce(current_setting('frila.proposta_vista', true), '');
 begin
   perform privado.exigir_equipe_sem_relacao(p_operador, x.id) from unnest(p_casos) x (id);
   select count(*) into v_sem from unnest(p_casos) x (id)
    where not exists (select 1 from privado.guarda_menor g where g.ocorrencia_id = x.id);
   select * into v_p from privado.proposta_de_correcao p where p.alvo = p_alvo for update;
-  if not found or v_p.proposto_por = p_operador or v_p.para <> p_para
-     or v_p.proposto_em < privado.agora() - interval '7 days' then
+  v_pendente := found and v_p.proposto_por <> p_operador and v_p.proposto_em >= privado.agora() - interval '7 days';
+  -- Quem usa o terminal diz qual proposta leu: se ela mudou enquanto esperava, nada vale.
+  if v_vista <> '' and v_vista <> case when v_pendente then privado.marca_da_proposta(v_p) else 'nenhuma' end then
+    perform public.erro(409, 'proposta_mudou');
+  end if;
+  if not v_pendente or v_p.para <> p_para then
     insert into privado.proposta_de_correcao as p (alvo, para, motivo, proposto_por, proposto_em)
     values (p_alvo, p_para, p_motivo, p_operador, privado.agora())
     on conflict (alvo) do update
@@ -161,6 +173,9 @@ declare
   v_casos uuid[];
 begin
   v_casos := array(select privado.casos_da_retirada(p_retirada));
+  -- O conteúdo já está travado; depois as denúncias e as marcas, na ordem de todos.
+  perform 1 from public.ocorrencia o where o.id = any (v_casos) order by o.id for no key update;
+  perform 1 from privado.guarda_menor g where g.ocorrencia_id = any (v_casos) order by g.ocorrencia_id for no key update;
   if exists (select 1 from privado.guarda_menor g
               where g.ocorrencia_id = any (v_casos) and (g.marca = 'indicio' or g.comunicado_em is not null)) then
     perform public.erro(409, 'caso_com_indicio', 'retirada');
@@ -177,25 +192,88 @@ begin
   return true;
 end $$;
 
+-- ── As travas ────────────────────────────────────────────────────────────────
+-- Quem grava a marca ou a proposta trava sempre nesta ordem, e relê depois de travar: conteúdo, denúncia, marca, proposta.
+create function privado.travar_as_marcas(p_ocorrencia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  perform 1 from privado.guarda_menor g where g.ocorrencia_id in (select privado.casos_ligados(p_ocorrencia))
+   order by g.ocorrencia_id for no key update;
+end $$;
+
+create function privado.travar_o_caso(p_ocorrencia uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  perform privado.travar_vagas_da_denuncia(p_ocorrencia);
+  perform privado.travar_conteudo_de(p_ocorrencia);
+  perform 1 from public.ocorrencia o where o.id = p_ocorrencia for no key update;
+  perform privado.travar_as_marcas(p_ocorrencia);
+end $$;
+
+-- A comunicação já feita não se perde: se a marca de indício foi baixada antes de o registro chegar, ela volta, e o caso
+-- volta a ficar separado.
+create function privado.refazer_o_indicio(p_ocorrencia uuid, p_operador uuid)
+returns void language plpgsql security definer set search_path to '' as $$
+begin
+  update privado.guarda_menor g
+     set marca = 'indicio', historico = g.historico || (to_jsonb(g) - 'historico' - 'ocorrencia_id'),
+         marcado_por = p_operador, marcado_em = privado.agora(), motivo = 'Marca refeita pelo registro da comunicação.',
+         aviso_decisao = null, aviso_decidido_em = null, aviso_decidido_por = null
+   where g.ocorrencia_id = p_ocorrencia and g.marca <> 'indicio' and g.historico @> '[{"marca": "indicio"}]'::jsonb;
+  if found and not privado.denuncia_separada(p_ocorrencia) then
+    perform privado.operacao_separar_denuncia(p_ocorrencia, 'Separado de novo pelo registro da comunicação.', p_operador, true);
+  end if;
+end $$;
+
+-- A proposta à espera, para quem vai confirmar ler antes. Quem pede é conferido como o comando confere, e só então há texto:
+-- a recusa é a mesma haja proposta ou não.
+create function privado.ver_proposta_de_correcao(p_item uuid, p_operador uuid)
+returns table (vista text, texto text) language plpgsql security definer set search_path to '' as $$
+declare
+  v_casos uuid[];
+begin
+  if exists (select 1 from public.ocorrencia o where o.id = p_item and o.tipo = 'denuncia') then
+    v_casos := array(select privado.casos_ligados(p_item));
+  else
+    v_casos := array(select privado.casos_da_retirada(p_item));
+  end if;
+  perform privado.operacao_exigir_operador(p_operador, null);
+  if not exists (select 1 from privado.conta_equipe c where c.usuario_id = p_operador) then
+    perform public.erro(403, 'sem_permissao', 'operador_id');
+  end if;
+  perform privado.exigir_equipe_sem_relacao(p_operador, x.id) from unnest(v_casos) x (id);
+  -- Nem quem publicou.
+  perform privado.operacao_exigir_operador(p_operador,
+      case t.tipo when 'equipe' then (select o.usuario_id from public.ocorrencia o where o.id = t.retirada)
+                  when 'foto' then (select m.dono_usuario_id from privado.midia m where m.id = t.referencia)
+                  else privado.quem_publicou(t.conteudo, t.referencia) end)
+     from privado.retiradas() t
+    where t.retirada = p_item
+       or t.retirada in (select r.id from unnest(v_casos) x (id) cross join lateral privado.retiradas_por_tras_do_caso(x.id) r (id));
+  return query
+    select privado.marca_da_proposta(p),
+           'Há uma proposta de ' || u.nome || ' (' || u.id || '), de '
+             || to_char(p.proposto_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') || ', para ' || p.para || ': ' || p.motivo
+      from privado.proposta_de_correcao p join public.usuario u on u.id = p.proposto_por
+     where p.alvo = p_item and p.proposto_por <> p_operador and p.proposto_em >= privado.agora() - interval '7 days';
+end $$;
+
 -- Uma marca "há indício", venha de onde vier, desfaz o que estava proposto sobre o mesmo conteúdo.
 create function privado.derrubar_propostas_do_conteudo()
 returns trigger language plpgsql security definer set search_path to '' as $$
 declare
   v_casos     uuid[];
-  v_conteudos text[];
+  v_retiradas uuid[];
+  v_midias    uuid[];
 begin
   v_casos := array(select privado.casos_ligados(new.ocorrencia_id));
-  v_conteudos := array(
-    select c.conteudo || ' ' || c.referencia from unnest(v_casos) x (id) cross join lateral privado.conteudo_da_denuncia(x.id) c
-    union
-    select t.conteudo || ' ' || t.referencia from unnest(v_casos) x (id)
-      cross join lateral privado.retiradas_por_tras_do_caso(x.id) r (id)
-      join privado.retiradas() t on t.retirada = r.id);
+  v_retiradas := array(select r.id from unnest(v_casos) x (id) cross join lateral privado.retiradas_por_tras_do_caso(x.id) r (id));
+  v_midias := array(select o.midia_id from public.ocorrencia o where o.id = any (v_casos) and o.midia_id is not null);
   delete from privado.proposta_de_correcao p
-   where p.alvo = any (v_casos)
+   where p.alvo = any (v_casos) or p.alvo = any (v_retiradas)
       or exists (select 1 from privado.casos_da_retirada(p.alvo) c (id) where c.id = any (v_casos))
-      or exists (select 1 from privado.retiradas() t where t.retirada = p.alvo and t.conteudo || ' ' || t.referencia = any (v_conteudos))
-      or exists (select 1 from privado.conteudo_da_denuncia(p.alvo) a where a.conteudo || ' ' || a.referencia = any (v_conteudos));
+      or exists (select 1 from privado.retiradas() t
+                  where t.retirada = p.alvo and t.conteudo = 'foto_perfil' and t.referencia = any (v_midias));
   return null;
 end $$;
 create trigger marca_desfaz_proposta after insert or update of marca, comunicado_em on privado.guarda_menor
@@ -246,6 +324,30 @@ begin
     ('privado.operacao_corrigir_classificacao(uuid,text,text,uuid)',
      'privado.gravar_classificacao(v_id, operacao_corrigir_classificacao.regra,',
      'privado.gravar_classificacao(v_id, case when operacao_corrigir_classificacao.regra = ''nenhuma'' then ''pendente'' else operacao_corrigir_classificacao.regra end,')
+  ,
+    ('privado.operacao_registrar_comunicacao(uuid,date,text,uuid)',
+     $a$  -- Uma vez. Data errada$a$,
+     $b$  perform privado.travar_o_caso(v_id);
+  perform privado.refazer_o_indicio(v_id, v_op);
+  -- Uma vez. Data errada$b$),
+    ('privado.operacao_corrigir_comunicacao(uuid,date,text,text,uuid)',
+     $a$  select g.comunicado_em into v_antes from$a$,
+     $b$  perform privado.travar_o_caso(v_id);
+  select g.comunicado_em into v_antes from$b$),
+    ('privado.operacao_registrar_validacao(uuid,date,uuid)',
+     $a$  update privado.guarda_menor g
+     set validado_em = v_em,$a$,
+     $b$  perform privado.travar_o_caso(v_id);
+  update privado.guarda_menor g
+     set validado_em = v_em,$b$),
+    ('privado.operacao_encerrar_repetido(uuid,uuid,text,uuid)',
+     $a$  perform 1 from public.ocorrencia o where o.id = v_id and o.tipo = 'denuncia' for no key update;$a$,
+     $b$  perform privado.travar_o_caso(v_caso);
+  perform privado.travar_o_caso(v_id);
+  perform 1 from public.ocorrencia o where o.id = v_id and o.tipo = 'denuncia' for no key update;$b$),
+    ('privado.conferir_original_apagado()',
+     $a$and privado.conteudo_validado(d.escondido_id) loop$a$,
+     $b$and privado.conteudo_validado(d.escondido_id) order by g.ocorrencia_id loop$b$)
   ) x (funcao, antes, depois) loop
     -- Os trechos de uma função vêm juntos, e ela é recriada uma vez, já inteira.
     if r.funcao is distinct from v_funcao then
@@ -304,9 +406,10 @@ begin
   if not privado.denuncia_separada(v_id) then
     perform public.erro(409, 'caso_nao_separado');
   end if;
+  perform privado.ligar_denuncia(v_id);
+  perform privado.travar_as_marcas(v_id);
   select * into v_antes from privado.guarda_menor g where g.ocorrencia_id = v_id;
   select e.* into v_e from privado.denuncia_detalhe d join privado.conteudo_escondido e on e.id = d.escondido_id where d.ocorrencia_id = v_id;
-  perform privado.ligar_denuncia(v_id);
   -- Comunicado: daí só se sobe para "há indício". Já decidido ou fora como de criança ou adolescente: "não é menor" não vale.
   if v_marca <> 'indicio' and (v_antes.comunicado_em is not null
        or v_marca = 'nao_menor' and privado.caso_de_crianca_ja_decidido(v_id)) then
@@ -429,8 +532,7 @@ begin
     perform public.erro(422, 'justificativa_insuficiente');
   end if;
   -- Cada aviso se decide sozinho, sob a trava do conteúdo: o conjunto só é solto na última decisão.
-  perform privado.travar_vagas_da_denuncia(v_id);
-  perform privado.travar_conteudo_de(v_id);
+  perform privado.travar_o_caso(v_id);
   v_grupo := array(select privado.casos_que_soltam_juntos(v_id));
   if v_dec = 'nao_comunicar' then
     if exists (select 1 from privado.guarda_menor g
@@ -582,5 +684,7 @@ revoke all on function privado.guardar_pedido_da_guarda(), privado.exigir_sem_re
 revoke all on function privado.confirmar_por_outra_pessoa(uuid, text, text, uuid, uuid[]), privado.casos_da_retirada(uuid),
   privado.retiradas_por_tras_do_caso(uuid), privado.casos_ligados(uuid), privado.casos_que_soltam_juntos(uuid),
   privado.caso_de_crianca_ja_decidido(uuid), privado.sem_regra_violada(uuid), privado.confirmar_a_correcao(uuid, text, text, uuid),
-  privado.conteudo_ja_fora(uuid), privado.classificar_sem_refazer(uuid, uuid), privado.derrubar_propostas_do_conteudo()
+  privado.conteudo_ja_fora(uuid), privado.classificar_sem_refazer(uuid, uuid), privado.derrubar_propostas_do_conteudo(),
+  privado.marca_da_proposta(privado.proposta_de_correcao), privado.travar_as_marcas(uuid), privado.travar_o_caso(uuid),
+  privado.refazer_o_indicio(uuid, uuid), privado.ver_proposta_de_correcao(uuid, uuid)
   from public, anon, authenticated;
