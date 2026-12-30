@@ -186,7 +186,7 @@ select privado.registrar_aviso_pagamento('asaas', 'evt_985_cred_sem_par', 'PAYME
 
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
-    (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_2' limit 1),
+    (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_985_guardado' limit 1),
     pg_temp.chave(42), 'pay_985_2', pg_temp.chave(42)::text, 'wal_emissora', null,
     'CONSULTA_FALHOU', null, null, null, 'credencial_recusada', null,
     null, null, null, true

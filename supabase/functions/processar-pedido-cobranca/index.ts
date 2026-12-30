@@ -81,6 +81,7 @@ const HTTP_CREDENCIAL = new Set([401, 403]);
 
 export function cobrancaBateComPedido(c: Cobranca, p: PedidoReivindicado): boolean {
   if (c.removida) return false;
+  if (c.billingType !== "PIX") return false;
   if (c.referencia !== p.referencia_externa) return false;
   if (c.clienteId !== p.cliente_externo_id) return false;
   if (c.valorCentavos !== p.valor_total_centavos) return false;

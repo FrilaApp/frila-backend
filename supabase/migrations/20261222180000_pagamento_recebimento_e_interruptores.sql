@@ -69,6 +69,7 @@ alter table privado.pagamento_cobranca
       recebimento_gravado
       and recebimento_valor_centavos is not null
       and recebimento_valor_centavos > 0
+      and recebimento_provedor_precisao is not null
       and recebimento_conhecido_em is not null
       and isfinite(recebimento_conhecido_em)
       and (
@@ -740,21 +741,22 @@ begin
     join public.profissional pr on pr.id = c.favorecido_profissional_id
    where c.id = v_cob_id;
 
-  -- 2º: trava da agenda (evita outra Casa confirmar no instante do vencimento).
-  perform privado.travar_agenda_pagamento(v_prof_id);
-
-  -- 3º: trava usuários em ordem estável.
+  -- 2º: trava usuários em ordem estável (alinhado a 110000:87-90 e 160000:83-92).
   perform 1
     from public.usuario u
    where u.id in (v_contratante_id, v_prof_uid)
    order by u.id
      for share;
 
-  -- 4º: trava pagamento_cobranca.
+  -- 3º: trava da agenda (evita outra Casa confirmar no instante do vencimento).
+  perform privado.travar_agenda_pagamento(v_prof_id);
+
+  -- 4º: trava pagamento_cobranca e revalida relógio sob lock.
   select * into strict v_c
     from privado.pagamento_cobranca
    where id = v_cob_id
      for update;
+  v_agora := privado.agora();
 
   select * into strict v_q
     from privado.pagamento_cotacao
@@ -973,21 +975,20 @@ begin
     v_resultado := 'revisao_manual';
 
   else
-    -- p_status_provedor = 'RECEIVED': conferir valor, emissora, referência e split com a cotação!
-    v_carteira_esperada := coalesce(v_ped.carteira_destino_id, v_c.conta_recebedora_id);
+    -- p_status_provedor = 'RECEIVED': conferir valor, emissora, referência e split com a cotação/cobrança congelada!
+    v_carteira_esperada := v_c.conta_recebedora_id;
     v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
 
     v_identidade_ok :=
       p_referencia_externa = v_ref_esperada
+      and p_conta_emissora_id is not null and btrim(p_conta_emissora_id) <> ''
+      and p_recurso_id is not null and btrim(p_recurso_id) <> ''
       and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
       and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id);
 
     if p_valor_centavos is distinct from v_q.valor_total_centavos
-       or (v_c.conta_emissora_id is not null and p_conta_emissora_id is distinct from v_c.conta_emissora_id)
-       or (p_conta_emissora_id is null or btrim(p_conta_emissora_id) = '')
-       or (p_recurso_id is null or btrim(p_recurso_id) = '')
-       or (v_c.provedor_cobranca_id is not null and p_recurso_id is distinct from v_c.provedor_cobranca_id)
-       or (p_referencia_externa is distinct from v_ref_esperada)
+       or (v_ped.id is not null and v_ped.carteira_destino_id is distinct from v_c.conta_recebedora_id)
+       or not v_identidade_ok
        or (p_split_carteira_id is distinct from v_carteira_esperada)
        or (p_split_valor_centavos is distinct from v_q.repasse_centavos) then
       v_divergente := true;

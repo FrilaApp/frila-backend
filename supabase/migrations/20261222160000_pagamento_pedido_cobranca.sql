@@ -76,6 +76,7 @@ create or replace function privado.reservar_agenda_pagamento()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
   v_chave integer;
+  v_ids   uuid[];
 begin
   perform 1 from public.turno where posicao_id = new.posicao_id for update;
   if found then perform public.erro(403, 'sem_permissao'); end if;
@@ -92,14 +93,31 @@ begin
     perform pg_advisory_xact_lock(hashtext('frila_agenda_prof'), v_chave);
   end loop;
 
-  update privado.pagamento_cobranca c set cobranca_estado = 'expirada'
-   where c.cobranca_estado = 'aguardando_pix' and c.pix_expira_em <= privado.agora()
-     and (c.posicao_id = new.posicao_id or c.favorecido_profissional_id = new.favorecido_profissional_id)
-     and not exists (
-       select 1 from privado.pagamento_pedido_cobranca p
-        where p.cobranca_id = c.id
-          and p.estado in ('enviando', 'incerto')
-     );
+  -- Alinhado a 20261222123000 e privado.retirar_reserva_pagamento(): trava todas as
+  -- linhas elegíveis em ordem crescente de id antes do UPDATE e reconferência de envio incerto.
+  select array_agg(id order by id) into v_ids
+    from (
+      select c.id
+        from privado.pagamento_cobranca c
+       where c.cobranca_estado = 'aguardando_pix'
+         and c.pix_expira_em <= privado.agora()
+         and (c.posicao_id = new.posicao_id or c.favorecido_profissional_id = new.favorecido_profissional_id)
+       order by c.id
+         for update of c
+    ) s;
+
+  if v_ids is not null then
+    update privado.pagamento_cobranca c
+       set cobranca_estado = 'expirada'
+     where c.id = any(v_ids)
+       and c.cobranca_estado = 'aguardando_pix'
+       and c.pix_expira_em <= privado.agora()
+       and not exists (
+         select 1 from privado.pagamento_pedido_cobranca p
+          where p.cobranca_id = c.id
+            and p.estado in ('enviando', 'incerto')
+       );
+  end if;
 
   if exists (
     select from public.posicao p
@@ -181,9 +199,14 @@ begin
   end if;
 
   if v_c.cobranca_estado <> 'aguardando_pix'
+     or v_c.provedor <> 'asaas'
      or v_c.provedor_cobranca_id is not null
      or v_c.pix_expira_em <= v_agora then
     perform public.erro(409, 'cobranca_indisponivel');
+  end if;
+
+  if p_carteira_destino_id is distinct from v_c.conta_recebedora_id then
+    perform public.erro(409, 'parametros_divergentes');
   end if;
 
   insert into privado.pagamento_pedido_cobranca (
