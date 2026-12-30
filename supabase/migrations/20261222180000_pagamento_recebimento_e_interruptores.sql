@@ -741,17 +741,17 @@ begin
     join public.profissional pr on pr.id = c.favorecido_profissional_id
    where c.id = v_cob_id;
 
-  -- 2º: trava usuários em ordem estável (alinhado a 110000:87-90 e 160000:83-92).
+  -- 1º: trava da agenda (ordem canônica do briefing: agenda -> usuario -> cobranca -> pedido).
+  perform privado.travar_agenda_pagamento(v_prof_id);
+
+  -- 2º: trava usuários em ordem estável.
   perform 1
     from public.usuario u
    where u.id in (v_contratante_id, v_prof_uid)
    order by u.id
      for share;
 
-  -- 3º: trava da agenda (evita outra Casa confirmar no instante do vencimento).
-  perform privado.travar_agenda_pagamento(v_prof_id);
-
-  -- 4º: trava pagamento_cobranca e revalida relógio sob lock.
+  -- 3º: trava pagamento_cobranca e revalida relógio sob lock.
   select * into strict v_c
     from privado.pagamento_cobranca
    where id = v_cob_id
