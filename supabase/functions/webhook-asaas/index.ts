@@ -91,6 +91,8 @@ function respostaJson(status: number, corpo: Record<string, unknown>): Response 
   });
 }
 
+const ID_OPACO_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
 function textoNaoVazio(valor: unknown, tamanhoMaximo = 160): string | null {
   if (typeof valor !== "string") return null;
   // PostgreSQL rejeita U+0000 (0x00) em colunas text com SQLSTATE 22021.
@@ -98,6 +100,12 @@ function textoNaoVazio(valor: unknown, tamanhoMaximo = 160): string | null {
   const limpo = valor.trim();
   if (limpo.length === 0 || limpo.length > tamanhoMaximo) return null;
   return limpo;
+}
+
+/** Referência externa deve ser um identificador opaco (sem espaços, @ ou pontuação livre). */
+function referenciaOpaca(valor: unknown): string | null {
+  const limpo = textoNaoVazio(valor, 64);
+  return limpo && ID_OPACO_RE.test(limpo) ? limpo : null;
 }
 
 /**
@@ -217,7 +225,7 @@ export function extrairAvisoAsaas(
     ? (raiz.payment as Record<string, unknown>)
     : null;
   const recursoId = payment ? textoNaoVazio(payment.id, 128) : null;
-  const referenciaExterna = payment ? textoNaoVazio(payment.externalReference, 128) : null;
+  const referenciaExterna = payment ? referenciaOpaca(payment.externalReference) : null;
   const statusRecurso = payment ? textoNaoVazio(payment.status, 64) : null;
 
   const temValor = payment !== null && payment.value !== undefined && payment.value !== null;
