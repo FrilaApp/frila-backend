@@ -1,6 +1,6 @@
 begin;
 insert into privado.ambiente(id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
-select plan(41);
+select plan(42);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1081' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -123,6 +123,22 @@ create temp table repetida as
 select is((select concat_ws(' ', r.j ->> 'ja_estava_confirmada', (r.j ->> 'ocorrencia_id')::uuid = pg_temp.oc(),
                             (select count(*) from public.ocorrencia where turno_id = pg_temp.id(921) and tipo = 'suporte'))
              from repetida r), 'true t 1', 'E4');
+-- A função responde antes de gravar de novo: a unicidade se prova direto na tabela. O que passar é desfeito.
+insert into public.ocorrencia (id, tipo, autor_id, motivo, relato, origem) values (pg_temp.id(999), 'denuncia', pg_temp.id(3), 'outro', 'Relato sintético', 'app');
+create function pg_temp.regra(comando text) returns text language plpgsql as $$
+declare nome text;
+begin
+  execute comando;
+  raise exception using errcode = 'P9999';
+exception
+  when sqlstate 'P9999' then return 'ok';
+  when unique_violation then
+    get stacked diagnostics nome = constraint_name;
+    return nome;
+end $$;
+select is(pg_temp.regra(format('insert into privado.presenca_confirmada_pela_equipe (ocorrencia_id, turno_id, fim_do_turno, confirmada_por, confirmada_em, motivo) values (%L, %L, privado.agora(), %L, privado.agora(), %L)',
+                               pg_temp.id(999), pg_temp.id(921), pg_temp.id(3), 'Conferido no teste sintético')),
+          'presenca_confirmada_pela_equipe_turno_id_key', 'U1');
 
 -- Na tela, a confirmação da equipe nunca aparece como da casa.
 create function pg_temp.na_tela(quem int, turno int, casa int default null) returns text language sql as $$
