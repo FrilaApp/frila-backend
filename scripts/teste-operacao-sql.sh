@@ -1221,6 +1221,7 @@ SQL
   # A proposta muda enquanto o terminal espera: a confirmação não vale, e a nova é mostrada.
   prop_tubo=$(mktemp -u) prop_saida=$(mktemp)
   mkfifo "$prop_tubo"
+  trap '' PIPE  # o terminal que já saiu não derruba o roteiro: quem julga é a conferência da saída
   vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local corrigir-classificacao "$prop_item" "$OPERADOR_ID" contato "Motivo sintetico do teste" \
     <"$prop_tubo" >"$prop_saida" 2>&1 & prop_pid=$!
   exec 9>"$prop_tubo"
@@ -1230,6 +1231,7 @@ SQL
   for _ in $(seq 1 100); do grep -qF "outro motivo trocado" "$prop_saida" && break; sleep 0.1; done
   echo nao >&9 || true
   exec 9>&-
+  trap - PIPE
   wait "$prop_pid" && falhou "proposta trocada: saiu como sucesso" "$(cat "$prop_saida")"
   grep -qF "A proposta mudou enquanto o terminal esperava" "$prop_saida" && grep -qF "outro motivo trocado" "$prop_saida" \
     || falhou "proposta trocada: não mostrou de novo" "$(cat "$prop_saida")"
