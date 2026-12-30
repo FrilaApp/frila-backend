@@ -2024,9 +2024,11 @@ select pg_temp.guarda('definirRegioesAtendidas', pg_temp.como('cc000000-0000-400
  $$select public.definir_regioes_atendidas(array[1,2],false)$$));
 select pg_temp.guarda('promete:definirServicos:401',pg_temp.observado(null,$$select public.definir_servicos('[]')$$));
 select pg_temp.guarda('promete:definirServicos:403',pg_temp.observado('cc000000-0000-4000-8000-000000000004',$$select public.definir_servicos('[]')$$));
+select pg_temp.guarda('promete:definirServicos:409',pg_temp.observado('cc000000-0000-4000-8000-000000000002',$$select public.definir_servicos('[]', 'x')$$));
 select pg_temp.guarda('promete:definirServicos:422',pg_temp.observado('cc000000-0000-4000-8000-000000000002',$$select public.definir_servicos('{}')$$));
 select pg_temp.guarda('promete:definirRegioesAtendidas:401',pg_temp.observado(null,$$select public.definir_regioes_atendidas('{}',false)$$));
 select pg_temp.guarda('promete:definirRegioesAtendidas:403',pg_temp.observado('cc000000-0000-4000-8000-000000000004',$$select public.definir_regioes_atendidas('{}',false)$$));
+select pg_temp.guarda('promete:definirRegioesAtendidas:409',pg_temp.observado('cc000000-0000-4000-8000-000000000002',$$select public.definir_regioes_atendidas(array[3], false, 'x')$$));
 select pg_temp.guarda('promete:definirRegioesAtendidas:422',pg_temp.observado('cc000000-0000-4000-8000-000000000002',$$select public.definir_regioes_atendidas(array[999],false)$$));
 select pg_temp.guarda('atualizarApresentacaoProfissional', pg_temp.como('cc000000-0000-4000-8000-000000000002',
  $$select public.atualizar_apresentacao_profissional('{"apresentacao":"Faxineira há oito anos","onde_trabalhei":"Condomínio Sol 2019-2023","experiencia_faixa":"de_5_a_10_anos","cursos":["Limpeza pós-obra"],"idiomas":["ingles"]}')$$));

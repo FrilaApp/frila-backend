@@ -38,18 +38,18 @@ $$;
 -- PARTE 1: Censo de Rotinas e Blindagem de Catálogo do Schema public
 -- ============================================================================
 
--- Total de rotinas existentes em public (85 RPCs + 1 event trigger + 3 helpers)
+-- Total de rotinas existentes em public (87 RPCs + 1 event trigger + 3 helpers)
 select is(
   (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace),
-  89::bigint,
-  'censo de catalogo: schema public contem exatamente 89 rotinas catalogadas (inclui convites_do_estabelecimento e cancelar_convite_membro, 0.2.158)'
+  91::bigint,
+  'censo de catalogo: schema public contem exatamente 91 rotinas catalogadas (inclui convites_do_estabelecimento e cancelar_convite_membro, 0.2.158)'
 );
 
--- Total de rotinas declaradas como SECURITY DEFINER (85 RPCs + 1 event trigger rls_auto_enable)
+-- Total de rotinas declaradas como SECURITY DEFINER (87 RPCs + 1 event trigger rls_auto_enable)
 select is(
   (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef = true),
-  86::bigint,
-  'seguranca de privilegios: exatamente 86 rotinas sao SECURITY DEFINER (85 RPCs + rls_auto_enable)'
+  88::bigint,
+  'seguranca de privilegios: exatamente 88 rotinas sao SECURITY DEFINER (87 RPCs + rls_auto_enable)'
 );
 
 -- 100% das rotinas de public possuem search_path="" estrito configurado em proconfig
@@ -57,8 +57,8 @@ select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proconfig @> array['search_path=""']),
-  89::bigint,
-  'mitigacao de sequestro de schema: 100% das rotinas (89 de 89) possuem search_path="" estrito'
+  91::bigint,
+  'mitigacao de sequestro de schema: 100% das rotinas (91 de 91) possuem search_path="" estrito'
 );
 
 -- Apenas 2 funções possuem privilégio de execução concedido ao papel anon
@@ -80,22 +80,22 @@ select is(
   'rotinas anonimas autorizadas: estritamente configuracao_do_app e vaga_publica'
 );
 
--- 87 rotinas possuem EXECUTE estritamente FALSO para o papel anon
+-- 89 rotinas possuem EXECUTE estritamente FALSO para o papel anon
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and not has_function_privilege('anon', p.oid, 'execute')),
-  87::bigint,
-  'superficie anonima blindada: 87 de 89 rotinas negam execucao para o papel anon'
+  89::bigint,
+  'superficie anonima blindada: 89 de 91 rotinas negam execucao para o papel anon'
 );
 
--- Papel authenticated possui EXECUTE concedido em exatamente 85 RPCs
+-- Papel authenticated possui EXECUTE concedido em exatamente 87 RPCs
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and has_function_privilege('authenticated', p.oid, 'execute')),
-  85::bigint,
-  'superficie autenticada: exatamente 85 RPCs publicas concedem execucao a authenticated'
+  87::bigint,
+  'superficie autenticada: exatamente 87 RPCs publicas concedem execucao a authenticated'
 );
 
 -- As duas do convite (0.2.158), pelo nome: com os direitos do dono, search_path vazio, só quem entrou executa.

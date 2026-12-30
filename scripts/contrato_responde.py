@@ -297,6 +297,8 @@ VIGIADAS = {
     ("desbloquear", "422"): "campo_invalido",
     # Serviços e regiões (F2, contrato 0.2.53).
     ("definirServicos", "401"): "nao_autenticado",
+    ("definirServicos", "409"): "perfil_mudou",
+    ("definirRegioesAtendidas", "409"): "perfil_mudou",
     ("definirServicos", "403"): "sem_permissao",
     ("definirServicos", "404"): "nao_encontrado",
     ("definirServicos", "422"): "campo_invalido",
