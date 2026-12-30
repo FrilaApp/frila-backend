@@ -288,9 +288,10 @@ select is(
     'meu_profissional_id',
     'perfil_da_conta',
     'tenho_turno_confirmado_na_vaga',
-    'usuario_do_profissional'
+    'usuario_do_profissional',
+    'vaga_guardada_sem_dono'
   ]::text[],
-  'privilegios em privado: estritamente as 10 rotinas de apoio ao RLS concedem EXECUTE a authenticated'
+  'privilegios em privado: estritamente as 11 rotinas de apoio ao RLS concedem EXECUTE a authenticated'
 );
 
 -- ============================================================================

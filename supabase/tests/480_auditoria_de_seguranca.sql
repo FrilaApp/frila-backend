@@ -36,14 +36,14 @@ create temp table funcoes_das_politicas as
     'bloqueado_com_estabelecimento', 'eh_membro',
     'estabelecimento_da_posicao', 'estabelecimento_da_vaga', 'lado_da_posicao',
     'mesma_populacao', 'meu_profissional_id', 'perfil_da_conta',
-    'tenho_turno_confirmado_na_vaga', 'usuario_do_profissional']) as nome;
+    'tenho_turno_confirmado_na_vaga', 'usuario_do_profissional', 'vaga_guardada_sem_dono']) as nome;
 
 select is(
   (select array_agg(distinct m[1] order by m[1])
      from pg_policies, regexp_matches(coalesce(qual, '') || ' ' || coalesce(with_check, ''),
                                       'privado\.(\w+)', 'g') m),
   (select array_agg(nome order by nome) from funcoes_das_politicas),
-  'as políticas de RLS chamam exatamente as dez funções do privado da lista');
+  'as políticas de RLS chamam exatamente as onze funções do privado da lista');
 
 select is(
   (select array_agg(p.proname::text order by p.proname)
@@ -60,7 +60,7 @@ select is(
     where n.nspname = 'privado'
       and has_function_privilege('authenticated', p.oid, 'execute')),
   (select array_agg(nome order by nome) from funcoes_das_politicas),
-  'as dez funções das políticas continuam executáveis por authenticated (o RLS depende delas)');
+  'as onze funções das políticas continuam executáveis por authenticated (o RLS depende delas)');
 
 select is(
   (select array_agg(p.proname::text order by p.proname)

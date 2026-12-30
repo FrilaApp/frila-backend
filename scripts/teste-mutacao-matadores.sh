@@ -859,6 +859,61 @@ executar_caso_pr \
   "printf 'alter table public.t add constraint alvo_teste check (true);\n' > supabase/migrations/002_completo.sql" \
   0 "morreu ✓  (999_suite_inteira)" "" "::warning file=scripts/mutacao-matadores.tsv::"
 
+# 23. Política cuja expressão o banco devolve em várias linhas: a restauração chega inteira.
+casos=$((casos + 1))
+dir="$TMP/caso$casos"
+mkdir -p "$dir/scripts" "$dir/bin" "$dir/supabase/tests" "$dir/temporarios"
+cp "$PORTAO" "$dir/scripts/mutacao.sh"
+banco_de_mentira "$dir"
+echo 0 > "$dir/derrubado"
+# Como o psql de verdade: a quebra da expressão sai como quebra, a não ser que a consulta a troque.
+cat > "$dir/bin/psql" <<'EOF'
+#!/usr/bin/env bash
+args="$*"
+if [[ "$args" == *"contype in ('c','x')"* ]]; then
+  echo "restrição|usuario_id_perfil|alter table t drop constraint c|alter table t add constraint c check (true)"
+  echo "restrição|avaliacao_turno_id_autor_id_key|alter table t drop constraint c|alter table t add constraint c check (true)"
+elif [[ "$args" == *"'frouxa|'"* ]]; then
+  quebra=$'\n'
+  [[ "$args" != *"chr(31)"* ]] || quebra=$'\x1f'
+  printf '%s\n' "frouxa|politica_teste|alter policy politica_teste on public.t using (true)|alter policy politica_teste on public.t using (a and (exists (${quebra}   select 1)))"
+fi
+exit 0
+EOF
+cat > "$dir/bin/supabase" <<'EOF'
+#!/usr/bin/env bash
+if [ "$(cat "$(dirname "$0")/../derrubado")" = 1 ]; then
+  echo "/app/supabase/tests/999_suite_inteira.sql .. Dubious, test returned 3"; echo "Failed 1/1 subtests"; echo "Result: FAIL"; exit 1
+fi
+echo "All tests successful."
+EOF
+cat > "$dir/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1 ${2:-}" in
+  "context inspect") echo "unix:///docker-de-mentira.sock"; exit 0 ;;
+  "port "*) echo "0.0.0.0:54322"; exit 0 ;;
+esac
+raiz="$(cd "$(dirname "$0")/.." && pwd)"
+ultimo="${@: -1}"
+case "$ultimo" in
+  "alter policy politica_teste"*"using (true)") echo 1 > "$raiz/derrubado" ;;
+  "alter policy politica_teste"*) printf '%s' "$ultimo" > "$raiz/restaurado.sql"; echo 0 > "$raiz/derrubado" ;;
+esac
+exec psql "$@"
+EOF
+chmod +x "$dir/bin/psql" "$dir/bin/supabase" "$dir/bin/docker"
+codigo=0
+saida=$(cd "$dir" && TMPDIR="$dir/temporarios" PATH="$dir/bin:$PATH" ./scripts/mutacao.sh --forcar politica_teste 2>&1) || codigo=$?
+esperado=$'alter policy politica_teste on public.t using (a and (exists (\n   select 1)))'
+if [ "$codigo" -eq 0 ] && grep -qF "morreu ✓" <<<"$saida" && [ "$(cat "$dir/restaurado.sql" 2>/dev/null)" = "$esperado" ] &&
+   [ "$(cat "$dir/derrubado")" = 0 ]; then
+  echo "  ✓ política de várias linhas: derrubada e restaurada com o texto inteiro"
+else
+  echo "  ✗ política de várias linhas — exit $codigo, restauração '$(cat "$dir/restaurado.sql" 2>/dev/null)':"
+  printf '%s\n' "$saida" | sed 's/^/      /'
+  falhas=$((falhas + 1))
+fi
+
 echo
 if [ "$falhas" -ne 0 ]; then
   echo "$falhas de $casos casos falharam."

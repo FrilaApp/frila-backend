@@ -290,7 +290,9 @@ select is((select array_agg(distinct f order by f) from funcoes where prosrc ~ '
   array['privado.meus_dados_sem_documento', 'public.validar_codigo_checkin'],
   'as tentativas: só a validação grava e só a exportação lê');
 select is((select array_agg(distinct f order by f) from funcoes where prosrc ~ '\mcheckin_codigo\M'),
-  array['privado.apagar_checkin_codigo_da_conta', 'privado.apagar_codigos_checkin_vencidos', 'privado.estado_do_codigo',
+  -- chegada_aceita_sem_medida: parte do caminho do código; lê só o sim ou não da chegada.
+  array['privado.apagar_checkin_codigo_da_conta', 'privado.apagar_codigos_checkin_vencidos', 'privado.chegada_aceita_sem_medida',
+        'privado.estado_do_codigo',
         'privado.limpar_checkin_por_codigo', 'privado.meus_dados_sem_documento', 'privado.registrar_erro_codigo',
         'privado.resposta_do_checkin', 'public.fazer_checkin', 'public.gerar_codigo_checkin',
         'public.validar_codigo_checkin'],

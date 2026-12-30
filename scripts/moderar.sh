@@ -19,7 +19,8 @@
 #   ./scripts/moderar.sh <banco> regra          <ocorrencia> <operador> <regra>
 #   ./scripts/moderar.sh <banco> tirar-do-arquivo <ocorrencia> <operador>
 #   ./scripts/moderar.sh <banco> retiradas
-#   ./scripts/moderar.sh <banco> classificar    <retirada> <operador> <regra|termos|fora>
+#   ./scripts/moderar.sh <banco> classificar    <retirada> <operador> <regra|termos|fora> [<endereço> <nome>]
+#   ./scripts/moderar.sh <banco> responder-vaga <vaga> <operador> <endereço> <nome>   (cada um sim, nao ou duvida)
 #   ./scripts/moderar.sh <banco> corrigir-classificacao <retirada> <operador> <regra|nenhuma> <motivo…>
 #   ./scripts/moderar.sh <banco> encerrar       <protocolo da denúncia> <operador> <justificativa…>
 #   ./scripts/moderar.sh <banco> marca          <protocolo> <operador> <nao-menor|indicio> <motivo…>
@@ -217,7 +218,7 @@ denuncias_abertas() {
 }
 
 SO_LEEM=' vagas casas-sem-ninguem pendentes a-responder retiradas textos-para-marcar codigos-para-rever volume fotos parecidas equipe-listar equipe-conferir ordens ordem-resumo contestacoes avisos-sem-confirmacao '
-MUDAM=' marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil texto-do-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
+MUDAM=' responder-vaga marca decidir-aviso comunicado corrigir-comunicado validado encerrar-repetido pedir-dado dizer-o-perfil texto-do-perfil ocultar reexibir endereco-no-problema endereco-sem-problema ocultar-texto reexibir-texto regra tirar-do-arquivo classificar corrigir-classificacao encerrar respondida retirar manter fora separar liberar ma-fe desfazer-ma-fe marcar-texto revisar-texto manter-codigos apagar-codigos foto-pedido foto-respondida foto-ver foto-aprovar foto-recusar denuncia-foto original contestacao contestacao-respondida contestacao-aceita reanalise-desfeita suspender reativar marcar-suporte fechar-chamado conferir-casa equipe-por equipe-tirar assumir parecida-ver parecida '
 MUDAM+='nome-trocar nome-devolver nome-retirar nome-novo ordem-marcar ordem-encerrar ordem-copiar-perfil ordem-copiar-escondido ordem-ler-retiradas ordem-judicial devolver contestacao-chegada confirmar-aviso '
 
 # O que foi digitado não é repetido na recusa: pode ser um endereço com a senha junto.
@@ -448,7 +449,7 @@ case "$1" in
   retirar|manter|fora)
     IFS=, read -ra protocolos <<<"${2:?protocolo}"
     for protocolo in "${protocolos[@]}"; do avisar_falta "${protocolo// /}"; done ;;
-  ocultar|reexibir|endereco-no-problema|endereco-sem-problema|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
+  ocultar|reexibir|endereco-no-problema|endereco-sem-problema|responder-vaga|ocultar-texto|reexibir-texto) mostrar vaga "${2:?vaga}" ;;
   suspender|reativar|equipe-por|equipe-tirar) mostrar conta "${2:?usuario_id}" ;;
   foto-ver|foto-aprovar|foto-recusar|parecida-ver|parecida) mostrar foto "${2:?midia}" ;;
   foto-pedido) mostrar conta "${2:?usuario_id}"; [ -z "${5:-}" ] || mostrar casa "$5" ;;
@@ -782,6 +783,7 @@ SQL
 select privado.operacao_gravar_regra(:'ocorrencia'::uuid, :'regra', :'operador'::uuid) as gravou \gset
 select privado.como_ficou_no_arquivo(:'ocorrencia'::uuid);
 SQL
+    echo 'select privado.vagas_sem_resposta();' | psql -qtA
     ;;
 
   # A decisão some do arquivo dos dados de quem publicou, sem volta por aqui. Quem perguntar é respondido por uma pessoa.
@@ -803,21 +805,37 @@ SQL
 
   # A classificação de uma retirada, pelo número dela. `fora` tira do arquivo dos dados.
   classificar)
-    psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
+    if [ -z "${5:-}" ]; then
+      psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" <<'SQL'
 select privado.operacao_classificar_retirada(:'retirada'::uuid, :'regra', :'operador'::uuid) as gravou \gset
 select privado.como_ficou_no_arquivo(:'retirada'::uuid);
 SQL
+    else
+      # Com as respostas, é uma coisa só: quem não pode responder também não classifica por aqui.
+      psql -qtA -v retirada="${2:?retirada}" -v operador="${3:?operador}" -v regra="${4:?regra}" -v endereco="$5" \
+        -v nome="${6:?nome de quem recebe: sim, nao ou duvida}" <<'SQL'
+begin;
+select privado.operacao_classificar_retirada(:'retirada'::uuid, :'regra', :'operador'::uuid) as gravou \gset
+select jsonb_pretty(privado.operacao_responder_sobre_a_vaga(coalesce(privado.vaga_da_retirada(:'retirada'::uuid),
+  (select e.referencia from privado.conteudo_escondido e where e.id = :'retirada'::uuid and e.conteudo = 'texto_vaga')),
+  :'endereco', :'nome', :'operador'::uuid));
+select privado.como_ficou_no_arquivo(:'retirada'::uuid);
+commit;
+SQL
+    fi
+    echo 'select privado.vagas_sem_resposta();' | psql -qtA
     ;;
 
   corrigir-classificacao)
     : "${2:?retirada}" "${3:?operador}" "${4:?regra}"
     corrigir_no_banco() {
-      psql -qtA -v retirada="$2" -v operador="$3" -v regra="$4" -v motivo="${*:5}" -v vista="$VISTA" <<'SQL'
+      psql -qtA -v retirada="$2" -v operador="$3" -v regra="$4" -v motivo="${*:5}" -v vista="$VISTA" <<'SQL' || return $?
 select set_config('frila.proposta_vista', :'vista', false) \g /dev/null
 select privado.operacao_corrigir_classificacao(:'retirada'::uuid, :'regra', :'motivo', :'operador'::uuid) as gravou \gset
 select '=> nada mudou ainda: falta outra pessoa rodar o mesmo comando.' where not :'gravou'::boolean;
 select privado.como_ficou_no_arquivo(:'retirada'::uuid);
 SQL
+    echo 'select privado.vagas_sem_resposta();' | psql -qtA
     }
     com_proposta "$2" "$3" corrigir_no_banco "$@"
     ;;
@@ -931,7 +949,12 @@ having count(*) > 0;
 select '=> O caso deixa de ser separado.' where not privado.denuncia_separada(:'denuncia'::uuid);
 SQL
     }
-    com_proposta "${2:?protocolo}" "${3:?operador}" marcar_no_banco "$@"
+    # Subir para "há indício" não confirma proposta nenhuma: não passa pela prévia, e a relação conferida é com este caso.
+    if [ "$4" = indicio ]; then
+      marcar_no_banco "$@"
+    else
+      com_proposta "${2:?protocolo}" "${3:?operador}" marcar_no_banco "$@"
+    fi
     ;;
 
   decidir-aviso)
@@ -946,6 +969,18 @@ SQL
     ;;
 
   comunicado)
+    # Caso com o indício baixado: o banco confere quem pede, avisa, e só grava com CONFIRMO.
+    if ! previa=$(psql -qtA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" 2>&1 <<'SQL'
+select '=> ' || privado.ver_baixa_do_indicio(:'denuncia'::uuid, :'operador'::uuid);
+SQL
+    ); then recusa_do_banco "$previa"; exit 1; fi
+    grep -v '^=> ' <<<"$previa" | grep . >&2 || true
+    previa=$(sed -n 's/^=> //p' <<<"$previa")
+    if [ -n "$previa" ]; then
+      printf '%s\nNada mudou ainda. Para registrar, digite CONFIRMO: ' "$previa"
+      read -r resposta || resposta=""
+      [ "$resposta" = CONFIRMO ] || { echo "Nada foi feito." >&2; exit 1; }
+    fi
     rodar -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v em="${4:?AAAA-MM-DD}" -v canal="${*:5}" <<'SQL'
 select privado.operacao_registrar_comunicacao(:'denuncia'::uuid, :'em'::date, :'canal', :'operador'::uuid) as r \gset
 select '=> comunicação registrada. Quando a autoridade validar, registre com validado.';
@@ -1161,6 +1196,7 @@ SQL
     psql -tA -v denuncia="${2:?protocolo}" -v operador="${3:?operador}" -v regra="${4:?regra ou sem-retirada}" -v justificativa="${*:5}" <<'SQL'
 select jsonb_pretty(privado.operacao_liberar_com_regra(:'denuncia'::uuid, :'justificativa', :'operador'::uuid, :'regra'));
 SQL
+    echo 'select privado.vagas_sem_resposta();' | psql -qtA
     ;;
 
   ma-fe|desfazer-ma-fe)
@@ -1292,6 +1328,11 @@ SQL
     psql -qtA -v oc="${2:?protocolo}" -v operador="${3:?operador}" -v motivo="${*:4}" <<'SQL'
 set time zone 'America/Sao_Paulo';
 select jsonb_pretty(privado.operacao_ver_foto_da_denuncia(:'oc'::uuid, :'motivo', :'operador'::uuid));
+SQL
+    ;;
+  responder-vaga)
+    psql -qtA -v vaga="${2:?vaga}" -v operador="${3:?operador}" -v endereco="${4:?endereço: sim, nao ou duvida}" -v nome="${5:?nome de quem recebe: sim, nao ou duvida}" <<'SQL'
+select jsonb_pretty(privado.operacao_responder_sobre_a_vaga(:'vaga'::uuid, :'endereco', :'nome', :'operador'::uuid));
 SQL
     ;;
   endereco-no-problema|endereco-sem-problema)
