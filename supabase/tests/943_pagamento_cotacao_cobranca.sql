@@ -1,5 +1,5 @@
 begin;
-select plan(50);
+select plan(51);
 -- Dados sintéticos compartilhados com a prova em várias conexões.
 create function pg_temp.chave(n int) returns uuid language sql immutable as $$
   select ('94300000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid
