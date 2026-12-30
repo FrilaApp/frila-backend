@@ -471,7 +471,9 @@ fi
 # ── Os alvos: restrições e triggers ────────────────────────────────────────────
 alvos=()
 adicionar() {
-  if ! rodar_sql "catálogo ($1)" "$limite_catalogo" '' 45 -tAc "$2"; then
+  # Um alvo por linha: a quebra que o banco puser numa expressão vai como \x1f e volta depois de separados os campos, para
+  # a restauração ser o texto exato.
+  if ! rodar_sql "catálogo ($1)" "$limite_catalogo" '' 45 -tAc "select replace(q.linha, chr(10), chr(31)) from ($2) as q(linha)"; then
     relatar_etapa
     cauda_etapa
     exit "$codigo_etapa"
@@ -798,6 +800,8 @@ alvo_novo_do_pr() {
 # ── Defesas 3 e 4: restauração antes de pontuar, inclusive ao interromper ───────
 for alvo in ${alvos_a_mutar[@]+"${alvos_a_mutar[@]}"}; do
   IFS='|' read -r tipo nome derrubar restaurar <<< "$alvo"
+  derrubar=${derrubar//$'\x1f'/$'\n'}
+  restaurar=${restaurar//$'\x1f'/$'\n'}
 
   [ -n "$filtro" ] && [[ "$nome" != *"$filtro"* ]] && continue
 

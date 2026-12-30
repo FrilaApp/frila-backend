@@ -88,7 +88,8 @@ select is(
 select is(
   (select array_agg(column_name::text order by column_name) from information_schema.columns
     where table_schema = 'privado' and table_name = 'checkin_codigo'),
-  array['bloqueado_ate', 'codigo', 'codigo_exigido', 'confianca_baixa', 'encerrado_em',
+  -- chegada_sem_medida é um sim ou não sobre a chegada gravada: não guarda metro, posição nem sinal.
+  array['bloqueado_ate', 'chegada_sem_medida', 'codigo', 'codigo_exigido', 'confianca_baixa', 'encerrado_em',
         'erros', 'expira_em', 'gerado_em', 'turno_id'],
   'critério 11: o estado do turno não tem posição, metros, sinal nem quem gerou o código');
 

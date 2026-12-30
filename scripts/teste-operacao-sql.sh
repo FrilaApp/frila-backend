@@ -193,15 +193,32 @@ limpar() {
     if ! psql_cmd -c "
       begin;
       set local privado.retencao = 'on';
+      -- Os ids se recolhem antes de apagar as ocorrências: a guarda, a pendência e as propostas são achadas por eles.
+      create temp table contas on commit drop as
+        select id from public.usuario where email like '%-$RAND_SFX@frila.test'
+           or id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID');
+      create temp table casos on commit drop as
+        select id from public.ocorrencia
+         where autor_id in (select id from contas) or usuario_id in (select id from contas)
+            or estabelecimento_id = '$ESTAB_ID' or id in ('$OC_SUPORTE_1', '$OC_SUPORTE_2', '$OC_DENUNCIA');
+      -- O texto de perfil retirado não sai com o perfil: entra pela conta do teste, também quando o roteiro cai no meio.
+      create temp table retiradas on commit drop as
+        select id from privado.conteudo_escondido where referencia in ('$PROF_ID', '$VAGA_ID', '$CHAMADA_ID', '$ESTAB_ID')
+           or conteudo = 'texto_perfil'
+              and referencia in (select id from public.profissional where usuario_id in (select id from contas));
+      create temp table alvos on commit drop as select id from casos union select id from retiradas;
+      delete from privado.proposta_de_correcao where alvo in (select id from alvos) or proposto_por in (select id from contas);
+      delete from privado.guarda_do_classificado where alvo in (select id from alvos);
+      delete from privado.pendencia_do_classificado where alvo in (select id from alvos) or ocorrencia_id in (select id from casos);
+      -- O registro da área da equipe não se apaga: é histórico, como a auditoria.
+      select pgmq.delete('email', msg_id) from pgmq.q_email
+       where message ->> 'escondido_id' in (select id::text from retiradas) or message ->> 'ocorrencia_id' in (select id::text from casos);
       delete from privado.texto_da_vaga_ocultado where vaga_id = '$VAGA_ID';
       delete from privado.vaga_ocultada where vaga_id = '$VAGA_ID';
-      delete from public.ocorrencia where autor_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID')
-         or usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID')
-         or estabelecimento_id = '$ESTAB_ID'
-         or id in ('$OC_SUPORTE_1', '$OC_SUPORTE_2', '$OC_DENUNCIA');
-      -- O texto de perfil retirado não sai com o perfil: apaga-se aqui, também quando o roteiro cai no meio.
-      delete from privado.conteudo_escondido where conteudo = 'texto_perfil'
-         and referencia in (select id from public.profissional where usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID'));
+      delete from public.ocorrencia where id in (select id from casos);
+      delete from privado.conteudo_escondido where id in (select id from retiradas);
+      -- O que os blocos já apagaram no caminho pode ter deixado pendência sem ocorrência.
+      delete from privado.pendencia_do_classificado d where not exists (select 1 from public.ocorrencia o where o.id = d.ocorrencia_id);
       delete from public.chamada where id = '$CHAMADA_ID';
       delete from public.despacho where vaga_id = '$VAGA_ID';
       delete from public.turno where posicao_id in (select id from public.posicao where vaga_id = '$VAGA_ID');
@@ -218,16 +235,16 @@ limpar() {
       delete from public.notificacao where usuario_id = '$DONO_TROCA_ID';
       delete from public.usuario where id = '$DONO_TROCA_ID';
       delete from public.notificacao where usuario_id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID');
-      delete from privado.equipe_passagem where usuario_id = '$OPERADOR_ID';
+      delete from privado.equipe_passagem where usuario_id in (select id from contas);
       delete from privado.copia_manual_do_perfil where operador_id = '$OPERADOR_ID';
       delete from privado.leitura_do_escondido where operador_id = '$OPERADOR_ID';
       delete from privado.guarda_da_apuracao where ordens && array(select id from privado.ordem_de_autoridade where criada_por = '$OPERADOR_ID');
       delete from privado.ordem_de_autoridade where criada_por = '$OPERADOR_ID';
-      delete from privado.conta_equipe where usuario_id in ('$OPERADOR_ID', '$ALVO_ID');
+      delete from privado.conta_equipe where usuario_id in (select id from contas);
       delete from privado.revisao_de_foto where usuario_id = '$ALVO_ID' or estabelecimento_id = '$ESTAB_ID';
       delete from public.profissional where id = '$PROF_ID';
       delete from public.profissional where usuario_id = '$SUSP_ID';
-      delete from public.usuario where id in ('$OPERADOR_ID', '$ALVO_ID', '$PUB_ID', '$SUSP_ID');
+      delete from public.usuario where id in (select id from contas);
       commit;
     " >/dev/null; then
       echo "✗ Falha ao limpar fixtures de teste no banco." >&2
@@ -303,7 +320,8 @@ DONO_ANTES_ID=$(uuid_gen)
 
 RAND_SFX=$(python3 -c 'import secrets; print(secrets.token_hex(4))')
 
-# Criação das fixtures no banco
+# Criação das fixtures no banco. A marca sobe antes: o que nascer pela metade também sai.
+CRIOU_FIXTURES=1
 psql_cmd -c "
   -- 1. Usuários
   insert into public.usuario (id, perfil, nome, telefone, email, nascimento, termos_versao, termos_aceite_em, estado)
@@ -353,7 +371,6 @@ psql_cmd -c "
     ('$OC_DENUNCIA', 'denuncia', '$ALVO_ID', '$ESTAB_ID', 'outro', 'Relato teste denuncia operacao', 'app', now(), '$CHAMADA_ID');
 " >/dev/null
 
-CRIOU_FIXTURES=1
 
 echo "▸ Executando testes das ferramentas SQL da operação..."
 
@@ -1256,9 +1273,34 @@ SQL
     || falhou "correção com CONFIRMO" "$saida"
   [ "$(psql_cmd -tAc "select classificacao from privado.conteudo_escondido where id = '$prop_item'")" = contato ] || falhou "correção com CONFIRMO: não gravou" "$saida"
   rm -f "$prop_tubo" "$prop_saida"
+  # Quem conhece alguém de um caso vizinho, e não deste, marca "há indício" neste.
+  prop_vizinho=$(uuid_gen) prop_baixado=$(uuid_gen)
+  psql_cmd -c "insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem, resolvido_em, resultado)
+      select x.id::uuid, 'denuncia', '$PUB_ID', '$ALVO_ID', 'assedio', 'app', now(), 'Encerrada no teste' from (values ('$prop_vizinho'), ('$prop_baixado')) x (id);
+    insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, escondido_id, email_decisao_em, separada_em)
+      select x.id::uuid, 'texto_perfil', '$prop_item', now(), now() from (values ('$prop_vizinho'), ('$prop_baixado')) x (id);
+    insert into privado.guarda_menor (ocorrencia_id, marca, marcado_por, marcado_em, motivo, historico)
+      values ('$prop_baixado', 'nao_menor', '$prop_quem', privado.agora(), 'Marca sintetica do teste', '[{\"marca\": \"indicio\"}]')" >/dev/null
+  saida=$(vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local marca "$prop_vizinho" "$prop_parte" indicio "Motivo sintetico do teste" </dev/null 2>&1) \
+    || falhou "marca indício por quem só conhece o caso vizinho" "$saida"
+  [ "$(psql_cmd -tAc "select marca from privado.guarda_menor where ocorrencia_id = '$prop_vizinho'")" = indicio ] || falhou "marca indício: não gravou" "$saida"
+  # A comunicação sobre caso com o indício baixado avisa e pede CONFIRMO.
+  hoje_brt=$(TZ=America/Sao_Paulo date +%F)
+  comunicado_de() { printf '%s\n' "$1" | vigiar env DB_CONTAINER="$DB" ./scripts/moderar.sh local comunicado "$prop_baixado" "$2" "$hoje_brt" "canal sintetico" 2>&1; }
+  saida=$(comunicado_de nao "$OPERADOR_ID") && falhou "comunicado sem CONFIRMO: saiu como sucesso" "$saida"
+  grep -qF "O indício deste caso foi baixado" <<<"$saida" || falhou "comunicado: não avisou a baixa" "$saida"
+  [ "$(psql_cmd -tAc "select marca || (comunicado_em is null)::text from privado.guarda_menor where ocorrencia_id = '$prop_baixado'")" = nao_menortrue ] \
+    || falhou "comunicado sem CONFIRMO: gravou" "$saida"
+  psql_cmd -c "insert into privado.equipe_passagem (ocorrencia_id, usuario_id, por_que) values ('$prop_baixado', '$prop_parte', 'conheco')" >/dev/null
+  saida=$(comunicado_de CONFIRMO "$prop_parte") && falhou "comunicado por quem tem relação: saiu como sucesso" "$saida"
+  ! grep -qF "foi baixado" <<<"$saida" || falhou "comunicado por quem tem relação: mostrou a baixa" "$saida"
+  saida=$(comunicado_de CONFIRMO "$OPERADOR_ID") || falhou "comunicado com CONFIRMO" "$saida"
+  [ "$(psql_cmd -tAc "select marca || (comunicado_em is not null)::text from privado.guarda_menor where ocorrencia_id = '$prop_baixado'")" = indiciotrue ] \
+    || falhou "comunicado com CONFIRMO: não gravou" "$saida"
   psql_cmd -c "begin; set local privado.retencao = 'on';
     delete from privado.proposta_de_correcao where alvo in ('$prop_item', '$prop_caso');
-    delete from public.ocorrencia where id = '$prop_caso' or autor_id in ('$prop_quem', '$prop_parte') or (autor_id = '$OPERADOR_ID' and motivo like '%$prop_item%');
+    delete from public.ocorrencia where id in ('$prop_caso', '$prop_vizinho', '$prop_baixado') or autor_id in ('$prop_quem', '$prop_parte')
+      or (autor_id = '$OPERADOR_ID' and (motivo like '%$prop_item%' or motivo like '%$prop_vizinho%' or motivo like '%$prop_baixado%'));
     delete from privado.conteudo_escondido where id = '$prop_item';
     delete from privado.guarda_do_classificado where alvo = '$prop_item';
     delete from privado.pendencia_do_classificado where alvo = '$prop_item';

@@ -5,7 +5,8 @@
 # duas ordens; 6. a limpeza e uma classificação gravada sem passar pela conferência da denúncia; 7 e 8. a limpeza e o comando
 # `regra`, nas duas ordens; 9 a 11. a decisão de dois avisos do mesmo conteúdo ao mesmo tempo, as duas sem comunicar e
 # uma comunicando, nas duas ordens; 12 e 13. o registro da comunicação e a confirmação da baixa, nas duas ordens
-# (20261225424000); 14. cada comando que grava marca, retirada ou classificação trava o conteúdo antes. Grava dado sintético no
+# (20261225424000); 14. cada comando que grava marca, retirada ou classificação trava o conteúdo antes; 15. o encerrar
+# repetido recusa conteúdo diferente sem travar, e trava os dois casos em ordem de id (20261225429000). Grava dado sintético no
 # banco LOCAL e apaga no fim.
 # Rode num banco recriado: a volta não pode encontrar conteúdo de outro teste.
 set -uo pipefail
@@ -483,5 +484,47 @@ espera reanalise-desfeita      "privado.operacao_desfazer_reanalise('$D', $por_q
 exigir "$(dormindo "$um_pid")" sim "e tudo isso com o conteúdo ainda preso (PID $um_pid)"
 psql -c "select pg_cancel_backend($um_pid)" </dev/null >/dev/null
 wait "$um" 2>/dev/null
+
+echo "15. o encerrar repetido:"
+dois_avisos || exit 1
+# Outra denúncia, de outro conteúdo, e o conteúdo do caso preso: a recusa vem sem esperar.
+D3=c0e1a072-0000-4000-8000-000000000008
+psql >/dev/null <<SQL || exit 1
+insert into public.ocorrencia (id, tipo, autor_id, usuario_id, motivo, origem) values ('$D3', 'denuncia', '$U', '$U', 'ofensa', 'app');
+insert into privado.denuncia_detalhe (ocorrencia_id, conteudo, separada_em) values ('$D3', 'recado_chamada', now());
+SQL
+segurar() {  # segurar <sql que trava>
+  : >"$primeira"; psql >"$primeira" 2>&1 <<SQL &
+select 'PID ' || pg_backend_pid();
+begin;
+$1;
+select pg_sleep(60);
+rollback;
+SQL
+  um=$!
+  esperar_a_primeira || exit 1
+}
+segurar "select privado.travar_conteudo_de('$D')"
+saida=$(psql -c "set lock_timeout = '700ms'" -c "select privado.operacao_encerrar_repetido('$D3', '$D', $por_que, '$O')" 2>&1 </dev/null)
+exigir "$(grep -m1 -c 'conteudo_diferente' <<<"$saida")" 1 "conteúdo diferente é recusado com o conteúdo preso"
+psql -c "select pg_cancel_backend($um_pid)" </dev/null >/dev/null; wait "$um" 2>/dev/null
+# Preso o caso de id menor, o comando espera por ele sem ter prendido o de id maior.
+segurar "select 1 from public.ocorrencia where id = '$D' for no key update"
+: >"$segunda"; psql >"$segunda" 2>&1 <<SQL &
+select 'PID ' || pg_backend_pid();
+select privado.operacao_encerrar_repetido('$D', '$D2', $por_que, '$O');
+SQL
+dois=$!
+segura=
+for _ in $(seq 1 40); do
+  dois_pid=$(pid_de "$segunda")
+  [ -n "$dois_pid" ] && segura=$(quem_segura "$dois_pid")
+  [ -n "$segura" ] && break
+  sleep 0.05
+done
+exigir "$segura" "$um_pid" "o comando (PID ${dois_pid:-?}) espera o caso de id menor"
+exigir "$(psql -c "select 'livre' from public.ocorrencia where id = '$D2' for no key update nowait" 2>&1 </dev/null | grep -m1 -c livre)" 1 "e o de id maior segue livre"
+psql -c "select pg_cancel_backend($um_pid)" </dev/null >/dev/null; wait "$um" 2>/dev/null; wait "$dois" 2>/dev/null
+psql -c "set privado.retencao = 'on'; delete from public.ocorrencia where id = '$D3'" </dev/null >/dev/null
 
 exit $falha

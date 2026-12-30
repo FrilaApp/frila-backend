@@ -2648,6 +2648,12 @@ Deno.test("alerta: o teto de recibos cheio diz o que muda para quem avisa", () =
   assert(!alertaParaEquipe("avisos_sem_conta", 30).texto.includes(frase));
 });
 
+Deno.test("alerta de turno a resolver pede o roteiro e não repete dado da vaga", () => {
+  const m = alertaParaEquipe("turno_com_dado_a_resolver_0123abcd");
+  assertStringIncludes(m.assunto, "turno_com_dado_a_resolver_0123abcd");
+  assertStringIncludes(m.texto, "Há um turno por terminar que pede a equipe antes dele.");
+});
+
 Deno.test("alerta: classificado, com o protocolo curto e o prazo, e os dois acréscimos", () => {
   const primeiro = alertaParaEquipe("classificado_sem_analise_0123abcd", undefined, null, { prazo: "14/02 09:00" });
   assertStringIncludes(primeiro.texto, "Protocolo 0123abcd: conteúdo classificado como de criança ou adolescente sem a análise registrada.");

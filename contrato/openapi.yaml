@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.160
+  version: 0.2.162
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -65,7 +65,9 @@ info:
     | HTTP | `code` | Quando |
     |---|---|---|
     | 401 | `nao_autenticado`, `PGRST301` e afins | Token ausente, expirado, inválido ou de conta já encerrada/anonimizada (RF25) |
+    | 401 | `dispositivo_nao_verificado` | A sessão é de um aparelho que ainda não foi conferido. Recusado antes da função, por toda a API autenticada menos `estado_autenticacao`, e pelas Edge Functions que exigem aparelho conferido: nada é gravado. O app entra de novo, com o código do aparelho (0.2.161 documenta o que o servidor já faz) |
     | 403 | `sem_permissao` | Autenticado, mas sem papel para a ação (RF21); ou profissional sem turno verificado prévio na casa ao incluir na equipe (UC11). `details`: `conta_suspensa` quando a conta está suspensa e a ação exige conta ativa (RN13), ou `sem_turno_cumprido` (UC11) |
+    | 403 | `senha_pendente` | A conta precisa definir a senha antes de usar a API. Recusado antes da função, menos em `estado_autenticacao` e `minha_conta`: nada é gravado. O app leva à tela de definir a senha (0.2.161 documenta o que o servidor já faz) |
     | 404 | `nao_encontrado` | O recurso não existe ou não é visível para quem pede (inclui bloqueio, RF26, e vaga ocultada pela moderação da Equipe Frila, diretriz 1.2) |
     | 409 | `posicao_ja_preenchida` | Alguém chegou antes (RN19). **Funcionamento normal no modo urgência** |
     | 409 | `vaga_encerrada` | A vaga fechou, já começou ou foi cancelada por outro autor. Reenvio pelo mesmo contratante autor do cancelamento devolve 200 (0.2.35). Posição reaberta por atraso: a partir de `fim_em - 1 h` |
@@ -127,6 +129,19 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.162, de 30/12/2026.** Nenhuma função, nenhum campo e nenhum código de erro novo, e nenhuma resposta
+    muda de formato.
+    - **Distância dispensada:** o servidor pode dispensar a distância em `fazer_checkin`, `gerar_codigo_checkin`,
+      `validar_codigo_checkin` e `fazer_checkout`. Quando dispensa, o `distancia_m` enviado, inclusive nulo, não é
+      gravado nem devolvido, a localização sozinha não verifica a presença, e o código pede uma chegada recente
+      (`409 checkin_pendente` sem ela).
+
+    **Versão 0.2.161, de 30/12/2026.** Só o catálogo de erros: nenhuma função, nenhum campo, nenhum comportamento novo,
+    e nenhum app precisa mudar.
+    - **`401 dispositivo_nao_verificado` e `403 senha_pendente`** entram na tabela de erros. O servidor já os devolvia,
+      antes de qualquer função, e o catálogo não os listava. Um cliente que só trata como recusa certa o que está na
+      tabela passa a reconhecê-los.
 
     **Versão 0.2.160, de 28/12/2026.** Nenhuma função, nenhum campo e nenhum código de erro novo, e nenhum app precisa mudar.
     - **Reenvio da chegada e da saída depois do limite:** `fazer_checkin` e `fazer_checkout` respondem `200` com o registro já
@@ -6647,7 +6662,8 @@ paths:
         - Bloqueio vigente vence antes da distância: se o código já estiver bloqueado por tentativas erradas
           anteriores (3 erros = bloqueio temporário de 5 min; 6 erros = encerramento definitivo), responde
           `409 codigo_bloqueado` imediatamente, antes de conferir a posição ou comparar o código.
-        - A localização é conferida ANTES de comparar o código digitado (0.2.76):
+        - A localização é conferida ANTES de comparar o código digitado (0.2.76), salvo quando o servidor
+          dispensa a distância (0.2.162, em **Estado**):
           - Leitura sem posição (`distancia_m` nulo): recusa com `422 sem_localizacao`. Não olha o código,
             não avança o contador de erros e não bloqueia. O aplicativo orienta o profissional a solicitar a
             confirmação manual de presença pela casa.
