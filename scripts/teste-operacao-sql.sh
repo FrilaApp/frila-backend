@@ -1226,9 +1226,9 @@ SQL
   exec 9>"$prop_tubo"
   for _ in $(seq 1 100); do grep -qF "digite CONFIRMO" "$prop_saida" && break; sleep 0.1; done
   psql_cmd -c "update privado.proposta_de_correcao set motivo = 'outro motivo trocado' where alvo = '$prop_item'" >/dev/null
-  echo CONFIRMO >&9
+  echo CONFIRMO >&9 || true
   for _ in $(seq 1 100); do grep -qF "outro motivo trocado" "$prop_saida" && break; sleep 0.1; done
-  echo nao >&9
+  echo nao >&9 || true
   exec 9>&-
   wait "$prop_pid" && falhou "proposta trocada: saiu como sucesso" "$(cat "$prop_saida")"
   grep -qF "A proposta mudou enquanto o terminal esperava" "$prop_saida" && grep -qF "outro motivo trocado" "$prop_saida" \

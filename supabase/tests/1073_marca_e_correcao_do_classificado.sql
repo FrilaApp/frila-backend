@@ -497,7 +497,10 @@ select is(pg_temp.baixa(425, 'sem_indicio', 6, 'dados'), 'feito', 'X2');
 select is((select decisao from privado.conteudo_escondido where id = pg_temp.id(275)), 'retirar', 'X3');
 select is(pg_temp.marcado(426), 'indicio', 'X4');
 select is(pg_temp.decide(425), 'outro_caso_no_conteudo', 'X5');
-select is(pg_temp.separados(array[425, 426]) || ' ' || pg_temp.enviados(array[425, 426], 275), '2 0,0 e 0', 'X6');
+-- O que entrou na fila não vai a ninguém enquanto o caso está separado.
+select is(pg_temp.separados(array[425, 426]) || ' '
+          || (select count(*) from unnest(array[425, 426]) n where privado.dados_do_email_da_decisao('decisao_denuncia', pg_temp.id(n)) is not null),
+          '2 0', 'X6');
 
 -- Fica fora de `savepoint`, por causa da contagem do `finish()`.
 select is((select count(*)::int from privado.proposta_de_correcao where alvo in (pg_temp.id(204), pg_temp.id(208))), 0, 'G1');
