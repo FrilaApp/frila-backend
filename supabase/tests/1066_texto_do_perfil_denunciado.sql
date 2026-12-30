@@ -428,8 +428,8 @@ select throws_ok(
 -- A linha traz o sal junto: nenhuma outra função, comando ou relatório a lê.
 select is((select string_agg(p.proname, ' ' order by p.proname) from pg_proc p
             where p.pronamespace in ('privado'::regnamespace, 'public'::regnamespace) and p.prosrc ~ 'privado\.impressao_do_perfil([^s]|$)'),
-          'anotar_impressao_do_perfil guardar_perfil_na_ordem impressoes_do_perfil_vencidas limpar_impressoes_do_perfil travar_ordens_para_apagar trechos_do_escondido',
-          'N1: só quem anota, confere, copia e apaga lê o código');
+          'anotar_impressao_do_perfil comparacao_com_a_denuncia guardar_perfil_na_ordem impressoes_do_perfil_vencidas limpar_impressoes_do_perfil travar_ordens_para_apagar trechos_do_escondido',
+          'N1: só quem anota, confere, compara, copia e apaga lê o código');
 
 select * from finish();
 rollback;
