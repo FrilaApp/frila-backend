@@ -90,6 +90,7 @@ function mundo(
           value: corpo.value,
           externalReference: corpo.externalReference,
           customer: corpo.customer,
+          billingType: corpo.billingType,
           dueDate: corpo.dueDate,
           originalDueDate: corpo.dueDate,
           split: corpo.split.map((s: Json, i: number) => ({ id: `s${i + 1}`, status: "PENDING", ...s })),
@@ -124,6 +125,7 @@ const cobranca = (x: Json = {}): Json => ({
   id: "pay_1",
   externalReference: "intencao-1",
   customer: "cus_1",
+  billingType: "PIX",
   dueDate: "2026-12-24",
   originalDueDate: "2026-12-24",
   invoiceNumber: "26382160",
@@ -227,7 +229,13 @@ Deno.test("asaas: entrada inválida não chega à rede", async () => {
 Deno.test("asaas: cria com reais na borda, chave da emissora e sem seguir redirecionamento", async () => {
   const m = mundo();
   const c = valor(await m.cliente.criarCobrancaPix(PEDIDO));
-  assertEquals([c.id, c.valorCentavos, c.liquidoCentavos, c.fatura], ["pay_1", 14300, 14201, "26382160"]);
+  assertEquals([c.id, c.billingType, c.valorCentavos, c.liquidoCentavos, c.fatura], [
+    "pay_1",
+    "PIX",
+    14300,
+    14201,
+    "26382160",
+  ]);
   const [p, ...outros] = m.posts();
   assertEquals(outros.length, 0);
   assertEquals(p.corpo, {
@@ -319,6 +327,7 @@ Deno.test("asaas: cobrança já existente é comparada também por cliente e ven
   const falhou = { tipo: "nao_enviado", motivo: "consulta_falhou" } as const;
   const casos: [string, Json, Escrita<unknown> | "aceito"][] = [
     ["outro cliente", { customer: "cus_2" }, divergente],
+    ["outra modalidade", { billingType: "BOLETO" }, divergente],
     ["outro vencimento", { dueDate: "2026-12-25", originalDueDate: "2026-12-25" }, divergente],
     ["prorrogada depois de criada", { dueDate: "2026-12-30" }, "aceito"],
     ["prorrogada até o vencimento pedido", { originalDueDate: "2026-12-20" }, divergente],
@@ -326,6 +335,8 @@ Deno.test("asaas: cobrança já existente é comparada também por cliente e ven
     ["sem o original, atual diferente", { originalDueDate: undefined, dueDate: "2026-12-25" }, divergente],
     ["sem cliente", { customer: undefined }, falhou],
     ["cliente nulo", { customer: null }, falhou],
+    ["sem modalidade", { billingType: undefined }, falhou],
+    ["modalidade nula", { billingType: null }, falhou],
     ["sem vencimento", { dueDate: undefined, originalDueDate: undefined }, falhou],
     ["sem o atual, só o original", { dueDate: null }, falhou],
   ];
@@ -344,6 +355,19 @@ Deno.test("asaas: cobrança já existente é comparada também por cliente e ven
     assertEquals((await depois.cliente.criarCobrancaPix(PEDIDO)).tipo, tipo, nome);
     assertEquals(depois.posts().length, 1, nome);
   }
+});
+
+Deno.test("asaas: retorno do POST com modalidade diferente de PIX pede conferência e não repete", async () => {
+  const m = mundo({
+    post: { executa: true, resposta: () => responder(cobranca({ billingType: "CREDIT_CARD" })) },
+  });
+  assertEquals(await m.cliente.criarCobrancaPix(PEDIDO), { tipo: "conferencia", motivo: "divergente" });
+  assertEquals(await m.cliente.criarCobrancaPix(PEDIDO), { tipo: "conferencia", motivo: "divergente" });
+  assertEquals(m.posts().length, 1);
+
+  const lida = await comCobranca({}, { billingType: "BOLETO" }).cliente.consultarCobranca("pay_1");
+  assert(lida.tipo === "ok");
+  assertEquals(lida.valor.billingType, "BOLETO");
 });
 
 Deno.test("asaas: sem consulta prévia confiável nada é enviado, e a intenção segue livre", async () => {
@@ -438,6 +462,48 @@ Deno.test("asaas: estorno de outro valor surgido no meio não é tomado pelo nos
       n === 2 ? responder(cobranca({ refunds: [{ status: "DONE", value: 10, refundedSplits: [] }] })) : undefined,
   });
   assertEquals(await m.cliente.solicitarEstorno(ESTORNO), { tipo: "conferencia", motivo: "estornos_mudaram" });
+});
+
+Deno.test("asaas: estorno com mesmo total mas splits divergentes ou ausentes pede conferência e bloqueia novo POST", async () => {
+  const casos: [string, Json][] = [
+    ["splitId diferente", [{ id: "s2", value: 130, done: true }]],
+    ["valor do split diferente", [{ id: "s1", value: 120, done: true }]],
+    ["splits vazios", []],
+    ["splits ausentes", null],
+  ];
+  for (const [nome, refundedSplits] of casos) {
+    const m = comCobranca({
+      post: { executa: false, resposta: semTempo },
+      get: (_r, n) =>
+        n === 2 ? responder(cobranca({ refunds: [{ status: "PENDING", value: 143, refundedSplits }] })) : undefined,
+    });
+    assertEquals(await m.cliente.solicitarEstorno(ESTORNO), { tipo: "conferencia", motivo: "estornos_mudaram" }, nome);
+    assertEquals(await m.cliente.solicitarEstorno(ESTORNO), { tipo: "conferencia", motivo: "estornos_mudaram" }, nome);
+    assertEquals(m.posts().length, 1, nome);
+  }
+});
+
+Deno.test("asaas: estorno anterior que muda splits não valida novo estorno sem rateio ou divergente", async () => {
+  const anteriorAntes = { status: "CANCELLED", value: 143, refundedSplits: [] };
+  const anteriorMutado = {
+    status: "CANCELLED",
+    value: 143,
+    refundedSplits: [{ id: "s1", value: 130, done: true }],
+  };
+  const casos: [string, Json][] = [
+    ["novo sem rateio", { status: "PENDING", value: 143, refundedSplits: [] }],
+    ["novo com s2/R$130", { status: "PENDING", value: 143, refundedSplits: [{ id: "s2", value: 130, done: true }] }],
+  ];
+  for (const [nome, novo] of casos) {
+    const pedido = { ...ESTORNO, estornosConhecidos: 1 };
+    const m = comCobranca({
+      post: { executa: false, resposta: semTempo },
+      get: (_r, n) => n === 2 ? responder(cobranca({ refunds: [anteriorMutado, novo] })) : undefined,
+    }, { refunds: [anteriorAntes] });
+    assertEquals(await m.cliente.solicitarEstorno(pedido), { tipo: "conferencia", motivo: "estornos_mudaram" }, nome);
+    assertEquals(await m.cliente.solicitarEstorno(pedido), { tipo: "conferencia", motivo: "estornos_mudaram" }, nome);
+    assertEquals(m.posts().length, 1, nome);
+  }
 });
 
 // --- Garantia --------------------------------------------------------------------------
@@ -535,7 +601,10 @@ Deno.test("asaas: a reconsulta compara com o que a primeira chamada viu", async 
   const e = comCobranca({ post: { executa: false, resposta: semTempo } }, { refunds: [cancelado] });
   const pedido = { ...ESTORNO, estornosConhecidos: 1 };
   assertEquals((await e.cliente.solicitarEstorno(pedido)).tipo, "incerto");
-  e.w.cobrancas[0].refunds = [cancelado, { ...cancelado, status: "PENDING" }];
+  e.w.cobrancas[0].refunds = [
+    cancelado,
+    { status: "PENDING", value: 143, refundedSplits: [{ id: "s1", value: 130, done: false }] },
+  ];
   assertEquals(valor(await e.cliente.solicitarEstorno(pedido)).estornos.length, 2);
   assertEquals([g.posts().length, e.posts().length], [1, 1]);
 });

@@ -5,6 +5,7 @@ create or replace function privado.reservar_agenda_pagamento()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
   v_chave integer;
+  v_ids   uuid[];
 begin
   perform 1 from public.turno where posicao_id = new.posicao_id for update;
   if found then perform public.erro(403, 'sem_permissao'); end if;
@@ -24,9 +25,27 @@ begin
     perform pg_advisory_xact_lock(hashtext('frila_agenda_prof'), v_chave);
   end loop;
 
-  update privado.pagamento_cobranca c set cobranca_estado = 'expirada'
-   where c.cobranca_estado = 'aguardando_pix' and c.pix_expira_em <= privado.agora()
-     and (c.posicao_id = new.posicao_id or c.favorecido_profissional_id = new.favorecido_profissional_id);
+  -- Alinhado a privado.retirar_reserva_pagamento(): trava todas as linhas elegíveis
+  -- em ordem crescente de id antes do UPDATE, evitando deadlock com múltiplas linhas
+  -- e relógios cruzados.
+  select array_agg(id order by id) into v_ids
+    from (
+      select c.id
+        from privado.pagamento_cobranca c
+       where c.cobranca_estado = 'aguardando_pix'
+         and c.pix_expira_em <= privado.agora()
+         and (c.posicao_id = new.posicao_id or c.favorecido_profissional_id = new.favorecido_profissional_id)
+       order by c.id
+         for update of c
+    ) s;
+
+  if v_ids is not null then
+    update privado.pagamento_cobranca
+       set cobranca_estado = 'expirada'
+     where id = any(v_ids)
+       and cobranca_estado = 'aguardando_pix'
+       and pix_expira_em <= privado.agora();
+  end if;
 
   if exists (
     select from public.posicao p

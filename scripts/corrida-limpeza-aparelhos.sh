@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Corrida da limpeza dos registros de aparelho (20261219234000). O pgTAP roda numa sessão só e não enxerga duas
-# transações abertas ao mesmo tempo. Uma conexão grava a marca de uma sessão VIVA para um aparelho vencido e segura
-# a transação; a outra roda a limpeza no meio. O aparelho tem de ficar e a sessão tem de seguir não verificada:
-# sem a trava das linhas, o DELETE esperaria a FK, apagaria o aparelho e o `set null` deixaria a sessão verificada.
+# Corrida da limpeza dos registros de aparelho (20261219234000 e 20261224270000). O pgTAP roda numa sessão só e não
+# enxerga duas transações abertas ao mesmo tempo. Uma conexão grava a marca de uma sessão ABERTA para um aparelho
+# vencido e segura a transação; a outra roda a limpeza no meio. A limpeza não espera nem falha: pula o aparelho em uso
+# e o apaga na rodada seguinte, com a sessão ainda aberta. A sessão segue não verificada o tempo todo.
 # Só no banco local.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -33,7 +33,8 @@ SQL
 # A grava a marca e segura a transação por 4 s.
 psql >/dev/null <<SQL &
 begin;
-insert into privado.sessoes_verificadas (session_id, usuario_id, dispositivo_id) values ('$SESSAO', '$USUARIO', '$APARELHO');
+insert into privado.sessoes_verificadas (session_id, usuario_id, dispositivo_id, vale_ate)
+values ('$SESSAO', '$USUARIO', '$APARELHO', now() - interval '40 days');
 select pg_sleep(4);
 commit;
 SQL
@@ -48,16 +49,13 @@ done
 psql -c "select privado.apagar_registros_de_aparelho_vencidos();" >/dev/null || falha=1
 wait "$outra" || falha=1
 
-exigir "$(psql -c "select count(*) from privado.dispositivos_confiaveis where id = '$APARELHO'")" 1 "o aparelho com a marca em voo não saiu"
-exigir "$(psql -c "select dispositivo_id from privado.sessoes_verificadas where session_id = '$SESSAO'")" "$APARELHO" "a marca segue ligada ao aparelho"
+exigir "$(psql -c "select count(*) from privado.dispositivos_confiaveis where id = '$APARELHO'")" 1 "o aparelho com a marca em voo é pulado"
 exigir "$(psql -c "select privado.sessao_tem_dispositivo_verificado('$SESSAO', '$USUARIO')")" f "a sessão segue não verificada"
 
 psql -c "select privado.apagar_registros_de_aparelho_vencidos();" >/dev/null || falha=1
-exigir "$(psql -c "select count(*) from privado.dispositivos_confiaveis where id = '$APARELHO'")" 1 "com a marca já gravada, a rodada seguinte também mantém"
-
-psql -c "delete from auth.sessions where id = '$SESSAO';" >/dev/null || falha=1
-psql -c "select privado.apagar_registros_de_aparelho_vencidos();" >/dev/null || falha=1
-exigir "$(psql -c "select count(*) from privado.dispositivos_confiaveis where id = '$APARELHO'")" 0 "sem a sessão, o aparelho sai"
+exigir "$(psql -c "select count(*) from privado.dispositivos_confiaveis where id = '$APARELHO'")" 0 "a rodada seguinte apaga o aparelho vencido"
+exigir "$(psql -c "select count(*) from auth.sessions where id = '$SESSAO'")" 1 "a sessão continua aberta"
+exigir "$(psql -c "select privado.sessao_tem_dispositivo_verificado('$SESSAO', '$USUARIO')")" f "sem o aparelho, a sessão segue não verificada"
 
 [ "$falha" = 0 ] && echo "✓ corrida da limpeza de aparelhos" || echo "✗ a corrida falhou" >&2
 exit "$falha"

@@ -222,7 +222,7 @@ Deno.test("falha na leitura do corpo no meio da conexão retorna 500 sem gravar"
   assertEquals(texto.includes("conexao_interrompida"), false);
 });
 
-Deno.test("aviso autêntico nunca recebe 400: cada um dos 7 motivos grava 1 linha com 200 e deduplica na repetição", async () => {
+Deno.test("aviso autêntico nunca recebe 400: 6 motivos de revisão gravam 1 linha com 200 e deduplicam na repetição", async () => {
   const casos: Array<{ nome: string; corpo: unknown; motivoEsperado: MotivoRevisaoAviso; exigeSemId?: boolean }> = [
     {
       nome: "valor_invalido (número 143.005 não arredonda)",
@@ -254,12 +254,6 @@ Deno.test("aviso autêntico nunca recebe 400: cada um dos 7 motivos grava 1 linh
       nome: "corpo_ilegivel (JSON quebrado)",
       corpo: "{nao-eh-json-valido-CPF-123.456.789-00",
       motivoEsperado: "corpo_ilegivel",
-      exigeSemId: true,
-    },
-    {
-      nome: "corpo_grande_demais (> 64 KB)",
-      corpo: "x".repeat(65 * 1024),
-      motivoEsperado: "corpo_grande_demais",
       exigeSemId: true,
     },
   ];
@@ -313,4 +307,88 @@ Deno.test("143.005 (número ou string) nunca vira 14300 nem 14301: fica null com
   assertEquals(linhas.get("asaas:evt_num_3casas")!.motivoRevisao, "valor_invalido");
   assertEquals(linhas.get("asaas:evt_str_3casas")!.valorCentavos, null);
   assertEquals(linhas.get("asaas:evt_str_3casas")!.motivoRevisao, "valor_invalido");
+});
+
+Deno.test("U+0000 em qualquer campo texto JSON é descartado antes do SQL e retorna 200 sem retry", async () => {
+  const { linhas, deps } = criarBancoEmMemoria();
+  const payload = {
+    id: "evt_nul\u0000_1",
+    event: "PAYMENT_\u0000RECEIVED",
+    dateCreated: "2026-12-21 19:30:00\u0000",
+    payment: {
+      id: "pay_\u00001",
+      externalReference: "ref_\u00001",
+      status: "REC\u0000EIVED",
+      value: 143.0,
+    },
+  };
+  const r1 = await handler(criarRequisicao(payload), deps);
+  const r2 = await handler(criarRequisicao(payload), deps);
+  assertEquals(r1.status, 200);
+  assertEquals(await r1.json(), { ok: true, duplicado: false });
+  assertEquals(r2.status, 200);
+  assertEquals(await r2.json(), { ok: true, duplicado: true });
+  assertEquals(linhas.size, 1);
+
+  const salvo = Array.from(linhas.values())[0];
+  assertEquals(salvo.motivoRevisao, "campo_obrigatorio_ausente");
+  assertEquals(/^sem_id:[0-9a-f]{64}$/.test(salvo.provedorEventoId), true);
+  assertEquals(salvo.tipoEvento, "desconhecido");
+  assertEquals(salvo.recursoId, null);
+  assertEquals(salvo.referenciaExterna, null);
+  assertEquals(salvo.statusRecurso, null);
+  assertEquals(salvo.eventoCriadoEm, null);
+  assertEquals(JSON.stringify(salvo).includes("\\u0000"), false);
+});
+
+Deno.test("limite de 64 KiB cancela o stream, retorna 413 sem gravar e nunca marca sufixo distinto como duplicado", async () => {
+  const { linhas, deps } = criarBancoEmMemoria();
+  const criarStreamComSufixo = (sufixo: string) => {
+    const chunk = new Uint8Array(16 * 1024).fill(0x61); // 16 KiB de 'a' (4 chunks = 64 KiB de prefixo idêntico)
+    const cauda = new TextEncoder().encode(sufixo);
+    const estado = { chunksPuxados: 0, cancelado: false };
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        estado.chunksPuxados++;
+        if (estado.chunksPuxados <= 4) {
+          controller.enqueue(chunk);
+        } else if (estado.chunksPuxados === 5) {
+          controller.enqueue(cauda);
+        } else {
+          controller.enqueue(chunk);
+          if (estado.chunksPuxados > 20) controller.close();
+        }
+      },
+      cancel() {
+        estado.cancelado = true;
+      },
+    });
+    return { stream, estado };
+  };
+
+  const s1 = criarStreamComSufixo("EVENTO_A");
+  const s2 = criarStreamComSufixo("EVENTO_B");
+  const req1 = new Request("https://local.invalid/functions/v1/webhook-asaas", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "asaas-access-token": TOKEN_SINTETICO },
+    body: s1.stream,
+  });
+  const req2 = new Request("https://local.invalid/functions/v1/webhook-asaas", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "asaas-access-token": TOKEN_SINTETICO },
+    body: s2.stream,
+  });
+
+  const r1 = await handler(req1, deps);
+  const r2 = await handler(req2, deps);
+
+  assertEquals(r1.status, 413);
+  assertEquals(await r1.json(), { code: "corpo_grande_demais", message: "corpo_grande_demais" });
+  assertEquals(r2.status, 413, "segunda requisição com mesmo prefixo 64 KiB e sufixo distinto não pode receber 200 duplicado");
+  assertEquals(await r2.json(), { code: "corpo_grande_demais", message: "corpo_grande_demais" });
+  assertEquals(s1.estado.cancelado, true, "stream 1 deve ser cancelado ao exceder 64 KiB");
+  assertEquals(s2.estado.cancelado, true, "stream 2 deve ser cancelado ao exceder 64 KiB");
+  assertEquals(s1.estado.chunksPuxados <= 6, true, `stream 1 puxou ${s1.estado.chunksPuxados} chunks`);
+  assertEquals(s2.estado.chunksPuxados <= 6, true, `stream 2 puxou ${s2.estado.chunksPuxados} chunks`);
+  assertEquals(linhas.size, 0, "payload > 64 KiB não deve ser gravado nem deduplicado por prefixo");
 });

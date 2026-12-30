@@ -11,7 +11,7 @@
 begin;
 set local search_path = public, extensions;
 create extension if not exists pgtap with schema extensions;
-select plan(8);
+select plan(10);
 
 create temp table fontes as
 select p.oid,
@@ -99,6 +99,28 @@ select ok(
       and strpos(src, 'for no key update') < strpos(src, 'update public.posicao')
      from fontes where nome = 'public.cancelar_vaga'),
   '8. public.cancelar_vaga trava a vaga (FOR NO KEY UPDATE) antes de atualizar posições abertas'
+);
+
+
+-- 9. Área da equipe: a ocorrência antes da linha do caso, e antes de conferir o estado
+select ok(
+  (select count(*) = 2
+      and bool_and(strpos(src, 'from public.ocorrencia o where o.id = v_oc for no key update') > 0
+               and strpos(src, 'from public.ocorrencia o where o.id = v_oc for no key update')
+                     < strpos(src, 'from privado.equipe_caso c where c.ocorrencia_id = v_oc for update')
+               and strpos(src, 'from privado.equipe_caso c where c.ocorrencia_id = v_oc for update') < strpos(src, 'v_recusa := case'))
+     from (select regexp_replace(lower(p.prosrc), '\s+', ' ', 'g') as src from pg_proc p
+            where p.pronamespace = 'privado'::regnamespace and p.proname in ('equipe_assumir', 'equipe_passar')) f),
+  '9. equipe_assumir e equipe_passar travam a ocorrência, depois a linha do caso, e só então conferem'
+);
+
+-- 10. Tirar da lista trava a sessão antes do caso, como as rotas
+select ok(
+  (select strpos(src, 'delete from privado.equipe_sessao') > 0
+      and strpos(src, 'delete from privado.equipe_sessao') < strpos(src, 'update privado.equipe_caso')
+     from (select regexp_replace(lower(p.prosrc), '\s+', ' ', 'g') as src from pg_proc p
+            where p.pronamespace = 'privado'::regnamespace and p.proname = 'equipe_tirar') f),
+  '10. equipe_tirar apaga a entrada da sessão antes de soltar os casos'
 );
 
 select * from finish();

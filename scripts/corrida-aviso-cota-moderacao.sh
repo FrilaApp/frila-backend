@@ -8,11 +8,17 @@
 #   2. exatamente uma recebe avisar_cota = t;
 #   3. existe uma única marca em privado.moderacao_aviso_cota para o provedor da rodada.
 #
-# Uso:  ./scripts/corrida-aviso-cota-moderacao.sh
-# DB_CONTAINER, DB_NAME e DB_USER trocam o alvo (o padrão é o banco local do Supabase).
+# Uso:  DB_CONTAINER=<contêiner> ./scripts/corrida-aviso-cota-moderacao.sh   (na CI, sem a variável)
+# DB_NAME e DB_USER trocam o banco e o usuário dentro do contêiner.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
+# Fora do GitHub Actions, o banco é dito por nome e conferido antes do primeiro acesso. Na CI vale o banco da execução.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  [ -n "${DB_CONTAINER:-}" ] || { echo "Diga o banco: DB_CONTAINER=<contêiner> $0" >&2; exit 2; }
+  . scripts/lib-banco-local.sh
+  banco_local || exit 2
+fi
 DB=${DB_CONTAINER:-supabase_db_frila-backend}
 DB_NAME=${DB_NAME:-postgres}
 DB_USER=${DB_USER:-postgres}
@@ -152,4 +158,5 @@ done
 [ "$ruins" = 0 ] && ok "em $RODADAS de $RODADAS rodadas com teto diferente por conexão saiu um único aviso" \
   || falhou "$ruins de $RODADAS rodadas com teto diferente sem exatamente um aviso e uma marca"
 
+BANCO="$DB_NAME" "$(dirname "${BASH_SOURCE[0]}")/corrida-aviso-sem-conta.sh" || falha=1   # aviso sem conta: entra na CI por aqui
 exit "$falha"
