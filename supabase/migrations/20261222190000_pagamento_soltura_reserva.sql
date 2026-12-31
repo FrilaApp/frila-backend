@@ -955,7 +955,8 @@ begin
              atualizado_em = v_agora
        where aviso_id = p_aviso_id;
 
-      if v_eh_falha_provedor then
+      if v_motivo is distinct from 'emissora_divergente_reconciliacao'
+         and (v_eh_falha_provedor or v_motivo is null) then
         select * into v_rec_estado
           from privado.pagamento_reconciliacao_estado
          where id
@@ -1104,7 +1105,8 @@ begin
              atualizado_em = v_agora
        where cobranca_id = v_cob_id;
 
-      if v_eh_falha_provedor then
+      if v_motivo is distinct from 'emissora_divergente_reconciliacao'
+         and (v_eh_falha_provedor or v_motivo is null) then
         select * into v_rec_estado
           from privado.pagamento_reconciliacao_estado
          where id
