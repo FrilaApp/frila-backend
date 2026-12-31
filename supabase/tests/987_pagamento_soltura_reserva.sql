@@ -1107,6 +1107,80 @@ select ok(
   'aviso D1 incompatível emite alerta operacional (+1), preserva disjuntor e mantém retry sem gastar tentativas'
 );
 
+-- REMOVIDA com identidade inválida em aguardando_pix (697) preserva estado e IDs originais
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(7407), 'pay_697', 'ref_errada', 'wal_emissora', 'fat_errada',
+    'REMOVIDA', null, null, null, 'removida', null, null, null, null, false, false, null
+  ),
+  'identidade_divergente',
+  'REMOVIDA com referência inválida retorna identidade_divergente'
+);
+select results_eq(
+  $$select cobranca_estado, conta_emissora_id, provedor_cobranca_id, numero_fatura_provedor
+      from privado.pagamento_cobranca where id = pg_temp.chave(7407)$$,
+  $$values ('aguardando_pix'::text, 'wal_emissora'::text, 'pay_697'::text, null::text)$$,
+  'REMOVIDA com identidade inválida preserva cobranca_estado e IDs originais em 697'
+);
+
+-- Fronteira do backoff de CONSULTA_FALHOU limitado ao horizonte de 72h em 696
+select set_config(
+  'frila.agora',
+  ((select reserva_ate from privado.pagamento_cobranca where id = pg_temp.chave(7406)) + interval '71 hours 59 minutes')::text,
+  true
+);
+insert into pg_temp.marcas (k, m)
+select 'm696_borda', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(7406);
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(7406), 'pay_696', pg_temp.chave(7406)::text, 'wal_emissora', 'fat_696',
+  'CONSULTA_FALHOU', null, null, null, 'consulta_falhou', null, null, null, null, false, true,
+  (select m from pg_temp.marcas where k = 'm696_borda')
+);
+select is(
+  (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(7406)),
+  (select reserva_ate + interval '72 hours' from privado.pagamento_cobranca where id = pg_temp.chave(7406)),
+  'backoff de CONSULTA_FALHOU em revisao_manual é limitado exatamente a reserva_ate + 72h'
+);
+
+-- Teto de 72h após reserva_ate encerra fixture inédita 696 (sem recebimento) com marca real vigente
+select set_config('frila.agora', '2026-12-25 10:15:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm696_teto', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(7406);
+select ok(
+  (select m is not null from pg_temp.marcas where k = 'm696_teto'),
+  '696 (sem recebimento) recebe marca real vigente no teto de 72h'
+);
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(7406), 'pay_696', pg_temp.chave(7406)::text, 'wal_emissora', 'fat_696',
+    'CONSULTA_FALHOU', null, null, null, 'consulta_falhou', null, null, null, null, false, true,
+    (select m from pg_temp.marcas where k = 'm696_teto')
+  ),
+  'reconciliacao_encerrada_teto',
+  'falha persistente em revisao_manual após reserva_ate + 72h encerra reconciliação'
+);
+select ok(
+  (select encerrada_em is not null and proxima_consulta_em is null and consulta_marca is null
+     from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(7406))
+  and (select cobranca_estado = 'revisao_manual' and not recebimento_gravado
+         from privado.pagamento_cobranca where id = pg_temp.chave(7406))
+  and exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos'
+       and codigo = 'reconciliacao_revisao_manual_teto_72h'
+       and detalhes->>'cobranca_id' = pg_temp.chave(7406)::text
+  )
+  and not exists (
+    select 1 from privado.listar_cobrancas_para_reconciliacao(50)
+     where cobranca_id = pg_temp.chave(7406)
+  ),
+  'revisao_manual 696 encerrada no teto de 72h limpa marca, preserva estado sem recebimento e emite alerta'
+);
+
 -- DUPLICADA, DIVERGENTE e ESTORNO_OU_DISPUTA em revisao_manual sem recebimento (faixa inédita 7108-7410):
 -- respeitam cadência antes do teto e encerram no teto de 72h com marca vigente, alerta e zero dinheiro/estorno.
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
@@ -1241,79 +1315,6 @@ select ok(
   '7408-7410 encerradas no teto emitem alerta, zero estorno automático e nenhuma nova chamada'
 );
 
--- REMOVIDA com identidade inválida em aguardando_pix (697) preserva estado e IDs originais
-select is(
-  privado.aplicar_consulta_cobranca_pagamento(
-    null, pg_temp.chave(7407), 'pay_697', 'ref_errada', 'wal_emissora', 'fat_errada',
-    'REMOVIDA', null, null, null, 'removida', null, null, null, null, false, false, null
-  ),
-  'identidade_divergente',
-  'REMOVIDA com referência inválida retorna identidade_divergente'
-);
-select results_eq(
-  $$select cobranca_estado, conta_emissora_id, provedor_cobranca_id, numero_fatura_provedor
-      from privado.pagamento_cobranca where id = pg_temp.chave(7407)$$,
-  $$values ('aguardando_pix'::text, 'wal_emissora'::text, 'pay_697'::text, null::text)$$,
-  'REMOVIDA com identidade inválida preserva cobranca_estado e IDs originais em 697'
-);
-
--- Fronteira do backoff de CONSULTA_FALHOU limitado ao horizonte de 72h em 696
-select set_config(
-  'frila.agora',
-  ((select reserva_ate from privado.pagamento_cobranca where id = pg_temp.chave(7406)) + interval '71 hours 59 minutes')::text,
-  true
-);
-insert into pg_temp.marcas (k, m)
-select 'm696_borda', consulta_marca
-  from privado.listar_cobrancas_para_reconciliacao(50)
- where cobranca_id = pg_temp.chave(7406);
-select privado.aplicar_consulta_cobranca_pagamento(
-  null, pg_temp.chave(7406), 'pay_696', pg_temp.chave(7406)::text, 'wal_emissora', 'fat_696',
-  'CONSULTA_FALHOU', null, null, null, 'consulta_falhou', null, null, null, null, false, true,
-  (select m from pg_temp.marcas where k = 'm696_borda')
-);
-select is(
-  (select proxima_consulta_em from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(7406)),
-  (select reserva_ate + interval '72 hours' from privado.pagamento_cobranca where id = pg_temp.chave(7406)),
-  'backoff de CONSULTA_FALHOU em revisao_manual é limitado exatamente a reserva_ate + 72h'
-);
-
--- Teto de 72h após reserva_ate encerra fixture inédita 696 (sem recebimento) com marca real vigente
-select set_config('frila.agora', '2026-12-25 10:15:00+00', true);
-insert into pg_temp.marcas (k, m)
-select 'm696_teto', consulta_marca
-  from privado.listar_cobrancas_para_reconciliacao(50)
- where cobranca_id = pg_temp.chave(7406);
-select ok(
-  (select m is not null from pg_temp.marcas where k = 'm696_teto'),
-  '696 (sem recebimento) recebe marca real vigente no teto de 72h'
-);
-select is(
-  privado.aplicar_consulta_cobranca_pagamento(
-    null, pg_temp.chave(7406), 'pay_696', pg_temp.chave(7406)::text, 'wal_emissora', 'fat_696',
-    'CONSULTA_FALHOU', null, null, null, 'consulta_falhou', null, null, null, null, false, true,
-    (select m from pg_temp.marcas where k = 'm696_teto')
-  ),
-  'reconciliacao_encerrada_teto',
-  'falha persistente em revisao_manual após reserva_ate + 72h encerra reconciliação'
-);
-select ok(
-  (select encerrada_em is not null and proxima_consulta_em is null and consulta_marca is null
-     from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(7406))
-  and (select cobranca_estado = 'revisao_manual' and not recebimento_gravado
-         from privado.pagamento_cobranca where id = pg_temp.chave(7406))
-  and exists (
-    select 1 from privado.falha_execucao
-     where origem = 'aplicar_avisos'
-       and codigo = 'reconciliacao_revisao_manual_teto_72h'
-       and detalhes->>'cobranca_id' = pg_temp.chave(7406)::text
-  )
-  and not exists (
-    select 1 from privado.listar_cobrancas_para_reconciliacao(50)
-     where cobranca_id = pg_temp.chave(7406)
-  ),
-  'revisao_manual 696 encerrada no teto de 72h limpa marca, preserva estado sem recebimento e emite alerta'
-);
 
 select * from finish();
 rollback;
