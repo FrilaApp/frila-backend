@@ -466,3 +466,70 @@ Deno.test("401 no GET pré-POST para a fila sem enviar POST", async () => {
   assertEquals(mock.conclusoes[0].dados.motivo, "consulta_pos_recusa_falhou");
   assertEquals(mock.conclusoes[0].dados.pausarEnvios, true);
 });
+
+Deno.test("pós-POST 400 + GET 401 persiste pausa e interrompe lote (#753)", async () => {
+  const p1 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000031" });
+  const p2 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000032" });
+  const mock = mockSql([p1, p2]);
+  let gets = 0;
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: (_input, init) => {
+      if ((init?.method ?? "GET") === "POST") {
+        return Promise.resolve(respostaJson(400, { errors: [{ code: "invalid_action" }] }));
+      }
+      gets++;
+      if (gets === 1) {
+        return Promise.resolve(respostaJson(200, { hasMore: false, data: [] }));
+      }
+      return Promise.resolve(respostaJson(401, { errors: [{ code: "unauthorized" }] }));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.getReivindicacoes(), 1);
+  assertEquals(mock.restantesPendentes(), 1);
+  assertEquals(mock.conclusoes[0].resultado, "incerto");
+  assertEquals(mock.conclusoes[0].dados.pausarEnvios, true);
+});
+
+Deno.test("falha ao persistir pausa 401/403 interrompe lote (#753)", async () => {
+  const p1 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000033" });
+  const p2 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000034" });
+  let reivindicacoes = 0;
+  const fila = [p1, p2];
+  const client: SqlClient = {
+    reivindicarProximoPedido: () => {
+      const next = fila.shift() ?? null;
+      if (next) reivindicacoes++;
+      return Promise.resolve(next);
+    },
+    concluirPedido: () => Promise.reject(new Error("db_indisponivel")),
+  };
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: client,
+    fetch: () => Promise.resolve(respostaJson(401, { errors: [{ code: "unauthorized" }] })),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(reivindicacoes, 1);
+  assertEquals(fila.length, 1);
+});
+
+Deno.test("emissora divergente no pedido é rejeitada antes do 1º GET/POST (#753)", async () => {
+  const p1 = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000035", conta_emissora_id: "wal_outra" });
+  const mock = mockSql([p1]);
+  let chamadasFetch = 0;
+  const res = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(200, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(chamadasFetch, 0);
+  assertEquals(mock.conclusoes[0].resultado, "revisao_manual");
+  assertEquals(mock.conclusoes[0].dados.motivo, "emissora_divergente");
+});
