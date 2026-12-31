@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(73);
+select plan(76);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -923,6 +923,60 @@ select ok(
        and detalhes->>'cobranca_id' = pg_temp.chave(691)::text
   ),
   '691 não cria estorno automático e alerta operação (pagamento_recebido_em_revisao_manual)'
+);
+
+-- Precedência de zero POST: mesmo com envio_iniciado_em preenchido, 'nao_enviado_limite_tentativas' fica fora
+update privado.pagamento_pedido_cobranca
+   set estado = 'revisao_manual',
+       envio_iniciado_em = timestamptz '2026-12-22 10:01:00+00',
+       ultimo_motivo = 'nao_enviado_limite_tentativas'
+ where cobranca_id = pg_temp.chave(692);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(692)),
+  0,
+  'revisao_manual com nao_enviado_limite_tentativas fica fora mesmo com envio_iniciado_em preenchido'
+);
+
+-- Encerramento por cancelamento/remoção confirmada (REMOVIDA) na carteira verificada
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+values (
+  pg_temp.chave(194), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + interval '204 days', now() + interval '204 days 8 hours',
+  'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(194), pg_temp.chave(1)
+);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(394), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(194);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(594), pg_temp.chave(394), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(694), pg_temp.chave(594), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_694', timestamptz '2026-12-22 10:10:00+00');
+update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(694);
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(694), 'pay_694', pg_temp.chave(694)::text, 'wal_emissora', 'fat_694',
+  'REMOVIDA', null, null, null, 'removida', null, null, null, null, false, false
+);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(694)),
+  0,
+  'revisao_manual com REMOVIDA confirmada sai da reconciliação'
+);
+
+-- Guarda D1 em erro local de emissora: não incrementa falhas_provedor global
+select is(
+  (select falhas_provedor from privado.pagamento_reconciliacao_estado where id),
+  (
+    with antes as (select coalesce(falhas_provedor, 0) as f from privado.pagamento_reconciliacao_estado where id),
+         chamada as (
+           select privado.aplicar_consulta_cobranca_pagamento(
+             null, pg_temp.chave(694), 'pay_694', pg_temp.chave(694)::text, 'wal_outra', null,
+             'CONSULTA_FALHOU', null, null, null, 'emissora_divergente_reconciliacao', null, null, null, null, false, false
+           )
+         )
+    select antes.f from antes, chamada
+  ),
+  'erro local emissora_divergente_reconciliacao não incrementa falhas_provedor global'
 );
 
 select * from finish();

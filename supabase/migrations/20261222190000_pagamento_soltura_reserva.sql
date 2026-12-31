@@ -665,11 +665,16 @@ begin
      where (r.encerrada_em is null)
        and (r.reservada_ate is null or r.reservada_ate <= v_agora)
        and c.cobranca_estado in ('aguardando_pix', 'expirada', 'revisao_manual')
-       -- Apenas cobranças com evidência real de envio ou possível POST (nunca apenas o rótulo revisao_manual).
+       -- Apenas cobranças com evidência real de envio ou possível POST (nunca apenas o rótulo revisao_manual;
+       -- prova de zero POST como 'recusado', 'pendente' ou 'nao_enviado_limite_tentativas' sempre exclui).
        and (
          c.provedor_cobranca_id is not null
-         or p.envio_iniciado_em is not null
          or p.estado in ('enviando', 'incerto', 'confirmado')
+         or (
+           p.estado = 'revisao_manual'
+           and p.envio_iniciado_em is not null
+           and coalesce(p.ultimo_motivo, '') <> 'nao_enviado_limite_tentativas'
+         )
        )
        and (
          -- (A) Consulta final (prioridade máxima): aguardando_pix entre reserva_ate e reserva_limite_em.
@@ -746,7 +751,14 @@ begin
              or exists (
                select 1 from privado.pagamento_pedido_cobranca p2
                 where p2.cobranca_id = c.id
-                  and (p2.envio_iniciado_em is not null or p2.estado in ('enviando', 'incerto', 'confirmado'))
+                  and (
+                    p2.estado in ('enviando', 'incerto', 'confirmado')
+                    or (
+                      p2.estado = 'revisao_manual'
+                      and p2.envio_iniciado_em is not null
+                      and coalesce(p2.ultimo_motivo, '') <> 'nao_enviado_limite_tentativas'
+                    )
+                  )
              )
            )
       into v_cob_estado_atual, v_cob_prov_atual, v_cob_emissora_atual, v_cob_rec_gravado, v_cob_possivel_post
