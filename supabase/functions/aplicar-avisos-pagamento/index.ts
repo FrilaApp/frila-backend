@@ -256,10 +256,11 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
     async registrarAlertaOperacional(codigo: string, detalhes: Record<string, unknown>): Promise<void> {
       await com(async (sql) => {
         await sql`
-          select privado.registrar_falha_execucao(
+          select privado.registrar_alerta_em_janela(
             'aplicar_avisos',
             ${codigo},
-            ${sql.json(detalhes as never)}
+            ${sql.json(detalhes as never)},
+            interval '1 hour'
           )
         `;
       });

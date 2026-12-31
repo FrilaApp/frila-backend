@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(95);
+select plan(98);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -1065,7 +1065,9 @@ select ok(
 );
 
 -- Aviso de cobrança conhecida com D1 incompatível (flags provedor/credencial = false):
--- emite alerta D1, reagenda retry e preserva disjuntor global (leituras separadas antes/depois).
+-- avança 1h para nova janela; dois disparos na mesma janela emitem apenas 1 alerta (+1),
+-- mantêm retry e preservam falhas_provedor do aviso e do disjuntor global.
+select set_config('frila.agora', '2026-12-22 11:25:00+00', true);
 select privado.registrar_aviso_pagamento(
   'asaas', 'evt_d1_incompat_987', 'PAYMENT_RECEIVED', 'pay_7404', pg_temp.chave(7404)::text, 'RECEIVED', 13488
 );
@@ -1101,10 +1103,36 @@ select 'depois',
 select ok(
   (select d.alertas_d1 = a.alertas_d1 + 1 and d.falhas_global = a.falhas_global
      from pg_temp.d1_snap a join pg_temp.d1_snap d on a.k = 'antes' and d.k = 'depois')
-  and (select estado = 'pendente' and tentativas = 0 and ultimo_motivo = 'emissora_divergente_reconciliacao'
+  and (select estado = 'pendente' and tentativas = 0 and falhas_provedor = 0
+              and ultimo_motivo = 'emissora_divergente_reconciliacao'
          from privado.pagamento_aviso_processamento
         where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_d1_incompat_987')),
-  'aviso D1 incompatível emite alerta operacional (+1), preserva disjuntor e mantém retry sem gastar tentativas'
+  '1º disparo D1 na janela emite alerta (+1), mantém retry e deixa falhas_provedor do aviso e global intactos'
+);
+
+-- 2º disparo na mesma janela de 1h (11:40 < 12:25): suprimido (zero alerta duplicado)
+select set_config('frila.agora', '2026-12-22 11:40:00+00', true);
+select privado.aplicar_consulta_cobranca_pagamento(
+  (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_d1_incompat_987'),
+  pg_temp.chave(7404), 'pay_7404', pg_temp.chave(7404)::text, 'wal_outra', null,
+  'CONSULTA_FALHOU', null, null, null, 'emissora_divergente_reconciliacao', null, null, null, null,
+  false, false, null
+);
+insert into pg_temp.d1_snap
+select 'depois_2',
+       (select coalesce(falhas_provedor, 0) from privado.pagamento_reconciliacao_estado where id),
+       (select count(*)::int from privado.falha_execucao
+         where origem = 'aplicar_avisos'
+           and codigo = 'vinculo_emissora_ausente_ou_divergente'
+           and detalhes->>'cobranca_id' = pg_temp.chave(7404)::text);
+select ok(
+  (select d2.alertas_d1 = d1.alertas_d1 and d2.falhas_global = d1.falhas_global
+     from pg_temp.d1_snap d1 join pg_temp.d1_snap d2 on d1.k = 'depois' and d2.k = 'depois_2')
+  and (select suprimidos >= 1 from privado.alerta_emitido where codigo = 'vinculo_emissora_ausente_ou_divergente')
+  and (select estado = 'pendente' and tentativas = 0 and falhas_provedor = 0
+         from privado.pagamento_aviso_processamento
+        where aviso_id = (select id from privado.pagamento_aviso_recebido where provedor_evento_id = 'evt_d1_incompat_987')),
+  '2º disparo D1 na mesma janela de 1h é suprimido e preserva ambos contadores falhas_provedor'
 );
 
 -- REMOVIDA com identidade inválida em aguardando_pix (697) preserva estado e IDs originais
@@ -1182,8 +1210,8 @@ select ok(
 );
 
 -- DUPLICADA, DIVERGENTE e ESTORNO_OU_DISPUTA em revisao_manual sem recebimento (faixa inédita 7108-7410):
--- respeitam cadência antes do teto e encerram no teto de 72h com marca vigente, alerta e zero dinheiro/estorno.
-select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+-- respeitam cadência exata antes do teto (inelegíveis antes da hora) e encerram no teto de 72h.
+select set_config('frila.agora', '2026-12-25 10:15:00+00', true);
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
@@ -1210,15 +1238,15 @@ values
   (pg_temp.chave(7310), pg_temp.chave(7210), pg_temp.chave(1), pg_temp.chave(3));
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
 values
-  (pg_temp.chave(7408), pg_temp.chave(7308), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_7408', timestamptz '2026-12-22 10:10:00+00'),
-  (pg_temp.chave(7409), pg_temp.chave(7309), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_7409', timestamptz '2026-12-22 10:10:00+00'),
-  (pg_temp.chave(7410), pg_temp.chave(7310), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_7410', timestamptz '2026-12-22 10:10:00+00');
+  (pg_temp.chave(7408), pg_temp.chave(7308), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_7408', timestamptz '2026-12-25 10:25:00+00'),
+  (pg_temp.chave(7409), pg_temp.chave(7309), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_7409', timestamptz '2026-12-25 10:25:00+00'),
+  (pg_temp.chave(7410), pg_temp.chave(7310), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_7410', timestamptz '2026-12-25 10:25:00+00');
 update privado.pagamento_cobranca
    set cobranca_estado = 'revisao_manual'
  where id in (pg_temp.chave(7408), pg_temp.chave(7409), pg_temp.chave(7410));
 
--- Antes do teto (10:15 > 10:10): captura marcas na mesma listagem
-select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
+-- Antes do teto (10:30 >= reserva_ate): captura marcas na mesma listagem
+select set_config('frila.agora', '2026-12-25 10:30:00+00', true);
 insert into pg_temp.marcas (k, m)
 select case cobranca_id
          when pg_temp.chave(7408) then 'm7408_pre'
@@ -1255,9 +1283,28 @@ select ok(
           and not recebimento_gravado) = 3,
   'DUPLICADA, DIVERGENTE e ESTORNO_OU_DISPUTA antes do teto seguem cadência sem encerrar nem gravar dinheiro'
 );
+select is(
+  (select count(*)::int from privado.pagamento_reconciliacao r
+     join privado.pagamento_cobranca c on c.id = r.cobranca_id
+    where r.cobranca_id in (pg_temp.chave(7408), pg_temp.chave(7409), pg_temp.chave(7410))
+      and r.proxima_consulta_em = c.reserva_ate + interval '5 minutes'),
+  3,
+  'DUPLICADA, DIVERGENTE e ESTORNO_OU_DISPUTA agendam exatamente reserva_ate + 5 min (etapa 0)'
+);
+select set_config(
+  'frila.agora',
+  ((select reserva_ate from privado.pagamento_cobranca where id = pg_temp.chave(7408)) + interval '4 minutes 59 seconds')::text,
+  true
+);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50)
+    where cobranca_id in (pg_temp.chave(7408), pg_temp.chave(7409), pg_temp.chave(7410))),
+  0,
+  '7408-7410 não são elegíveis para listagem antecipada (1s antes da próxima consulta)'
+);
 
 -- No teto de 72h: encerra com marca vigente, alerta e zero nova chamada pós-encerramento
-select set_config('frila.agora', '2026-12-25 10:15:00+00', true);
+select set_config('frila.agora', '2026-12-28 10:30:00+00', true);
 insert into pg_temp.marcas (k, m)
 select case cobranca_id
          when pg_temp.chave(7408) then 'm7408_teto'

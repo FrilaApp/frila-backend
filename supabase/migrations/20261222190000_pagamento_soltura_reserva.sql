@@ -990,6 +990,27 @@ begin
      and (v_eh_falha_provedor or v_motivo = 'emissora_divergente_reconciliacao') then
     select * into v_proc from privado.pagamento_aviso_processamento where aviso_id = p_aviso_id for update;
     if found and v_proc.estado not in ('aplicado', 'ignorado', 'falhou') then
+      if v_motivo = 'emissora_divergente_reconciliacao' then
+        -- D1 é falha de configuração, não de provedor: mantém retry sem incrementar falhas_provedor
+        -- do aviso nem do disjuntor global, e deduplica o alerta em janela concorrente-segura de 1h.
+        update privado.pagamento_aviso_processamento
+           set estado = 'pendente',
+               proxima_tentativa_em = v_agora + interval '15 minutes',
+               cobranca_id = coalesce(cobranca_id, v_cob_id),
+               ultimo_motivo = 'emissora_divergente_reconciliacao',
+               atualizado_em = v_agora
+         where aviso_id = p_aviso_id;
+
+        perform privado.registrar_alerta_em_janela(
+          'aplicar_avisos',
+          'vinculo_emissora_ausente_ou_divergente',
+          jsonb_build_object('cobranca_id', v_cob_id, 'motivo', 'emissora_divergente_reconciliacao'),
+          interval '1 hour'
+        );
+
+        return 'reagendado_falha_provedor';
+      end if;
+
       v_novas_falhas := v_proc.falhas_provedor + 1;
       v_espera := case v_novas_falhas
         when 1 then interval '2 minutes'
@@ -1007,13 +1028,7 @@ begin
              atualizado_em = v_agora
        where aviso_id = p_aviso_id;
 
-      if v_motivo = 'emissora_divergente_reconciliacao' then
-        perform privado.registrar_falha_execucao(
-          'aplicar_avisos',
-          'vinculo_emissora_ausente_ou_divergente',
-          jsonb_build_object('cobranca_id', v_cob_id, 'motivo', 'emissora_divergente_reconciliacao')
-        );
-      elsif v_eh_falha_provedor or v_motivo is null then
+      if v_eh_falha_provedor or v_motivo is null then
         select * into v_rec_estado
           from privado.pagamento_reconciliacao_estado
          where id
@@ -1141,7 +1156,10 @@ begin
         return 'marca_consulta_vencida';
       end if;
 
-      v_novas_falhas := v_rec.falhas_seguidas + 1;
+      v_novas_falhas := case
+        when v_motivo = 'emissora_divergente_reconciliacao' then v_rec.falhas_seguidas
+        else v_rec.falhas_seguidas + 1
+      end;
 
       -- Teto de idade vigente (reserva_ate + 72 h) para revisao_manual com falha persistente:
       -- encerra a reconciliação com alerta para tratamento humano, sem alterar cobranca_estado
@@ -1192,10 +1210,11 @@ begin
        where cobranca_id = v_cob_id;
 
       if v_motivo = 'emissora_divergente_reconciliacao' then
-        perform privado.registrar_falha_execucao(
+        perform privado.registrar_alerta_em_janela(
           'aplicar_avisos',
           'vinculo_emissora_ausente_ou_divergente',
-          jsonb_build_object('cobranca_id', v_cob_id, 'motivo', 'emissora_divergente_reconciliacao')
+          jsonb_build_object('cobranca_id', v_cob_id, 'motivo', 'emissora_divergente_reconciliacao'),
+          interval '1 hour'
         );
       elsif v_eh_falha_provedor or v_motivo is null then
         select * into v_rec_estado
@@ -2144,7 +2163,50 @@ begin
   return v_resultado;
 end $$;
 
+create or replace function privado.registrar_alerta_em_janela(
+  p_origem   text,
+  p_codigo   text,
+  p_detalhes jsonb default null,
+  p_janela   interval default interval '1 hour'
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_agora  timestamptz := privado.agora();
+  v_emitiu integer := 0;
+begin
+  if p_codigo is null or p_codigo !~ '^[a-z0-9_]{1,60}$' then
+    raise exception 'codigo_de_alerta_invalido' using errcode = '22023';
+  end if;
+
+  -- Controle concorrente-seguro reusando privado.alerta_emitido (no máximo 1 emissão por janela).
+  with tentativa as (
+    insert into privado.alerta_emitido (codigo, ultimo_em, suprimidos)
+    values (p_codigo, v_agora, 0)
+    on conflict (codigo) do update
+      set ultimo_em = v_agora,
+          suprimidos = 0
+      where privado.alerta_emitido.ultimo_em <= v_agora - p_janela
+    returning 1
+  )
+  select count(*)::int into v_emitiu from tentativa;
+
+  if v_emitiu = 1 then
+    perform privado.registrar_falha_execucao(p_origem, p_codigo, p_detalhes);
+    return true;
+  end if;
+
+  update privado.alerta_emitido
+     set suprimidos = suprimidos + 1
+   where codigo = p_codigo;
+  return false;
+end $$;
+
 revoke all on function
+  privado.registrar_alerta_em_janela(text, text, jsonb, interval),
   privado.cobranca_saiu_para_provedor(uuid, text),
   privado.reserva_pagamento_ativa(uuid, text, text, timestamptz, timestamptz, timestamptz),
   privado.soltar_reserva_vencida(uuid, text),
@@ -2158,6 +2220,7 @@ revoke all on function
 from public, anon, authenticated;
 
 grant execute on function
+  privado.registrar_alerta_em_janela(text, text, jsonb, interval),
   privado.listar_cobrancas_para_reconciliacao(integer, interval),
   privado.aplicar_consulta_cobranca_pagamento(
     bigint, uuid, text, text, text, text, text, bigint, text, bigint, text, integer,
