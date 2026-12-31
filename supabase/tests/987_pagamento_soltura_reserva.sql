@@ -993,9 +993,13 @@ select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
 
 -- Encerramento por cancelamento/remoção confirmada (REMOVIDA) na carteira verificada com marca real
 insert into pg_temp.marcas (k, m)
-select 'm694_rem', consulta_marca
+select case cobranca_id
+         when pg_temp.chave(7404) then 'm694_rem'
+         when pg_temp.chave(7405) then 'm695_div'
+       end,
+       consulta_marca
   from privado.listar_cobrancas_para_reconciliacao(50)
- where cobranca_id = pg_temp.chave(7404);
+ where cobranca_id in (pg_temp.chave(7404), pg_temp.chave(7405));
 select ok(
   (select m is not null from pg_temp.marcas where k = 'm694_rem'),
   '694 recebe marca real vigente de listar_cobrancas_para_reconciliacao'
@@ -1018,10 +1022,6 @@ select is(
 );
 
 -- RECEIVED divergente sem identidade válida preserva acompanhamento (não encerra reconciliação)
-insert into pg_temp.marcas (k, m)
-select 'm695_div', consulta_marca
-  from privado.listar_cobrancas_para_reconciliacao(50)
- where cobranca_id = pg_temp.chave(7405);
 select ok(
   (select m is not null from pg_temp.marcas where k = 'm695_div'),
   '695 recebe marca real vigente de listar_cobrancas_para_reconciliacao'
