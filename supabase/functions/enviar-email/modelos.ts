@@ -901,6 +901,9 @@ export function alertaParaEquipe(
         : []),
       ...(codigo === "caso_separado_sem_marca" ? ["Há caso separado sem marca. Uma pessoa precisa olhar."] : []),
       ...linhasDoClassificado(codigo, detalhes),
+      ...(codigo.startsWith("turno_com_dado_a_resolver_")
+        ? ["Há um turno por terminar que pede a equipe antes dele. Veja o roteiro interno e resolva hoje."]
+        : []),
       ...(codigo.startsWith("caso_separado_baixado_") ? ["Caso separado: a marca de indício foi baixada. Confira."] : []),
       ...(codigo === "caso_separado_guarda_falhou" ? ["A guarda do caso separado falhou na rotina. Olhe hoje."] : []),
       ...(codigo.startsWith("caso_separado_arquivo_ficou_") ? ["Caso separado validado: o arquivo original ainda existe. Confira a fila de expurgo."] : []),

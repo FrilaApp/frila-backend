@@ -45,7 +45,7 @@ if ! DB_CONTAINER="$DB" ./scripts/agendador-local.sh parar >/dev/null || [ "$(di
 # shellcheck disable=SC2329  # chamada pelo trap
 limpar() {
   wait 2>/dev/null
-  psql >/dev/null <<SQL || echo "  aviso: a limpeza falhou; sobraram dados da marca $RUN" >&2
+  psql >/dev/null <<SQL || { echo "  ✗ a limpeza falhou; sobraram dados da marca $RUN" >&2; return 1; }
 drop trigger if exists corrida_vaga_escondida_$RUN on public.vaga;
 drop trigger if exists corrida_texto_escondido_$RUN on privado.texto_da_vaga_ocultado;
 drop function if exists privado.corrida_vaga_escondida_$RUN();
@@ -74,7 +74,16 @@ delete from public.usuario where id in ('$DONO', '$EQUIPE');
 commit;
 SQL
 }
-trap 'limpar; religar; rm -rf "$TMP"' EXIT
+# Limpeza que falha não devolve sucesso; o agendador volta nos dois casos.
+# shellcheck disable=SC2329  # chamada pelo trap
+sair() {
+  local code=$?
+  limpar || { [ "$code" -ne 0 ] || code=1; }
+  religar
+  rm -rf "$TMP"
+  exit "$code"
+}
+trap sair EXIT
 
 # Cada vaga nasce escondida há 7 meses, já avisada há 8 dias: a próxima rotina a apaga.
 psql >/dev/null <<SQL || { echo "não montei o cenário" >&2; exit 1; }

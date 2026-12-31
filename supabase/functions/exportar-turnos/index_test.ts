@@ -305,11 +305,11 @@ Deno.test("recusa período com 'de' posterior a 'ate' com 422 campo_invalido", a
   assertEquals(json.details, "de");
 });
 
-Deno.test("recusa período com intervalo maior que 30 dias com 422 intervalo_maximo_excedido (pd7zOS5P)", async () => {
+Deno.test("recusa período com um milissegundo além de 31 dias com 422 intervalo_maximo_excedido (pd7zOS5P)", async () => {
   const e = criarEspiao();
   const res = await chamar(
     e,
-    requisicao({ de: "2026-08-01T00:00:00Z", ate: "2026-09-05T00:00:00Z", formato: "csv" }),
+    requisicao({ de: "2026-08-01T00:00:00.000Z", ate: "2026-09-01T00:00:00.001Z", formato: "csv" }),
   );
   assertEquals(res.status, 422);
   const json = await res.json();
@@ -318,14 +318,55 @@ Deno.test("recusa período com intervalo maior que 30 dias com 422 intervalo_max
   assertEquals(e.pedidos.length, 0);
 });
 
-Deno.test("aceita período com exatamente 30 dias", async () => {
+Deno.test("aceita período com exatamente 31 dias", async () => {
   const e = criarEspiao();
   const res = await chamar(
     e,
-    requisicao({ de: "2026-09-01T00:00:00Z", ate: "2026-10-01T00:00:00Z", formato: "csv" }),
+    requisicao({ de: "2026-08-01T00:00:00Z", ate: "2026-09-01T00:00:00Z", formato: "csv" }),
   );
   assertEquals(res.status, 200);
   assertEquals(e.pedidos.length, 1);
+});
+
+Deno.test("aceita dezembro inteiro, do começo do dia 1 ao fim do dia 31 em Brasília", async () => {
+  const e = criarEspiao();
+  const de = "2026-12-01T00:00:00-03:00";
+  const ate = "2026-12-31T23:59:59.999-03:00";
+  const res = await chamar(e, requisicao({ de, ate, formato: "csv" }));
+  assertEquals(res.status, 200);
+  assertEquals(e.pedidos.length, 1);
+  assertEquals([e.pedidos[0].de, e.pedidos[0].ate], [de, ate]);
+});
+
+Deno.test("só com 'de', aceita exatamente 31 dias até agora", async () => {
+  const e = criarEspiao();
+  const agoraFixo = new Date("2026-09-01T00:00:00.000Z");
+  const res = await handler(requisicao({ de: "2026-08-01T00:00:00.000Z", formato: "csv" }), {
+    fetchFn: e.fetchFn,
+    sqlClient: e.sql,
+    supabaseUrl: URL_BASE,
+    anonKey: ANON,
+    agoraFn: () => agoraFixo,
+  });
+  assertEquals(res.status, 200);
+  assertEquals(e.pedidos.length, 1);
+  assertEquals(e.pedidos[0].ate, agoraFixo.toISOString());
+});
+
+Deno.test("só com 'de', recusa um milissegundo além de 31 dias até agora", async () => {
+  const e = criarEspiao();
+  const agoraFixo = new Date("2026-09-01T00:00:00.000Z");
+  const res = await handler(requisicao({ de: "2026-07-31T23:59:59.999Z", formato: "csv" }), {
+    fetchFn: e.fetchFn,
+    sqlClient: e.sql,
+    supabaseUrl: URL_BASE,
+    anonKey: ANON,
+    agoraFn: () => agoraFixo,
+  });
+  assertEquals(res.status, 422);
+  const json = await res.json();
+  assertEquals(json.code, "intervalo_maximo_excedido");
+  assertEquals(e.pedidos.length, 0);
 });
 
 Deno.test("recusa parâmetro 'formato' ausente com 422 campo_obrigatorio", async () => {

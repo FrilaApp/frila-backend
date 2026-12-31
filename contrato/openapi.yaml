@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.160
+  version: 0.2.165
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -65,7 +65,9 @@ info:
     | HTTP | `code` | Quando |
     |---|---|---|
     | 401 | `nao_autenticado`, `PGRST301` e afins | Token ausente, expirado, inválido ou de conta já encerrada/anonimizada (RF25) |
+    | 401 | `dispositivo_nao_verificado` | A sessão é de um aparelho que ainda não foi conferido. Recusado antes da função, por toda a API autenticada menos `estado_autenticacao`, e pelas Edge Functions que exigem aparelho conferido: nada é gravado. O app entra de novo, com o código do aparelho (0.2.161 documenta o que o servidor já faz) |
     | 403 | `sem_permissao` | Autenticado, mas sem papel para a ação (RF21); ou profissional sem turno verificado prévio na casa ao incluir na equipe (UC11). `details`: `conta_suspensa` quando a conta está suspensa e a ação exige conta ativa (RN13), ou `sem_turno_cumprido` (UC11) |
+    | 403 | `senha_pendente` | A conta precisa definir a senha antes de usar a API. Recusado antes da função, menos em `estado_autenticacao` e `minha_conta`: nada é gravado. O app leva à tela de definir a senha (0.2.161 documenta o que o servidor já faz) |
     | 404 | `nao_encontrado` | O recurso não existe ou não é visível para quem pede (inclui bloqueio, RF26, e vaga ocultada pela moderação da Equipe Frila, diretriz 1.2) |
     | 409 | `posicao_ja_preenchida` | Alguém chegou antes (RN19). **Funcionamento normal no modo urgência** |
     | 409 | `vaga_encerrada` | A vaga fechou, já começou ou foi cancelada por outro autor. Reenvio pelo mesmo contratante autor do cancelamento devolve 200 (0.2.35). Posição reaberta por atraso: a partir de `fim_em - 1 h` |
@@ -98,7 +100,7 @@ info:
     | 422 | `midia_invalida` | Mídia recusada na entrada; `details`: `formato`, `tamanho`, `metadados` (tipo pelo cabeçalho ou EXIF presente), `limite_atingido` ou `tipo_indisponivel` (0.2.54) |
     | 422 | `funcao_nao_marcada` | `definir_servicos` com função que o profissional não marcou no perfil (0.2.53, RN27) |
     | 422 | `campo_invalido` | O campo veio, e o valor é recusado pela regra; `details` diz qual campo. Distinto de `campo_obrigatorio`, que é ausência — a tela destaca o mesmo campo, com texto diferente. Em `publicar_escala`, `details` é o caminho do campo (0.2.96) |
-    | 422 | `intervalo_maximo_excedido` | Intervalo entre `de` e `ate` maior que 30 dias na exportação de turnos (pd7zOS5P) |
+    | 422 | `intervalo_maximo_excedido` | Intervalo entre `de` e `ate` maior que 31 dias na exportação de turnos (pd7zOS5P); até a 0.2.164, 30 dias |
     | 422 | `menor_de_idade` | Nascimento com menos de 18 anos (RN20) |
     | 422 | `perfil_incompativel` | A ação é incompatível com o perfil; inclui operador de casa tentando informar documento pessoal (`informar_documento`, checagem explícita de `membro_estabelecimento.papel = operador`) |
     | 422 | `selecao_sem_antecedencia` | Modo seleção em vaga que começa em menos de 24 h (RN24) |
@@ -118,6 +120,7 @@ info:
     | 422 | `evidencia_incompleta` | `confirmar_envio_verificacao` sem todas as partes no bucket; `details`: `frente`, `verso` ou `selfie`, a primeira que falta (RN14) |
     | 403 | `sem_permissao` + `precisa_codigo` ou `termo_pendente` | Área da equipe (0.2.152): falta o código de entrada, ele venceu ou a área fechou por inatividade; ou falta aceitar o termo |
     | 409 | `caso_ja_assumido` | Área da equipe (0.2.152): outra pessoa está com o caso e ainda não é a última hora |
+    | 409 | `perfil_mudou` | 0.2.164: a `versao_vista` é antiga e a gravação mudaria o conjunto. `details`: `servicos` ou `regioes`. Nada foi gravado |
     | 409 | `caso_mudou` | Área da equipe (0.2.152): a `versao` enviada é antiga. Nada foi feito, e `caso` traz como está agora |
     | 409 | `caso_nao_esta_com_voce` | Área da equipe (0.2.152): a ação é de quem está com o caso |
     | 409 | `caso_encerrado` | Área da equipe (0.2.152): o caso já foi encerrado |
@@ -127,6 +130,43 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.165, de 31/12/2026.** A exportação de turnos aceita um mês inteiro. Nenhuma operação, nenhum campo e
+    nenhum código de erro novo, e o app que não mudar continua funcionando.
+    - **`/exportar-turnos`:** o intervalo entre `de` e `ate` vai até 31 dias de 24 horas (antes, 30). Acima disso, a
+      resposta continua `422 intervalo_maximo_excedido`. Sem `de` e `ate`, continuam os últimos 15 dias.
+    - **Para os apps:** quem confere o limite antes de chamar passa a conferir 31 dias, e só depois de o servidor
+      aceitar. Assim "Este mês" e "Mês passado" valem também num mês de 31 dias.
+
+    **Versão 0.2.164, de 30/12/2026.** Versão dos serviços e das regiões. Sem o parâmetro novo, nada muda.
+    - **`versao_dos_servicos` e `versao_das_regioes`** em `PerfilProfissionalDetalhado`: vêm em `meu_perfil_detalhado` e na
+      resposta das duas gravações quando o pedido traz `versao_vista`. São textos opacos: o app só guarda e devolve.
+    - **`versao_vista`**, opcional, em `definir_servicos` (a versão dos serviços) e em `definir_regioes_atendidas` (a das
+      regiões). Se o conjunto mudou depois dessa versão e a gravação mudaria o que está guardado, a resposta é
+      `409 perfil_mudou`, com `details` `servicos` ou `regioes`, e nada é gravado. O app lê o perfil de novo, mostra o
+      que está guardado e deixa a pessoa decidir. Repetir um pedido que já valeu, sem outra mudança no meio, responde
+      sucesso.
+    - **Para os apps:** guarde a última versão lida e mande essa. Depois de trocar as funções do perfil, leia o perfil de
+      novo antes de gravar serviços: tirar uma função tira o serviço dela e muda a versão.
+
+    **Versão 0.2.163, de 30/12/2026.** Um campo novo nas respostas, opcional e nulo. Nenhuma função e nenhum código de
+    erro novo, e o app que não conhece o campo não precisa mudar.
+    - **`checkin_confirmado_por`** em `Turno` e `PosicaoNoPainel`: quem confirmou a presença. `estabelecimento`: a casa,
+      à mão ou pelo código. `equipe_frila`: uma pessoa da Equipe Frila, com a casa sem ninguém na equipe. A tela diz
+      "confirmada pela equipe do Frila" e nunca atribui essa confirmação à casa. Nulo quando não houve confirmação.
+
+    **Versão 0.2.162, de 30/12/2026.** Nenhuma função, nenhum campo e nenhum código de erro novo, e nenhuma resposta
+    muda de formato.
+    - **Distância dispensada:** o servidor pode dispensar a distância em `fazer_checkin`, `gerar_codigo_checkin`,
+      `validar_codigo_checkin` e `fazer_checkout`. Quando dispensa, o `distancia_m` enviado, inclusive nulo, não é
+      gravado nem devolvido, a localização sozinha não verifica a presença, e o código pede uma chegada recente
+      (`409 checkin_pendente` sem ela).
+
+    **Versão 0.2.161, de 30/12/2026.** Só o catálogo de erros: nenhuma função, nenhum campo, nenhum comportamento novo,
+    e nenhum app precisa mudar.
+    - **`401 dispositivo_nao_verificado` e `403 senha_pendente`** entram na tabela de erros. O servidor já os devolvia,
+      antes de qualquer função, e o catálogo não os listava. Um cliente que só trata como recusa certa o que está na
+      tabela passa a reconhecê-los.
 
     **Versão 0.2.160, de 28/12/2026.** Nenhuma função, nenhum campo e nenhum código de erro novo, e nenhum app precisa mudar.
     - **Reenvio da chegada e da saída depois do limite:** `fazer_checkin` e `fazer_checkout` respondem `200` com o registro já
@@ -1603,7 +1643,8 @@ info:
       - Os parâmetros `de` e `ate` tornam-se opcionais na chamada de `/exportar-turnos`. Quando
         omitidos, o padrão aplicado é o intervalo dos últimos 15 dias.
       - A janela regulamentar máxima permitida entre `de` e `ate` é de até 30 dias. Solicitações com
-        intervalo superior a 30 dias são recusadas com `422 intervalo_maximo_excedido`.
+        intervalo superior a 30 dias são recusadas com `422 intervalo_maximo_excedido`. **Desde a 0.2.165, são
+        até 31 dias.**
 
     **Versão 0.2.36, de 05/10/2026.** Ciclo de vida da contestação de suspensão no app (decisão
     de produto de 05/10/2026 sobre a opção B do cartão yoV2Ak4j / suspensão). Clarifica o contrato
@@ -3240,6 +3281,10 @@ paths:
                   maxItems: 10
                   items:
                     $ref: '#/components/schemas/ServicoOferecido'
+                versao_vista:
+                  type: string
+                  description: |
+                    0.2.164. Opcional. A `versao_dos_servicos` da última leitura. Sem ele, grava sem conferir.
       responses:
         '200':
           description: Serviços gravados.
@@ -3259,6 +3304,15 @@ paths:
                 $ref: '#/components/schemas/Erro'
         '404':
           $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          description: |
+            `perfil_mudou` (0.2.164), só com `versao_vista`: o conjunto mudou depois dela e a gravação mudaria o que está
+            guardado. `details`: `servicos` ou `regioes`. Nada foi gravado.
+            Vale também quando o pedido, feito sobre a versão antiga, já não seria aceito (`422`), como com uma função tirada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
@@ -3289,6 +3343,10 @@ paths:
                     minimum: 1
                 atende_todo_df:
                   type: boolean
+                versao_vista:
+                  type: string
+                  description: |
+                    0.2.164. Opcional. A `versao_das_regioes` da última leitura. Sem ele, grava sem conferir.
       responses:
         '200':
           description: Regiões gravadas.
@@ -3308,6 +3366,14 @@ paths:
                 $ref: '#/components/schemas/Erro'
         '404':
           $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          description: |
+            `perfil_mudou` (0.2.164), só com `versao_vista`: o conjunto mudou depois dela e a gravação mudaria o que está
+            guardado. `details`: `servicos` ou `regioes`. Nada foi gravado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
         '422':
           $ref: '#/components/responses/RegraRecusou'
 
@@ -6647,7 +6713,8 @@ paths:
         - Bloqueio vigente vence antes da distância: se o código já estiver bloqueado por tentativas erradas
           anteriores (3 erros = bloqueio temporário de 5 min; 6 erros = encerramento definitivo), responde
           `409 codigo_bloqueado` imediatamente, antes de conferir a posição ou comparar o código.
-        - A localização é conferida ANTES de comparar o código digitado (0.2.76):
+        - A localização é conferida ANTES de comparar o código digitado (0.2.76), salvo quando o servidor
+          dispensa a distância (0.2.162, em **Estado**):
           - Leitura sem posição (`distancia_m` nulo): recusa com `422 sem_localizacao`. Não olha o código,
             não avança o contador de erros e não bloqueia. O aplicativo orienta o profissional a solicitar a
             confirmação manual de presença pela casa.
@@ -7954,10 +8021,10 @@ paths:
         verificado" sai marcado como tal.
 
         Os parâmetros `de` e `ate` são opcionais: se omitidos, assume-se o padrão dos últimos 15 dias.
-        O intervalo entre `de` e `ate` não pode exceder 30 dias (janela regulamentar, pd7zOS5P).
+        O intervalo entre `de` e `ate` é de até 31 dias de 24 horas, para um mês inteiro sempre caber (pd7zOS5P).
 
         Corpo incompleto ou inválido é `422`: `campo_obrigatorio` quando falta `formato`;
-        `intervalo_maximo_excedido` quando o intervalo entre `de` e `ate` for superior a 30 dias;
+        `intervalo_maximo_excedido` quando o intervalo entre `de` e `ate` passar de 31 dias;
         `campo_invalido` quando o instante não é ISO-8601, quando `de` vem depois de `ate`
         (com `details: de`), quando o formato não é `csv` nem `pdf`, ou quando `estabelecimento_id`
         não é um uuid. Método que não é POST é `405 metodo_nao_permitido`.
@@ -11259,6 +11326,12 @@ components:
                 $ref: '#/components/schemas/RegiaoAdministrativa'
             atende_todo_df:
               type: boolean
+            versao_dos_servicos:
+              type: string
+              description: 0.2.164. Muda quando qualquer coisa que `definir_servicos` troca muda. Só em `meu_perfil_detalhado` e nas gravações com `versao_vista`.
+            versao_das_regioes:
+              type: string
+              description: 0.2.164. O mesmo, para `definir_regioes_atendidas`.
             preferencia_chamadas:
               description: 0.2.56. Opcional; ausente vale os padrões de `PreferenciaChamadas`.
               $ref: '#/components/schemas/PreferenciaChamadas'
@@ -12715,6 +12788,15 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Instante'
             - type: 'null'
+        checkin_confirmado_por:
+          description: |
+            Quem confirmou a presença (0.2.163): `estabelecimento`, ou `equipe_frila` quando foi uma pessoa da Equipe
+            Frila, com a casa sem ninguém na equipe. A tela nunca atribui à casa a confirmação da equipe. Nulo sem
+            confirmação.
+          oneOf:
+            - type: string
+              enum: [estabelecimento, equipe_frila]
+            - type: 'null'
         checkout_em:
           oneOf:
             - $ref: '#/components/schemas/Instante'
@@ -12953,6 +13035,13 @@ components:
             hora em que o código foi validado. Opcional.
           oneOf:
             - $ref: '#/components/schemas/Instante'
+            - type: 'null'
+        checkin_confirmado_por:
+          description: |
+            O mesmo `Turno.checkin_confirmado_por` (0.2.163).
+          oneOf:
+            - type: string
+              enum: [estabelecimento, equipe_frila]
             - type: 'null'
         cancelamento:
           description: |

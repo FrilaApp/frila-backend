@@ -665,6 +665,7 @@ As decisões sobre a vaga e o texto dela saem no arquivo de "Exportar meus dados
   ./scripts/moderar.sh <banco> endereco-no-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
   ./scripts/moderar.sh <banco> endereco-sem-problema <uuid-da-vaga> <uuid-do-operador> "<motivo>"
   ```
+  **No motivo, não escreva o endereço nem o nome de ninguém.** A resposta sobre a vaga e a anotação dela saem 5 anos depois ou, se vier depois, quando o endereço e o nome saírem da vaga. Denúncia, contestação, apuração e pedido de autoridade seguram, e a marca de problema no endereço não sai por essa rotina.
 - **Segura:** denúncia aberta ou caso em apuração, contestação marcada, outra retirada do mesmo texto ainda no prazo e pedido de autoridade. Vale em toda rotina que apaga, inclusive a de 5 anos, que também espera o prazo desta vaga.
 - **Quem publicou contestou:** `contestacao <protocolo>`, com a `ocorrencia_id` do `ocultar` ou o protocolo da denúncia sobre a vaga; ao responder, `contestacao-respondida` no mesmo protocolo. Cada protocolo é uma contestação, e a vaga só se solta com todas respondidas. Depois de apagado não há o que contestar.
 - Depois de apagado, `reexibir` recusa (`409 conteudo_apagado`).
@@ -841,6 +842,51 @@ Antes de conferir, veja se houve suspensão de quem era da equipe (a coluna `alg
 
 A pessoa suspensa que procurar o suporte precisa saber da suspensão e de como contestar (Termos). Nunca diga quem denunciou.
 
+### 5.7.1. Confirmar a presença em casa sem ninguém na equipe
+
+Quem trabalhou num turno registrou a chegada, o turno fechou como **não verificado** e a casa ficou sem ninguém na equipe: a pessoa pede a revisão, e uma pessoa da Equipe Frila decide.
+
+Antes, confira: o pedido é de quem trabalhou no turno; a casa está mesmo sem ninguém, e **desde quando**; há chegada registrada; há ou não denúncia sobre o turno; e você não tem relação com a vaga (casa, publicação, turno, candidatura, chamada ou denúncia). Junte o que mostra que a pessoa trabalhou.
+
+A posição sai do turno do pedido, junto com o que se sabe da chegada:
+```sql
+select p.id as posicao_id, p.estado, p.falta, t.verificacao, t.checkin_tipo, t.checkin_distancia_m, t.checkin_recebido_em,
+       t.checkin_em, t.checkout_em
+  from public.turno t join public.posicao p on p.id = t.posicao_id where t.id = '<turno_id>';
+```
+Desde quando a casa está sem ninguém (a última saída registrada; sem linha, confira por outro caminho):
+```sql
+select max(s.saiu_em) as sem_ninguem_desde
+  from public.turno t join public.posicao p on p.id = t.posicao_id join public.vaga v on v.id = p.vaga_id
+  join privado.casa_saida s on s.estabelecimento_id = v.estabelecimento_id
+ where t.id = '<turno_id>';
+```
+Denúncia sobre o turno (aberta ou já decidida):
+```sql
+select o.id, o.motivo, o.criada_em, o.resolvido_em
+  from public.ocorrencia o left join public.turno t on t.id = '<turno_id>'
+ where o.tipo = 'denuncia' and (o.turno_id = t.id or o.posicao_id = t.posicao_id);
+```
+
+Confirmada a presença, rode:
+```bash
+psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v posicao_id="<uuid>" -v motivo="<o que se conferiu>" -v operador_id="<operador>" -f supabase/operacao/confirmar-presenca.sql
+```
+O turno passa a verificado, a taxa de comparecimento e os turnos realizados são refeitos, e o turno passa a informar aos apps que a confirmação foi **da equipe do Frila**, nunca da casa. A confirmação corrige a presença, não o endereço: sem presença verificada ele pode já ter sido apagado, e isso não volta. Não prometa o endereço. Repetir não muda nada.
+
+Fica o registro de quem confirmou, quando e por quê, por 5 anos depois do fim do turno. A pessoa vê a confirmação e a data; o motivo é entregue se ela pedir ao suporte. Por isso, não escreva nele o nome de ninguém, nem o de quem trabalhou, e não ponha endereço, contato nem documento.
+```sql
+select confirmada_em, confirmada_por, motivo from privado.presenca_confirmada_pela_equipe where turno_id = '<turno_id>';
+```
+
+| Recusa | O que quer dizer |
+|---|---|
+| `casa_com_equipe` | Há alguém na casa: a confirmação é dela, no prazo dela |
+| `checkin_pendente` | Não há chegada registrada. Se ficou falta e ela não se sustenta, é o `anular-falta.sql` |
+| `turno_nao_fechado` | O turno ainda não fechou como não verificado, ou a posição não foi cumprida |
+| `checkin_ja_confirmado` | A presença já estava confirmada por outro caminho |
+| `sem_permissao` | Você não é da equipe ou tem relação com a vaga: outra pessoa decide |
+
 ### O alerta que toca no celular
 
 Enquanto houver denúncia urgente sem decisão, ou caso separado, sem ninguém cuidando, o Slack recebe uma mensagem a cada 10
@@ -975,7 +1021,7 @@ Chegou ofício ou pedido de autoridade sobre uma denúncia: marque no mesmo dia,
 - **A hipótese da cópia:** em `ordem-copiar-perfil`, `perfil_de_hoje` ou `prova_do_denunciado` na ordem sobre a denúncia, e só `perfil_de_hoje` na ordem sobre a conta; em `ordem-copiar-escondido`, `texto_escondido` ou `prova_do_denunciado`. No motivo, não escreva o texto do perfil nem dado de quem denunciou.
 - **Cada ordem vale para a versão denunciada** do nome e do texto do perfil.
 - **Denúncia que não diz o conteúdo** segura só o registro dela (e a vaga ou a chamada que apontar): marque também a conta ou a casa, com as peças do ofício.
-- **Não segura:** nome, e-mail e foto das partes que não sejam o conteúdo denunciado, os registros de acesso nem outras vagas. Se o ofício pedir algum deles, marque também a conta, a casa, a vaga ou a chamada, dizendo as peças (`vaga,chamada,ocorrencia,estabelecimento,nome,email,foto`). Registro de acesso tem guarda própria, que exige data final.
+- **Não segura:** nome, e-mail e foto das partes que não sejam o conteúdo denunciado, os registros de acesso nem outras vagas. Se o ofício pedir algum deles, marque também a conta, a casa, a vaga ou a chamada, dizendo as peças (`vaga,chamada,ocorrencia,estabelecimento,nome,email,foto`). Registro de acesso tem guarda própria, que exige data final: enquanto o pedido estiver aberto, prorrogue a data.
 - O comando mostra, em número, o que fica guardado só por aquela ordem. O que já estava apagado não volta, e o que está escondido continua escondido: guardar não é devolver ao ar.
 - **Segunda pessoa:** `ordem-resumo <ordem> <uuid-do-operador>` mostra, sem mudar nada, a ordem, o que ela guarda, o que ficou por copiar e os avisos. Quem roda não pode ter relação com o caso.
 - `ordens <uuid-do-operador>` lista as ordens em vigor. `ordem-encerrar <ordem> <uuid-do-operador>` mostra o que deixa de estar guardado e pede `CONFIRMO`: fale com o Jurídico antes, porque o que sair na limpeza seguinte não volta. **Encerrou por engano: marque de novo na hora**, sobre a mesma denúncia; a fila de arquivos pode apagar a foto antes da limpeza diária. Quem tem relação com o caso recebe, para a ordem, a resposta de ordem inexistente.

@@ -558,9 +558,9 @@ async function tratar(req: Request, deps?: HandlerDeps): Promise<Response> {
     return erro(422, "campo_invalido", "de");
   }
 
-  // 4. Janela regulamentar máxima permitida: até 30 dias (pd7zOS5P, 0.2.37)
-  const limite30DiasMs = 30 * 24 * 60 * 60 * 1000;
-  if (ateTimestamp - deTimestamp > limite30DiasMs) {
+  // 4. Janela máxima: até 31 dias de 24 horas, para um mês inteiro sempre caber (pd7zOS5P)
+  const limite31DiasMs = 31 * 24 * 60 * 60 * 1000;
+  if (ateTimestamp - deTimestamp > limite31DiasMs) {
     return erro(422, "intervalo_maximo_excedido");
   }
 

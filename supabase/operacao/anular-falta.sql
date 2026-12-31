@@ -5,7 +5,7 @@
 -- recalcula taxa de comparecimento do profissional e grava ocorrência de auditoria.
 --
 -- operador_id é a conta (public.usuario) do membro da Equipe Frila que executa: ele assina a
--- ocorrência, nunca o alvo.
+-- ocorrência, nunca o alvo. Quem tem relação com a vaga (casa, turno, candidatura, chamada ou denúncia) é recusado.
 --
 -- Uso no psql:
 --   psql -X -v ON_ERROR_STOP=1 -d "service=<serviço>" -v posicao_id="<uuid>" -v motivo="<motivo>" -v operador_id="<uuid-do-operador>" [-v ocorrencia_origem_id="<uuid>"] -f supabase/operacao/anular-falta.sql

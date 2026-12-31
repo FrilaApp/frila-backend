@@ -12,7 +12,7 @@
 begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-956';
-select plan(52);
+select plan(53);
 -- A hora da desistência nasce do padrão da coluna; a da denúncia, de privado.agora(). Aqui as duas seguem o relógio do teste.
 alter table public.ocorrencia alter column criada_em set default privado.agora();
 alter table public.vaga alter column publicado_em set default privado.agora();
@@ -165,9 +165,13 @@ select is(pg_temp.taxa(16), 0.500, 'B3 e a falta conta');
 select pg_temp.encerrar(oc) from d where n = 12;
 select is(array[pg_temp.lido(12, 12), pg_temp.lido(1, 12), pg_temp.lido(2, 12)], array_fill('0.500 de 2'::text, array[3]), 'G9 encerrada a análise, todos leem o mesmo');
 insert into privado.conta_equipe (usuario_id) values (pg_temp.id(1)) on conflict do nothing;
-select ok((privado.anular_falta(pg_temp.id(3212), 'Denúncia procedente, caso sintético', pg_temp.id(1), (select oc from d where n = 12))->>'falta_anulada')::boolean, 'D4 a equipe anula a falta');
+insert into public.usuario (id, perfil, nome, email, nascimento, termos_versao, termos_aceite_em)
+values (pg_temp.id(4), 'contratante', 'Pessoa Sintética 4', 'c956-4@frila.test', '1990-01-01', '2026-11-13', now());
+insert into privado.conta_equipe (usuario_id) values (pg_temp.id(4));
+select throws_ok($$ select privado.anular_falta(pg_temp.id(3212), 'Tentativa de quem é da casa', pg_temp.id(1)) $$, 'PGRST', null, 'D3b');
+select ok((privado.anular_falta(pg_temp.id(3212), 'Denúncia procedente, caso sintético', pg_temp.id(4), (select oc from d where n = 12))->>'falta_anulada')::boolean, 'D4 a equipe anula a falta');
 select is(pg_temp.taxa(12), 1.000, 'D5 e ela sai da conta de vez');
-select lives_ok($$ select privado.anular_falta(pg_temp.id(3213), 'Anulada com a denúncia ainda aberta', pg_temp.id(1)) $$, 'D6 também dá para anular antes de encerrar');
+select lives_ok($$ select privado.anular_falta(pg_temp.id(3213), 'Anulada com a denúncia ainda aberta', pg_temp.id(4)) $$, 'D6 também dá para anular antes de encerrar');
 select is(pg_temp.taxa(13), 1.000, 'D7 com a mesma taxa');
 
 -- ── E. As outras contas dizem o mesmo ──────────────────────────────────────────

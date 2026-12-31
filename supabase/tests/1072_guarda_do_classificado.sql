@@ -4,7 +4,7 @@ begin;
 insert into privado.ambiente (id, eh_teste) values (true, true) on conflict (id) do update set eh_teste = true;
 set local frila.agendador_secret = 'segredo-de-teste-1072';
 update privado.denuncia_urgente_chave set ligada = true where unica;
-select plan(152);
+select plan(160);
 
 create function pg_temp.id(n int) returns uuid language sql immutable as
   $$ select ('1072' || lpad(n::text, 4, '0') || '-0000-4000-8000-000000000000')::uuid $$;
@@ -708,6 +708,51 @@ select is((select count(*)::int from privado.guarda_do_classificado where alvo i
 select is((select count(*)::int from privado.pendencia_do_classificado where ocorrencia_id in (pg_temp.id(9001), pg_temp.id(9002))), 1, 'X7');
 select is((select count(*)::int from privado.repeticao_do_caso where caso_id in (pg_temp.id(9001), pg_temp.id(9002))), 1, 'X8');
 select is((select count(*)::int from privado.copia_do_classificado where origem in (pg_temp.id(9041), pg_temp.id(9042))), 1, 'X9');
+-- O limite vale também quando o banco refaz a busca a cada linha.
+select privado.limpar_guarda_do_classificado(5000) \g /dev/null
+select pg_temp.retirada(9101, 12, 'crianca') \g /dev/null
+select pg_temp.retirada_de_foto(9151, 9141) \g /dev/null
+insert into privado.guarda_do_classificado (conteudo, alvo) values ('texto_perfil', pg_temp.id(9101)) on conflict do nothing;
+insert into privado.pendencia_do_classificado (conteudo, alvo, ocorrencia_id) values ('texto_perfil', pg_temp.id(9101), pg_temp.id(9121));
+insert into privado.repeticao_do_caso (ocorrencia_id, caso_id) values (pg_temp.id(9121), pg_temp.id(9121));
+insert into privado.copia_do_classificado (copia, origem, identica) values (pg_temp.id(9131), pg_temp.id(9141), false);
+insert into privado.guarda_do_classificado (conteudo, alvo) select 'texto_perfil', pg_temp.id(n) from unnest(array[9201, 9202]) n;
+insert into privado.pendencia_do_classificado (conteudo, alvo, ocorrencia_id)
+select 'texto_perfil', pg_temp.id(n + 10), pg_temp.id(n) from unnest(array[9201, 9202]) n;
+insert into privado.repeticao_do_caso (ocorrencia_id, caso_id) select pg_temp.id(n + 20), pg_temp.id(n) from unnest(array[9201, 9202]) n;
+insert into privado.copia_do_classificado (copia, origem, identica) select pg_temp.id(n + 30), pg_temp.id(n + 40), false from unnest(array[9203, 9204]) n;
+create function pg_temp.restam() returns text language sql volatile as $$
+  select concat_ws(' ',
+    (select count(*) from privado.guarda_do_classificado where alvo in (pg_temp.id(9201), pg_temp.id(9202))),
+    (select count(*) from privado.pendencia_do_classificado where ocorrencia_id in (pg_temp.id(9201), pg_temp.id(9202))),
+    (select count(*) from privado.repeticao_do_caso where caso_id in (pg_temp.id(9201), pg_temp.id(9202))),
+    (select count(*) from privado.copia_do_classificado where origem in (pg_temp.id(9243), pg_temp.id(9244)))) $$;
+create function pg_temp.ficam() returns text language sql volatile as $$
+  select concat_ws(' ',
+    (select count(*) from privado.guarda_do_classificado where alvo = pg_temp.id(9101)),
+    (select count(*) from privado.pendencia_do_classificado where ocorrencia_id = pg_temp.id(9121)),
+    (select count(*) from privado.repeticao_do_caso where ocorrencia_id = pg_temp.id(9121)),
+    (select count(*) from privado.copia_do_classificado where origem = pg_temp.id(9141))) $$;
+set local enable_hashjoin = off;
+set local enable_mergejoin = off;
+set local enable_hashagg = off;
+set local enable_sort = off;
+set local enable_material = off;
+discard plans;
+select is(privado.limpar_guarda_do_classificado(1), 4, 'X10');
+select is(pg_temp.restam(), '1 1 1 1', 'X11');
+select is(pg_temp.ficam(), '1 1 1 1', 'X12');
+select is(privado.limpar_guarda_do_classificado(1), 4, 'X13');
+select is(pg_temp.restam(), '0 0 0 0', 'X14');
+select is(pg_temp.ficam(), '1 1 1 1', 'X15');
+select is(privado.limpar_guarda_do_classificado(1), 0, 'X16');
+select is(pg_temp.ficam(), '1 1 1 1', 'X17');
+reset enable_hashjoin;
+reset enable_mergejoin;
+reset enable_hashagg;
+reset enable_sort;
+reset enable_material;
+discard plans;
 
 -- ── Y. O histórico e o código ────────────────────────────────────────────────
 select pg_temp.agora('2036-07-01 12:00:00');
