@@ -45,6 +45,7 @@ export interface PedidoReivindicado {
   valor_total_centavos: number;
   repasse_centavos: number;
   tentativas_consulta: number;
+  conta_emissora_id?: string | null;
 }
 
 export interface DadosConclusao {
@@ -167,12 +168,26 @@ export interface ResultadoProcessamento {
   pausouEnvios: boolean;
 }
 
+class ErroPersistenciaPausa extends Error {
+  constructor(causa: unknown) {
+    super(causa instanceof Error ? causa.message : "falha_persistir_pausa");
+    this.name = "ErroPersistenciaPausa";
+  }
+}
+
 export async function processarUmPedido(
   pedido: PedidoReivindicado,
   asaas: ClienteAsaas,
   sqlClient: SqlClient,
   contaEmissoraId: string,
 ): Promise<ResultadoProcessamento> {
+  if (pedido.conta_emissora_id && pedido.conta_emissora_id !== contaEmissoraId) {
+    await sqlClient.concluirPedido(pedido.pedido_id, "revisao_manual", {
+      motivo: "emissora_divergente",
+    });
+    return { resultado: "revisao_manual", pausouEnvios: false };
+  }
+
   if (pedido.acao === "consultar") {
     const leitura = await asaas.consultarPorReferencia(pedido.referencia_externa);
     if (leitura.tipo === "ok") {
@@ -274,12 +289,19 @@ export async function processarUmPedido(
   // Condição obrigatória: uma consulta pela referência externa confirma que nada existe antes de liberar.
   const conferencia = await asaas.consultarPorReferencia(pedido.referencia_externa);
   if (conferencia.tipo !== "ok") {
-    await sqlClient.concluirPedido(pedido.pedido_id, "incerto", {
-      http: escrita.http,
-      motivo: "consulta_pos_recusa_falhou",
-      pausarEnvios: isCredencial,
-    });
-    return { resultado: "incerto", pausouEnvios: isCredencial };
+    const credencialNaConsulta = conferencia.tipo === "recusado" && HTTP_CREDENCIAL.has(conferencia.http);
+    const devePausar = isCredencial || credencialNaConsulta;
+    try {
+      await sqlClient.concluirPedido(pedido.pedido_id, "incerto", {
+        http: credencialNaConsulta ? conferencia.http : escrita.http,
+        motivo: "consulta_pos_recusa_falhou",
+        pausarEnvios: devePausar,
+      });
+    } catch (e) {
+      if (devePausar) throw new ErroPersistenciaPausa(e);
+      throw e;
+    }
+    return { resultado: "incerto", pausouEnvios: devePausar };
   }
 
   if (conferencia.valor.length === 0) {
@@ -406,9 +428,10 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     let r: { resultado: ResultadoConclusao; pausouEnvios: boolean };
     try {
       r = await processarUmPedido(pedido, asaas, sqlClient, contaEmissoraId);
-    } catch {
+    } catch (e) {
       errosInternos++;
       processados++;
+      if (e instanceof ErroPersistenciaPausa) break;
       continue;
     }
     resumo[r.resultado]++;

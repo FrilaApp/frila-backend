@@ -260,13 +260,16 @@ begin
 
   -- Resolve par local sem segurar trava durante o GET (reconferido sob travas na volta).
   if v_aviso.recurso_id is not null then
-    select c.id, c.provedor_cobranca_id, c.id::text
+    -- Não seleciona por limit 1 quando houver ambiguidade entre contas emissoras:
+    -- só retorna par se houver exatamente uma cobrança compatível.
+    select case when count(*) = 1 then min(c.id::text)::uuid end,
+           case when count(*) = 1 then min(c.provedor_cobranca_id) end,
+           case when count(*) = 1 then min(c.id::text) end
       into v_cob_id, v_cob_prov_id, v_cob_ref
       from privado.pagamento_cobranca c
      where c.provedor = v_aviso.provedor
        and c.provedor_cobranca_id = v_aviso.recurso_id
-       and c.conta_emissora_id is not null
-     limit 1;
+       and c.conta_emissora_id is not null;
   end if;
 
   if v_cob_id is null and v_aviso.referencia_externa is not null then

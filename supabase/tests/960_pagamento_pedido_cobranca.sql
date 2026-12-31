@@ -4,7 +4,7 @@
 -- varredura periódica (1 agenda por transação) e barreira anti-demo.
 
 begin;
-select plan(50);
+select plan(51);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -512,6 +512,16 @@ select throws_ok(
   '23505',
   'duplicate key value violates unique constraint "pagamento_pedido_cobranca_referencia_externa_key"',
   'unicidade pagamento_pedido_cobranca_referencia_externa_key impede referência externa repetida'
+);
+
+-- Primeira inserção via registrar_pedido_cobranca com carteira diferente da conta_recebedora_id congelada
+select throws_ok(
+  $$ select privado.registrar_pedido_cobranca(
+       pg_temp.chave(44), pg_temp.chave(44)::text, 'cus_1', 'wal_carteira_errada', date '2026-12-25'
+     ) $$,
+  'P0001',
+  null,
+  'primeira inserção com carteira divergente da cobrança é recusada'
 );
 
 select * from finish();

@@ -979,16 +979,18 @@ begin
     v_carteira_esperada := v_c.conta_recebedora_id;
     v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
 
-    v_identidade_ok :=
-      p_referencia_externa = v_ref_esperada
+    v_identidade_ok := (
+      p_referencia_externa is not null
+      and p_referencia_externa = v_ref_esperada
       and p_conta_emissora_id is not null and btrim(p_conta_emissora_id) <> ''
       and p_recurso_id is not null and btrim(p_recurso_id) <> ''
       and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
-      and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id);
+      and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id)
+    ) is true;
 
     if p_valor_centavos is distinct from v_q.valor_total_centavos
        or (v_ped.id is not null and v_ped.carteira_destino_id is distinct from v_c.conta_recebedora_id)
-       or not v_identidade_ok
+       or v_identidade_ok is not true
        or (p_split_carteira_id is distinct from v_carteira_esperada)
        or (p_split_valor_centavos is distinct from v_q.repasse_centavos) then
       v_divergente := true;
