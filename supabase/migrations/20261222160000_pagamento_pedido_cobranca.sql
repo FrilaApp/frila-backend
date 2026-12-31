@@ -243,7 +243,8 @@ end $$;
 --    Para `pendente`, reconferência obrigatória antes de `enviando`: aguardando_pix, contas ativas
 --    e não demo, pagamento ligado e pelo menos 3 min até pix_expira_em. Fora disso, encerra sem POST.
 create or replace function privado.reivindicar_pedidos_cobranca(
-  p_limite integer default 1
+  p_limite integer default 1,
+  p_conta_emissora_id text default null
 )
 returns table (
   pedido_id uuid,
@@ -318,7 +319,7 @@ begin
       from privado.pagamento_pedido_cobranca p
       join privado.pagamento_cobranca c on c.id = p.cobranca_id
       join privado.pagamento_cotacao q on q.id = c.cotacao_id
-     where (p.estado = 'pendente')
+     where (p.estado = 'pendente' and (p.proxima_consulta_em is null or p.proxima_consulta_em <= v_agora))
         or (p.estado = 'incerto' and p.proxima_consulta_em <= v_agora)
      order by p.criado_em, p.id
   loop
@@ -351,6 +352,7 @@ begin
         from privado.pagamento_pedido_cobranca
        where id = v_cand.ped_id
          and estado = 'pendente'
+         and (proxima_consulta_em is null or proxima_consulta_em <= v_agora)
          for update skip locked;
       if not found then continue; end if;
 
@@ -387,6 +389,18 @@ begin
                atualizado_em = v_agora
          where id = v_p.id;
         continue;
+      end if;
+
+      -- D1: se a cobrança ainda estiver sem emissora e o worker trouxe a emissora
+      -- explicitamente vinculada no provisionamento, grava antes de marcar 'enviando'.
+      if v_c.conta_emissora_id is null
+         and p_conta_emissora_id is not null
+         and btrim(p_conta_emissora_id) <> '' then
+        update privado.pagamento_cobranca
+           set conta_emissora_id = btrim(p_conta_emissora_id)
+         where id = v_c.id
+           and conta_emissora_id is null
+        returning * into v_c;
       end if;
 
       update privado.pagamento_pedido_cobranca
@@ -834,14 +848,14 @@ end $$;
 
 revoke all on function
   privado.registrar_pedido_cobranca(uuid, text, text, date),
-  privado.reivindicar_pedidos_cobranca(integer),
+  privado.reivindicar_pedidos_cobranca(integer, text),
   privado.concluir_pedido_cobranca(uuid, text, text, text, text, integer, text, boolean),
   privado.varrer_reservas_pagamento_vencidas()
 from public, anon, authenticated;
 
 grant execute on function
   privado.registrar_pedido_cobranca(uuid, text, text, date),
-  privado.reivindicar_pedidos_cobranca(integer),
+  privado.reivindicar_pedidos_cobranca(integer, text),
   privado.concluir_pedido_cobranca(uuid, text, text, text, text, integer, text, boolean),
   privado.varrer_reservas_pagamento_vencidas()
 to service_role;
