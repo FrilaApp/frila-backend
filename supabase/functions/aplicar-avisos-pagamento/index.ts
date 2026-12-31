@@ -395,18 +395,35 @@ export async function reconciliarUmaCobranca(
   sqlClient: SqlClient,
   contaEmissoraId: string,
 ): Promise<ResultadoProcessamento> {
+  if (cob.conta_emissora_id && cob.conta_emissora_id !== contaEmissoraId) {
+    const resultado = await sqlClient.aplicarConsulta({
+      cobrancaId: cob.cobranca_id,
+      contaEmissoraId: cob.conta_emissora_id,
+      statusProvedor: "CONSULTA_FALHOU",
+      motivo: "emissora_divergente_reconciliacao",
+      etapaEsperada: cob.etapa,
+    });
+    return { resultado, consultouProvedor: false, credencialRecusada: false, falhaProvedor: false };
+  }
+
   const consulta = await consultarNoAsaas(asaas, cob.provedor_cobranca_id, cob.referencia_externa);
   const emissora = cob.conta_emissora_id ?? contaEmissoraId;
 
   if (consulta.tipo === "falhou") {
     // Consulta falha nunca vira pago nem não pago e conta para o disjuntor do provedor.
-    const resultado = await sqlClient.aplicarConsulta({
-      cobrancaId: cob.cobranca_id,
-      contaEmissoraId: emissora,
-      statusProvedor: "CONSULTA_FALHOU",
-      motivo: consulta.motivo,
-      etapaEsperada: cob.etapa,
-    });
+    let resultado: string;
+    try {
+      resultado = await sqlClient.aplicarConsulta({
+        cobrancaId: cob.cobranca_id,
+        contaEmissoraId: emissora,
+        statusProvedor: "CONSULTA_FALHOU",
+        motivo: consulta.motivo,
+        etapaEsperada: cob.etapa,
+      });
+    } catch (e) {
+      if (consulta.credencialRecusada) throw new ErroPersistenciaPausa(e);
+      throw e;
+    }
     return {
       resultado,
       consultouProvedor: true,
