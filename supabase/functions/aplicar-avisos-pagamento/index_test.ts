@@ -844,7 +844,7 @@ Deno.test("item com emissora ausente ou divergente não faz GET nem afeta o disj
       cobranca_id: "00000000-0000-0000-0000-000000000603",
       provedor_cobranca_id: "pay_603",
       referencia_externa: "ref_603",
-      conta_emissora_id: "wal_emissora",
+      conta_emissora_id: EMISSORA,
       consulta_marca: "marca_603",
     },
   ];
