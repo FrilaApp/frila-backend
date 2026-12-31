@@ -173,6 +173,14 @@ export function classificarCobrancaAsaas(c: Cobranca): {
   // manda split vazio quando não há exatamente 1 split ou quando removida; o SQL trata como divergente
   // (revisao_manual) e SEMPRE grava o recebimento se identidade e valor baterem.
   if (c.estado === "RECEIVED") {
+    if (c.billingType !== "PIX") {
+      return {
+        status: "DIVERGENTE",
+        splitCarteiraId: null,
+        splitValorCentavos: null,
+        motivo: "billing_type_divergente",
+      };
+    }
     if (c.removida) {
       return {
         status: "RECEIVED",
@@ -367,6 +375,13 @@ export interface ResultadoProcessamento {
   falhaProvedor: boolean;
 }
 
+class ErroPersistenciaPausa extends Error {
+  constructor(causa: unknown) {
+    super(causa instanceof Error ? causa.message : "falha_persistir_pausa");
+    this.name = "ErroPersistenciaPausa";
+  }
+}
+
 export async function processarUmAviso(
   aviso: AvisoReivindicado,
   asaas: ClienteAsaas,
@@ -390,17 +405,23 @@ export async function processarUmAviso(
   );
 
   if (consulta.tipo === "falhou") {
-    const resultado = await sqlClient.aplicarConsulta({
-      avisoId: aviso.aviso_id,
-      cobrancaId: aviso.cobranca_id,
-      recursoId: aviso.recurso_id,
-      referenciaExterna: aviso.referencia_externa,
-      contaEmissoraId,
-      statusProvedor: "CONSULTA_FALHOU",
-      motivo: consulta.motivo,
-      credencialRecusada: consulta.credencialRecusada,
-      falhaProvedor: consulta.falhaProvedor,
-    });
+    let resultado: string;
+    try {
+      resultado = await sqlClient.aplicarConsulta({
+        avisoId: aviso.aviso_id,
+        cobrancaId: aviso.cobranca_id,
+        recursoId: aviso.recurso_id,
+        referenciaExterna: aviso.referencia_externa,
+        contaEmissoraId,
+        statusProvedor: "CONSULTA_FALHOU",
+        motivo: consulta.motivo,
+        credencialRecusada: consulta.credencialRecusada,
+        falhaProvedor: consulta.falhaProvedor,
+      });
+    } catch (e) {
+      if (consulta.credencialRecusada) throw new ErroPersistenciaPausa(e);
+      throw e;
+    }
     return {
       resultado,
       consultouProvedor: true,
@@ -621,9 +642,13 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
     let r: ResultadoProcessamento;
     try {
       r = await processarUmAviso(aviso, asaas, sqlClient, contaEmissoraId);
-    } catch {
+    } catch (e) {
       resultadosAvisos["erro_interno"] = (resultadosAvisos["erro_interno"] ?? 0) + 1;
       avisosProcessados++;
+      if (e instanceof ErroPersistenciaPausa) {
+        pararRodada = true;
+        break;
+      }
       continue;
     }
     resultadosAvisos[r.resultado] = (resultadosAvisos[r.resultado] ?? 0) + 1;
@@ -653,9 +678,13 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
       let r: ResultadoProcessamento;
       try {
         r = await reconciliarUmaCobranca(cob, asaas, sqlClient, contaEmissoraId);
-      } catch {
+      } catch (e) {
         resultadosReconciliacao["erro_interno"] = (resultadosReconciliacao["erro_interno"] ?? 0) + 1;
         reconciliadas++;
+        if (e instanceof ErroPersistenciaPausa) {
+          pararRodada = true;
+          break;
+        }
         continue;
       }
       resultadosReconciliacao[r.resultado] = (resultadosReconciliacao[r.resultado] ?? 0) + 1;

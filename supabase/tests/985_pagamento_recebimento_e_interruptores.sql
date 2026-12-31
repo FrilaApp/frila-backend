@@ -7,7 +7,7 @@
 -- validação de parâmetros, privilégios e cobertura de mutação das constraints novas.
 
 begin;
-select plan(80);
+select plan(83);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -918,6 +918,34 @@ select ok(
        and detalhes->>'cobranca_id' = pg_temp.chave(54)::text
   ),
   'valor menor que a cotação não cria intenção automática de estorno e emite alerta'
+);
+
+-- Tentativa explícita de criar intenção de estorno para valores divergentes (maior e menor) é rejeitada (guard #749)
+select throws_ok(
+  $$insert into privado.pagamento_intencao_estorno (cobranca_id, valor_centavos)
+    values (pg_temp.chave(53), 13488)$$,
+  '23514',
+  null,
+  'intenção de estorno para valor divergente maior que a cotação é rejeitada'
+);
+
+select throws_ok(
+  $$insert into privado.pagamento_intencao_estorno (cobranca_id, valor_centavos)
+    values (pg_temp.chave(54), 13400)$$,
+  '23514',
+  null,
+  'intenção de estorno para valor divergente menor que a cotação é rejeitada'
+);
+
+-- Referência externa NULL falha fechado como divergente (nunca promove recebimento via SQL 3VL)
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(53), 'pay_985_13', null, 'wal_emissora', 'fat_13',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', null,
+    'instante', timestamptz '2026-12-22 10:05:00+00', null, false, false
+  ),
+  'revisao_manual_divergente',
+  'referência externa NULL falha fechado como divergente (is true)'
 );
 
 -- ── 18. Contagem exata de asserts (ajuste se adicionar novos) ─────────────────

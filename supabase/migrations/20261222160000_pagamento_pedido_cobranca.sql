@@ -255,7 +255,8 @@ returns table (
   vencimento text,
   valor_total_centavos bigint,
   repasse_centavos bigint,
-  tentativas_consulta integer
+  tentativas_consulta integer,
+  conta_emissora_id text
 )
 language plpgsql
 security definer
@@ -404,6 +405,7 @@ begin
       valor_total_centavos := v_p.valor_total_centavos;
       repasse_centavos := v_p.repasse_centavos;
       tentativas_consulta := v_p.tentativas_consulta;
+      conta_emissora_id := v_c.conta_emissora_id;
       v_retornados := v_retornados + 1;
       return next;
     else
@@ -437,6 +439,7 @@ begin
       valor_total_centavos := v_p.valor_total_centavos;
       repasse_centavos := v_p.repasse_centavos;
       tentativas_consulta := v_p.tentativas_consulta;
+      conta_emissora_id := v_c.conta_emissora_id;
       v_retornados := v_retornados + 1;
       return next;
     end if;
@@ -479,8 +482,21 @@ begin
   end if;
 
   if p_motivo is not null then
-    v_motivo := left(regexp_replace(lower(btrim(p_motivo)), '[^a-z0-9_.:-]', '_', 'g'), 120);
-    if v_motivo = '' then v_motivo := null; end if;
+    v_motivo := case
+      when lower(btrim(p_motivo)) in (
+        'criada', 'confirmada_por_consulta', 'confirmado_por_recebimento',
+        'divergente', 'divergente_consulta', 'duplicada', 'duplicada_consulta',
+        'duplicada_pos_recusa', 'nao_encontrada_consulta', 'consulta_falhou',
+        'consulta_pos_recusa_falhou', 'consulta_tempo', 'consulta_rede',
+        'consulta_resposta', 'consulta_indisponivel', 'emissora_divergente',
+        'mudanca_durante_envio', 'sem_permissao', 'erro_provedor',
+        'recusa_provedor', 'credencial_recusada', 'limite_consultas',
+        'cobranca_vencida_antes_envio', 'prazo_insuficiente_antes_envio',
+        'cobranca_nao_disponivel_antes_envio', 'conta_inelegivel_antes_envio',
+        'nao_encontrada_consulta_final', 'codigo_provedor_desconhecido'
+      ) then lower(btrim(p_motivo))
+      else 'codigo_provedor_desconhecido'
+    end;
   end if;
 
   -- Lê o cobranca_id sem trava (imutável).
