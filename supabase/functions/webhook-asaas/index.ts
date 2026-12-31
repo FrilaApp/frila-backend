@@ -225,12 +225,12 @@ export function extrairAvisoAsaas(
     ? (raiz.payment as Record<string, unknown>)
     : null;
   const recursoId = payment ? textoNaoVazio(payment.id, 128) : null;
-  const temRefExterna = payment !== null &&
+  const temPropRefExterna = payment !== null &&
+    Object.hasOwn(payment, "externalReference") &&
     payment.externalReference !== undefined &&
-    payment.externalReference !== null &&
-    !(typeof payment.externalReference === "string" && payment.externalReference.trim() === "");
+    payment.externalReference !== null;
   const referenciaExterna = payment ? referenciaOpaca(payment.externalReference) : null;
-  const refExternaInvalida = temRefExterna && referenciaExterna === null;
+  const refExternaInvalida = temPropRefExterna && referenciaExterna === null;
   const statusRecurso = payment ? textoNaoVazio(payment.status, 64) : null;
 
   const temValor = payment !== null && payment.value !== undefined && payment.value !== null;

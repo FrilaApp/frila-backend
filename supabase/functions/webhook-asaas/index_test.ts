@@ -399,6 +399,8 @@ Deno.test("externalReference com e-mail ou texto livre é descartado (null) e ma
     ["email", "evt_ref_email", "maria.silva@exemplo.com"],
     ["texto_livre", "evt_ref_texto", "Diária de Maria Silva"],
     ["longo", "evt_ref_longo", "a".repeat(65)],
+    ["vazio", "evt_ref_vazio", ""],
+    ["espacos", "evt_ref_espacos", "   "],
   ];
   for (const [nome, id, ref] of casos) {
     const resp = await handler(
