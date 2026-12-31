@@ -4,7 +4,7 @@
 -- varredura periódica (1 agenda por transação) e barreira anti-demo.
 
 begin;
-select plan(61);
+select plan(65);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -623,6 +623,56 @@ select ok(
        and detalhes->>'cobranca_id' = pg_temp.chave(74)::text
   ),
   '3º nao_enviado emite alerta operacional nao_enviado_limite_tentativas'
+);
+
+-- D1 estrito: enviando antigo e incerto com conta_emissora_id NULL não sofrem recuperação, lease ou mudança de prazo
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+values (
+  pg_temp.chave(75), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + interval '35 days', now() + interval '35 days 8 hours', 'Teste', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(75), pg_temp.chave(1)
+);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(76), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(75);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(77), pg_temp.chave(76), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(78), pg_temp.chave(77), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
+select privado.registrar_pedido_cobranca(pg_temp.chave(78), 'cus_1', 'wal_prof_a', date '2026-12-25');
+update privado.pagamento_pedido_cobranca
+   set estado = 'enviando',
+       envio_iniciado_em = privado.agora() - interval '120 seconds'
+ where cobranca_id = pg_temp.chave(78);
+
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
+    where cobranca_id = pg_temp.chave(78)),
+  0,
+  'enviando antigo com conta_emissora_id NULL não é reivindicado nem recuperado'
+);
+select is(
+  (select estado from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(78)),
+  'enviando',
+  'enviando antigo com conta_emissora_id NULL permanece inalterado'
+);
+
+update privado.pagamento_pedido_cobranca
+   set estado = 'incerto',
+       proxima_consulta_em = privado.agora() - interval '5 seconds'
+ where cobranca_id = pg_temp.chave(78);
+
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
+    where cobranca_id = pg_temp.chave(78)),
+  0,
+  'pedido incerto com conta_emissora_id NULL não é reivindicado'
+);
+select is(
+  (select proxima_consulta_em from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(78)),
+  privado.agora() - interval '5 seconds',
+  'pedido incerto com conta_emissora_id NULL não altera proxima_consulta_em'
 );
 
 select * from finish();
