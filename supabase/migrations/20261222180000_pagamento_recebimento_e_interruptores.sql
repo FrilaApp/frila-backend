@@ -503,8 +503,22 @@ begin
   end if;
 
   if p_motivo is not null then
-    v_motivo := left(regexp_replace(lower(btrim(p_motivo)), '[^a-z0-9_.:-]', '_', 'g'), 120);
-    if v_motivo = '' then v_motivo := null; end if;
+    v_motivo := case
+      when lower(btrim(p_motivo)) in (
+        'received', 'recebida_removida', 'removida', 'pending', 'overdue',
+        'confirmed', 'desconhecido', 'splits_divergentes', 'billing_type_divergente',
+        'credencial_recusada', 'id_invalido', 'referencia_invalida',
+        'aviso_sem_identificador', 'nao_encontrada_no_provedor',
+        'nao_encontrada_reconciliacao', 'duplicada_reconciliacao',
+        'emissora_divergente_reconciliacao', 'pago_apos_expirada',
+        'pago_apos_prazo', 'consulta_falhou', 'tempo', 'rede', 'resposta',
+        'indisponivel', 'refunded', 'refund_requested', 'refund_in_progress',
+        'chargeback_requested', 'chargeback_dispute',
+        'awaiting_chargeback_reversal', 'dunning_requested', 'dunning_received',
+        'codigo_provedor_desconhecido'
+      ) then lower(btrim(p_motivo))
+      else 'codigo_provedor_desconhecido'
+    end;
   end if;
 
   -- Resolução sem trava da cobrança local: primeiro (provedor_cobranca_id + emissora),
@@ -573,26 +587,28 @@ begin
              atualizado_em = v_agora
        where aviso_id = p_aviso_id;
 
-      select * into v_rec_estado
-        from privado.pagamento_reconciliacao_estado
-       where id
-         for update;
+      if v_eh_falha_provedor then
+        select * into v_rec_estado
+          from privado.pagamento_reconciliacao_estado
+         where id
+           for update;
 
-      update privado.pagamento_reconciliacao_estado
-         set falhas_provedor = falhas_provedor + 1,
-             alerta_episodio_emitido = case
-               when falhas_provedor + 1 >= 3 then true
-               else alerta_episodio_emitido
-             end,
-             atualizado_em = v_agora
-       where id;
+        update privado.pagamento_reconciliacao_estado
+           set falhas_provedor = falhas_provedor + 1,
+               alerta_episodio_emitido = case
+                 when falhas_provedor + 1 >= 3 then true
+                 else alerta_episodio_emitido
+               end,
+               atualizado_em = v_agora
+         where id;
 
-      if v_rec_estado.falhas_provedor + 1 >= 3 and not v_rec_estado.alerta_episodio_emitido then
-        perform privado.registrar_falha_execucao(
-          'aplicar_avisos',
-          'provedor_reconciliacao_indisponivel',
-          jsonb_build_object('falhas_seguidas', v_rec_estado.falhas_provedor + 1)
-        );
+        if v_rec_estado.falhas_provedor + 1 >= 3 and not v_rec_estado.alerta_episodio_emitido then
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'provedor_reconciliacao_indisponivel',
+            jsonb_build_object('falhas_seguidas', v_rec_estado.falhas_provedor + 1)
+          );
+        end if;
       end if;
 
       return 'reagendado_falha_provedor';
@@ -706,26 +722,28 @@ begin
              atualizado_em = v_agora
        where cobranca_id = v_cob_id;
 
-      select * into v_rec_estado
-        from privado.pagamento_reconciliacao_estado
-       where id
-         for update;
+      if v_eh_falha_provedor then
+        select * into v_rec_estado
+          from privado.pagamento_reconciliacao_estado
+         where id
+           for update;
 
-      update privado.pagamento_reconciliacao_estado
-         set falhas_provedor = falhas_provedor + 1,
-             alerta_episodio_emitido = case
-               when falhas_provedor + 1 >= 3 then true
-               else alerta_episodio_emitido
-             end,
-             atualizado_em = v_agora
-       where id;
+        update privado.pagamento_reconciliacao_estado
+           set falhas_provedor = falhas_provedor + 1,
+               alerta_episodio_emitido = case
+                 when falhas_provedor + 1 >= 3 then true
+                 else alerta_episodio_emitido
+               end,
+               atualizado_em = v_agora
+         where id;
 
-      if v_rec_estado.falhas_provedor + 1 >= 3 and not v_rec_estado.alerta_episodio_emitido then
-        perform privado.registrar_falha_execucao(
-          'aplicar_avisos',
-          'provedor_reconciliacao_indisponivel',
-          jsonb_build_object('falhas_seguidas', v_rec_estado.falhas_provedor + 1)
-        );
+        if v_rec_estado.falhas_provedor + 1 >= 3 and not v_rec_estado.alerta_episodio_emitido then
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'provedor_reconciliacao_indisponivel',
+            jsonb_build_object('falhas_seguidas', v_rec_estado.falhas_provedor + 1)
+          );
+        end if;
       end if;
     end if;
     return 'consulta_falhou';
