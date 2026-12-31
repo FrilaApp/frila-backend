@@ -638,7 +638,8 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   }
 
   const contaEmissoraId = (deps.contaEmissoraId ?? ler("ASAAS_CONTA_EMISSORA_ID"))?.trim();
-  if (!contaEmissoraId) {
+  const vinculoEmissora = ler("ASAAS_CHAVE_EMISSORA_VINCULO")?.trim();
+  if (!contaEmissoraId || !vinculoEmissora || vinculoEmissora !== contaEmissoraId) {
     return json(200, { ok: true, desligado: true, avisos_processados: 0, reconciliadas: 0 });
   }
 

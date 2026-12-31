@@ -60,7 +60,7 @@ export interface DadosConclusao {
 
 export interface SqlClient {
   /** Reivindica NO MÁXIMO UM pedido por chamada, imediatamente antes de cada HTTP. */
-  reivindicarProximoPedido: () => Promise<PedidoReivindicado | null>;
+  reivindicarProximoPedido: (contaEmissoraId?: string) => Promise<PedidoReivindicado | null>;
   concluirPedido: (
     pedidoId: string,
     resultado: ResultadoConclusao,
@@ -117,13 +117,13 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
   };
 
   return {
-    async reivindicarProximoPedido(): Promise<PedidoReivindicado | null> {
+    async reivindicarProximoPedido(contaEmissoraId?: string): Promise<PedidoReivindicado | null> {
       return await com(async (sql) => {
         const rows = await sql`
           select pedido_id, cobranca_id, acao, referencia_externa, cliente_externo_id,
                  carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos,
                  tentativas_consulta, conta_emissora_id
-            from privado.reivindicar_pedidos_cobranca(1)
+            from privado.reivindicar_pedidos_cobranca(1, ${contaEmissoraId ?? null})
         `;
         const r = rows[0];
         if (!r) return null;
@@ -448,7 +448,7 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   let processados = 0;
   let errosInternos = 0;
   for (let i = 0; i < limite; i++) {
-    const pedido = await sqlClient.reivindicarProximoPedido();
+    const pedido = await sqlClient.reivindicarProximoPedido(contaEmissoraId);
     if (!pedido) break;
     let r: { resultado: ResultadoConclusao; pausouEnvios: boolean };
     try {

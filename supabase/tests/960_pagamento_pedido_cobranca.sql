@@ -4,7 +4,7 @@
 -- varredura periódica (1 agenda por transação) e barreira anti-demo.
 
 begin;
-select plan(51);
+select plan(54);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -522,6 +522,36 @@ select throws_ok(
   'PGRST',
   null,
   'primeira inserção com carteira divergente da cobrança é recusada'
+);
+
+-- D1: reivindicar_pedidos_cobranca com p_conta_emissora_id persiste emissora antes do primeiro envio
+select privado.registrar_pedido_cobranca(pg_temp.chave(44), 'cus_1', 'wal_prof_a', date '2026-12-25');
+select is(
+  (select conta_emissora_id from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
+    where cobranca_id = pg_temp.chave(44)),
+  'wal_emissora_prov',
+  'reivindicação com p_conta_emissora_id grava e devolve emissora verificada'
+);
+
+-- D2: nao_enviado (zero POST) volta para pendente com proxima_consulta_em = +15s e não é reivindicado antes do prazo
+select privado.concluir_pedido_cobranca(
+  (select id from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(44)),
+  'nao_enviado', null, null, null, null, 'consulta_falhou', false
+);
+
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
+    where cobranca_id = pg_temp.chave(44)),
+  0,
+  'pedido nao_enviado com proxima_consulta_em futura não é reivindicado antes do prazo'
+);
+
+select set_config('frila.agora', '2026-12-22 10:00:20+00', true);
+select is(
+  (select acao from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
+    where cobranca_id = pg_temp.chave(44)),
+  'criar',
+  'pedido nao_enviado volta a ser reivindicável após proxima_consulta_em vencer'
 );
 
 select * from finish();

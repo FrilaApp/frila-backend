@@ -20,6 +20,7 @@ function envLigado(extra: Record<string, string> = {}): (nome: string) => string
     ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
     ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
     ASAAS_CONTA_EMISSORA_ID: EMISSORA,
+    ASAAS_CHAVE_EMISSORA_VINCULO: EMISSORA,
     ...extra,
   };
   return (nome) => mapa[nome];
@@ -779,5 +780,25 @@ Deno.test("aviso com emissora divergente, NULL ou par ambíguo sem referência f
   for (const a of mock.aplicacoes) {
     assertEquals(a.statusProvedor, "CONSULTA_FALHOU");
     assertEquals(a.motivo, "emissora_divergente_reconciliacao");
+  }
+});
+
+Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga handler com 0 GET/reivindicação (#754)", async () => {
+  for (const extra of [{ ASAAS_CHAVE_EMISSORA_VINCULO: "" }, { ASAAS_CHAVE_EMISSORA_VINCULO: "wal_outra" }]) {
+    const mock = mockSql([avisoBase()]);
+    let chamadasFetch = 0;
+    const res = await handler(reqPost({ reconciliar: true }), {
+      lerEnv: envLigado(extra),
+      sqlClient: mock.client,
+      fetch: () => {
+        chamadasFetch++;
+        return Promise.resolve(respostaJson(200, cobrancaAsaasJson()));
+      },
+    });
+    assertEquals(res.status, 200);
+    assertEquals(await res.json(), { ok: true, desligado: true, avisos_processados: 0, reconciliadas: 0 });
+    assertEquals(chamadasFetch, 0);
+    assertEquals(mock.getReivindicacoes(), 0);
+    assertEquals(mock.getListagens(), 0);
   }
 });
