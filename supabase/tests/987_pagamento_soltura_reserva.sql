@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(81);
+select plan(84);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -946,26 +946,53 @@ select is(
   'revisao_manual com nao_enviado_limite_tentativas fica fora mesmo com provedor_cobranca_id preenchido'
 );
 
--- Encerramento por cancelamento/remoção confirmada (REMOVIDA) na carteira verificada com marca real
+-- Seed de 694, 695 e 696 ANTES do vencimento (10:00 < 10:10)
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
-values (
-  pg_temp.chave(194), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-  now() + interval '204 days', now() + interval '204 days 8 hours',
-  'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(194), pg_temp.chave(1)
-);
+values
+  (pg_temp.chave(194), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+   now() + interval '204 days', now() + interval '204 days 8 hours',
+   'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(194), pg_temp.chave(1)),
+  (pg_temp.chave(195), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+   now() + interval '205 days', now() + interval '205 days 8 hours',
+   'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(195), pg_temp.chave(1)),
+  (pg_temp.chave(196), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+   now() + interval '206 days', now() + interval '206 days 8 hours',
+   'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(196), pg_temp.chave(1));
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
-select pg_temp.chave(394), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(194);
+select pg_temp.chave(394), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(194)
+union all
+select pg_temp.chave(395), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(195)
+union all
+select pg_temp.chave(396), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(196);
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
-values (pg_temp.chave(594), pg_temp.chave(394), pg_temp.chave(1), pg_temp.chave(3));
+values
+  (pg_temp.chave(594), pg_temp.chave(394), pg_temp.chave(1), pg_temp.chave(3)),
+  (pg_temp.chave(595), pg_temp.chave(395), pg_temp.chave(1), pg_temp.chave(3)),
+  (pg_temp.chave(596), pg_temp.chave(396), pg_temp.chave(1), pg_temp.chave(3));
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
-values (pg_temp.chave(694), pg_temp.chave(594), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_694', timestamptz '2026-12-22 10:10:00+00');
-update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(694);
+values
+  (pg_temp.chave(694), pg_temp.chave(594), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_694', timestamptz '2026-12-22 10:10:00+00'),
+  (pg_temp.chave(695), pg_temp.chave(595), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_695', timestamptz '2026-12-22 10:10:00+00'),
+  (pg_temp.chave(696), pg_temp.chave(596), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_696', timestamptz '2026-12-22 10:10:00+00');
+update privado.pagamento_cobranca
+   set cobranca_estado = 'revisao_manual'
+ where id in (pg_temp.chave(694), pg_temp.chave(695), pg_temp.chave(696));
+
+-- Avança relógio para depois do vencimento (10:15 > 10:10)
+select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
+
+-- Encerramento por cancelamento/remoção confirmada (REMOVIDA) na carteira verificada com marca real
 insert into pg_temp.marcas (k, m)
 select 'm694_rem', consulta_marca
   from privado.listar_cobrancas_para_reconciliacao(50)
  where cobranca_id = pg_temp.chave(694);
+select ok(
+  (select m is not null from pg_temp.marcas where k = 'm694_rem'),
+  '694 recebe marca real vigente de listar_cobrancas_para_reconciliacao'
+);
 select privado.aplicar_consulta_cobranca_pagamento(
   null, pg_temp.chave(694), 'pay_694', pg_temp.chave(694)::text, 'wal_emissora', 'fat_694',
   'REMOVIDA', null, null, null, 'removida', null, null, null, null, false, false,
@@ -984,25 +1011,14 @@ select is(
 );
 
 -- RECEIVED divergente sem identidade válida preserva acompanhamento (não encerra reconciliação)
-insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
-  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
-  responsavel_local, modo, chave_cliente, publicado_por)
-values (
-  pg_temp.chave(195), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
-  now() + interval '205 days', now() + interval '205 days 8 hours',
-  'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(195), pg_temp.chave(1)
-);
-insert into public.posicao (id, vaga_id, inicio_em, fim_em)
-select pg_temp.chave(395), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(195);
-insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
-values (pg_temp.chave(595), pg_temp.chave(395), pg_temp.chave(1), pg_temp.chave(3));
-insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
-values (pg_temp.chave(695), pg_temp.chave(595), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_695', timestamptz '2026-12-22 10:10:00+00');
-update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(695);
 insert into pg_temp.marcas (k, m)
 select 'm695_div', consulta_marca
   from privado.listar_cobrancas_para_reconciliacao(50)
  where cobranca_id = pg_temp.chave(695);
+select ok(
+  (select m is not null from pg_temp.marcas where k = 'm695_div'),
+  '695 recebe marca real vigente de listar_cobrancas_para_reconciliacao'
+);
 select privado.aplicar_consulta_cobranca_pagamento(
   null, pg_temp.chave(695), 'pay_695', 'ref_errada_outra_cobranca', 'wal_emissora', 'fat_695',
   'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', null,
@@ -1031,32 +1047,41 @@ select is(
   'erro local emissora_divergente_reconciliacao não incrementa falhas_provedor global'
 );
 
--- Teto de 72h após reserva_ate encerra revisao_manual com falha persistente sem alterar cobranca_estado
-set local frila.agora = '2026-12-25 10:15:00+00';
+-- Teto de 72h após reserva_ate encerra fixture inédita 696 (sem recebimento) com marca real vigente
+select set_config('frila.agora', '2026-12-25 10:15:00+00', true);
+insert into pg_temp.marcas (k, m)
+select 'm696_teto', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(696);
+select ok(
+  (select m is not null from pg_temp.marcas where k = 'm696_teto'),
+  '696 (sem recebimento) recebe marca real vigente no teto de 72h'
+);
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
-    null, pg_temp.chave(691), 'pay_691', pg_temp.chave(691)::text, 'wal_emissora', 'fat_691',
-    'CONSULTA_FALHOU', null, null, null, 'consulta_falhou', null, null, null, null, false, true
+    null, pg_temp.chave(696), 'pay_696', pg_temp.chave(696)::text, 'wal_emissora', 'fat_696',
+    'CONSULTA_FALHOU', null, null, null, 'consulta_falhou', null, null, null, null, false, true,
+    (select m from pg_temp.marcas where k = 'm696_teto')
   ),
   'reconciliacao_encerrada_teto',
   'falha persistente em revisao_manual após reserva_ate + 72h encerra reconciliação'
 );
 select ok(
-  (select encerrada_em is not null and proxima_consulta_em is null
-     from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(691))
-  and (select cobranca_estado = 'revisao_manual'
-         from privado.pagamento_cobranca where id = pg_temp.chave(691))
+  (select encerrada_em is not null and proxima_consulta_em is null and consulta_marca is null
+     from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(696))
+  and (select cobranca_estado = 'revisao_manual' and not recebimento_gravado
+         from privado.pagamento_cobranca where id = pg_temp.chave(696))
   and exists (
     select 1 from privado.falha_execucao
      where origem = 'aplicar_avisos'
        and codigo = 'reconciliacao_revisao_manual_teto_72h'
-       and detalhes->>'cobranca_id' = pg_temp.chave(691)::text
+       and detalhes->>'cobranca_id' = pg_temp.chave(696)::text
   )
   and not exists (
     select 1 from privado.listar_cobrancas_para_reconciliacao(50)
-     where cobranca_id = pg_temp.chave(691)
+     where cobranca_id = pg_temp.chave(696)
   ),
-  'revisao_manual encerrada no teto de 72h não repete chamada, preserva estado e emite alerta'
+  'revisao_manual 696 encerrada no teto de 72h limpa marca, preserva estado sem recebimento e emite alerta'
 );
 
 select * from finish();

@@ -658,7 +658,8 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
       ? "vinculo_ausente"
       : "vinculo_divergente";
     try {
-      const alertaClient = deps.sqlClient ?? (deps.dbUrl || ler("SUPABASE_DB_URL") ? criarSqlClient(deps) : null);
+      const alertaClient = deps.sqlClient ??
+        (deps.dbUrl || ler("SUPABASE_DB_URL") || ler("DATABASE_URL") ? criarSqlClient(deps) : null);
       await alertaClient?.registrarAlertaOperacional?.("vinculo_emissora_ausente_ou_divergente", {
         motivo: motivoVinculo,
       });

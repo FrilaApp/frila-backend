@@ -1593,6 +1593,71 @@ begin
     end if;
 
   elsif p_status_provedor in ('ESTORNO_OU_DISPUTA', 'REMOVIDA', 'DIVERGENTE', 'DUPLICADA') then
+    if p_status_provedor = 'REMOVIDA' then
+      v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
+      v_identidade_ok :=
+        nullif(btrim(p_conta_emissora_id), '') is not null
+        and nullif(btrim(p_recurso_id), '') is not null
+        and p_referencia_externa = v_ref_esperada
+        and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
+        and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id);
+
+      -- Sem identidade válida (carteira/recurso/referência), não executa UPDATE algum na cobrança nem encerra acompanhamento.
+      if not coalesce(v_identidade_ok, false) then
+        select * into v_rec
+          from privado.pagamento_reconciliacao
+         where cobranca_id = v_c.id
+           for update;
+        if found and privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+          if v_agora >= v_c.reserva_ate + interval '72 hours' then
+            update privado.pagamento_reconciliacao
+               set ultima_consulta_em = v_agora,
+                   proxima_consulta_em = null,
+                   reservada_ate = null,
+                   consulta_iniciada_em = null,
+                   consulta_marca = null,
+                   encerrada_em = v_agora,
+                   atualizado_em = v_agora
+             where cobranca_id = v_c.id;
+            perform privado.registrar_falha_execucao(
+              'aplicar_avisos',
+              'reconciliacao_revisao_manual_teto_72h',
+              jsonb_build_object('cobranca_id', v_c.id, 'motivo', 'removida_sem_identidade_teto')
+            );
+            return 'reconciliacao_encerrada_teto';
+          else
+            v_proxima_rec := case
+              when v_rec.etapa < 5 then
+                least(
+                  v_c.reserva_ate + interval '72 hours',
+                  greatest(
+                    v_agora + interval '1 minute',
+                    privado.proxima_etapa_reconciliacao(v_c.reserva_ate, v_rec.etapa)
+                  )
+                )
+              else
+                least(v_agora + interval '1 hour', v_c.reserva_ate + interval '72 hours')
+            end;
+            update privado.pagamento_reconciliacao
+               set etapa = least(v_rec.etapa + 1, 5),
+                   ultima_consulta_em = v_agora,
+                   proxima_consulta_em = v_proxima_rec,
+                   reservada_ate = null,
+                   consulta_iniciada_em = null,
+                   consulta_marca = null,
+                   atualizado_em = v_agora
+             where cobranca_id = v_c.id;
+          end if;
+        end if;
+        perform privado.registrar_falha_execucao(
+          'aplicar_avisos',
+          'cobranca_revisao_manual',
+          jsonb_build_object('cobranca_id', v_c.id, 'motivo', 'removida_sem_identidade')
+        );
+        return 'identidade_divergente';
+      end if;
+    end if;
+
     if v_c.cobranca_estado in ('aguardando_pix', 'expirada', 'falha_fechada_conciliacao') then
       update privado.pagamento_cobranca
          set cobranca_estado = 'revisao_manual',
@@ -1603,35 +1668,25 @@ begin
     end if;
 
     if p_status_provedor = 'REMOVIDA' then
-      v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
-      v_identidade_ok :=
-        nullif(btrim(p_conta_emissora_id), '') is not null
-        and nullif(btrim(p_recurso_id), '') is not null
-        and p_referencia_externa = v_ref_esperada
-        and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
-        and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id);
-
-      if v_identidade_ok then
-        select * into v_rec
-          from privado.pagamento_reconciliacao
-         where cobranca_id = v_c.id
-           for update;
-        if not found then
-          if p_aviso_id is null and p_consulta_marca is null then
-            insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
-            values (v_c.id, 5, v_agora, null, v_agora, v_agora);
-          end if;
-        elsif privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
-          update privado.pagamento_reconciliacao
-             set ultima_consulta_em = v_agora,
-                 proxima_consulta_em = null,
-                 reservada_ate = null,
-                 consulta_iniciada_em = null,
-                 consulta_marca = null,
-                 encerrada_em = v_agora,
-                 atualizado_em = v_agora
-           where cobranca_id = v_c.id;
+      select * into v_rec
+        from privado.pagamento_reconciliacao
+       where cobranca_id = v_c.id
+         for update;
+      if not found then
+        if p_aviso_id is null and p_consulta_marca is null then
+          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+          values (v_c.id, 5, v_agora, null, v_agora, v_agora);
         end if;
+      elsif privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        update privado.pagamento_reconciliacao
+           set ultima_consulta_em = v_agora,
+               proxima_consulta_em = null,
+               reservada_ate = null,
+               consulta_iniciada_em = null,
+               consulta_marca = null,
+               encerrada_em = v_agora,
+               atualizado_em = v_agora
+         where cobranca_id = v_c.id;
       end if;
     end if;
 
@@ -1783,9 +1838,12 @@ begin
         else
           v_proxima_rec := case
             when v_rec.etapa < 5 then
-              greatest(
-                v_agora + interval '1 minute',
-                privado.proxima_etapa_reconciliacao(v_c.reserva_ate, v_rec.etapa)
+              least(
+                v_c.reserva_ate + interval '72 hours',
+                greatest(
+                  v_agora + interval '1 minute',
+                  privado.proxima_etapa_reconciliacao(v_c.reserva_ate, v_rec.etapa)
+                )
               )
             else
               least(v_agora + interval '1 hour', v_c.reserva_ate + interval '72 hours')

@@ -812,3 +812,54 @@ Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga h
     assertEquals(alertas[0].codigo, "vinculo_emissora_ausente_ou_divergente");
   }
 });
+
+Deno.test("item com emissora ausente ou divergente não faz GET nem afeta o disjuntor do provedor (#756)", async () => {
+  const cobrancas = [
+    {
+      cobranca_id: "00000000-0000-0000-0000-000000000601",
+      cobranca_estado: "revisao_manual",
+      provedor_cobranca_id: "pay_601",
+      referencia_externa: "ref_601",
+      conta_emissora_id: null,
+      etapa: 1,
+      consulta_marca: "marca_601",
+    },
+    {
+      cobranca_id: "00000000-0000-0000-0000-000000000602",
+      cobranca_estado: "revisao_manual",
+      provedor_cobranca_id: "pay_602",
+      referencia_externa: "ref_602",
+      conta_emissora_id: "wal_outra",
+      etapa: 1,
+      consulta_marca: "marca_602",
+    },
+    {
+      cobranca_id: "00000000-0000-0000-0000-000000000603",
+      cobranca_estado: "revisao_manual",
+      provedor_cobranca_id: "pay_603",
+      referencia_externa: "ref_603",
+      conta_emissora_id: "wal_emissora",
+      etapa: 1,
+      consulta_marca: "marca_603",
+    },
+  ];
+  const mock = mockSql([], cobrancas);
+  let chamadasFetch = 0;
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(200, cobrancaAsaasJson({ id: "pay_603", externalReference: "ref_603" })));
+    },
+  });
+  assertEquals(res.status, 200);
+  // Só o 3º item (emissora válida) consulta o Asaas; os 2 primeiros não acionam disjuntor nem param o lote.
+  assertEquals(chamadasFetch, 1);
+  assertEquals(mock.aplicadas.length, 3);
+  assertEquals(mock.aplicadas[0].falhaProvedor, false);
+  assertEquals(mock.aplicadas[0].motivo, "emissora_divergente_reconciliacao");
+  assertEquals(mock.aplicadas[1].falhaProvedor, false);
+  assertEquals(mock.aplicadas[1].motivo, "emissora_divergente_reconciliacao");
+  assertEquals(mock.aplicadas[2].statusProvedor, "RECEIVED");
+});
