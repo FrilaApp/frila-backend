@@ -517,7 +517,7 @@ select throws_ok(
 -- Primeira inserção via registrar_pedido_cobranca com carteira diferente da conta_recebedora_id congelada
 select throws_ok(
   $$ select privado.registrar_pedido_cobranca(
-       pg_temp.chave(44), pg_temp.chave(44)::text, 'cus_1', 'wal_carteira_errada', date '2026-12-25'
+       pg_temp.chave(44), 'cus_1', 'wal_carteira_errada', date '2026-12-25'
      ) $$,
   'PGRST',
   null,
