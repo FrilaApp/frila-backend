@@ -625,6 +625,8 @@ declare
   v_cob_estado_atual text;
   v_cob_prov_atual text;
   v_cob_emissora_atual text;
+  v_cob_rec_gravado boolean;
+  v_cob_possivel_post boolean;
   v_marca uuid;
 begin
   perform 1 from privado.pagamento_configuracao where id and processamento_ativo for share;
@@ -662,11 +664,12 @@ begin
       left join privado.pagamento_reconciliacao r on r.cobranca_id = c.id
      where (r.encerrada_em is null)
        and (r.reservada_ate is null or r.reservada_ate <= v_agora)
-       and c.cobranca_estado in ('aguardando_pix', 'expirada')
-       -- Apenas cobranças que chegaram a ser enviadas (ou podem ter sido).
+       and c.cobranca_estado in ('aguardando_pix', 'expirada', 'revisao_manual')
+       -- Apenas cobranças com evidência real de envio ou possível POST (nunca apenas o rótulo revisao_manual).
        and (
          c.provedor_cobranca_id is not null
-         or p.estado in ('enviando', 'incerto', 'confirmado', 'revisao_manual')
+         or p.envio_iniciado_em is not null
+         or p.estado in ('enviando', 'incerto', 'confirmado')
        )
        and (
          -- (A) Consulta final (prioridade máxima): aguardando_pix entre reserva_ate e reserva_limite_em.
@@ -687,6 +690,14 @@ begin
          -- (C) Reconciliação pós-soltura (`expirada` que chegou a sair), a partir de `reserva_ate`.
          or (
            c.cobranca_estado = 'expirada'
+           and c.reserva_ate <= v_agora
+           and coalesce(r.proxima_consulta_em, c.reserva_ate) <= v_agora
+         )
+         -- (D) Decisão CPO #756: `revisao_manual` sem recebimento com evidência de possível POST,
+         --     na cadência pós-soltura vigente (somente consulta; zero nova cobrança / zero estorno).
+         or (
+           c.cobranca_estado = 'revisao_manual'
+           and not c.recebimento_gravado
            and c.reserva_ate <= v_agora
            and coalesce(r.proxima_consulta_em, c.reserva_ate) <= v_agora
          )
@@ -729,8 +740,16 @@ begin
        for update skip locked;
     if not found then continue; end if;
 
-    select c.cobranca_estado, c.provedor_cobranca_id, c.conta_emissora_id
-      into v_cob_estado_atual, v_cob_prov_atual, v_cob_emissora_atual
+    select c.cobranca_estado, c.provedor_cobranca_id, c.conta_emissora_id, c.recebimento_gravado,
+           (
+             c.provedor_cobranca_id is not null
+             or exists (
+               select 1 from privado.pagamento_pedido_cobranca p2
+                where p2.cobranca_id = c.id
+                  and (p2.envio_iniciado_em is not null or p2.estado in ('enviando', 'incerto', 'confirmado'))
+             )
+           )
+      into v_cob_estado_atual, v_cob_prov_atual, v_cob_emissora_atual, v_cob_rec_gravado, v_cob_possivel_post
       from privado.pagamento_cobranca c
      where c.id = v_cand.cob_id;
 
@@ -739,7 +758,8 @@ begin
        or (v_rec.proxima_consulta_em is not null and v_rec.proxima_consulta_em > v_agora)
        or (not v_cand.eh_consulta_final and v_cand.cob_reserva_ate > v_agora and v_rec.ultima_consulta_em is not null and v_rec.ultima_consulta_em > v_agora - interval '1 minute')
        or v_cob_estado_atual is null
-       or v_cob_estado_atual not in ('aguardando_pix', 'expirada') then
+       or v_cob_estado_atual not in ('aguardando_pix', 'expirada', 'revisao_manual')
+       or (v_cob_estado_atual = 'revisao_manual' and (coalesce(v_cob_rec_gravado, true) or not coalesce(v_cob_possivel_post, false))) then
       continue;
     end if;
 

@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(67);
+select plan(73);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -832,6 +832,98 @@ begin
   end;
 end $$;
 select pass('constraint pagamento_reconciliacao_marca_coerente exige consulta_marca e consulta_iniciada_em juntas');
+
+-- ── 12. Decisão CPO #756: revisao_manual sem recebimento com evidência de possível POST ──
+select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+select pg_temp.chave(190 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + ((200 + i) || ' days')::interval, now() + ((200 + i) || ' days')::interval + interval '8 hours',
+  'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(190 + i), pg_temp.chave(1)
+from generate_series(1, 3) i;
+
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(390 + i), id, inicio_em, fim_em
+  from generate_series(1, 3) i
+  join public.vaga on id = pg_temp.chave(190 + i);
+
+-- 691: revisao_manual sem recebimento COM evidência de possível POST (envio_iniciado_em preenchido)
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(591), pg_temp.chave(391), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(691), pg_temp.chave(591), 'asaas', 'wal_emissora', 'wal_prof_a', timestamptz '2026-12-22 10:10:00+00');
+select privado.registrar_pedido_cobranca(pg_temp.chave(691), 'cus_1', 'wal_prof_a', date '2026-12-25');
+update privado.pagamento_pedido_cobranca
+   set estado = 'revisao_manual', envio_iniciado_em = timestamptz '2026-12-22 10:01:00+00'
+ where cobranca_id = pg_temp.chave(691);
+update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(691);
+
+-- 692: revisao_manual sem recebimento com ZERO POST provado (envio_iniciado_em null e provedor_cobranca_id null)
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(592), pg_temp.chave(392), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(692), pg_temp.chave(592), 'asaas', 'wal_emissora', 'wal_prof_a', timestamptz '2026-12-22 10:10:00+00');
+select privado.registrar_pedido_cobranca(pg_temp.chave(692), 'cus_1', 'wal_prof_a', date '2026-12-25');
+update privado.pagamento_pedido_cobranca set estado = 'revisao_manual' where cobranca_id = pg_temp.chave(692);
+update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(692);
+
+-- 693: revisao_manual COM recebimento já gravado -> fora da reconciliação
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(593), pg_temp.chave(393), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(693), pg_temp.chave(593), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_693', timestamptz '2026-12-22 10:10:00+00');
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(693), 'pay_693', pg_temp.chave(693)::text, 'wal_emissora', 'fat_693',
+  'RECEIVED', 13500, 'wal_prof_a', 13000, 'received', null,
+  'instante', timestamptz '2026-12-22 10:05:00+00', null, false, false
+);
+
+select set_config('frila.agora', '2026-12-22 10:15:00+00', true);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(691)),
+  1,
+  'revisao_manual sem recebimento com evidência de possível POST entra na reconciliação'
+);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(692)),
+  0,
+  'revisao_manual com zero POST provado fica fora da reconciliação'
+);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(693)),
+  0,
+  'revisao_manual com recebimento já gravado fica fora da reconciliação'
+);
+
+-- Pagamento tardio sem webhook em 691 grava recebimento imutável, mantém revisao_manual e zero intenção de estorno
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(691), 'pay_691', pg_temp.chave(691)::text, 'wal_emissora', 'fat_691',
+    'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', null,
+    'instante', timestamptz '2026-12-22 10:08:00+00', null, false, false
+  ),
+  'recebido_em_revisao_manual',
+  'pagamento tardio em revisao_manual com possível POST grava recebimento imutável e mantém revisao_manual'
+);
+
+select results_eq(
+  $$select cobranca_estado, recebimento_gravado, recebimento_valor_centavos
+      from privado.pagamento_cobranca where id = pg_temp.chave(691)$$,
+  $$values ('revisao_manual'::text, true, 13488::bigint)$$,
+  '691 permanece em revisao_manual com recebimento imutável gravado'
+);
+
+select ok(
+  not exists (select 1 from privado.pagamento_intencao_estorno where cobranca_id = pg_temp.chave(691))
+  and exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos'
+       and codigo = 'pagamento_recebido_em_revisao_manual'
+       and detalhes->>'cobranca_id' = pg_temp.chave(691)::text
+  ),
+  '691 não cria estorno automático e alerta operação (pagamento_recebido_em_revisao_manual)'
+);
 
 select * from finish();
 rollback;
