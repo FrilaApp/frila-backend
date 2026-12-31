@@ -318,11 +318,8 @@ export async function processarUmAviso(
   }
 
   // Guarda de emissora antes do 1º GET no caminho de aviso: fail-closed para emissora
-  // divergente OU ausente/indeterminada (evita 404 falso sob chave errada).
-  if (
-    (aviso.cobranca_conta_emissora_id && aviso.cobranca_conta_emissora_id !== contaEmissoraId)
-    || (aviso.cobranca_id && !aviso.cobranca_conta_emissora_id)
-  ) {
+  // divergente, NULL ou par ambíguo sem referência (evita 404 falso sob chave errada).
+  if (!aviso.cobranca_conta_emissora_id || aviso.cobranca_conta_emissora_id !== contaEmissoraId) {
     const resultado = await sqlClient.aplicarConsulta({
       avisoId: aviso.aviso_id,
       cobrancaId: aviso.cobranca_id,
@@ -415,10 +412,10 @@ export async function reconciliarUmaCobranca(
   sqlClient: SqlClient,
   contaEmissoraId: string,
 ): Promise<ResultadoProcessamento> {
-  if (cob.conta_emissora_id && cob.conta_emissora_id !== contaEmissoraId) {
+  if (!cob.conta_emissora_id || cob.conta_emissora_id !== contaEmissoraId) {
     const resultado = await sqlClient.aplicarConsulta({
       cobrancaId: cob.cobranca_id,
-      contaEmissoraId: cob.conta_emissora_id,
+      contaEmissoraId: cob.conta_emissora_id ?? null,
       statusProvedor: "CONSULTA_FALHOU",
       motivo: "emissora_divergente_reconciliacao",
       etapaEsperada: cob.etapa,
