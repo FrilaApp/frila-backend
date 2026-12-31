@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(84);
+select plan(85);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -1045,6 +1045,16 @@ select is(
     select antes.f from antes, chamada
   ),
   'erro local emissora_divergente_reconciliacao não incrementa falhas_provedor global'
+);
+select ok(
+  exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos'
+       and codigo = 'vinculo_emissora_ausente_ou_divergente'
+       and detalhes->>'cobranca_id' = pg_temp.chave(694)::text
+       and detalhes->>'motivo' = 'emissora_divergente_reconciliacao'
+  ),
+  'erro local emissora_divergente_reconciliacao emite alerta operacional vinculo_emissora_ausente_ou_divergente'
 );
 
 -- Teto de 72h após reserva_ate encerra fixture inédita 696 (sem recebimento) com marca real vigente
