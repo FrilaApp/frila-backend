@@ -477,7 +477,7 @@ declare
   v_proxima timestamptz;
   v_atualizado privado.pagamento_pedido_cobranca;
 begin
-  if p_resultado not in ('confirmado', 'incerto', 'recusado', 'credencial_recusada', 'revisao_manual') then
+  if p_resultado not in ('confirmado', 'incerto', 'nao_enviado', 'recusado', 'credencial_recusada', 'revisao_manual') then
     perform public.erro(422, 'resultado_invalido');
   end if;
 
@@ -494,7 +494,8 @@ begin
         'recusa_provedor', 'credencial_recusada', 'limite_consultas',
         'cobranca_vencida_antes_envio', 'prazo_insuficiente_antes_envio',
         'cobranca_nao_disponivel_antes_envio', 'conta_inelegivel_antes_envio',
-        'nao_encontrada_consulta_final', 'codigo_provedor_desconhecido'
+        'nao_encontrada_consulta_final', 'nao_enviado_limite_tentativas',
+        'codigo_provedor_desconhecido'
       ) then lower(btrim(p_motivo))
       else 'codigo_provedor_desconhecido'
     end;
@@ -630,6 +631,55 @@ begin
      where id = v_p.id
      returning * into v_atualizado;
 
+    return v_atualizado;
+  end if;
+
+  -- D2: `nao_enviado` (prova de zero POST) volta para `pendente` com backoff finito
+  -- (+15 s, +45 s) e, ao atingir 3 tentativas, escala para `revisao_manual` com alerta.
+  if p_resultado = 'nao_enviado' then
+    if v_p.estado <> 'enviando' then
+      perform public.erro(409, 'nao_enviado_exige_estado_enviando');
+    end if;
+    v_novas_tentativas := v_p.tentativas_consulta + 1;
+    if v_novas_tentativas <= 2 then
+      v_proxima := v_agora + case v_novas_tentativas
+        when 1 then interval '15 seconds'
+        else interval '45 seconds'
+      end;
+      update privado.pagamento_pedido_cobranca
+         set estado = 'pendente',
+             envio_iniciado_em = null,
+             tentativas_consulta = v_novas_tentativas,
+             proxima_consulta_em = v_proxima,
+             ultimo_http = null,
+             ultimo_motivo = coalesce(v_motivo, 'consulta_falhou'),
+             atualizado_em = v_agora
+       where id = v_p.id
+       returning * into v_atualizado;
+      return v_atualizado;
+    end if;
+
+    if v_c.cobranca_estado = 'aguardando_pix' then
+      update privado.pagamento_cobranca
+         set cobranca_estado = 'revisao_manual'
+       where id = v_c.id;
+    end if;
+
+    perform privado.registrar_falha_execucao(
+      'pedido_cobranca',
+      'nao_enviado_limite_tentativas',
+      jsonb_build_object('cobranca_id', v_c.id, 'motivo', coalesce(v_motivo, 'esgotado'))
+    );
+
+    update privado.pagamento_pedido_cobranca
+       set estado = 'revisao_manual',
+           tentativas_consulta = 3,
+           proxima_consulta_em = null,
+           ultimo_http = null,
+           ultimo_motivo = 'nao_enviado_limite_tentativas',
+           atualizado_em = v_agora
+     where id = v_p.id
+     returning * into v_atualizado;
     return v_atualizado;
   end if;
 

@@ -18,6 +18,7 @@ function envLigado(extra: Record<string, string> = {}): (nome: string) => string
     ASAAS_CHAVE_EMISSORA: "$aact_hmlg_chave_falsa_emissora_01",
     ASAAS_CHAVE_PRINCIPAL: "$aact_hmlg_chave_falsa_principal_01",
     ASAAS_CONTA_EMISSORA_ID: EMISSORA,
+    ASAAS_CHAVE_EMISSORA_VINCULO: EMISSORA,
     ...extra,
   };
   return (nome) => mapa[nome];
@@ -46,6 +47,7 @@ function pedidoBase(overrides: Partial<PedidoReivindicado> = {}): PedidoReivindi
     valor_total_centavos: 13488,
     repasse_centavos: 13000,
     tentativas_consulta: 0,
+    conta_emissora_id: EMISSORA,
     ...overrides,
   };
 }
@@ -532,4 +534,71 @@ Deno.test("emissora divergente no pedido é rejeitada antes do 1º GET/POST (#75
   assertEquals(chamadasFetch, 0);
   assertEquals(mock.conclusoes[0].resultado, "revisao_manual");
   assertEquals(mock.conclusoes[0].dados.motivo, "emissora_divergente");
+});
+
+Deno.test("D1: emissora NULL ou vínculo ausente/divergente impedem GET/POST (#753)", async () => {
+  const pNull = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000036", conta_emissora_id: null });
+  const mNull = mockSql([pNull]);
+  let fetchNull = 0;
+  const rNull = await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mNull.client,
+    fetch: () => {
+      fetchNull++;
+      return Promise.resolve(respostaJson(200, {}));
+    },
+  });
+  assertEquals(rNull.status, 200);
+  assertEquals(fetchNull, 0);
+  assertEquals(mNull.conclusoes[0].resultado, "revisao_manual");
+  assertEquals(mNull.conclusoes[0].dados.motivo, "emissora_divergente");
+
+  const mVinculo = mockSql([pedidoBase()]);
+  let fetchVinculo = 0;
+  const rVinculo = await handler(reqPost(), {
+    lerEnv: envLigado({ ASAAS_CHAVE_EMISSORA_VINCULO: "wal_outra" }),
+    sqlClient: mVinculo.client,
+    fetch: () => {
+      fetchVinculo++;
+      return Promise.resolve(respostaJson(200, {}));
+    },
+  });
+  assertEquals(rVinculo.status, 200);
+  assertEquals(await rVinculo.json(), { ok: true, desligado: true, processados: 0 });
+  assertEquals(fetchVinculo, 0);
+  assertEquals(mVinculo.getReivindicacoes(), 0);
+});
+
+Deno.test("D2: GET pré-POST 500 vira nao_enviado (0 POST) e POST timeout vira incerto (1 POST) (#753)", async () => {
+  const pNaoEnv = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000037" });
+  const mNaoEnv = mockSql([pNaoEnv]);
+  let posts1 = 0;
+  await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mNaoEnv.client,
+    fetch: (_u, init) => {
+      if ((init?.method ?? "GET") === "POST") posts1++;
+      return Promise.resolve(respostaJson(500, {}));
+    },
+  });
+  assertEquals(posts1, 0);
+  assertEquals(mNaoEnv.conclusoes[0].resultado, "nao_enviado");
+  assertEquals(mNaoEnv.conclusoes[0].dados.http, null);
+
+  const pIncerto = pedidoBase({ pedido_id: "96000000-0000-4000-8000-000000000038" });
+  const mIncerto = mockSql([pIncerto]);
+  let posts2 = 0;
+  await handler(reqPost(), {
+    lerEnv: envLigado(),
+    sqlClient: mIncerto.client,
+    fetch: (_u, init) => {
+      if ((init?.method ?? "GET") === "POST") {
+        posts2++;
+        return Promise.resolve(respostaJson(504, {}));
+      }
+      return Promise.resolve(respostaJson(200, { hasMore: false, data: [] }));
+    },
+  });
+  assertEquals(posts2, 1);
+  assertEquals(mIncerto.conclusoes[0].resultado, "incerto");
 });
