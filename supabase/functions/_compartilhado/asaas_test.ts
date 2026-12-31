@@ -387,6 +387,19 @@ Deno.test("asaas: sem consulta prévia confiável nada é enviado, e a intençã
   }
 });
 
+Deno.test("asaas: 401/403 na consulta pré-POST propaga recusa sem_permissao e não envia POST", async () => {
+  for (const status of [401, 403]) {
+    const m = mundo({ get: () => erro(status) });
+    assertEquals(await m.cliente.criarCobrancaPix(PEDIDO), {
+      tipo: "recusado",
+      http: status,
+      motivo: "sem_permissao",
+      codigos: ["invalid_action"],
+    });
+    assertEquals(m.posts().length, 0);
+  }
+});
+
 // --- Estorno ---------------------------------------------------------------------------
 
 Deno.test("asaas: estorno aceito não é concluído; cada estado do Asaas é distinto", async () => {

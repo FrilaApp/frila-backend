@@ -537,7 +537,9 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
     return escrever<Cobranca>(`cobranca:${referencia}`, descrever(corpo, corpo.split), {
       antes: async () => {
         const r = await procurar();
-        return r.tipo === "ok" ? r.valor : { tipo: "nao_enviado", motivo: "consulta_falhou" };
+        if (r.tipo === "ok") return r.valor;
+        if (r.tipo === "recusado" && (r.http === 401 || r.http === 403)) return r;
+        return { tipo: "nao_enviado", motivo: "consulta_falhou" };
       },
       enviar: () => chamar("emissora", "POST", "payments", corpo),
       conferir: async (resposta) => {
