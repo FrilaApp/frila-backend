@@ -519,7 +519,7 @@ select throws_ok(
   $$ select privado.registrar_pedido_cobranca(
        pg_temp.chave(44), pg_temp.chave(44)::text, 'cus_1', 'wal_carteira_errada', date '2026-12-25'
      ) $$,
-  'P0001',
+  'PGRST',
   null,
   'primeira inserção com carteira divergente da cobrança é recusada'
 );
