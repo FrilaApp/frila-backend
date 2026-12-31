@@ -1175,6 +1175,9 @@ begin
         v_novas_falhas,
         true
       );
+      if v_cob_estado_mvcc = 'revisao_manual' then
+        v_proxima_rec := least(v_proxima_rec, v_cob_res_ate_mvcc + interval '72 hours');
+      end if;
 
       update privado.pagamento_reconciliacao
          set falhas_seguidas = v_novas_falhas,
@@ -1634,6 +1637,15 @@ begin
               'reconciliacao_revisao_manual_teto_72h',
               jsonb_build_object('cobranca_id', v_c.id, 'motivo', 'removida_sem_identidade_teto')
             );
+            if p_aviso_id is not null then
+              update privado.pagamento_aviso_processamento
+                 set estado = 'aplicado',
+                     cobranca_id = v_c.id,
+                     ultimo_motivo = 'removida_sem_identidade_teto',
+                     aplicado_em = v_agora,
+                     atualizado_em = v_agora
+               where aviso_id = p_aviso_id;
+            end if;
             return 'reconciliacao_encerrada_teto';
           else
             v_proxima_rec := case
@@ -1664,6 +1676,15 @@ begin
           'cobranca_revisao_manual',
           jsonb_build_object('cobranca_id', v_c.id, 'motivo', 'removida_sem_identidade')
         );
+        if p_aviso_id is not null then
+          update privado.pagamento_aviso_processamento
+             set estado = 'aplicado',
+                 cobranca_id = v_c.id,
+                 ultimo_motivo = 'removida_sem_identidade',
+                 aplicado_em = v_agora,
+                 atualizado_em = v_agora
+           where aviso_id = p_aviso_id;
+        end if;
         return 'identidade_divergente';
       end if;
     end if;
