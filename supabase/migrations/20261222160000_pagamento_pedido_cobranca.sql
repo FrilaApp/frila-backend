@@ -299,8 +299,8 @@ begin
        for update skip locked;
     if not found then continue; end if;
 
-    -- D1: antecede qualquer mutação — nunca recupera envio interrompido de outra emissora.
-    if v_c.conta_emissora_id is not null and v_c.conta_emissora_id <> btrim(p_conta_emissora_id) then
+    -- D1: antecede qualquer mutação — enviando antigo exige emissora persistida NÃO nula e igual à do caller.
+    if v_c.conta_emissora_id is distinct from btrim(p_conta_emissora_id) then
       continue;
     end if;
 
@@ -443,8 +443,8 @@ begin
          for update skip locked;
       if not found then continue; end if;
 
-      -- D1: nunca reivindica consulta de cobrança pertencente a outra emissora.
-      if v_c.conta_emissora_id is not null and v_c.conta_emissora_id <> btrim(p_conta_emissora_id) then
+      -- D1: pedido incerto exige emissora persistida NÃO nula e igual à do caller antes de lease/prazo.
+      if v_c.conta_emissora_id is distinct from btrim(p_conta_emissora_id) then
         continue;
       end if;
 
