@@ -299,6 +299,11 @@ begin
        for update skip locked;
     if not found then continue; end if;
 
+    -- D1: antecede qualquer mutação — nunca recupera envio interrompido de outra emissora.
+    if v_c.conta_emissora_id is not null and v_c.conta_emissora_id <> btrim(p_conta_emissora_id) then
+      continue;
+    end if;
+
     select * into v_p
       from privado.pagamento_pedido_cobranca
      where id = v_cand.ped_id
@@ -361,6 +366,11 @@ begin
          for update skip locked;
       if not found then continue; end if;
 
+      -- D1: antecede recusa/expiração — nunca muta cobrança/pedido de outra emissora persistida.
+      if v_c.conta_emissora_id is not null and v_c.conta_emissora_id <> btrim(p_conta_emissora_id) then
+        continue;
+      end if;
+
       -- Reconferência completa antes de liberar POST.
       select count(*) into v_contas_ok
         from public.usuario u
@@ -393,11 +403,6 @@ begin
                ultimo_motivo = v_motivo,
                atualizado_em = v_agora
          where id = v_p.id;
-        continue;
-      end if;
-
-      -- D1: se a cobrança já tiver outra emissora persistida, falha fechado sem mutação.
-      if v_c.conta_emissora_id is not null and v_c.conta_emissora_id <> btrim(p_conta_emissora_id) then
         continue;
       end if;
 
