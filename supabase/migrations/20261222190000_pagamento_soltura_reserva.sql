@@ -1226,7 +1226,8 @@ begin
               and v_ped.id is not null
               and v_ped.estado = 'incerto'
               and nullif(btrim(p_conta_emissora_id), '') is not null
-              and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
+              and v_c.conta_emissora_id is not null
+              and p_conta_emissora_id = v_c.conta_emissora_id
             )
           )
         );

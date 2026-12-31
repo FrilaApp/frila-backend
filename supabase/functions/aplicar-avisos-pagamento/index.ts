@@ -484,12 +484,12 @@ export async function reconciliarUmaCobranca(
   sqlClient: SqlClient,
   contaEmissoraId: string,
 ): Promise<ResultadoProcessamento> {
-  // Divergência de emissora não pode mover cobrança ativa para revisão nem liberar agenda:
+  // Divergência ou ausência de emissora não pode mover cobrança ativa para revisão nem liberar agenda:
   // registra CONSULTA_FALHOU (sem consumir disjuntor de provedor) preservando a reserva.
-  if (cob.conta_emissora_id && cob.conta_emissora_id !== contaEmissoraId) {
+  if (!cob.conta_emissora_id || cob.conta_emissora_id !== contaEmissoraId) {
     const resultado = await sqlClient.aplicarConsulta({
       cobrancaId: cob.cobranca_id,
-      contaEmissoraId: cob.conta_emissora_id,
+      contaEmissoraId: cob.conta_emissora_id ?? null,
       statusProvedor: "CONSULTA_FALHOU",
       motivo: "emissora_divergente_reconciliacao",
       etapaEsperada: cob.etapa,
@@ -505,16 +505,22 @@ export async function reconciliarUmaCobranca(
 
   if (consulta.tipo === "falhou") {
     // Consulta falha nunca vira pago nem não pago e conta para o disjuntor do provedor.
-    const resultado = await sqlClient.aplicarConsulta({
-      cobrancaId: cob.cobranca_id,
-      contaEmissoraId: emissora,
-      statusProvedor: "CONSULTA_FALHOU",
-      motivo: consulta.motivo,
-      etapaEsperada: cob.etapa,
-      credencialRecusada: consulta.credencialRecusada,
-      falhaProvedor: consulta.falhaProvedor,
-      consultaMarca: cob.consulta_marca ?? null,
-    });
+    let resultado: string;
+    try {
+      resultado = await sqlClient.aplicarConsulta({
+        cobrancaId: cob.cobranca_id,
+        contaEmissoraId: emissora,
+        statusProvedor: "CONSULTA_FALHOU",
+        motivo: consulta.motivo,
+        etapaEsperada: cob.etapa,
+        credencialRecusada: consulta.credencialRecusada,
+        falhaProvedor: consulta.falhaProvedor,
+        consultaMarca: cob.consulta_marca ?? null,
+      });
+    } catch (e) {
+      if (consulta.credencialRecusada) throw new ErroPersistenciaPausa(e);
+      throw e;
+    }
     return {
       resultado,
       consultouProvedor: true,
