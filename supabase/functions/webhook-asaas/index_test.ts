@@ -393,7 +393,7 @@ Deno.test("limite de 64 KiB cancela o stream, retorna 413 sem gravar e nunca mar
   assertEquals(linhas.size, 0, "payload > 64 KiB não deve ser gravado nem deduplicado por prefixo");
 });
 
-Deno.test("externalReference com e-mail ou texto livre é descartado (null) sem perder o aviso", async () => {
+Deno.test("externalReference com e-mail ou texto livre é descartado (null) e marcado para revisão", async () => {
   const { linhas, deps } = criarBancoEmMemoria();
   const casos = [
     ["email", "evt_ref_email", "maria.silva@exemplo.com"],
@@ -408,6 +408,7 @@ Deno.test("externalReference com e-mail ou texto livre é descartado (null) sem 
     assertEquals(resp.status, 200, nome);
     const salvo = linhas.get(`asaas:${id}`)!;
     assertEquals(salvo.referenciaExterna, null, `${nome}: externalReference deve ser descartado`);
+    assertEquals(salvo.motivoRevisao, "campo_obrigatorio_ausente", `${nome}: aviso com externalReference inválida não pode passar como normal`);
   }
   const ok = await handler(
     criarRequisicao({ id: "evt_ref_ok", event: "PAYMENT_RECEIVED", payment: { id: "pay_ref", externalReference: "pos_uuid_001-a" } }),
@@ -415,4 +416,5 @@ Deno.test("externalReference com e-mail ou texto livre é descartado (null) sem 
   );
   assertEquals(ok.status, 200);
   assertEquals(linhas.get("asaas:evt_ref_ok")!.referenciaExterna, "pos_uuid_001-a");
+  assertEquals(linhas.get("asaas:evt_ref_ok")!.motivoRevisao, null);
 });

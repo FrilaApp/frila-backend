@@ -225,7 +225,12 @@ export function extrairAvisoAsaas(
     ? (raiz.payment as Record<string, unknown>)
     : null;
   const recursoId = payment ? textoNaoVazio(payment.id, 128) : null;
+  const temRefExterna = payment !== null &&
+    payment.externalReference !== undefined &&
+    payment.externalReference !== null &&
+    !(typeof payment.externalReference === "string" && payment.externalReference.trim() === "");
   const referenciaExterna = payment ? referenciaOpaca(payment.externalReference) : null;
+  const refExternaInvalida = temRefExterna && referenciaExterna === null;
   const statusRecurso = payment ? textoNaoVazio(payment.status, 64) : null;
 
   const temValor = payment !== null && payment.value !== undefined && payment.value !== null;
@@ -243,6 +248,9 @@ export function extrairAvisoAsaas(
     motivoRevisao = "cobranca_sem_id";
   } else if (valorInvalido) {
     motivoRevisao = "valor_invalido";
+  } else if (refExternaInvalida) {
+    // Rejeita sem gravar o texto inválido/PII e impede processamento normal do aviso.
+    motivoRevisao = "campo_obrigatorio_ausente";
   }
 
   return {
