@@ -30,6 +30,7 @@ export type AcaoPedido = "criar" | "consultar";
 export type ResultadoConclusao =
   | "confirmado"
   | "incerto"
+  | "nao_enviado"
   | "recusado"
   | "credencial_recusada"
   | "revisao_manual";
@@ -197,7 +198,8 @@ export async function processarUmPedido(
   sqlClient: SqlClient,
   contaEmissoraId: string,
 ): Promise<ResultadoProcessamento> {
-  if (pedido.conta_emissora_id && pedido.conta_emissora_id !== contaEmissoraId) {
+  // D1: sem GET/POST quando conta_emissora_id local for NULL ou divergir do provisionado.
+  if (!pedido.conta_emissora_id || pedido.conta_emissora_id !== contaEmissoraId) {
     await sqlClient.concluirPedido(pedido.pedido_id, "revisao_manual", {
       motivo: "emissora_divergente",
     });
@@ -280,9 +282,19 @@ export async function processarUmPedido(
     return { resultado: "revisao_manual", pausouEnvios: false };
   }
 
-  if (escrita.tipo === "incerto" || escrita.tipo === "nao_enviado") {
-    await sqlClient.concluirPedido(pedido.pedido_id, "incerto", {
-      http: escrita.tipo === "incerto" ? escrita.http : null,
+  // D2: retry com teto/backoff apenas quando há prova de zero POST (`nao_enviado`).
+  if (escrita.tipo === "nao_enviado") {
+    await concluirComSeguranca(sqlClient, pedido.pedido_id, "nao_enviado", {
+      http: null,
+      motivo: escrita.motivo,
+    });
+    return { resultado: "nao_enviado", pausouEnvios: false };
+  }
+
+  // POST incerto NUNCA volta para `pendente` nem repete POST: segue para reconciliação.
+  if (escrita.tipo === "incerto") {
+    await concluirComSeguranca(sqlClient, pedido.pedido_id, "incerto", {
+      http: escrita.http,
       motivo: escrita.motivo,
     });
     return { resultado: "incerto", pausouEnvios: false };
@@ -403,7 +415,8 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   }
 
   const contaEmissoraId = (deps.contaEmissoraId ?? ler("ASAAS_CONTA_EMISSORA_ID"))?.trim();
-  if (!contaEmissoraId) {
+  const vinculoEmissora = ler("ASAAS_CHAVE_EMISSORA_VINCULO")?.trim();
+  if (!contaEmissoraId || !vinculoEmissora || vinculoEmissora !== contaEmissoraId) {
     return json(200, { ok: true, desligado: true, processados: 0 });
   }
 
@@ -424,6 +437,7 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   const resumo: Record<ResultadoConclusao, number> = {
     confirmado: 0,
     incerto: 0,
+    nao_enviado: 0,
     recusado: 0,
     credencial_recusada: 0,
     revisao_manual: 0,
