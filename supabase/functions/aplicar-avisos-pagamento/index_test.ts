@@ -814,32 +814,37 @@ Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga h
 });
 
 Deno.test("item com emissora ausente ou divergente não faz GET nem afeta o disjuntor do provedor (#756)", async () => {
+  const base = {
+    cobranca_estado: "revisao_manual",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    etapa: 1,
+  };
   const cobrancas = [
     {
+      ...base,
       cobranca_id: "00000000-0000-0000-0000-000000000601",
-      cobranca_estado: "revisao_manual",
       provedor_cobranca_id: "pay_601",
       referencia_externa: "ref_601",
       conta_emissora_id: null,
-      etapa: 1,
       consulta_marca: "marca_601",
     },
     {
+      ...base,
       cobranca_id: "00000000-0000-0000-0000-000000000602",
-      cobranca_estado: "revisao_manual",
       provedor_cobranca_id: "pay_602",
       referencia_externa: "ref_602",
       conta_emissora_id: "wal_outra",
-      etapa: 1,
       consulta_marca: "marca_602",
     },
     {
+      ...base,
       cobranca_id: "00000000-0000-0000-0000-000000000603",
-      cobranca_estado: "revisao_manual",
       provedor_cobranca_id: "pay_603",
       referencia_externa: "ref_603",
       conta_emissora_id: "wal_emissora",
-      etapa: 1,
       consulta_marca: "marca_603",
     },
   ];
@@ -856,10 +861,10 @@ Deno.test("item com emissora ausente ou divergente não faz GET nem afeta o disj
   assertEquals(res.status, 200);
   // Só o 3º item (emissora válida) consulta o Asaas; os 2 primeiros não acionam disjuntor nem param o lote.
   assertEquals(chamadasFetch, 1);
-  assertEquals(mock.aplicadas.length, 3);
-  assertEquals(mock.aplicadas[0].falhaProvedor, false);
-  assertEquals(mock.aplicadas[0].motivo, "emissora_divergente_reconciliacao");
-  assertEquals(mock.aplicadas[1].falhaProvedor, false);
-  assertEquals(mock.aplicadas[1].motivo, "emissora_divergente_reconciliacao");
-  assertEquals(mock.aplicadas[2].statusProvedor, "RECEIVED");
+  assertEquals(mock.aplicacoes.length, 3);
+  assertEquals(mock.aplicacoes[0].falhaProvedor, false);
+  assertEquals(mock.aplicacoes[0].motivo, "emissora_divergente_reconciliacao");
+  assertEquals(mock.aplicacoes[1].falhaProvedor, false);
+  assertEquals(mock.aplicacoes[1].motivo, "emissora_divergente_reconciliacao");
+  assertEquals(mock.aplicacoes[2].statusProvedor, "RECEIVED");
 });
