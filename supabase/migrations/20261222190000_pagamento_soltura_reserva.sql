@@ -984,8 +984,10 @@ begin
     );
   end if;
 
-  -- Falha do provedor em aviso (401/403, 429, 5xx, rede/tempo): NÃO gasta `tentativas` do aviso.
-  if p_status_provedor = 'CONSULTA_FALHOU' and p_aviso_id is not null and v_eh_falha_provedor then
+  -- Falha do provedor em aviso (401/403, 429, 5xx, rede/tempo) ou D1 incompatível: NÃO gasta `tentativas` do aviso.
+  if p_status_provedor = 'CONSULTA_FALHOU'
+     and p_aviso_id is not null
+     and (v_eh_falha_provedor or v_motivo = 'emissora_divergente_reconciliacao') then
     select * into v_proc from privado.pagamento_aviso_processamento where aviso_id = p_aviso_id for update;
     if found and v_proc.estado not in ('aplicado', 'ignorado', 'falhou') then
       v_novas_falhas := v_proc.falhas_provedor + 1;
@@ -1718,6 +1720,66 @@ begin
                encerrada_em = v_agora,
                atualizado_em = v_agora
          where cobranca_id = v_c.id;
+      end if;
+    elsif p_status_provedor in ('ESTORNO_OU_DISPUTA', 'DIVERGENTE', 'DUPLICADA')
+          and v_c.cobranca_estado = 'revisao_manual'
+          and not v_c.recebimento_gravado then
+      -- Na reconciliação periódica de revisao_manual sem recebimento, DUPLICADA, DIVERGENTE e
+      -- ESTORNO_OU_DISPUTA respeitam a cadência e encerram no teto de 72h com marca vigente e alerta,
+      -- sem registrar dinheiro, sem novo POST, sem estorno automático e sem inferir remoção.
+      select * into v_rec
+        from privado.pagamento_reconciliacao
+       where cobranca_id = v_c.id
+         for update;
+      if found and privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        if v_agora >= v_c.reserva_ate + interval '72 hours' then
+          update privado.pagamento_reconciliacao
+             set ultima_consulta_em = v_agora,
+                 proxima_consulta_em = null,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 encerrada_em = v_agora,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'reconciliacao_revisao_manual_teto_72h',
+            jsonb_build_object('cobranca_id', v_c.id, 'motivo', coalesce(v_motivo, lower(p_status_provedor)))
+          );
+          if p_aviso_id is not null then
+            update privado.pagamento_aviso_processamento
+               set estado = 'aplicado',
+                   cobranca_id = v_c.id,
+                   ultimo_motivo = coalesce(v_motivo, lower(p_status_provedor)),
+                   aplicado_em = v_agora,
+                   atualizado_em = v_agora
+             where aviso_id = p_aviso_id;
+          end if;
+          return 'reconciliacao_encerrada_teto';
+        else
+          v_proxima_rec := case
+            when v_rec.etapa < 5 then
+              least(
+                v_c.reserva_ate + interval '72 hours',
+                greatest(
+                  v_agora + interval '1 minute',
+                  privado.proxima_etapa_reconciliacao(v_c.reserva_ate, v_rec.etapa)
+                )
+              )
+            else
+              least(v_agora + interval '1 hour', v_c.reserva_ate + interval '72 hours')
+          end;
+          update privado.pagamento_reconciliacao
+             set etapa = least(v_rec.etapa + 1, 5),
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = v_proxima_rec,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+        end if;
       end if;
     end if;
 
