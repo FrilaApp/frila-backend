@@ -274,6 +274,11 @@ declare
   v_contas_ok integer;
   v_motivo text;
 begin
+  -- D1 fail-closed: sem emissora provisionada explícita, zero mutação e zero reivindicação.
+  if p_conta_emissora_id is null or btrim(p_conta_emissora_id) = '' then
+    return;
+  end if;
+
   perform 1 from privado.pagamento_configuracao where id and ativo for share;
   if not found then
     return;
@@ -391,11 +396,14 @@ begin
         continue;
       end if;
 
+      -- D1: se a cobrança já tiver outra emissora persistida, falha fechado sem mutação.
+      if v_c.conta_emissora_id is not null and v_c.conta_emissora_id <> btrim(p_conta_emissora_id) then
+        continue;
+      end if;
+
       -- D1: se a cobrança ainda estiver sem emissora e o worker trouxe a emissora
       -- explicitamente vinculada no provisionamento, grava antes de marcar 'enviando'.
-      if v_c.conta_emissora_id is null
-         and p_conta_emissora_id is not null
-         and btrim(p_conta_emissora_id) <> '' then
+      if v_c.conta_emissora_id is null then
         update privado.pagamento_cobranca
            set conta_emissora_id = btrim(p_conta_emissora_id)
          where id = v_c.id
@@ -429,6 +437,11 @@ begin
        where id = v_cand.cob_id
          for update skip locked;
       if not found then continue; end if;
+
+      -- D1: nunca reivindica consulta de cobrança pertencente a outra emissora.
+      if v_c.conta_emissora_id is not null and v_c.conta_emissora_id <> btrim(p_conta_emissora_id) then
+        continue;
+      end if;
 
       select * into v_p
         from privado.pagamento_pedido_cobranca

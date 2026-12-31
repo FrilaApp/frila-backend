@@ -4,7 +4,7 @@
 -- varredura periódica (1 agenda por transação) e barreira anti-demo.
 
 begin;
-select plan(54);
+select plan(58);
 
 insert into privado.ambiente(id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -59,7 +59,7 @@ select ok(
 );
 
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora')),
   0,
   'desligado por padrão: reivindicar_pedidos_cobranca retorna 0 linhas'
 );
@@ -104,7 +104,7 @@ select throws_ok(
 
 -- ── 3. Reivindicação (pendente -> enviando) e ciclo incerto +15/+45/+120 s -> revisao_manual ──
 select is(
-  (select acao from privado.reivindicar_pedidos_cobranca(10) where cobranca_id = pg_temp.chave(41)),
+  (select acao from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora') where cobranca_id = pg_temp.chave(41)),
   'criar',
   '1ª reivindicação devolve acao = criar e move para enviando'
 );
@@ -116,7 +116,7 @@ select is(
 );
 
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora')),
   0,
   'pedido em enviando não é reivindicado novamente'
 );
@@ -134,7 +134,7 @@ select is(
 -- Varredura periódica NÃO pode expirar cobrança com envio incerto, mesmo após pix_expira_em
 select set_config('frila.agora', '2026-12-22 10:00:14+00', true);
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora')),
   0,
   'antes de +15 s não reivindica consulta'
 );
@@ -142,7 +142,7 @@ select is(
 -- +15 s: 1ª consulta ainda sem resposta -> +45 s
 select set_config('frila.agora', '2026-12-22 10:00:15+00', true);
 select is(
-  (select acao from privado.reivindicar_pedidos_cobranca(10) where cobranca_id = pg_temp.chave(41)),
+  (select acao from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora') where cobranca_id = pg_temp.chave(41)),
   'consultar',
   'em +15 s reivindica acao = consultar (nunca criar)'
 );
@@ -158,7 +158,7 @@ select is(
 -- +45 s: 2ª consulta ainda sem resposta -> +120 s
 select set_config('frila.agora', '2026-12-22 10:00:45+00', true);
 select is(
-  (select acao from privado.reivindicar_pedidos_cobranca(10) where cobranca_id = pg_temp.chave(41)),
+  (select acao from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora') where cobranca_id = pg_temp.chave(41)),
   'consultar',
   'em +45 s reivindica acao = consultar'
 );
@@ -181,7 +181,7 @@ select is(
 
 -- +120 s (3ª consulta) ainda sem resposta -> revisao_manual na cobrança e no pedido
 select is(
-  (select acao from privado.reivindicar_pedidos_cobranca(10) where cobranca_id = pg_temp.chave(41)),
+  (select acao from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora') where cobranca_id = pg_temp.chave(41)),
   'consultar',
   'em +120 s reivindica 3ª consulta'
 );
@@ -207,7 +207,7 @@ insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedo
 values (pg_temp.chave(42), pg_temp.chave(32), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
 
 select privado.registrar_pedido_cobranca(pg_temp.chave(42), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
-select * from privado.reivindicar_pedidos_cobranca(10);
+select * from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora');
 
 select is(
   (privado.concluir_pedido_cobranca(
@@ -245,7 +245,7 @@ select is(
 
 -- ── 5. Atomicidade: se outra transação já mudou a cobrança (ex.: suspensão -> revisao_manual), não sobrescreve ──
 select privado.registrar_pedido_cobranca(pg_temp.chave(43), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
-select * from privado.reivindicar_pedidos_cobranca(10);
+select * from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora');
 
 update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(43);
 
@@ -303,7 +303,7 @@ select privado.registrar_pedido_cobranca(pg_temp.chave(48), 'cus_casa_1', 'wal_p
 
 -- Reivindica apenas 1 por vez (o 1º)
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(10, 'wal_emissora')),
   1,
   'reivindicar_pedidos_cobranca reivindica no máximo 1 pedido por chamada'
 );
@@ -332,7 +332,7 @@ update privado.pagamento_configuracao set ativo = true where id;
 -- 8a) Fronteira exata de 3 min (10:40 + 10m = 10:50; em 10:47:00 restam exatos 3 min -> reivindica criar!)
 select set_config('frila.agora', '2026-12-22 10:47:00+00', true);
 select is(
-  (select acao from privado.reivindicar_pedidos_cobranca(1) where cobranca_id = pg_temp.chave(47)),
+  (select acao from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora') where cobranca_id = pg_temp.chave(47)),
   'criar',
   'com exatos 3 min até pix_expira_em, reivindicar libera envio (acao = criar)'
 );
@@ -345,7 +345,7 @@ select privado.concluir_pedido_cobranca(
 -- 8b) Um segundo a menos (2 min 59 s restantes: 10:47:01 para pix_expira_em = 10:50:00) -> zero POST!
 select set_config('frila.agora', '2026-12-22 10:47:01+00', true);
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora')),
   0,
   'com 2 min 59 s (1 s abaixo de 3 min), não dispara POST'
 );
@@ -366,7 +366,7 @@ values (pg_temp.chave(49), pg_temp.chave(34), 'asaas', 'wal_prof_a', privado.ago
 select privado.registrar_pedido_cobranca(pg_temp.chave(49), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
 select set_config('frila.agora', '2026-12-22 10:55:00+00', true);
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora')),
   0,
   'cobrança vencida entre registrar e reivindicar não dispara POST'
 );
@@ -382,7 +382,7 @@ values (pg_temp.chave(52), pg_temp.chave(34), 'asaas', 'wal_prof_a', privado.ago
 select privado.registrar_pedido_cobranca(pg_temp.chave(52), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
 update public.usuario set estado = 'suspensa' where id = pg_temp.chave(2);
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora')),
   0,
   'conta suspensa entre registrar e reivindicar não dispara POST'
 );
@@ -394,7 +394,7 @@ values (pg_temp.chave(50), pg_temp.chave(35), 'asaas', 'wal_prof_b', privado.ago
 select privado.registrar_pedido_cobranca(pg_temp.chave(50), 'cus_casa_1', 'wal_prof_b', date '2026-12-25');
 update public.usuario set demonstracao = true where id = pg_temp.chave(5);
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora')),
   0,
   'conta virada demo entre registrar e reivindicar não dispara POST'
 );
@@ -409,7 +409,7 @@ update public.usuario set demonstracao = false where id = pg_temp.chave(5);
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
 values (pg_temp.chave(51), pg_temp.chave(36), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
 select privado.registrar_pedido_cobranca(pg_temp.chave(51), 'cus_casa_1', 'wal_prof_a', date '2026-12-25');
-select * from privado.reivindicar_pedidos_cobranca(1);
+select * from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora');
 -- Suspensão ocorre enquanto o POST está em curso (move cobrança para revisao_manual)
 update public.usuario set estado = 'suspensa' where id = pg_temp.chave(2);
 select is(
@@ -524,34 +524,85 @@ select throws_ok(
   'primeira inserção com carteira divergente da cobrança é recusada'
 );
 
--- D1: reivindicar_pedidos_cobranca com p_conta_emissora_id persiste emissora antes do primeiro envio
-select privado.registrar_pedido_cobranca(pg_temp.chave(44), 'cus_1', 'wal_prof_a', date '2026-12-25');
+-- D1 + D2: fixture NOVA isolada (cobranca 49) e relógio relativo (sem reaproveitar 44 expirada nem voltar relógio)
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+values (
+  pg_temp.chave(19), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + interval '30 days', now() + interval '30 days 8 hours', 'Teste', 'POINT(-47 -15)',
+  13000, 1, false, false, false, 'Teste', 'urgencia', pg_temp.chave(19), pg_temp.chave(1)
+);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(29), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(19);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(39), pg_temp.chave(29), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(49), pg_temp.chave(39), 'asaas', 'wal_prof_a', privado.agora() + interval '10 minutes');
+select privado.registrar_pedido_cobranca(pg_temp.chave(49), 'cus_1', 'wal_prof_a', date '2026-12-25');
+
+-- D1 fail-closed: p_conta_emissora_id NULL não reivindica nem muta a cobrança 49
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, null)),
+  0,
+  'reivindicação com p_conta_emissora_id NULL retorna 0 sem mutação'
+);
+select is(
+  (select conta_emissora_id from privado.pagamento_cobranca where id = pg_temp.chave(49)),
+  null,
+  'reivindicação com p_conta_emissora_id NULL preserva conta_emissora_id nula'
+);
+
+-- D1 positivo: p_conta_emissora_id explícita grava e devolve emissora verificada antes de enviando
 select is(
   (select conta_emissora_id from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
-    where cobranca_id = pg_temp.chave(44)),
+    where cobranca_id = pg_temp.chave(49)),
   'wal_emissora_prov',
   'reivindicação com p_conta_emissora_id grava e devolve emissora verificada'
 );
 
--- D2: nao_enviado (zero POST) volta para pendente com proxima_consulta_em = +15s e não é reivindicado antes do prazo
+-- D1 divergente: outra emissora não reivindica nem sobrescreve emissora persistida
+select is(
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_outra_emissora')
+    where cobranca_id = pg_temp.chave(49)),
+  0,
+  'reivindicação com emissora divergente não reivindica cobrança 49'
+);
+
+-- D2: nao_enviado #1 volta a pendente com +15s; bloqueado em +14s, liberado em +15s (relógio relativo)
 select privado.concluir_pedido_cobranca(
-  (select id from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(44)),
+  (select id from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(49)),
   'nao_enviado', null, null, null, null, 'consulta_falhou', false
 );
-
+select set_config('frila.agora', (privado.agora() + interval '14 seconds')::text, true);
 select is(
   (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
-    where cobranca_id = pg_temp.chave(44)),
+    where cobranca_id = pg_temp.chave(49)),
   0,
-  'pedido nao_enviado com proxima_consulta_em futura não é reivindicado antes do prazo'
+  'pedido nao_enviado não é reivindicado em +14s (antes da fronteira +15s)'
 );
-
-select set_config('frila.agora', '2026-12-22 10:00:20+00', true);
+select set_config('frila.agora', (privado.agora() + interval '1 second')::text, true);
 select is(
   (select acao from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov')
-    where cobranca_id = pg_temp.chave(44)),
+    where cobranca_id = pg_temp.chave(49)),
   'criar',
-  'pedido nao_enviado volta a ser reivindicável após proxima_consulta_em vencer'
+  'pedido nao_enviado volta a ser reivindicável na fronteira +15s'
+);
+
+-- D2: nao_enviado #2 (+45s) e nao_enviado #3 -> revisao_manual com alerta
+select privado.concluir_pedido_cobranca(
+  (select id from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(49)),
+  'nao_enviado', null, null, null, null, 'consulta_falhou', false
+);
+select set_config('frila.agora', (privado.agora() + interval '45 seconds')::text, true);
+select privado.reivindicar_pedidos_cobranca(1, 'wal_emissora_prov');
+select is(
+  (select estado from privado.concluir_pedido_cobranca(
+     (select id from privado.pagamento_pedido_cobranca where cobranca_id = pg_temp.chave(49)),
+     'nao_enviado', null, null, null, null, 'consulta_falhou', false
+   )),
+  'revisao_manual',
+  '3º nao_enviado escala pedido para revisao_manual'
 );
 
 select * from finish();
