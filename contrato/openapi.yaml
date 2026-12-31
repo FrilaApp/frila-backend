@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Frila API
-  version: 0.2.164
+  version: 0.2.165
   summary: Contrato entre o app do Frila, em iOS, Android e web, e o backend no Supabase.
   description: |
     Contrato escrito **antes** do backend (decisão B16, 21/09/2026), para que iOS, Android e web
@@ -100,7 +100,7 @@ info:
     | 422 | `midia_invalida` | Mídia recusada na entrada; `details`: `formato`, `tamanho`, `metadados` (tipo pelo cabeçalho ou EXIF presente), `limite_atingido` ou `tipo_indisponivel` (0.2.54) |
     | 422 | `funcao_nao_marcada` | `definir_servicos` com função que o profissional não marcou no perfil (0.2.53, RN27) |
     | 422 | `campo_invalido` | O campo veio, e o valor é recusado pela regra; `details` diz qual campo. Distinto de `campo_obrigatorio`, que é ausência — a tela destaca o mesmo campo, com texto diferente. Em `publicar_escala`, `details` é o caminho do campo (0.2.96) |
-    | 422 | `intervalo_maximo_excedido` | Intervalo entre `de` e `ate` maior que 30 dias na exportação de turnos (pd7zOS5P) |
+    | 422 | `intervalo_maximo_excedido` | Intervalo entre `de` e `ate` maior que 31 dias na exportação de turnos (pd7zOS5P); até a 0.2.164, 30 dias |
     | 422 | `menor_de_idade` | Nascimento com menos de 18 anos (RN20) |
     | 422 | `perfil_incompativel` | A ação é incompatível com o perfil; inclui operador de casa tentando informar documento pessoal (`informar_documento`, checagem explícita de `membro_estabelecimento.papel = operador`) |
     | 422 | `selecao_sem_antecedencia` | Modo seleção em vaga que começa em menos de 24 h (RN24) |
@@ -130,6 +130,13 @@ info:
     | 503 | `indisponivel` | Dependência indisponível; inclui pepper HMAC ausente e falha transitória do GoTrue no login |
 
     ## Estado
+
+    **Versão 0.2.165, de 31/12/2026.** A exportação de turnos aceita um mês inteiro. Nenhuma operação, nenhum campo e
+    nenhum código de erro novo, e o app que não mudar continua funcionando.
+    - **`/exportar-turnos`:** o intervalo entre `de` e `ate` vai até 31 dias de 24 horas (antes, 30). Acima disso, a
+      resposta continua `422 intervalo_maximo_excedido`. Sem `de` e `ate`, continuam os últimos 15 dias.
+    - **Para os apps:** quem confere o limite antes de chamar passa a conferir 31 dias, e só depois de o servidor
+      aceitar. Assim "Este mês" e "Mês passado" valem também num mês de 31 dias.
 
     **Versão 0.2.164, de 30/12/2026.** Versão dos serviços e das regiões. Sem o parâmetro novo, nada muda.
     - **`versao_dos_servicos` e `versao_das_regioes`** em `PerfilProfissionalDetalhado`: vêm em `meu_perfil_detalhado` e na
@@ -1636,7 +1643,8 @@ info:
       - Os parâmetros `de` e `ate` tornam-se opcionais na chamada de `/exportar-turnos`. Quando
         omitidos, o padrão aplicado é o intervalo dos últimos 15 dias.
       - A janela regulamentar máxima permitida entre `de` e `ate` é de até 30 dias. Solicitações com
-        intervalo superior a 30 dias são recusadas com `422 intervalo_maximo_excedido`.
+        intervalo superior a 30 dias são recusadas com `422 intervalo_maximo_excedido`. **Desde a 0.2.165, são
+        até 31 dias.**
 
     **Versão 0.2.36, de 05/10/2026.** Ciclo de vida da contestação de suspensão no app (decisão
     de produto de 05/10/2026 sobre a opção B do cartão yoV2Ak4j / suspensão). Clarifica o contrato
@@ -8013,10 +8021,10 @@ paths:
         verificado" sai marcado como tal.
 
         Os parâmetros `de` e `ate` são opcionais: se omitidos, assume-se o padrão dos últimos 15 dias.
-        O intervalo entre `de` e `ate` não pode exceder 30 dias (janela regulamentar, pd7zOS5P).
+        O intervalo entre `de` e `ate` é de até 31 dias de 24 horas, para um mês inteiro sempre caber (pd7zOS5P).
 
         Corpo incompleto ou inválido é `422`: `campo_obrigatorio` quando falta `formato`;
-        `intervalo_maximo_excedido` quando o intervalo entre `de` e `ate` for superior a 30 dias;
+        `intervalo_maximo_excedido` quando o intervalo entre `de` e `ate` passar de 31 dias;
         `campo_invalido` quando o instante não é ISO-8601, quando `de` vem depois de `ate`
         (com `details: de`), quando o formato não é `csv` nem `pdf`, ou quando `estabelecimento_id`
         não é um uuid. Método que não é POST é `405 metodo_nao_permitido`.
