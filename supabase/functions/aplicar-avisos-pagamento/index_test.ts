@@ -46,6 +46,7 @@ function avisoBase(overrides: Partial<AvisoReivindicado> = {}): AvisoReivindicad
     cobranca_id: "98000000-0000-4000-8000-000000000041",
     cobranca_provedor_id: "pay_000099",
     cobranca_referencia: "98000000-0000-4000-8000-000000000041",
+    cobranca_conta_emissora_id: EMISSORA,
     ...overrides,
   };
 }
@@ -713,8 +714,8 @@ Deno.test("erro isolado em um aviso não interrompe processamento do próximo av
   assertEquals(resultados, [11]);
 });
 
-Deno.test("reconciliarUmaCobranca preserva reserva com CONSULTA_FALHOU quando emissora diverge (#756)", async () => {
-  const cob: CobrancaParaReconciliacao = {
+Deno.test("reconciliarUmaCobranca preserva reserva com CONSULTA_FALHOU quando emissora diverge ou é NULL (#756)", async () => {
+  const cobDiv: CobrancaParaReconciliacao = {
     cobranca_id: "98700000-0000-4000-8000-000000000042",
     provedor_cobranca_id: "pay_emissora_outra",
     referencia_externa: "98700000-0000-4000-8000-000000000042",
@@ -725,8 +726,14 @@ Deno.test("reconciliarUmaCobranca preserva reserva com CONSULTA_FALHOU quando em
     conta_emissora_id: "wal_outra_emissora",
     etapa: 0,
   };
+  const cobNull: CobrancaParaReconciliacao = {
+    ...cobDiv,
+    cobranca_id: "98700000-0000-4000-8000-000000000043",
+    referencia_externa: "98700000-0000-4000-8000-000000000043",
+    conta_emissora_id: null,
+  };
   let chamadasFetch = 0;
-  const mock = mockSql([], [cob]);
+  const mock = mockSql([], [cobDiv, cobNull]);
   const res = await handler(reqPost({ reconciliar: true }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
@@ -737,19 +744,28 @@ Deno.test("reconciliarUmaCobranca preserva reserva com CONSULTA_FALHOU quando em
   });
   assertEquals(res.status, 200);
   assertEquals(chamadasFetch, 0);
-  assertEquals(mock.aplicacoes.length, 1);
-  assertEquals(mock.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
-  assertEquals(mock.aplicacoes[0].motivo, "emissora_divergente_reconciliacao");
-  assertEquals(mock.aplicacoes[0].falhaProvedor, false);
-  assertEquals(mock.aplicacoes[0].credencialRecusada, false);
+  assertEquals(mock.aplicacoes.length, 2);
+  for (const a of mock.aplicacoes) {
+    assertEquals(a.statusProvedor, "CONSULTA_FALHOU");
+    assertEquals(a.motivo, "emissora_divergente_reconciliacao");
+    assertEquals(a.falhaProvedor, false);
+    assertEquals(a.credencialRecusada, false);
+  }
 });
 
-Deno.test("aviso com emissora divergente ou NULL/indeterminada falha fechado com 0 GET (#754)", async () => {
+Deno.test("aviso com emissora divergente, NULL ou par ambíguo sem referência falha fechado com 0 GET (#754)", async () => {
   const aDiv = avisoBase({ aviso_id: 21, cobranca_conta_emissora_id: "wal_outra" });
   const aNull = avisoBase({ aviso_id: 22, cobranca_conta_emissora_id: null });
+  const aAmbiguo = avisoBase({
+    aviso_id: 23,
+    referencia_externa: null,
+    cobranca_id: null,
+    cobranca_referencia: null,
+    cobranca_conta_emissora_id: null,
+  });
   let chamadasFetch = 0;
-  const mock = mockSql([aDiv, aNull]);
-  const res = await handler(reqPost({ limite: 2 }), {
+  const mock = mockSql([aDiv, aNull, aAmbiguo]);
+  const res = await handler(reqPost({ limite: 3 }), {
     lerEnv: envLigado(),
     sqlClient: mock.client,
     fetch: () => {
@@ -759,7 +775,7 @@ Deno.test("aviso com emissora divergente ou NULL/indeterminada falha fechado com
   });
   assertEquals(res.status, 200);
   assertEquals(chamadasFetch, 0);
-  assertEquals(mock.aplicacoes.length, 2);
+  assertEquals(mock.aplicacoes.length, 3);
   for (const a of mock.aplicacoes) {
     assertEquals(a.statusProvedor, "CONSULTA_FALHOU");
     assertEquals(a.motivo, "emissora_divergente_reconciliacao");
