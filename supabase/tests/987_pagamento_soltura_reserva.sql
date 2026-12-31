@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(76);
+select plan(78);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -977,6 +977,34 @@ select is(
     select antes.f from antes, chamada
   ),
   'erro local emissora_divergente_reconciliacao não incrementa falhas_provedor global'
+);
+
+-- Teto de 72h após reserva_ate encerra revisao_manual com falha persistente sem alterar cobranca_estado
+set local frila.agora = '2026-12-25 10:15:00+00';
+select is(
+  privado.aplicar_consulta_cobranca_pagamento(
+    null, pg_temp.chave(691), 'pay_691', pg_temp.chave(691)::text, 'wal_emissora', 'fat_691',
+    'CONSULTA_FALHOU', null, null, null, 'consulta_falhou', null, null, null, null, false, true
+  ),
+  'reconciliacao_encerrada_teto',
+  'falha persistente em revisao_manual após reserva_ate + 72h encerra reconciliação'
+);
+select ok(
+  (select encerrada_em is not null and proxima_consulta_em is null
+     from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(691))
+  and (select cobranca_estado = 'revisao_manual'
+         from privado.pagamento_cobranca where id = pg_temp.chave(691))
+  and exists (
+    select 1 from privado.falha_execucao
+     where origem = 'aplicar_avisos'
+       and codigo = 'reconciliacao_revisao_manual_teto_72h'
+       and detalhes->>'cobranca_id' = pg_temp.chave(691)::text
+  )
+  and not exists (
+    select 1 from privado.listar_cobrancas_para_reconciliacao(50)
+     where cobranca_id = pg_temp.chave(691)
+  ),
+  'revisao_manual encerrada no teto de 72h não repete chamada, preserva estado e emite alerta'
 );
 
 select * from finish();

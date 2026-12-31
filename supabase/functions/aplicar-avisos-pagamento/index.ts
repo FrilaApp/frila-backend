@@ -141,6 +141,7 @@ export interface SqlClient {
   reivindicarAviso: () => Promise<AvisoReivindicado | null>;
   listarCobrancasParaReconciliacao: (limite: number) => Promise<CobrancaParaReconciliacao[]>;
   aplicarConsulta: (params: ParametrosAplicacao) => Promise<string>;
+  registrarAlertaOperacional?: (codigo: string, detalhes: Record<string, unknown>) => Promise<void>;
 }
 
 export interface Dependencias {
@@ -252,6 +253,17 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
   };
 
   return {
+    async registrarAlertaOperacional(codigo: string, detalhes: Record<string, unknown>): Promise<void> {
+      await com(async (sql) => {
+        await sql`
+          select privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            ${codigo},
+            ${sql.json(detalhes as never)}
+          )
+        `;
+      });
+    },
     async reivindicarAviso(): Promise<AvisoReivindicado | null> {
       return await com(async (sql) => {
         const rows = await sql`select * from privado.reivindicar_aviso_pagamento()`;
@@ -640,6 +652,19 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   const contaEmissoraId = (deps.contaEmissoraId ?? ler("ASAAS_CONTA_EMISSORA_ID"))?.trim();
   const vinculoEmissora = ler("ASAAS_CHAVE_EMISSORA_VINCULO")?.trim();
   if (!contaEmissoraId || !vinculoEmissora || vinculoEmissora !== contaEmissoraId) {
+    const motivoVinculo = !contaEmissoraId
+      ? "emissora_ausente"
+      : !vinculoEmissora
+      ? "vinculo_ausente"
+      : "vinculo_divergente";
+    try {
+      const alertaClient = deps.sqlClient ?? (deps.dbUrl || ler("SUPABASE_DB_URL") ? criarSqlClient(deps) : null);
+      await alertaClient?.registrarAlertaOperacional?.("vinculo_emissora_ausente_ou_divergente", {
+        motivo: motivoVinculo,
+      });
+    } catch {
+      // Falha ao registrar alerta não altera o comportamento fail-closed.
+    }
     return json(200, { ok: true, desligado: true, avisos_processados: 0, reconciliadas: 0 });
   }
 

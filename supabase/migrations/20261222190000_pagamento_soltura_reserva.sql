@@ -1117,6 +1117,32 @@ begin
       end if;
 
       v_novas_falhas := v_rec.falhas_seguidas + 1;
+
+      -- Teto de idade vigente (reserva_ate + 72 h) para revisao_manual com falha persistente:
+      -- encerra a reconciliação com alerta para tratamento humano, sem alterar cobranca_estado
+      -- nem bloquear webhook/atendimento posterior.
+      if v_cob_estado_mvcc = 'revisao_manual'
+         and v_agora >= v_cob_res_ate_mvcc + interval '72 hours' then
+        update privado.pagamento_reconciliacao
+           set falhas_seguidas = v_novas_falhas,
+               ultima_consulta_em = v_agora,
+               proxima_consulta_em = null,
+               encerrada_em = v_agora,
+               reservada_ate = null,
+               consulta_iniciada_em = null,
+               consulta_marca = null,
+               atualizado_em = v_agora
+         where cobranca_id = v_cob_id;
+
+        perform privado.registrar_falha_execucao(
+          'aplicar_avisos',
+          'reconciliacao_revisao_manual_teto_72h',
+          jsonb_build_object('cobranca_id', v_cob_id, 'motivo', coalesce(v_motivo, 'consulta_falhou'))
+        );
+
+        return 'reconciliacao_encerrada_teto';
+      end if;
+
       v_proxima_rec := privado.calcular_proxima_consulta_reconciliacao(
         v_cob_estado_mvcc,
         v_cob_res_ate_mvcc,

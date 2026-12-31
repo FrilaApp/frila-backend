@@ -783,13 +783,21 @@ Deno.test("aviso com emissora divergente, NULL ou par ambíguo sem referência f
   }
 });
 
-Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga handler com 0 GET/reivindicação (#754)", async () => {
+Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga handler com alerta operacional e 0 GET/reivindicação (#754/#756)", async () => {
   for (const extra of [{ ASAAS_CHAVE_EMISSORA_VINCULO: "" }, { ASAAS_CHAVE_EMISSORA_VINCULO: "wal_outra" }]) {
     const mock = mockSql([avisoBase()]);
+    const alertas: { codigo: string; detalhes: Record<string, unknown> }[] = [];
+    const client: SqlClient = {
+      ...mock.client,
+      registrarAlertaOperacional: (codigo, detalhes) => {
+        alertas.push({ codigo, detalhes });
+        return Promise.resolve();
+      },
+    };
     let chamadasFetch = 0;
     const res = await handler(reqPost({ reconciliar: true }), {
       lerEnv: envLigado(extra),
-      sqlClient: mock.client,
+      sqlClient: client,
       fetch: () => {
         chamadasFetch++;
         return Promise.resolve(respostaJson(200, cobrancaAsaasJson()));
@@ -800,5 +808,7 @@ Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga h
     assertEquals(chamadasFetch, 0);
     assertEquals(mock.getReivindicacoes(), 0);
     assertEquals(mock.getListagens(), 0);
+    assertEquals(alertas.length, 1);
+    assertEquals(alertas[0].codigo, "vinculo_emissora_ausente_ou_divergente");
   }
 });
