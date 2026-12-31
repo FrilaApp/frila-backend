@@ -366,8 +366,8 @@ select is(
 select set_config('frila.agora', '2026-12-22 10:00:00+00', true);
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
 values (pg_temp.chave(505), pg_temp.chave(305), pg_temp.chave(1), pg_temp.chave(3));
-insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_recebedora_id, pix_expira_em)
-values (pg_temp.chave(605), pg_temp.chave(505), 'asaas', 'wal_prof_a', timestamptz '2026-12-22 10:10:00+00');
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, pix_expira_em)
+values (pg_temp.chave(605), pg_temp.chave(505), 'asaas', 'wal_emissora', 'wal_prof_a', timestamptz '2026-12-22 10:10:00+00');
 select privado.registrar_pedido_cobranca(pg_temp.chave(605), 'cus_1', 'wal_prof_a', date '2026-12-25');
 update privado.pagamento_pedido_cobranca set estado = 'incerto', envio_iniciado_em = timestamptz '2026-12-22 10:01:00+00'
  where cobranca_id = pg_temp.chave(605);
