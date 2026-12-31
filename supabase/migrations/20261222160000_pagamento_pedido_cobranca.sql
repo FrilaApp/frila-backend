@@ -409,10 +409,10 @@ begin
       -- D1: se a cobrança ainda estiver sem emissora e o worker trouxe a emissora
       -- explicitamente vinculada no provisionamento, grava antes de marcar 'enviando'.
       if v_c.conta_emissora_id is null then
-        update privado.pagamento_cobranca
+        update privado.pagamento_cobranca pc
            set conta_emissora_id = btrim(p_conta_emissora_id)
-         where id = v_c.id
-           and conta_emissora_id is null
+         where pc.id = v_c.id
+           and pc.conta_emissora_id is null
         returning * into v_c;
       end if;
 
