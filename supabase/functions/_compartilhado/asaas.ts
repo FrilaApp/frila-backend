@@ -498,24 +498,31 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
 
   function criarCobrancaPix(n: NovaCobranca): Promise<Escrita<Cobranca>> {
     const referencia = exigirId(n.referencia, "referencia");
+    const clienteId = exigirId(n.clienteId, "clienteId");
+    const valorCentavos = n.valorCentavos;
+    const vencimento = exigirData(n.vencimento, "vencimento");
+    const splits = n.splits.map((s) => ({
+      carteiraId: exigirId(s.carteiraId, "carteiraId"),
+      valorCentavos: s.valorCentavos,
+    }));
     const corpo = {
-      customer: exigirId(n.clienteId, "clienteId"),
+      customer: clienteId,
       billingType: "PIX",
-      value: centavosParaReais(n.valorCentavos),
-      dueDate: exigirData(n.vencimento, "vencimento"),
+      value: centavosParaReais(valorCentavos),
+      dueDate: vencimento,
       externalReference: referencia,
-      split: n.splits.map((s) => ({
-        walletId: exigirId(s.carteiraId, "carteiraId"),
+      split: splits.map((s) => ({
+        walletId: s.carteiraId,
         fixedValue: centavosParaReais(s.valorCentavos),
       })),
     };
-    exigirSplits(n.splits, n.splits.map((s) => s.carteiraId), n.valorCentavos);
+    exigirSplits(splits, splits.map((s) => s.carteiraId), valorCentavos);
     const bate = (c: Cobranca) =>
       c.referencia === referencia && !c.removida && c.billingType === "PIX" &&
-      c.valorCentavos === n.valorCentavos &&
-      c.clienteId === n.clienteId && c.venciaEm === n.vencimento &&
-      c.splits.length === n.splits.length &&
-      n.splits.every((s) => c.splits.some((x) => x.carteiraId === s.carteiraId && x.valorCentavos === s.valorCentavos));
+      c.valorCentavos === valorCentavos &&
+      c.clienteId === clienteId && c.venciaEm === vencimento &&
+      c.splits.length === splits.length &&
+      splits.every((s) => c.splits.some((x) => x.carteiraId === s.carteiraId && x.valorCentavos === s.valorCentavos));
     const julgar = (c: Cobranca): Escrita<Cobranca> =>
       bate(c) ? { tipo: "aceito", valor: c } : { tipo: "conferencia", motivo: "divergente" };
     const procurar = async (): Promise<Leitura<Escrita<Cobranca> | null>> => {
@@ -548,50 +555,56 @@ export function criarClienteAsaas(ler: (nome: string) => string | undefined, dep
    */
   function solicitarEstorno(n: NovoEstorno): Promise<Escrita<Cobranca>> {
     const id = exigirId(n.cobrancaId, "cobrancaId");
-    if (!Number.isSafeInteger(n.estornosConhecidos) || n.estornosConhecidos < 0) {
+    const estornosConhecidos = n.estornosConhecidos;
+    const valorCentavos = n.valorCentavos;
+    const splits = n.splits.map((s) => ({
+      splitId: exigirId(s.splitId, "splitId"),
+      valorCentavos: s.valorCentavos,
+    }));
+    if (!Number.isSafeInteger(estornosConhecidos) || estornosConhecidos < 0) {
       throw new ErroEntradaAsaas("estornosConhecidos inválido");
     }
     const corpo = {
-      value: centavosParaReais(n.valorCentavos),
-      ...(n.splits.length
+      value: centavosParaReais(valorCentavos),
+      ...(splits.length
         ? {
-          splitRefunds: n.splits.map((s) => ({
-            id: exigirId(s.splitId, "splitId"),
+          splitRefunds: splits.map((s) => ({
+            id: s.splitId,
             value: centavosParaReais(s.valorCentavos),
           })),
         }
         : {}),
     };
-    exigirSplits(n.splits, n.splits.map((s) => s.splitId), n.valorCentavos);
+    exigirSplits(splits, splits.map((s) => s.splitId), valorCentavos);
     const assinaturaEstorno = (e: Estorno) =>
       JSON.stringify([
         e.valorCentavos,
         e.splits.map((s): [string, number] => [s.splitId, s.valorCentavos]).sort(([a], [b]) => a.localeCompare(b)),
       ]);
     const estornoBate = (e: Estorno) =>
-      e.valorCentavos === n.valorCentavos &&
-      e.splits.length === n.splits.length &&
-      n.splits.every((s) => e.splits.some((x) => x.splitId === s.splitId && x.valorCentavos === s.valorCentavos));
+      e.valorCentavos === valorCentavos &&
+      e.splits.length === splits.length &&
+      splits.every((s) => e.splits.some((x) => x.splitId === s.splitId && x.valorCentavos === s.valorCentavos));
     let assinaturasAntes: string[] = [];
     // O Asaas não dá identificador ao estorno: exige que os anteriores sigam na mesma ordem com mesmo valor e splits
     // e que o único registro novo no fim corresponda exatamente ao pedido. Qualquer divergência ou reordenação vai
     // para conferência e bloqueia novo POST.
     const julgar = (c: Cobranca): Escrita<Cobranca> | null => {
       if (c.id !== id) return { tipo: "conferencia", motivo: "divergente" };
-      if (c.estornos.length === n.estornosConhecidos) return null;
-      if (c.estornos.length !== n.estornosConhecidos + 1) return { tipo: "conferencia", motivo: "estornos_mudaram" };
+      if (c.estornos.length === estornosConhecidos) return null;
+      if (c.estornos.length !== estornosConhecidos + 1) return { tipo: "conferencia", motivo: "estornos_mudaram" };
       const anterioresIntactos = assinaturasAntes.every((a, i) => assinaturaEstorno(c.estornos[i]) === a);
-      const novo = c.estornos[n.estornosConhecidos];
+      const novo = c.estornos[estornosConhecidos];
       return anterioresIntactos && estornoBate(novo)
         ? { tipo: "aceito", valor: c }
         : { tipo: "conferencia", motivo: "estornos_mudaram" };
     };
-    return escrever<Cobranca>(`estorno:${id}:${n.estornosConhecidos}`, descrever(corpo, corpo.splitRefunds), {
+    return escrever<Cobranca>(`estorno:${id}:${estornosConhecidos}`, descrever(corpo, corpo.splitRefunds), {
       antes: async () => {
         const r = await consultarCobranca(id);
         if (r.tipo !== "ok") return { tipo: "nao_enviado", motivo: "consulta_falhou" };
         if (r.valor.id !== id) return { tipo: "conferencia", motivo: "divergente" };
-        if (r.valor.estornos.length !== n.estornosConhecidos) {
+        if (r.valor.estornos.length !== estornosConhecidos) {
           return { tipo: "conferencia", motivo: "estornos_mudaram" };
         }
         assinaturasAntes = r.valor.estornos.map(assinaturaEstorno);

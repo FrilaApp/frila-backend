@@ -740,3 +740,47 @@ Deno.test("asaas: nada vai para o log e a chave não aparece em nenhum resultado
   }
   assertEquals(saida, []);
 });
+
+Deno.test("asaas: mutação do pedido durante GET assíncrono não altera conferência de cobrança nem de estorno", async () => {
+  // Cobrança: chamador muta valorCentavos (14300 -> 14400) e splits durante a consulta inicial;
+  // cobrança existente com 14400 não pode ser aceita para o pedido original de 14300.
+  const pedidoMutavel = { ...PEDIDO, referencia: "ref_mut", splits: [{ carteiraId: "w-pf", valorCentavos: 13000 }] };
+  const mc = mundo({
+    get: () => {
+      pedidoMutavel.valorCentavos = 14400;
+      pedidoMutavel.splits[0].valorCentavos = 13100;
+      return responder({
+        hasMore: false,
+        data: [cobranca({
+          externalReference: "ref_mut",
+          value: 144,
+          split: [{ id: "s1", walletId: "w-pf", status: "PENDING", fixedValue: 131, totalValue: 131 }],
+        })],
+      });
+    },
+  });
+  const rc = await mc.cliente.criarCobrancaPix(pedidoMutavel);
+  assertEquals(rc, { tipo: "conferencia", motivo: "divergente" });
+  assertEquals(mc.posts().length, 0);
+
+  // Estorno: chamador muta valorCentavos, splits e estornosConhecidos durante o GET inicial;
+  // conferência pós-POST usa o snapshot capturado antes do primeiro await.
+  const estornoMutavel = {
+    ...ESTORNO,
+    estornosConhecidos: 0,
+    splits: [{ splitId: "s1", valorCentavos: 13000 }],
+  };
+  const me = comCobranca({
+    get: (_r, n) => {
+      if (n === 1) {
+        estornoMutavel.valorCentavos = 14400;
+        estornoMutavel.estornosConhecidos = 5;
+        estornoMutavel.splits[0].valorCentavos = 13100;
+      }
+      return undefined;
+    },
+  });
+  const re = await me.cliente.solicitarEstorno(estornoMutavel);
+  assertEquals(re.tipo, "aceito");
+  assertEquals(me.posts().length, 1);
+});

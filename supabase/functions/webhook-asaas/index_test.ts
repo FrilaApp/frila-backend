@@ -392,3 +392,31 @@ Deno.test("limite de 64 KiB cancela o stream, retorna 413 sem gravar e nunca mar
   assertEquals(s2.estado.chunksPuxados <= 6, true, `stream 2 puxou ${s2.estado.chunksPuxados} chunks`);
   assertEquals(linhas.size, 0, "payload > 64 KiB não deve ser gravado nem deduplicado por prefixo");
 });
+
+Deno.test("externalReference com e-mail ou texto livre é descartado (null) e marcado para revisão", async () => {
+  const { linhas, deps } = criarBancoEmMemoria();
+  const casos = [
+    ["email", "evt_ref_email", "maria.silva@exemplo.com"],
+    ["texto_livre", "evt_ref_texto", "Diária de Maria Silva"],
+    ["longo", "evt_ref_longo", "a".repeat(65)],
+    ["vazio", "evt_ref_vazio", ""],
+    ["espacos", "evt_ref_espacos", "   "],
+  ];
+  for (const [nome, id, ref] of casos) {
+    const resp = await handler(
+      criarRequisicao({ id, event: "PAYMENT_RECEIVED", payment: { id: "pay_ref", externalReference: ref } }),
+      deps,
+    );
+    assertEquals(resp.status, 200, nome);
+    const salvo = linhas.get(`asaas:${id}`)!;
+    assertEquals(salvo.referenciaExterna, null, `${nome}: externalReference deve ser descartado`);
+    assertEquals(salvo.motivoRevisao, "campo_obrigatorio_ausente", `${nome}: aviso com externalReference inválida não pode passar como normal`);
+  }
+  const ok = await handler(
+    criarRequisicao({ id: "evt_ref_ok", event: "PAYMENT_RECEIVED", payment: { id: "pay_ref", externalReference: "pos_uuid_001-a" } }),
+    deps,
+  );
+  assertEquals(ok.status, 200);
+  assertEquals(linhas.get("asaas:evt_ref_ok")!.referenciaExterna, "pos_uuid_001-a");
+  assertEquals(linhas.get("asaas:evt_ref_ok")!.motivoRevisao, null);
+});
