@@ -665,15 +665,23 @@ begin
      where (r.encerrada_em is null)
        and (r.reservada_ate is null or r.reservada_ate <= v_agora)
        and c.cobranca_estado in ('aguardando_pix', 'expirada', 'revisao_manual')
-       -- Apenas cobranças com evidência real de envio ou possível POST (nunca apenas o rótulo revisao_manual;
-       -- prova de zero POST como 'recusado', 'pendente' ou 'nao_enviado_limite_tentativas' sempre exclui).
+       -- Apenas cobranças com evidência real de envio ou possível POST (nunca apenas o rótulo revisao_manual).
+       -- Prova de zero POST ('recusado', 'pendente' ou 'nao_enviado_limite_tentativas') SEMPRE prevalece
+       -- sobre qualquer outro indício, inclusive provedor_cobranca_id ou envio_iniciado_em.
+       and not exists (
+         select 1 from privado.pagamento_pedido_cobranca p_zero
+          where p_zero.cobranca_id = c.id
+            and (
+              p_zero.estado in ('recusado', 'pendente')
+              or coalesce(p_zero.ultimo_motivo, '') = 'nao_enviado_limite_tentativas'
+            )
+       )
        and (
          c.provedor_cobranca_id is not null
          or p.estado in ('enviando', 'incerto', 'confirmado')
          or (
            p.estado = 'revisao_manual'
            and p.envio_iniciado_em is not null
-           and coalesce(p.ultimo_motivo, '') <> 'nao_enviado_limite_tentativas'
          )
        )
        and (
@@ -747,18 +755,27 @@ begin
 
     select c.cobranca_estado, c.provedor_cobranca_id, c.conta_emissora_id, c.recebimento_gravado,
            (
-             c.provedor_cobranca_id is not null
-             or exists (
-               select 1 from privado.pagamento_pedido_cobranca p2
-                where p2.cobranca_id = c.id
+             not exists (
+               select 1 from privado.pagamento_pedido_cobranca p_zero
+                where p_zero.cobranca_id = c.id
                   and (
-                    p2.estado in ('enviando', 'incerto', 'confirmado')
-                    or (
-                      p2.estado = 'revisao_manual'
-                      and p2.envio_iniciado_em is not null
-                      and coalesce(p2.ultimo_motivo, '') <> 'nao_enviado_limite_tentativas'
-                    )
+                    p_zero.estado in ('recusado', 'pendente')
+                    or coalesce(p_zero.ultimo_motivo, '') = 'nao_enviado_limite_tentativas'
                   )
+             )
+             and (
+               c.provedor_cobranca_id is not null
+               or exists (
+                 select 1 from privado.pagamento_pedido_cobranca p2
+                  where p2.cobranca_id = c.id
+                    and (
+                      p2.estado in ('enviando', 'incerto', 'confirmado')
+                      or (
+                        p2.estado = 'revisao_manual'
+                        and p2.envio_iniciado_em is not null
+                      )
+                    )
+               )
              )
            )
       into v_cob_estado_atual, v_cob_prov_atual, v_cob_emissora_atual, v_cob_rec_gravado, v_cob_possivel_post
@@ -771,7 +788,8 @@ begin
        or (not v_cand.eh_consulta_final and v_cand.cob_reserva_ate > v_agora and v_rec.ultima_consulta_em is not null and v_rec.ultima_consulta_em > v_agora - interval '1 minute')
        or v_cob_estado_atual is null
        or v_cob_estado_atual not in ('aguardando_pix', 'expirada', 'revisao_manual')
-       or (v_cob_estado_atual = 'revisao_manual' and (coalesce(v_cob_rec_gravado, true) or not coalesce(v_cob_possivel_post, false))) then
+       or not coalesce(v_cob_possivel_post, false)
+       or (v_cob_estado_atual = 'revisao_manual' and coalesce(v_cob_rec_gravado, true)) then
       continue;
     end if;
 
@@ -1584,6 +1602,39 @@ begin
        where id = v_c.id;
     end if;
 
+    if p_status_provedor = 'REMOVIDA' then
+      v_ref_esperada := coalesce(v_ped.referencia_externa, v_c.id::text);
+      v_identidade_ok :=
+        nullif(btrim(p_conta_emissora_id), '') is not null
+        and nullif(btrim(p_recurso_id), '') is not null
+        and p_referencia_externa = v_ref_esperada
+        and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
+        and (v_c.provedor_cobranca_id is null or p_recurso_id = v_c.provedor_cobranca_id);
+
+      if v_identidade_ok then
+        select * into v_rec
+          from privado.pagamento_reconciliacao
+         where cobranca_id = v_c.id
+           for update;
+        if not found then
+          if p_aviso_id is null and p_consulta_marca is null then
+            insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+            values (v_c.id, 5, v_agora, null, v_agora, v_agora);
+          end if;
+        elsif privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+          update privado.pagamento_reconciliacao
+             set ultima_consulta_em = v_agora,
+                 proxima_consulta_em = null,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 encerrada_em = v_agora,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+        end if;
+      end if;
+    end if;
+
     perform privado.registrar_falha_execucao(
       'aplicar_avisos',
       'cobranca_revisao_manual',
@@ -1691,25 +1742,64 @@ begin
          where id = v_c.id;
       end if;
       -- Só atualiza pagamento_reconciliacao se a marca for a atual (aviso ou marca vencida não apaga consulta em voo).
+      -- Se a identidade não for válida, preserva o acompanhamento até confirmação, remoção ou teto de 72h.
       select * into v_rec
         from privado.pagamento_reconciliacao
        where cobranca_id = v_c.id
          for update;
-      if not found then
-        if p_aviso_id is null and p_consulta_marca is null then
-          insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
-          values (v_c.id, 5, v_agora, null, v_agora, v_agora);
+      if v_identidade_ok then
+        if not found then
+          if p_aviso_id is null and p_consulta_marca is null then
+            insert into privado.pagamento_reconciliacao (cobranca_id, etapa, ultima_consulta_em, proxima_consulta_em, encerrada_em, atualizado_em)
+            values (v_c.id, 5, v_agora, null, v_agora, v_agora);
+          end if;
+        elsif privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+          update privado.pagamento_reconciliacao
+             set ultima_consulta_em = v_agora,
+                 proxima_consulta_em = null,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 encerrada_em = v_agora,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
         end if;
-      elsif privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
-        update privado.pagamento_reconciliacao
-           set ultima_consulta_em = v_agora,
-               proxima_consulta_em = null,
-               reservada_ate = null,
-               consulta_iniciada_em = null,
-               consulta_marca = null,
-               encerrada_em = v_agora,
-               atualizado_em = v_agora
-         where cobranca_id = v_c.id;
+      elsif found and privado.pode_atualizar_reconciliacao(v_rec, p_aviso_id, p_consulta_marca) then
+        if v_agora >= v_c.reserva_ate + interval '72 hours' then
+          update privado.pagamento_reconciliacao
+             set ultima_consulta_em = v_agora,
+                 proxima_consulta_em = null,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 encerrada_em = v_agora,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+          perform privado.registrar_falha_execucao(
+            'aplicar_avisos',
+            'reconciliacao_revisao_manual_teto_72h',
+            jsonb_build_object('cobranca_id', v_c.id, 'motivo', 'divergente_sem_identidade_teto')
+          );
+        else
+          v_proxima_rec := case
+            when v_rec.etapa < 5 then
+              greatest(
+                v_agora + interval '1 minute',
+                privado.proxima_etapa_reconciliacao(v_c.reserva_ate, v_rec.etapa)
+              )
+            else
+              least(v_agora + interval '1 hour', v_c.reserva_ate + interval '72 hours')
+          end;
+          update privado.pagamento_reconciliacao
+             set etapa = least(v_rec.etapa + 1, 5),
+                 ultima_consulta_em = v_agora,
+                 proxima_consulta_em = v_proxima_rec,
+                 reservada_ate = null,
+                 consulta_iniciada_em = null,
+                 consulta_marca = null,
+                 atualizado_em = v_agora
+           where cobranca_id = v_c.id;
+        end if;
       end if;
       perform privado.registrar_falha_execucao(
         'aplicar_avisos',

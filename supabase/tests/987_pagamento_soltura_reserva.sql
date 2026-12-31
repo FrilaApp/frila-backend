@@ -15,7 +15,7 @@
 -- 10. Cobertura de mutação das 3 novas constraints e privilégios das funções.
 
 begin;
-select plan(78);
+select plan(81);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -936,8 +936,17 @@ select is(
   0,
   'revisao_manual com nao_enviado_limite_tentativas fica fora mesmo com envio_iniciado_em preenchido'
 );
+-- Mesmo com provedor_cobranca_id preenchido, prova de zero POST prevalece na seleção e releitura
+update privado.pagamento_cobranca
+   set provedor_cobranca_id = 'pay_692_fantasma'
+ where id = pg_temp.chave(692);
+select is(
+  (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(692)),
+  0,
+  'revisao_manual com nao_enviado_limite_tentativas fica fora mesmo com provedor_cobranca_id preenchido'
+);
 
--- Encerramento por cancelamento/remoção confirmada (REMOVIDA) na carteira verificada
+-- Encerramento por cancelamento/remoção confirmada (REMOVIDA) na carteira verificada com marca real
 insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
   valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
   responsavel_local, modo, chave_cliente, publicado_por)
@@ -953,14 +962,57 @@ values (pg_temp.chave(594), pg_temp.chave(394), pg_temp.chave(1), pg_temp.chave(
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
 values (pg_temp.chave(694), pg_temp.chave(594), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_694', timestamptz '2026-12-22 10:10:00+00');
 update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(694);
+insert into pg_temp.marcas (k, m)
+select 'm694_rem', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(694);
 select privado.aplicar_consulta_cobranca_pagamento(
   null, pg_temp.chave(694), 'pay_694', pg_temp.chave(694)::text, 'wal_emissora', 'fat_694',
-  'REMOVIDA', null, null, null, 'removida', null, null, null, null, false, false
+  'REMOVIDA', null, null, null, 'removida', null, null, null, null, false, false,
+  (select m from pg_temp.marcas where k = 'm694_rem')
 );
+select ok(
+  (select encerrada_em is not null and proxima_consulta_em is null
+     from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(694)),
+  'REMOVIDA com identidade e marca reais grava encerrada_em e limpa proxima_consulta_em'
+);
+select set_config('frila.agora', '2026-12-22 10:25:00+00', true);
 select is(
   (select count(*)::int from privado.listar_cobrancas_para_reconciliacao(50) where cobranca_id = pg_temp.chave(694)),
   0,
-  'revisao_manual com REMOVIDA confirmada sai da reconciliação'
+  'revisao_manual com REMOVIDA confirmada permanece fora da reconciliação após vencimento do lease'
+);
+
+-- RECEIVED divergente sem identidade válida preserva acompanhamento (não encerra reconciliação)
+insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, local, ponto,
+  valor_centavos, posicoes, inclui_refeicao, inclui_transporte, exige_material_proprio,
+  responsavel_local, modo, chave_cliente, publicado_por)
+values (
+  pg_temp.chave(195), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
+  now() + interval '205 days', now() + interval '205 days 8 hours',
+  'Local 1', 'POINT(-47 -15)', 13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(195), pg_temp.chave(1)
+);
+insert into public.posicao (id, vaga_id, inicio_em, fim_em)
+select pg_temp.chave(395), id, inicio_em, fim_em from public.vaga where id = pg_temp.chave(195);
+insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
+values (pg_temp.chave(595), pg_temp.chave(395), pg_temp.chave(1), pg_temp.chave(3));
+insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
+values (pg_temp.chave(695), pg_temp.chave(595), 'asaas', 'wal_emissora', 'wal_prof_a', 'pay_695', timestamptz '2026-12-22 10:10:00+00');
+update privado.pagamento_cobranca set cobranca_estado = 'revisao_manual' where id = pg_temp.chave(695);
+insert into pg_temp.marcas (k, m)
+select 'm695_div', consulta_marca
+  from privado.listar_cobrancas_para_reconciliacao(50)
+ where cobranca_id = pg_temp.chave(695);
+select privado.aplicar_consulta_cobranca_pagamento(
+  null, pg_temp.chave(695), 'pay_695', 'ref_errada_outra_cobranca', 'wal_emissora', 'fat_695',
+  'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', null,
+  'instante', timestamptz '2026-12-22 10:08:00+00', null, false, false,
+  (select m from pg_temp.marcas where k = 'm695_div')
+);
+select ok(
+  (select encerrada_em is null and proxima_consulta_em is not null
+     from privado.pagamento_reconciliacao where cobranca_id = pg_temp.chave(695)),
+  'RECEIVED divergente sem identidade válida preserva acompanhamento (encerrada_em null e proxima_consulta_em agendada)'
 );
 
 -- Guarda D1 em erro local de emissora: não incrementa falhas_provedor global
