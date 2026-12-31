@@ -874,8 +874,22 @@ begin
   end if;
 
   if p_motivo is not null then
-    v_motivo := left(regexp_replace(lower(btrim(p_motivo)), '[^a-z0-9_.:-]', '_', 'g'), 120);
-    if v_motivo = '' then v_motivo := null; end if;
+    v_motivo := case
+      when lower(btrim(p_motivo)) in (
+        'received', 'recebida_removida', 'removida', 'pending', 'overdue',
+        'confirmed', 'desconhecido', 'splits_divergentes', 'billing_type_divergente',
+        'credencial_recusada', 'id_invalido', 'referencia_invalida',
+        'aviso_sem_identificador', 'nao_encontrada_no_provedor',
+        'nao_encontrada_reconciliacao', 'duplicada_reconciliacao',
+        'emissora_divergente_reconciliacao', 'pago_apos_expirada',
+        'pago_apos_prazo', 'consulta_falhou', 'tempo', 'rede', 'resposta',
+        'indisponivel', 'refunded', 'refund_requested', 'refund_in_progress',
+        'chargeback_requested', 'chargeback_dispute',
+        'awaiting_chargeback_reversal', 'dunning_requested', 'dunning_received',
+        'codigo_provedor_desconhecido'
+      ) then lower(btrim(p_motivo))
+      else 'codigo_provedor_desconhecido'
+    end;
   end if;
 
   if v_cob_id is null and p_recurso_id is not null and p_conta_emissora_id is not null then
@@ -1211,6 +1225,8 @@ begin
               and v_c.provedor_cobranca_id is null
               and v_ped.id is not null
               and v_ped.estado = 'incerto'
+              and nullif(btrim(p_conta_emissora_id), '') is not null
+              and (v_c.conta_emissora_id is null or p_conta_emissora_id = v_c.conta_emissora_id)
             )
           )
         );

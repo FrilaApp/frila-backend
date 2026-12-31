@@ -712,3 +712,34 @@ Deno.test("erro isolado em um aviso não interrompe processamento do próximo av
   assertEquals(body.resultados_avisos.erro_interno, 1);
   assertEquals(resultados, [11]);
 });
+
+Deno.test("reconciliarUmaCobranca preserva reserva com CONSULTA_FALHOU quando emissora diverge (#756)", async () => {
+  const cob: CobrancaParaReconciliacao = {
+    cobranca_id: "98700000-0000-4000-8000-000000000042",
+    provedor_cobranca_id: "pay_emissora_outra",
+    referencia_externa: "98700000-0000-4000-8000-000000000042",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: "wal_outra_emissora",
+    etapa: 0,
+  };
+  let chamadasFetch = 0;
+  const mock = mockSql([], [cob]);
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(404, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(chamadasFetch, 0);
+  assertEquals(mock.aplicacoes.length, 1);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "CONSULTA_FALHOU");
+  assertEquals(mock.aplicacoes[0].motivo, "emissora_divergente_reconciliacao");
+  assertEquals(mock.aplicacoes[0].falhaProvedor, false);
+  assertEquals(mock.aplicacoes[0].credencialRecusada, false);
+});

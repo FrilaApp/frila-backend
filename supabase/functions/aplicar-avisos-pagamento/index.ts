@@ -484,6 +484,22 @@ export async function reconciliarUmaCobranca(
   sqlClient: SqlClient,
   contaEmissoraId: string,
 ): Promise<ResultadoProcessamento> {
+  // Divergência de emissora não pode mover cobrança ativa para revisão nem liberar agenda:
+  // registra CONSULTA_FALHOU (sem consumir disjuntor de provedor) preservando a reserva.
+  if (cob.conta_emissora_id && cob.conta_emissora_id !== contaEmissoraId) {
+    const resultado = await sqlClient.aplicarConsulta({
+      cobrancaId: cob.cobranca_id,
+      contaEmissoraId: cob.conta_emissora_id,
+      statusProvedor: "CONSULTA_FALHOU",
+      motivo: "emissora_divergente_reconciliacao",
+      etapaEsperada: cob.etapa,
+      credencialRecusada: false,
+      falhaProvedor: false,
+      consultaMarca: cob.consulta_marca ?? null,
+    });
+    return { resultado, consultouProvedor: false, credencialRecusada: false, falhaProvedor: false };
+  }
+
   const consulta = await consultarNoAsaas(asaas, cob.provedor_cobranca_id, cob.referencia_externa);
   const emissora = cob.conta_emissora_id ?? contaEmissoraId;
 

@@ -806,8 +806,12 @@ select ok(
        and pg_get_constraintdef(oid) like '%isfinite(reserva_limite_em)%'
        and pg_get_constraintdef(oid) like '%pix_expira_em <= reserva_ate%'
        and pg_get_constraintdef(oid) like '%reserva_limite_em%'
+       and (
+         pg_get_constraintdef(oid) like '%00:01:00%'
+         or pg_get_constraintdef(oid) like '%60 seconds%'
+       )
   ),
-  'constraint pagamento_cobranca_prazos_reserva_validos impõe finitude, ordem e prazo mínimo'
+  'constraint pagamento_cobranca_prazos_reserva_validos impõe finitude, ordem e prazo mínimo de 60s'
 );
 
 -- 11c) pagamento_reconciliacao_marca_coerente
