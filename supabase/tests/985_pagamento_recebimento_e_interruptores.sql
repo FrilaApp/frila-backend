@@ -121,7 +121,7 @@ select throws_ok(
 );
 
 select is(
-  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1)),
+  (select count(*)::int from privado.reivindicar_pedidos_cobranca(1, 'wal_emissora')),
   0,
   'com ativo=false, reivindicar_pedidos_cobranca não libera envio'
 );
