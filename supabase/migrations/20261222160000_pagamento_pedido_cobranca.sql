@@ -486,7 +486,8 @@ begin
       when lower(btrim(p_motivo)) in (
         'criada', 'confirmada_por_consulta', 'confirmado_por_recebimento',
         'divergente', 'divergente_consulta', 'duplicada', 'duplicada_consulta',
-        'duplicada_pos_recusa', 'nao_encontrada_consulta', 'consulta_falhou',
+        'duplicada_pos_recusa', 'adotada_pos_recusa', 'divergente_pos_recusa',
+        'nao_encontrada_consulta', 'consulta_falhou',
         'consulta_pos_recusa_falhou', 'consulta_tempo', 'consulta_rede',
         'consulta_resposta', 'consulta_indisponivel', 'emissora_divergente',
         'mudanca_durante_envio', 'sem_permissao', 'erro_provedor',

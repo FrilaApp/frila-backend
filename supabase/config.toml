@@ -560,7 +560,3 @@ verify_jwt = false
 [functions.notificar-conteudo]
 enabled = true
 verify_jwt = false
-
-# O Asaas envia asaas-access-token, validado pelo handler antes de ler o corpo.
-[functions.webhook-asaas]
-verify_jwt = false

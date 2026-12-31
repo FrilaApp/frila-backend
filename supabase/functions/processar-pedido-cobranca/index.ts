@@ -121,7 +121,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
         const rows = await sql`
           select pedido_id, cobranca_id, acao, referencia_externa, cliente_externo_id,
                  carteira_destino_id, vencimento, valor_total_centavos, repasse_centavos,
-                 tentativas_consulta
+                 tentativas_consulta, conta_emissora_id
             from privado.reivindicar_pedidos_cobranca(1)
         `;
         const r = rows[0];
@@ -137,6 +137,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           valor_total_centavos: Number(r.valor_total_centavos),
           repasse_centavos: Number(r.repasse_centavos),
           tentativas_consulta: Number(r.tentativas_consulta),
+          conta_emissora_id: r.conta_emissora_id ? String(r.conta_emissora_id) : null,
         };
       });
     },
@@ -172,6 +173,21 @@ class ErroPersistenciaPausa extends Error {
   constructor(causa: unknown) {
     super(causa instanceof Error ? causa.message : "falha_persistir_pausa");
     this.name = "ErroPersistenciaPausa";
+  }
+}
+
+async function concluirComSeguranca(
+  sqlClient: SqlClient,
+  pedidoId: string,
+  resultado: ResultadoConclusao,
+  dados: DadosConclusao = {},
+): Promise<void> {
+  const exigePausa = resultado === "credencial_recusada" || dados.pausarEnvios === true;
+  try {
+    await sqlClient.concluirPedido(pedidoId, resultado, dados);
+  } catch (e) {
+    if (exigePausa) throw new ErroPersistenciaPausa(e);
+    throw e;
   }
 }
 
@@ -227,7 +243,7 @@ export async function processarUmPedido(
     }
 
     const pausar = leitura.tipo === "recusado" && HTTP_CREDENCIAL.has(leitura.http);
-    await sqlClient.concluirPedido(pedido.pedido_id, "incerto", {
+    await concluirComSeguranca(sqlClient, pedido.pedido_id, "incerto", {
       http: leitura.http,
       motivo: leitura.tipo === "recusado"
         ? sanitizarMotivo(leitura.codigos, leitura.motivo)
@@ -291,22 +307,17 @@ export async function processarUmPedido(
   if (conferencia.tipo !== "ok") {
     const credencialNaConsulta = conferencia.tipo === "recusado" && HTTP_CREDENCIAL.has(conferencia.http);
     const devePausar = isCredencial || credencialNaConsulta;
-    try {
-      await sqlClient.concluirPedido(pedido.pedido_id, "incerto", {
-        http: credencialNaConsulta ? conferencia.http : escrita.http,
-        motivo: "consulta_pos_recusa_falhou",
-        pausarEnvios: devePausar,
-      });
-    } catch (e) {
-      if (devePausar) throw new ErroPersistenciaPausa(e);
-      throw e;
-    }
+    await concluirComSeguranca(sqlClient, pedido.pedido_id, "incerto", {
+      http: credencialNaConsulta ? conferencia.http : escrita.http,
+      motivo: "consulta_pos_recusa_falhou",
+      pausarEnvios: devePausar,
+    });
     return { resultado: "incerto", pausouEnvios: devePausar };
   }
 
   if (conferencia.valor.length === 0) {
     const res: ResultadoConclusao = isCredencial ? "credencial_recusada" : "recusado";
-    await sqlClient.concluirPedido(pedido.pedido_id, res, {
+    await concluirComSeguranca(sqlClient, pedido.pedido_id, res, {
       http: escrita.http,
       motivo: motivoRecusa,
       pausarEnvios: isCredencial,
@@ -315,7 +326,7 @@ export async function processarUmPedido(
   }
 
   if (conferencia.valor.length > 1) {
-    await sqlClient.concluirPedido(pedido.pedido_id, "revisao_manual", {
+    await concluirComSeguranca(sqlClient, pedido.pedido_id, "revisao_manual", {
       http: escrita.http,
       motivo: "duplicada_pos_recusa",
       pausarEnvios: isCredencial,
@@ -325,7 +336,7 @@ export async function processarUmPedido(
 
   const achada = conferencia.valor[0];
   if (cobrancaBateComPedido(achada, pedido)) {
-    await sqlClient.concluirPedido(pedido.pedido_id, "confirmado", {
+    await concluirComSeguranca(sqlClient, pedido.pedido_id, "confirmado", {
       contaEmissoraId,
       provedorCobrancaId: achada.id,
       numeroFaturaProvedor: achada.fatura,
@@ -336,7 +347,7 @@ export async function processarUmPedido(
     return { resultado: "confirmado", pausouEnvios: isCredencial };
   }
 
-  await sqlClient.concluirPedido(pedido.pedido_id, "revisao_manual", {
+  await concluirComSeguranca(sqlClient, pedido.pedido_id, "revisao_manual", {
     contaEmissoraId,
     provedorCobrancaId: achada.id,
     numeroFaturaProvedor: achada.fatura,

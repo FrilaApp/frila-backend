@@ -7,7 +7,7 @@
 -- validação de parâmetros, privilégios e cobertura de mutação das constraints novas.
 
 begin;
-select plan(83);
+select plan(84);
 
 insert into privado.ambiente (id, eh_teste) values (true, true)
 on conflict (id) do update set eh_teste = true;
@@ -44,11 +44,11 @@ insert into public.vaga (id, estabelecimento_id, funcao_id, inicio_em, fim_em, l
 select pg_temp.chave(10 + i), pg_temp.chave(4), (select id from public.funcao where ativo limit 1),
   now() + (i || ' days')::interval, now() + ((i + 1) || ' days')::interval, 'Local 1', 'POINT(-47 -15)',
   13000, 1, false, false, false, 'Casa 1', 'urgencia', pg_temp.chave(10 + i), pg_temp.chave(1)
-from generate_series(1, 14) i;
+from generate_series(1, 15) i;
 
 insert into public.posicao (id, vaga_id, inicio_em, fim_em)
 select pg_temp.chave(20 + i), id, inicio_em, fim_em
-  from generate_series(1, 14) i
+  from generate_series(1, 15) i
   join public.vaga on id = pg_temp.chave(10 + i);
 
 -- ── 1. Privilégios da nova assinatura de aplicar_consulta_cobranca_pagamento ──
@@ -96,17 +96,17 @@ select throws_ok(
   'geração desligada impede criar cotação'
 );
 
--- Liga ambos para criar cobranças de teste (41..54, cotacoes 31..44)
+-- Liga ambos para criar cobranças de teste (41..55, cotacoes 31..45)
 update privado.pagamento_configuracao set ativo = true, processamento_ativo = true where id;
 
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
 select pg_temp.chave(30 + i), pg_temp.chave(20 + i), pg_temp.chave(1), pg_temp.chave(3)
-from generate_series(1, 14) i;
+from generate_series(1, 15) i;
 
 insert into privado.pagamento_cobranca (id, cotacao_id, provedor, conta_emissora_id, conta_recebedora_id, provedor_cobranca_id, pix_expira_em)
 select pg_temp.chave(40 + i), pg_temp.chave(30 + i), 'asaas', 'wal_emissora', 'wal_prof_a',
        'pay_985_' || i, timestamptz '2026-12-22 10:10:00+00'
-from generate_series(1, 14) i;
+from generate_series(1, 15) i;
 
 -- ── 3. Desligar geração (ativo=false) NÃO para leitura de avisos nem conferência ──
 select privado.registrar_aviso_pagamento('asaas', 'evt_985_1', 'PAYMENT_RECEIVED', 'pay_985_1', pg_temp.chave(41)::text, 'RECEIVED', 13488);
@@ -936,15 +936,29 @@ select throws_ok(
   'intenção de estorno para valor divergente menor que a cotação é rejeitada'
 );
 
--- Referência externa NULL falha fechado como divergente (nunca promove recebimento via SQL 3VL)
+-- Referência externa NULL em cobrança NOVA aguardando_pix falha fechado (nunca promove recebimento via SQL 3VL)
 select is(
   privado.aplicar_consulta_cobranca_pagamento(
-    null, pg_temp.chave(53), 'pay_985_13', null, 'wal_emissora', 'fat_13',
+    null, pg_temp.chave(55), 'pay_985_15', null, 'wal_emissora', 'fat_15',
     'RECEIVED', 13488, 'wal_prof_a', 13000, 'received', null,
     'instante', timestamptz '2026-12-22 10:05:00+00', null, false, false
   ),
   'revisao_manual_divergente',
-  'referência externa NULL falha fechado como divergente (is true)'
+  'referência externa NULL em cobrança nova falha fechado como divergente (is true)'
+);
+
+select ok(
+  (select not recebimento_gravado and recebimento_valor_centavos is null
+     from privado.pagamento_cobranca where id = pg_temp.chave(55))
+  and not exists (
+    select 1 from privado.pagamento_evento
+     where cobranca_id = pg_temp.chave(55) and estado_novo = 'recebida'
+  )
+  and not exists (
+    select 1 from privado.pagamento_intencao_estorno
+     where cobranca_id = pg_temp.chave(55)
+  ),
+  'referência externa NULL não grava recebimento, evento recebida nem intenção de estorno'
 );
 
 -- ── 18. Contagem exata de asserts (ajuste se adicionar novos) ─────────────────
