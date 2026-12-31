@@ -174,7 +174,8 @@ returns table (
   tentativas integer,
   cobranca_id uuid,
   cobranca_provedor_id text,
-  cobranca_referencia text
+  cobranca_referencia text,
+  cobranca_conta_emissora_id text
 )
 language plpgsql
 security definer
@@ -187,6 +188,7 @@ declare
   v_cob_id uuid;
   v_cob_prov_id text;
   v_cob_ref text;
+  v_cob_emissora text;
 begin
   -- Interruptor 2 (processamento_ativo): desligar a geração (ativo) não para a leitura de avisos.
   perform 1 from privado.pagamento_configuracao where id and processamento_ativo for share;
@@ -235,19 +237,22 @@ begin
    where p.aviso_id = v_proc.aviso_id;
 
   -- Resolve par local sem segurar trava durante o GET (reconferido sob travas na volta).
+  -- Não usa limit 1 quando houver ambiguidade entre contas emissoras: exige count(*) = 1.
   if v_aviso.recurso_id is not null then
-    select c.id, c.provedor_cobranca_id, c.id::text
-      into v_cob_id, v_cob_prov_id, v_cob_ref
+    select case when count(*) = 1 then min(c.id::text)::uuid end,
+           case when count(*) = 1 then min(c.provedor_cobranca_id) end,
+           case when count(*) = 1 then min(c.id::text) end,
+           case when count(*) = 1 then min(c.conta_emissora_id) end
+      into v_cob_id, v_cob_prov_id, v_cob_ref, v_cob_emissora
       from privado.pagamento_cobranca c
      where c.provedor = v_aviso.provedor
        and c.provedor_cobranca_id = v_aviso.recurso_id
-       and c.conta_emissora_id is not null
-     limit 1;
+       and c.conta_emissora_id is not null;
   end if;
 
   if v_cob_id is null and v_aviso.referencia_externa is not null then
-    select c.id, c.provedor_cobranca_id, p.referencia_externa
-      into v_cob_id, v_cob_prov_id, v_cob_ref
+    select c.id, c.provedor_cobranca_id, p.referencia_externa, c.conta_emissora_id
+      into v_cob_id, v_cob_prov_id, v_cob_ref, v_cob_emissora
       from privado.pagamento_pedido_cobranca p
       join privado.pagamento_cobranca c on c.id = p.cobranca_id
      where p.referencia_externa = v_aviso.referencia_externa
@@ -263,6 +268,7 @@ begin
   cobranca_id := v_cob_id;
   cobranca_provedor_id := v_cob_prov_id;
   cobranca_referencia := coalesce(v_cob_ref, v_aviso.referencia_externa);
+  cobranca_conta_emissora_id := v_cob_emissora;
   return next;
 end $$;
 

@@ -400,14 +400,18 @@ export async function processarUmAviso(
     return { resultado, consultouProvedor: false, credencialRecusada: false, falhaProvedor: false };
   }
 
-  // Guarda de emissora antes do 1º GET no caminho de aviso: evita 404 falso sob chave errada.
-  if (aviso.cobranca_conta_emissora_id && aviso.cobranca_conta_emissora_id !== contaEmissoraId) {
+  // Guarda de emissora antes do 1º GET no caminho de aviso: fail-closed para emissora
+  // divergente OU ausente/indeterminada (evita 404 falso sob chave errada).
+  if (
+    (aviso.cobranca_conta_emissora_id && aviso.cobranca_conta_emissora_id !== contaEmissoraId)
+    || (aviso.cobranca_id && !aviso.cobranca_conta_emissora_id)
+  ) {
     const resultado = await sqlClient.aplicarConsulta({
       avisoId: aviso.aviso_id,
       cobrancaId: aviso.cobranca_id,
       recursoId: aviso.recurso_id,
       referenciaExterna: aviso.referencia_externa,
-      contaEmissoraId: aviso.cobranca_conta_emissora_id,
+      contaEmissoraId: aviso.cobranca_conta_emissora_id ?? null,
       statusProvedor: "CONSULTA_FALHOU",
       motivo: "emissora_divergente_reconciliacao",
     });
