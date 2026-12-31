@@ -477,3 +477,25 @@ Deno.test("erro isolado em um aviso não interrompe processamento do próximo av
   assertEquals(body.resultados_avisos.erro_interno, 1);
   assertEquals(resultados, [11]);
 });
+
+Deno.test("aviso com emissora divergente ou NULL/indeterminada falha fechado com 0 GET (#754)", async () => {
+  const aDiv = avisoBase({ aviso_id: 21, cobranca_conta_emissora_id: "wal_outra" });
+  const aNull = avisoBase({ aviso_id: 22, cobranca_conta_emissora_id: null });
+  let chamadasFetch = 0;
+  const mock = mockSql([aDiv, aNull]);
+  const res = await handler(reqPost({ limite: 2 }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(404, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(chamadasFetch, 0);
+  assertEquals(mock.aplicacoes.length, 2);
+  for (const a of mock.aplicacoes) {
+    assertEquals(a.statusProvedor, "CONSULTA_FALHOU");
+    assertEquals(a.motivo, "emissora_divergente_reconciliacao");
+  }
+});
