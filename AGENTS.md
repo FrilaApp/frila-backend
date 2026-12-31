@@ -39,6 +39,14 @@ Requisito, RN e critério de aceite antigos **não são norma**. Foram apagados 
 
 **Fatos.** Todo número tem uma fonte que você abriu. Conta sua vai como "Inferência:". O que não achou vai como "não encontrado (buscado em: …)".
 
+**Pedido e decisão.** Consulta e simulação não alteram arquivos. Num pedido de execução, faça, teste e documente dentro do escopo; se uma dúvida afetar o produto ou o escopo, pergunte. Separe hipótese de decisão, e não transforme um experimento em regra geral.
+
+**Agentes.** Dois agentes nunca editam a mesma cópia ao mesmo tempo. Preserve o trabalho em curso, inclusive o que está sem commit.
+
+**Instruções.** Ficam no `AGENTS.md`. Onde existir, o `CLAUDE.md` da raiz só importa o `AGENTS.md` (`@AGENTS.md`), sem regra própria. Preferência pessoal, caminho de máquina e ferramenta de uma pessoa só não entram.
+
+**Termo.** Escreva sempre "edge case" ou "edge cases", inclusive em telas, nomes de arquivo, código e commits; não use "casos de borda" nem "edgecases". "Borda" continua valendo no sentido visual, como a de um cartão. Vale para texto novo: documento e código antigos não precisam ser reescritos por isso.
+
 **Cartão do Trello.** Siga o [manual](https://github.com/FrilaApp/frila-docs/blob/main/operacao/trello-e-slack.md). Revisão só recebe cartão sem nada por fazer: critérios de aceite cumpridos, faltando apenas outra pessoa conferir. Feito, só com todos os itens marcados e a prova no cartão. Entrega parcial fica em Fazendo, com a lista do que falta. Se falta resposta, decisão ou acesso de alguém, vai para Depende de algo.
 <!-- /regras-do-time -->
 
