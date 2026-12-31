@@ -43,6 +43,7 @@ export interface AvisoReivindicado {
   cobranca_id: string | null;
   cobranca_provedor_id: string | null;
   cobranca_referencia: string | null;
+  cobranca_conta_emissora_id?: string | null;
 }
 
 export interface CobrancaParaReconciliacao {
@@ -264,6 +265,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           cobranca_id: r.cobranca_id ? String(r.cobranca_id) : null,
           cobranca_provedor_id: r.cobranca_provedor_id ? String(r.cobranca_provedor_id) : null,
           cobranca_referencia: r.cobranca_referencia ? String(r.cobranca_referencia) : null,
+          cobranca_conta_emissora_id: r.cobranca_conta_emissora_id ? String(r.cobranca_conta_emissora_id) : null,
         };
       });
     },
@@ -390,6 +392,20 @@ export async function processarUmAviso(
       avisoId: aviso.aviso_id,
       statusProvedor: "NAO_ENCONTRADA",
       motivo: "aviso_sem_identificador",
+    });
+    return { resultado, consultouProvedor: false, credencialRecusada: false, falhaProvedor: false };
+  }
+
+  // Guarda de emissora antes do 1º GET no caminho de aviso: evita 404 falso sob chave errada.
+  if (aviso.cobranca_conta_emissora_id && aviso.cobranca_conta_emissora_id !== contaEmissoraId) {
+    const resultado = await sqlClient.aplicarConsulta({
+      avisoId: aviso.aviso_id,
+      cobrancaId: aviso.cobranca_id,
+      recursoId: aviso.recurso_id,
+      referenciaExterna: aviso.referencia_externa,
+      contaEmissoraId: aviso.cobranca_conta_emissora_id,
+      statusProvedor: "CONSULTA_FALHOU",
+      motivo: "emissora_divergente_reconciliacao",
     });
     return { resultado, consultouProvedor: false, credencialRecusada: false, falhaProvedor: false };
   }
