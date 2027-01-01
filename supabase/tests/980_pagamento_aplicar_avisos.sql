@@ -96,9 +96,9 @@ select is(
 );
 
 -- Liga pagamento com taxa configurável 375 bps (valor_total = 13488, repasse = 13000)
-insert into privado.pagamento_configuracao (ativo, taxa_bps, pagador_taxa)
-values (true, 375, 'casa')
-on conflict (id) do update set ativo = true, taxa_bps = 375, pagador_taxa = 'casa';
+insert into privado.pagamento_configuracao (ativo, processamento_ativo, taxa_bps, pagador_taxa)
+values (true, true, 375, 'casa')
+on conflict (id) do update set ativo = true, processamento_ativo = true, taxa_bps = 375, pagador_taxa = 'casa';
 
 -- Cria cobrança 41 (pos 21, Prof A, pix_expira_em = 10:10:00)
 insert into privado.pagamento_cotacao (id, posicao_id, contratante_id, favorecido_profissional_id)
