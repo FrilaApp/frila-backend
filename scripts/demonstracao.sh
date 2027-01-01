@@ -68,6 +68,15 @@ for parte in sys.argv[1].split('.'):
 print(d if d is not None else '')" "$2"
 }
 
+somar_minutos_utc() { # somar_minutos_utc <iso_utc> <minutos>
+  python3 -c '
+import sys
+from datetime import datetime, timedelta, timezone
+base = datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+print((base + timedelta(minutes=int(sys.argv[2]))).strftime("%Y-%m-%dT%H:%M:%SZ"))
+' "$1" "$2"
+}
+
 echo "▸ A função está no ar?"
 if ! curl -s -o /dev/null --max-time 5 "$PORTA"; then
   falhou "não alcancei $PORTA — sirva a função: supabase functions serve --env-file supabase/functions/.env.local"
@@ -192,6 +201,9 @@ ok "contato_do_turno: 410 contato_descontinuado, sem telefone"
 echo "▸ O ciclo da presença, fora da janela"
 
 agora=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+# A regra permite até +2 min de relógio adiantado; +60 min garante folga contra deriva
+# entre cliente e servidor sem depender de data fixa no calendário.
+futuro=$(somar_minutos_utc "$agora" 60)
 
 # A recusa vem primeiro, e não por gosto de ordem: `fazer_checkin` devolve o registro já
 # gravado antes de chegar à janela, então depois do check-in válido esta chamada mediria a
@@ -200,7 +212,7 @@ agora=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # A isenção é só da janela. Registro no futuro continua recusado, e é esta asserção que
 # impede alguém de ler "a revisão atravessa a janela" como "a revisão fabrica presença".
 r=$(chamar "$URL/rest/v1/rpc/fazer_checkin" \
-      "{\"turno_id\":\"$turno\",\"distancia_m\":null,\"registrado_em\":\"2027-01-01T12:00:00Z\"}" "$TOKEN")
+      "{\"turno_id\":\"$turno\",\"distancia_m\":null,\"registrado_em\":\"$futuro\"}" "$TOKEN")
 [ "$(status_de "$r")" = "422" ] \
   || falhou "registro no futuro devolveu $(status_de "$r"), e o contrato pede 422"
 [ "$(campo "$(corpo_de "$r")" code)" = "registro_no_futuro" ] \
