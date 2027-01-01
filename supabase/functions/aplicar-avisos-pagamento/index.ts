@@ -56,6 +56,7 @@ export interface CobrancaParaReconciliacao {
   carteira_destino_id: string;
   conta_emissora_id: string | null;
   etapa: number;
+  consulta_marca?: string | null;
 }
 
 export type PrecisaoHoraProvedor = "instante" | "so_data" | "ausente";
@@ -133,12 +134,14 @@ export interface ParametrosAplicacao {
   recebimentoProvedorData?: string | null;
   credencialRecusada?: boolean;
   falhaProvedor?: boolean;
+  consultaMarca?: string | null;
 }
 
 export interface SqlClient {
   reivindicarAviso: () => Promise<AvisoReivindicado | null>;
   listarCobrancasParaReconciliacao: (limite: number) => Promise<CobrancaParaReconciliacao[]>;
   aplicarConsulta: (params: ParametrosAplicacao) => Promise<string>;
+  registrarAlertaOperacional?: (codigo: string, detalhes: Record<string, unknown>) => Promise<void>;
 }
 
 export interface Dependencias {
@@ -250,6 +253,18 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
   };
 
   return {
+    async registrarAlertaOperacional(codigo: string, detalhes: Record<string, unknown>): Promise<void> {
+      await com(async (sql) => {
+        await sql`
+          select privado.registrar_alerta_em_janela(
+            'aplicar_avisos',
+            ${codigo},
+            ${sql.json(detalhes as never)},
+            interval '1 hour'
+          )
+        `;
+      });
+    },
     async reivindicarAviso(): Promise<AvisoReivindicado | null> {
       return await com(async (sql) => {
         const rows = await sql`select * from privado.reivindicar_aviso_pagamento()`;
@@ -284,6 +299,7 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
           carteira_destino_id: String(r.carteira_destino_id),
           conta_emissora_id: r.conta_emissora_id ? String(r.conta_emissora_id) : null,
           etapa: Number(r.etapa ?? 0),
+          consulta_marca: r.consulta_marca ? String(r.consulta_marca) : null,
         }));
       });
     },
@@ -307,7 +323,8 @@ export function criarSqlClient(deps?: Dependencias): SqlClient {
             ${params.recebimentoProvedorEm ?? null}::timestamptz,
             ${params.recebimentoProvedorData ?? null}::date,
             ${params.credencialRecusada ?? false}::boolean,
-            ${params.falhaProvedor ?? false}::boolean
+            ${params.falhaProvedor ?? false}::boolean,
+            ${params.consultaMarca ?? null}::uuid
           ) as resultado
         `;
         return String(rows[0]?.resultado ?? "");
@@ -497,6 +514,8 @@ export async function reconciliarUmaCobranca(
   sqlClient: SqlClient,
   contaEmissoraId: string,
 ): Promise<ResultadoProcessamento> {
+  // Divergência ou ausência de emissora não pode mover cobrança ativa para revisão nem liberar agenda:
+  // registra CONSULTA_FALHOU (sem consumir disjuntor de provedor) preservando a reserva.
   if (!cob.conta_emissora_id || cob.conta_emissora_id !== contaEmissoraId) {
     const resultado = await sqlClient.aplicarConsulta({
       cobrancaId: cob.cobranca_id,
@@ -506,6 +525,7 @@ export async function reconciliarUmaCobranca(
       etapaEsperada: cob.etapa,
       credencialRecusada: false,
       falhaProvedor: false,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return { resultado, consultouProvedor: false, credencialRecusada: false, falhaProvedor: false };
   }
@@ -525,6 +545,7 @@ export async function reconciliarUmaCobranca(
         etapaEsperada: cob.etapa,
         credencialRecusada: consulta.credencialRecusada,
         falhaProvedor: consulta.falhaProvedor,
+        consultaMarca: cob.consulta_marca ?? null,
       });
     } catch (e) {
       if (consulta.credencialRecusada) throw new ErroPersistenciaPausa(e);
@@ -545,6 +566,7 @@ export async function reconciliarUmaCobranca(
       statusProvedor: "NAO_ENCONTRADA",
       motivo: "nao_encontrada_reconciliacao",
       etapaEsperada: cob.etapa,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
@@ -556,6 +578,7 @@ export async function reconciliarUmaCobranca(
       statusProvedor: "DUPLICADA",
       motivo: "duplicada_reconciliacao",
       etapaEsperada: cob.etapa,
+      consultaMarca: cob.consulta_marca ?? null,
     });
     return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
   }
@@ -578,6 +601,7 @@ export async function reconciliarUmaCobranca(
     recebimentoProvedorPrecisao: horaProvedor?.precisao ?? null,
     recebimentoProvedorEm: horaProvedor?.instanteIso ?? null,
     recebimentoProvedorData: horaProvedor?.data ?? null,
+    consultaMarca: cob.consulta_marca ?? null,
   });
   return { resultado, consultouProvedor: true, credencialRecusada: false, falhaProvedor: false };
 }
@@ -629,6 +653,20 @@ export async function handler(req: Request, deps: Dependencias = {}): Promise<Re
   const contaEmissoraId = (deps.contaEmissoraId ?? ler("ASAAS_CONTA_EMISSORA_ID"))?.trim();
   const vinculoEmissora = ler("ASAAS_CHAVE_EMISSORA_VINCULO")?.trim();
   if (!contaEmissoraId || !vinculoEmissora || vinculoEmissora !== contaEmissoraId) {
+    const motivoVinculo = !contaEmissoraId
+      ? "emissora_ausente"
+      : !vinculoEmissora
+      ? "vinculo_ausente"
+      : "vinculo_divergente";
+    try {
+      const alertaClient = deps.sqlClient ??
+        (deps.dbUrl || ler("SUPABASE_DB_URL") || ler("DATABASE_URL") ? criarSqlClient(deps) : null);
+      await alertaClient?.registrarAlertaOperacional?.("vinculo_emissora_ausente_ou_divergente", {
+        motivo: motivoVinculo,
+      });
+    } catch {
+      // Falha ao registrar alerta não altera o comportamento fail-closed.
+    }
     return json(200, { ok: true, desligado: true, avisos_processados: 0, reconciliadas: 0 });
   }
 

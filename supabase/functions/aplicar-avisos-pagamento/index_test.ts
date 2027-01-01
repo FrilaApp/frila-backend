@@ -647,6 +647,32 @@ Deno.test("429, 503 e falha de rede marcam falhaProvedor=true; 400 (do aviso) ma
   assertEquals(m400.aplicacoes[0].falhaProvedor, false);
 });
 
+Deno.test("PR-09e: reconciliarUmaCobranca repassa consulta_marca da T1 para a T2 (nunca inventa hora)", async () => {
+  const marca = "98700000-0000-4000-8000-000000000999";
+  const cob: CobrancaParaReconciliacao = {
+    cobranca_id: "98700000-0000-4000-8000-000000000041",
+    provedor_cobranca_id: "pay_09e_1",
+    referencia_externa: "98700000-0000-4000-8000-000000000041",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: EMISSORA,
+    etapa: 0,
+    consulta_marca: marca,
+  };
+  const mock = mockSql([], [cob]);
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => Promise.resolve(respostaJson(200, cobrancaAsaasJson({ status: "PENDING" }))),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(mock.aplicacoes.length, 1);
+  assertEquals(mock.aplicacoes[0].statusProvedor, "PENDING");
+  assertEquals(mock.aplicacoes[0].consultaMarca, marca);
+});
+
 Deno.test("IDs > 64 chars (webhook aceita 128) viram CONSULTA_FALHOU id_invalido sem derrubar o lote", async () => {
   const a1 = avisoBase({ aviso_id: 1, recurso_id: "pay_" + "a".repeat(80), cobranca_provedor_id: null });
   const a2 = avisoBase({ aviso_id: 2 });
@@ -689,6 +715,45 @@ Deno.test("erro isolado em um aviso não interrompe processamento do próximo av
   assertEquals(resultados, [11]);
 });
 
+Deno.test("reconciliarUmaCobranca preserva reserva com CONSULTA_FALHOU quando emissora diverge ou é NULL (#756)", async () => {
+  const cobDiv: CobrancaParaReconciliacao = {
+    cobranca_id: "98700000-0000-4000-8000-000000000042",
+    provedor_cobranca_id: "pay_emissora_outra",
+    referencia_externa: "98700000-0000-4000-8000-000000000042",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    conta_emissora_id: "wal_outra_emissora",
+    etapa: 0,
+  };
+  const cobNull: CobrancaParaReconciliacao = {
+    ...cobDiv,
+    cobranca_id: "98700000-0000-4000-8000-000000000043",
+    referencia_externa: "98700000-0000-4000-8000-000000000043",
+    conta_emissora_id: null,
+  };
+  let chamadasFetch = 0;
+  const mock = mockSql([], [cobDiv, cobNull]);
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(404, {}));
+    },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(chamadasFetch, 0);
+  assertEquals(mock.aplicacoes.length, 2);
+  for (const a of mock.aplicacoes) {
+    assertEquals(a.statusProvedor, "CONSULTA_FALHOU");
+    assertEquals(a.motivo, "emissora_divergente_reconciliacao");
+    assertEquals(a.falhaProvedor, false);
+    assertEquals(a.credencialRecusada, false);
+  }
+});
+
 Deno.test("aviso com emissora divergente, NULL ou par ambíguo sem referência falha fechado com 0 GET (#754)", async () => {
   const aDiv = avisoBase({ aviso_id: 21, cobranca_conta_emissora_id: "wal_outra" });
   const aNull = avisoBase({ aviso_id: 22, cobranca_conta_emissora_id: null });
@@ -718,13 +783,21 @@ Deno.test("aviso com emissora divergente, NULL ou par ambíguo sem referência f
   }
 });
 
-Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga handler com 0 GET/reivindicação (#754)", async () => {
+Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga handler com alerta operacional e 0 GET/reivindicação (#754/#756)", async () => {
   for (const extra of [{ ASAAS_CHAVE_EMISSORA_VINCULO: "" }, { ASAAS_CHAVE_EMISSORA_VINCULO: "wal_outra" }]) {
     const mock = mockSql([avisoBase()]);
+    const alertas: { codigo: string; detalhes: Record<string, unknown> }[] = [];
+    const client: SqlClient = {
+      ...mock.client,
+      registrarAlertaOperacional: (codigo, detalhes) => {
+        alertas.push({ codigo, detalhes });
+        return Promise.resolve();
+      },
+    };
     let chamadasFetch = 0;
     const res = await handler(reqPost({ reconciliar: true }), {
       lerEnv: envLigado(extra),
-      sqlClient: mock.client,
+      sqlClient: client,
       fetch: () => {
         chamadasFetch++;
         return Promise.resolve(respostaJson(200, cobrancaAsaasJson()));
@@ -735,5 +808,63 @@ Deno.test("vínculo ASAAS_CHAVE_EMISSORA_VINCULO ausente ou divergente desliga h
     assertEquals(chamadasFetch, 0);
     assertEquals(mock.getReivindicacoes(), 0);
     assertEquals(mock.getListagens(), 0);
+    assertEquals(alertas.length, 1);
+    assertEquals(alertas[0].codigo, "vinculo_emissora_ausente_ou_divergente");
   }
+});
+
+Deno.test("item com emissora ausente ou divergente não faz GET nem afeta o disjuntor do provedor (#756)", async () => {
+  const base = {
+    cobranca_estado: "revisao_manual",
+    pix_expira_em: "2026-12-22T10:10:00Z",
+    valor_total_centavos: 13488,
+    repasse_centavos: 13000,
+    carteira_destino_id: "wal_prof_a",
+    etapa: 1,
+  };
+  const cobrancas = [
+    {
+      ...base,
+      cobranca_id: "00000000-0000-0000-0000-000000000601",
+      provedor_cobranca_id: "pay_601",
+      referencia_externa: "ref_601",
+      conta_emissora_id: null,
+      consulta_marca: "marca_601",
+    },
+    {
+      ...base,
+      cobranca_id: "00000000-0000-0000-0000-000000000602",
+      provedor_cobranca_id: "pay_602",
+      referencia_externa: "ref_602",
+      conta_emissora_id: "wal_outra",
+      consulta_marca: "marca_602",
+    },
+    {
+      ...base,
+      cobranca_id: "00000000-0000-0000-0000-000000000603",
+      provedor_cobranca_id: "pay_603",
+      referencia_externa: "ref_603",
+      conta_emissora_id: EMISSORA,
+      consulta_marca: "marca_603",
+    },
+  ];
+  const mock = mockSql([], cobrancas);
+  let chamadasFetch = 0;
+  const res = await handler(reqPost({ reconciliar: true }), {
+    lerEnv: envLigado(),
+    sqlClient: mock.client,
+    fetch: () => {
+      chamadasFetch++;
+      return Promise.resolve(respostaJson(200, cobrancaAsaasJson({ id: "pay_603", externalReference: "ref_603" })));
+    },
+  });
+  assertEquals(res.status, 200);
+  // Só o 3º item (emissora válida) consulta o Asaas; os 2 primeiros não acionam disjuntor nem param o lote.
+  assertEquals(chamadasFetch, 1);
+  assertEquals(mock.aplicacoes.length, 3);
+  assertEquals(mock.aplicacoes[0].falhaProvedor, false);
+  assertEquals(mock.aplicacoes[0].motivo, "emissora_divergente_reconciliacao");
+  assertEquals(mock.aplicacoes[1].falhaProvedor, false);
+  assertEquals(mock.aplicacoes[1].motivo, "emissora_divergente_reconciliacao");
+  assertEquals(mock.aplicacoes[2].statusProvedor, "RECEIVED");
 });
