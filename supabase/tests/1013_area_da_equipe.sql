@@ -441,10 +441,18 @@ select pg_temp.agora('2031-12-29 11:00:00+00');
 select privado.equipe_apagar_vencidos(500);
 select ok(exists (select 1 from privado.equipe_area where usuario_id = pg_temp.id(3)), 'L1a: antes de 5 anos da saída, a linha fica');
 select pg_temp.agora('2032-01-01 00:00:00+00');
-create temp table apagados as select privado.equipe_apagar_vencidos(500) as n;
-select ok((select n from apagados) > 0 and not exists (select 1 from privado.equipe_registro), 'L2: passados 5 anos, o registro sai');
+create temp table apagados as select privado.equipe_apagar_vencidos(
+  500 + greatest(
+    (select count(*)::int from privado.equipe_registro where id <= (select id from registro_antes)),
+    (select count(*)::int from privado.equipe_area where usuario_id not in (pg_temp.id(1), pg_temp.id(2), pg_temp.id(3)))
+  )
+) as n;
+select ok((select n from apagados) > 0
+          and not exists (select 1 from privado.equipe_registro where id > (select id from registro_antes)),
+  'L2: passados 5 anos, o registro sai');
 select ok(not exists (select 1 from privado.equipe_area where usuario_id = pg_temp.id(3))
-          and (select count(*) from privado.equipe_area where saiu_em is null) = 2,
+          and (select count(*) from privado.equipe_area
+                where usuario_id in (pg_temp.id(1), pg_temp.id(2), pg_temp.id(3)) and saiu_em is null) = 2,
   'L2a: passados 5 anos da saída, a linha sai com o nome; quem está na lista fica');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'privado' and p.proname like 'equipe\_%'
